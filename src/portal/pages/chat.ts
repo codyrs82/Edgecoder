@@ -901,28 +901,6 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
 
     ${CONV_MENU_JS}
 
-    document.getElementById("convList").addEventListener("click", function(e) {
-      if (e.target.closest("#convArchiveToggle")) {
-        showArchived = !showArchived;
-        closeConvMenu(false);
-        loadConversations();
-        return;
-      }
-      if (e.target.closest(".conv-rename-input")) return;
-      var more = e.target.closest(".conv-more");
-      if (more && more.dataset.menuId) {
-        e.stopPropagation();
-        if (!convMenu.hidden && convMenuFor === more.dataset.menuId) { closeConvMenu(false); return; }
-        var r = more.getBoundingClientRect();
-        openConvMenu(more.dataset.menuId, r.left, r.bottom + 2);
-        return;
-      }
-      var item = e.target.closest(".conv-item");
-      if (item && item.dataset.id) {
-        selectConversation(item.dataset.id);
-      }
-    });
-
     document.getElementById("convSearch").addEventListener("input", function() {
       renderConversations();
     });
