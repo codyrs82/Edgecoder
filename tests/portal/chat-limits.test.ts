@@ -68,6 +68,52 @@ describe("chat message and history bounds", () => {
   });
 });
 
+describe("conversation rename / archive", () => {
+  function archiveApp() {
+    const store = {
+      ...fakeStore(),
+      listConversations: vi.fn(async () => []),
+      setConversationArchived: vi.fn(async () => undefined)
+    };
+    return chatApp(store as never) as unknown as { app: ReturnType<typeof Fastify>; store: typeof store };
+  }
+
+  it("archives and restores via PATCH { archived }", async () => {
+    const { app, store } = archiveApp();
+    expect((await app.inject({ method: "PATCH", url: "/portal/api/conversations/c1", payload: { archived: true } })).statusCode).toBe(200);
+    expect(store.setConversationArchived).toHaveBeenLastCalledWith("c1", true);
+    expect(store.renameConversation).not.toHaveBeenCalled();
+    await app.inject({ method: "PATCH", url: "/portal/api/conversations/c1", payload: { archived: false } });
+    expect(store.setConversationArchived).toHaveBeenLastCalledWith("c1", false);
+  });
+
+  it("refuses an empty update and a blank title", async () => {
+    const { app, store } = archiveApp();
+    const empty = await app.inject({ method: "PATCH", url: "/portal/api/conversations/c1", payload: {} });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json().error).toBe("invalid_update");
+    const blank = await app.inject({ method: "PATCH", url: "/portal/api/conversations/c1", payload: { title: "   " } });
+    expect(blank.statusCode).toBe(400);
+    expect(blank.json().error).toBe("invalid_title");
+    expect(store.renameConversation).not.toHaveBeenCalled();
+  });
+
+  it("lists archived chats only when asked", async () => {
+    const { app, store } = archiveApp();
+    await app.inject({ url: "/portal/api/conversations" });
+    expect(store.listConversations).toHaveBeenLastCalledWith("u1", 50, { archived: false });
+    await app.inject({ url: "/portal/api/conversations?archived=1" });
+    expect(store.listConversations).toHaveBeenLastCalledWith("u1", 50, { archived: true });
+  });
+
+  it("does not archive someone else's chat", async () => {
+    const { app, store } = archiveApp();
+    store.getConversationOwner.mockResolvedValueOnce("someone-else");
+    expect((await app.inject({ method: "PATCH", url: "/portal/api/conversations/c1", payload: { archived: true } })).statusCode).toBe(404);
+    expect(store.setConversationArchived).not.toHaveBeenCalled();
+  });
+});
+
 describe("chat rate limit", () => {
   it("covers chat and new conversations", () => {
     expect(rateLimitFor("/portal/api/chat", "POST")).toEqual(CHAT_RATE_LIMIT);

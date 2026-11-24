@@ -495,10 +495,10 @@ Both routes share the auth rate limit (10 requests per minute per client IP).
 
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
-| `GET` | `/portal/api/conversations` | List conversations | session |
+| `GET` | `/portal/api/conversations` | List conversations, newest first. Archived chats are left out; `?archived=1` lists only the archived ones. Each item has `archivedAtMs` (null when not archived). | session |
 | `POST` | `/portal/api/conversations` | Create a conversation: body `{ title? }`, at most 200 characters (`400 invalid_title`). Shares the chat rate limit. | session |
 | `GET` | `/portal/api/conversations/:id/messages` | Get the latest 500 messages of a conversation, oldest first | session |
-| `PATCH` | `/portal/api/conversations/:id` | Rename: body `{ title }`, 1 to 200 characters (`400 invalid_title`) | session |
+| `PATCH` | `/portal/api/conversations/:id` | Rename and/or archive: body `{ title?, archived? }`. `title` is 1 to 200 characters (`400 invalid_title`); `archived: true` hides the chat from the main list, `false` restores it. At least one field is required (`400 invalid_update`). | session |
 | `DELETE` | `/portal/api/conversations/:id` | Delete a conversation | session |
 | `POST` | `/portal/api/chat` | Send a chat message (submits task). `message` is at most 32,000 characters (`413 message_too_long`). Only the latest 40 messages, up to 120,000 characters, are sent as context. Rate limit: 20 per minute per user, shared with creating conversations (`429 rate_limited`). | session |
 

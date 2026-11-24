@@ -12,6 +12,7 @@ import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript 
 import { CHAT_FAILURES_BROWSER_LIB } from "../../common/chat-failures.js";
 import { WEB_TOGGLE_CSS, WEB_TOGGLE_SCRIPT } from "./web-toggle.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
+import { CONV_MENU_JS } from "./conv-menu.js";
 
 /** No bytes at all for this long (the server sends a heartbeat every 15 s): the request is dead. */
 export const CHAT_IDLE_TIMEOUT_MS = 45_000;
@@ -169,6 +170,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
   const script = `
     var activeConvId = null;
     var conversations = [];
+    // Sidebar shows archived chats instead of the main list while this is on.
+    var showArchived = false;
     var abortController = null;
     var isStreaming = false;
     var selectedModel = null;      // default path only: a model on the coordinator (no compute)
@@ -420,7 +423,10 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
         return !search || (c.title || "").toLowerCase().indexOf(search) !== -1;
       });
       // The shell's sidebar holds the list, grouped by date like the desktop app.
-      list.innerHTML = sidebarConversationsHtml(filtered, activeConvId, { emptyText: search ? "No matching chats" : "No chats yet" });
+      var empty = search ? "No matching chats" : showArchived ? "No archived chats" : "No chats yet";
+      var toggle = '<button type="button" class="conv-archive-toggle" id="convArchiveToggle">' + (showArchived ? "&larr; Back to chats" : "Archived chats") + "</button>";
+      var rows = sidebarConversationsHtml(filtered, activeConvId, { emptyText: empty });
+      list.innerHTML = showArchived ? toggle + rows : rows + toggle;
     }
 
     function renderMessages(messages) {
@@ -451,7 +457,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
 
     async function loadConversations() {
       try {
-        var res = await api("/portal/api/conversations");
+        var res = await api("/portal/api/conversations" + (showArchived ? "?archived=1" : ""));
         conversations = res.conversations || res || [];
         renderConversations();
       } catch (err) {
@@ -497,13 +503,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       if (!confirm("Delete this conversation? This cannot be undone.")) return;
       try {
         await api("/portal/api/conversations/" + convId, { method: "DELETE" });
-        conversations = conversations.filter(function(c) { return c.conversationId !== convId; });
-        if (activeConvId === convId) {
-          activeConvId = conversations.length > 0 ? conversations[0].conversationId : null;
-          if (activeConvId) await selectConversation(activeConvId);
-          else { setPageTitle("Chat", ""); renderMessages([]); }
-        }
-        renderConversations();
+        await dropFromList(convId);
       } catch (err) {
         showToast("Could not delete conversation: " + String(err.message || err), true);
       }
@@ -899,11 +899,22 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       this.style.height = Math.min(this.scrollHeight, 200) + "px";
     });
 
+    ${CONV_MENU_JS}
+
     document.getElementById("convList").addEventListener("click", function(e) {
-      var delBtn = e.target.closest(".conv-delete");
-      if (delBtn && delBtn.dataset.deleteId) {
+      if (e.target.closest("#convArchiveToggle")) {
+        showArchived = !showArchived;
+        closeConvMenu(false);
+        loadConversations();
+        return;
+      }
+      if (e.target.closest(".conv-rename-input")) return;
+      var more = e.target.closest(".conv-more");
+      if (more && more.dataset.menuId) {
         e.stopPropagation();
-        deleteConversation(delBtn.dataset.deleteId);
+        if (!convMenu.hidden && convMenuFor === more.dataset.menuId) { closeConvMenu(false); return; }
+        var r = more.getBoundingClientRect();
+        openConvMenu(more.dataset.menuId, r.left, r.bottom + 2);
         return;
       }
       var item = e.target.closest(".conv-item");
