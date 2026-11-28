@@ -46,6 +46,23 @@ never runs twice at once, starts at most **Runs a day** (48 by default) runs on 
 when its daily budget is spent. **Pause** stops everything it does on its own (messages still get
 answers), **Stop** ends the current run, and **Check now** nudges it.
 
+**When the network is out of reach.** A bit heals itself after a network outage; you don't have to
+press **Resume**. While this computer can't reach EdgeCoder (the agent is reconnecting, a
+coordinator is restarting, or no machine has room), its status reads **Waiting for the network ·
+retrying automatically**, and it tries again by itself after 15 seconds, then 1 minute, then every
+5 minutes (its **Runs a day** limit still applies). An outage never counts toward the **Stuck**
+pause, and there is no error banner while it waits. Running out of cSats or budget still stops it.
+A bit set to **Network only** keeps working meanwhile:
+
+1. it runs the call on this computer's own models when this computer has one (the reply says it
+   "ran on this computer while the network was unavailable");
+2. when this computer can't run it either, it sends the call over Bluetooth to a nearby device you
+   allowed in **Settings → General → Use my nearby devices over Bluetooth when offline** (Mac only;
+   encrypted to that device's key, text only with no tool calls, free). The reply shows
+   `Over Bluetooth:` and the device's name. See [Bluetooth mesh](https://edgecoder.io/bluetooth).
+
+Each later call tries the network first again, so the bit goes back to the network by itself.
+
 **Your frontier key.** Bits use your key only when only you can start them, and only after you
 approve each use. With **Lead with Claude (your key)** on, a bit with no GitHub triggers asks in
 its chat before a run uses your key: "Use Claude for this run? Up to $2.00." Choose **Approve this

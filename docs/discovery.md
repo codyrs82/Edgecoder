@@ -210,6 +210,17 @@ The signature covers the exact `payload` string, so no canonical JSON is needed.
   `reason`, `consecutiveFailures`)
 - `status`: `probation`, `active` or `suspended` (absent in older documents: read as `active`).
   A suspended member is listed, marked `unhealthy` with reason `suspended`, so peers drop it.
+- `billingEnabled` (community members only, default off): the owner turned on billing through
+  EdgeCoder's ledger service for this member (see "Billing for outside coordinators" below).
+  Older clients ignore the field.
+
+The payload also carries `portalActionKeys`: the portal's Ed25519 public keys (base64 raw), the
+public half of `PORTAL_ACTION_SIGNING_KEY` first, then any `PORTAL_ACTION_PREVIOUS_VERIFY_KEYS`
+during a rotation. Never private keys. The registry signature covers the list, so a coordinator
+with the registry keys pinned verifies portal-signed calls with these keys and needs no
+`PORTAL_ACTION_VERIFY_KEYS` (an explicit value still takes precedence). The keys are re-read on
+each registry refresh, so a portal key rotation needs no coordinator restart. The portal also
+serves the same list, unsigned, at `GET /network/portal-keys`.
 
 A document is valid for 15 minutes (`REGISTRY_TTL_MS`). The portal signs it again after each
 health round, or when a third of that lifetime has passed.
@@ -245,6 +256,11 @@ Members and an audit trail live in the portal Postgres (`portal_registry_members
   A day with a failure resets the count; the day probation starts in does not count. After
   `REGISTRY_PROBATION_DAYS` (default 7) the member is `active`.
 - **Suspending (owner):** `POST /admin/network/registry/suspend` with `{ nodeId, reason }`.
+  Suspension (and reinstatement) also clears `billingEnabled`.
+- **Billing (owner):** `POST /admin/network/registry/billing` with `{ nodeId, enabled }`, or the
+  Billing on/off buttons in Settings > Admin > Coordinator registry. Turning billing on needs a
+  passkey assertion made for it (`challengeId`, `credentialId`, `response`, as for approval);
+  turning it off does not.
 - **Key rotation:** a new key for an existing node id is accepted only when the old key signs the
   change, or when the owner re-approves:
   - `POST /portal/api/coordinators/registry/rotate-key` (the operator) with
@@ -278,14 +294,24 @@ Members and an audit trail live in the portal Postgres (`portal_registry_members
 
 ### Steering and outside coordinators
 
-Until outside coordinators can bill, they get no new agents and no billed calls:
+Outside coordinators get new agents only when the owner turns that on, and billed calls only when
+they can bill them:
 
 - `/nodes/discover-coordinator` hands out only EdgeCoder's own coordinators. With
-  `REGISTRY_STEER_OUTSIDE_MEMBERS` on, active community members join, and each outside operator is
-  held to `REGISTRY_MAX_OPERATOR_SHARE_PCT` (default 25 %) of new-agent assignments per rolling hour.
+  `REGISTRY_STEER_OUTSIDE_MEMBERS` on, active community members join (the flag does not check
+  `billingEnabled`), and each outside operator is held to `REGISTRY_MAX_OPERATOR_SHARE_PCT`
+  (default 25 %) of new-agent assignments per rolling hour.
 - Client steering (`createCoordinatorSteering`) picks only EdgeCoder's own active members
   (`includeOutside` is off).
 - A coordinator grants offered subtasks only to peers in its `MESH_PEER_ALLOWLIST`.
+- A billed call (Auto placement, `route_elsewhere` for a named model, and the claim-time
+  handovers) goes only to a peer that can bill it (`peerMayBillCalls` in
+  `src/swarm/coordinator/context.ts`). With a verified registry held, the listing decides: an
+  EdgeCoder coordinator can; a community member can when it is `active`, has `billingEnabled`, and
+  this coordinator runs the ledger service. A peer the registry doesn't list can only when it is an
+  EdgeCoder seed: on `MESH_PEER_ALLOWLIST` and with its URL on `MESH_TOKEN_PEER_URLS`. Outside
+  coordinators stay peers for gossip, the world view and the mesh either way; own-machine and
+  reserved calls never use peer placement.
 
 ### Peer trust (coordinators)
 
@@ -362,12 +388,14 @@ through", as the coordinator, its region and its latency.
    `DEFAULT_REGISTRY_PUBLIC_KEYS` in `src/discovery/registry.ts`, with the cold second key next to
    it, then release the agent, the desktop app and the coordinators (they use the same list for peer
    trust). Until that release ships, set `EDGECODER_REGISTRY_PUBLIC_KEYS` on agents and coordinators. Also publish the key where operators can compare it, for example the docs site.
+   Done for EdgeCoder's network: both keys (the signing key and the cold rotation key, generated
+   offline on 2026-11-27) are pinned in `DEFAULT_REGISTRY_PUBLIC_KEYS`.
 4. **Rotate the key** by pinning the new key next to the old one (the list takes several keys),
    releasing, switching `REGISTRY_SIGNING_KEY_PEM`, and dropping the old key in a later release.
 
 ### Billing for outside coordinators (ledger service)
 
-EdgeCoder runs the ledger for every coordinator (phase 4 of the outside-coordinator plan; `src/ledger-service/`). The seeds hold the buyers' balances and the shared Postgres, credit hosts and pay them from EdgeCoder's Lightning node as before. An outside coordinator never holds a balance or `DATABASE_URL` billing of its own: with `LEDGER_SERVICE_URL` set (or no `DATABASE_URL` in production) its reserves, settles and refunds go to the seeds' API, each request signed with its own coordinator key (the signed peer request of #632). Its own database, if it has one, keeps its other state.
+EdgeCoder runs the ledger for every coordinator (phase 4 of the outside-coordinator plan; `src/ledger-service/`). The seeds hold the buyers' balances and the shared Postgres, credit hosts and pay them from EdgeCoder's Lightning node as before. An outside coordinator never holds buyers' balances: with `LEDGER_SERVICE_URL` set (for example `https://coordinator.edgecoder.io`) its reserves, settles and refunds go to the seeds' API, each request signed with its own coordinator key (the signed peer request of #632). Its own database keeps its other state. A production coordinator still needs its own `DATABASE_URL` (the start check requires it for replay and idempotency keys), so set `LEDGER_SERVICE_URL` explicitly.
 
 | Route (seeds) | What it does |
 |---|---|
@@ -439,7 +467,7 @@ verify the key over `/identity`, so DNS stays a hint and never becomes a trust a
 | `REGISTRY_TTL_MS` / `REGISTRY_HEALTH_INTERVAL_MS` | portal | `900000` / `60000` | Registry lifetime / health-check interval |
 | `REGISTRY_FALLBACK_URLS` | portal | `https://coordinator.edgecoder.io` | `fallbackUrls` in the registry |
 | `REGISTRY_UPSTREAM_URL` | coordinator | portal's `/network/registry` | Source of the coordinator's registry mirror |
-| `EDGECODER_REGISTRY_PUBLIC_KEYS` | agent, coordinator | built-in list (empty for now) | Extra pinned registry keys (PEM or 64-hex), `;` or `,` separated |
+| `EDGECODER_REGISTRY_PUBLIC_KEYS` | agent, coordinator | built-in list (EdgeCoder's signing and cold rotation keys) | Extra pinned registry keys (PEM or 64-hex), `;` or `,` separated |
 | `EDGECODER_REGISTRY_URLS` | agent | `<COORDINATOR_URL>/network/registry`, `<PORTAL_URL>/network/registry` | Where the registry is fetched |
 | `EDGECODER_STEERING` | agent | on | `off` disables registry steering |
 | `EDGECODER_STEERING_INTERVAL_MS` | agent | `600000` | How often the agent steers again (minimum 60 s) |

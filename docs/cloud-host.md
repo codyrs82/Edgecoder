@@ -181,14 +181,14 @@ An allowed cloud model is a best-fit candidate for a job only when
   where best fit asks for a 30B-class model, **or**
 - no other machine meets the job's hard requirements: a model that calls tools when it needs
   them, a context window that holds it, within the price ceiling, and at least the size floor
-  (complexity's `minParamsB`, or the client's own floor: a bot's agent step sends
+  (complexity's `minParamsB`, or the client's own floor: a bit's agent step sends
   `minParamsB` = `BOT_AGENT_MIN_PARAMS_B`). The cloud is then the automatic fallback.
 
 A light or simple job that a network machine can serve never goes to the cloud. Among cloud
 models the standard one (Flash) is kept over the premium one (catalog `hint: "premium"`,
 GLM-5.3): the premium one is used when it is the only cloud model that fits, or when the job
 asks for `quality: best` at top-tier complexity and its estimate is within the price ceiling. A
-price ceiling (`maxCSats`, a bot's budget left) below a cloud call's estimate leaves it out, and
+price ceiling (`maxCSats`, a bit's budget left) below a cloud call's estimate leaves it out, and
 the no-route error then names the cheapest fitting model and its estimate.
 
 Both built-in cloud models reason before they answer (`reasoning_content`). The cloud host gives

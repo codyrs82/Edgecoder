@@ -598,7 +598,7 @@
         <div class="sp-text">
           <span class="sp-title">Use my nearby devices over Bluetooth when offline</span>
           <span class="sp-desc" data-testid="ble-offline-description">
-            When a bot on Network only can't reach the network and this computer can't run the call, one of the devices you allow below runs it over Bluetooth, free, and the bot goes back to the network once it's reachable. Allowing a device saves its key: prompts are encrypted to that key, so only that device can read them, and a device showing a different key is skipped. Prompts go as text (no tools), and an iPhone answers only while it's charging. Devices you allow here can also send this computer their own sealed requests.
+            When a bit on Network only can't reach the network and this computer can't run the call, one of the devices you allow below runs it over Bluetooth, free, and the bit goes back to the network once it's reachable. Allowing a device saves its key: prompts are encrypted to that key, so only that device can read them, and a device showing a different key is skipped. Prompts go as text (no tools), and an iPhone answers only while it's charging. Devices you allow here can also send this computer their own sealed requests.
           </span>
           {#each bleMismatch as name (name)}
             <span class="sp-desc" role="status">{name} is nearby but shows a different key than when you allowed it, so it's skipped. If you reinstalled EdgeCoder on it, remove it and allow it again.</span>

@@ -195,7 +195,7 @@ local model (`SKIP_OLLAMA=true`, `DISABLE_SELF_AGENT=1`). Do not run agents as e
 coordinator's app: every machine in a Fly app receives the app's secrets.
 
 A production coordinator (`NODE_ENV=production`) refuses to start unless all of these are set
-(`src/common/env-guard.ts`):
+(`src/common/env-guard.ts`; `LIGHTNING_PROVIDER` too once `ECONOMY_PAYMENTS_ENABLED=true`):
 
 ```dotenv
 # your own values
@@ -214,7 +214,9 @@ registry (`portalActionKeys`, checked against the registry keys every coordinato
 not set it by hand: the coordinator reads it from the registry it already mirrors, and picks up the
 new key on its own when the portal rotates (the registry lists the current and the previous key
 during the overlap). `GET <portal>/network/portal-keys` shows the same list. Set
-`PORTAL_ACTION_VERIFY_KEYS` only to override the registry.
+`PORTAL_ACTION_VERIFY_KEYS` only to override the registry. Because the registry keys are pinned in
+the build, the start check needs neither `PORTAL_ACTION_VERIFY_KEYS` nor `PORTAL_SERVICE_TOKEN`
+(`requireCoordinatorPortalInbound`); a build with no registry key pinned needs one of them.
 
 Plus the join settings:
 
@@ -347,14 +349,22 @@ approving coordinator's `ADMIN_API_TOKEN`. In the all-in-one runtime the control
   `MESH_PEER_ALLOWLIST` without the token. Coordinators still send their token to every peer unless
   `MESH_TOKEN_PEER_URLS` lists the peers that may receive it, so the mesh operator sets that (to its own
   coordinators' URLs) on each of its coordinators before allowlisting one run by another operator.
-- Credits live in each coordinator's own database. A coordinator with its own `DATABASE_URL` does not see
-  balances held on the network's ledger, so a network-billed call it starts itself is refused with
-  `insufficient_credits`. Calls a user runs on their own machines (`target: "mine"`) are not billed and work.
+- Billing goes through EdgeCoder's ledger service. Buyers' balances live on the network's ledger, not in
+  your coordinator's database, so set `LEDGER_SERVICE_URL=https://coordinator.edgecoder.io`: reserves,
+  settles and refunds then go to the seeds, signed with your coordinator key. The seeds accept them only
+  once your coordinator is an `active` member of the signed registry with billing turned on (step 5).
+  Until then a network-billed call it starts itself is refused, and other coordinators don't place billed
+  calls on it. Calls a user runs on their own machines (`target: "mine"`) are not billed and work.
 - Portal access is per coordinator: it signs its `/internal` calls with its own key, and the portal trusts
   that key once the coordinator's first call carries its registration token (or the signed registry lists
   it). Scopes: validating agents that register to it, looking up the nodes it validated, and network
-  counts. An admin can revoke it; a registry suspension stops it at once. The shared
-  `PORTAL_COORDINATOR_TOKEN` is deprecated and still accepted while `PORTAL_COORDINATOR_TOKEN_ACCEPTED` is on.
+  counts. An admin can revoke it (`POST /internal/coordinator-credentials/revoke`); a registry suspension
+  stops it at once. There is no portal token to set. The shared `PORTAL_COORDINATOR_TOKEN` is legacy: it
+  is retired on EdgeCoder's production portal, and the code accepts it only where both sides still set it
+  and `PORTAL_COORDINATOR_TOKEN_ACCEPTED` is on.
+- Restricted-model entitlements (`/internal/security-research/entitlements`) are outside a coordinator
+  credential's scopes, so they don't sync to an outside coordinator and it can't serve restricted models
+  to entitled accounts.
 
 ### 4) Verify mesh joining
 
@@ -374,6 +384,32 @@ Check peer view from an existing coordinator (mesh token required):
 ```bash
 curl -s -H "x-mesh-token: <MESH_AUTH_TOKEN>" https://<your-coordinator>/mesh/peers
 ```
+
+### 5) Join the signed registry and earn routing fees
+
+To be listed in the signed coordinator registry (and so be trusted by other coordinators as a peer, and
+later bill network calls), apply from the portal, signed in with a verified email and a passkey:
+`POST /portal/api/coordinators/registry/apply` with your node ID, key fingerprint, https URLs, region and
+contact. Details are in [discovery](discovery.md), "Pool, admission and health".
+
+1. **Admission.** A community coordinator needs a verified operator (the applying account has a verified
+   email and a passkey), a published key that answers the key
+   challenge at every URL, and https URLs. An operator account may hold up to
+   `REGISTRY_MAX_MEMBERS_PER_OPERATOR` (default 2) coordinators. EdgeCoder's owner approves it with a
+   passkey.
+2. **Probation.** An approved coordinator starts on `probation` and becomes `active` after
+   `REGISTRY_PROBATION_DAYS` (default 7) clean UTC days in a row; a day with a failed health check resets
+   the count. Peers already trust it on probation; nothing bills through it yet.
+3. **Billing.** Once it is active, the owner turns billing on for it (`billingEnabled`, with a passkey).
+   From then on, with `LEDGER_SERVICE_URL` set, the network calls it routes are billed through EdgeCoder's
+   ledger service, hosts are paid from EdgeCoder's Lightning node as usual, and your operator account
+   (`acct-<your user id>`) earns the routing share: `LEDGER_SERVICE_ROUTING_SHARE_BPS`, default 40 % of the
+   network fee (2 % of each call at the 5 % fee). The rows show in the wallet as "Routing fee (coordinator
+   <host>)" and pay out like host earnings.
+4. **Limits.** Per-coordinator caps on open reserves and msat reserved per hour, a cost cap per call, and a
+   signed work claim on every settle. A settle without a valid claim, a cost over the cap, or touching
+   another coordinator's task suspends billing at once; repeated refusals (`LEDGER_SERVICE_MAX_DISPUTES`
+   in 24 h) do too. See [discovery](discovery.md), "Billing for outside coordinators".
 
 ## Troubleshooting
 

@@ -53,7 +53,6 @@ scripts/infra-bootstrap.sh --signet --coordinator-url https://infra.example:4301
 # Mainnet, pruned to ~50 GB of blocks, advertising the lnd address for inbound channels:
 scripts/infra-bootstrap.sh --mainnet --prune 50000 \
   --coordinator-url https://infra.example:4301 \
-  --portal-token <token from the portal operator> \
   --registration-token <token from the network operator> \
   --account-id <your portal account id> \
   --lightning-address you@infra.example \
@@ -80,9 +79,11 @@ What it leaves behind:
 | `deploy/infra/secrets/lnd-seed.txt` | the 24-word lnd seed. Back it up offline; it is the only way to recover channel funds. If the lnd volume is lost, the script restores the wallet from this file. | 600 |
 | Docker volumes `bitcoin_data`, `lnd_data`, `electrs_db`, `postgres_data`, `edgecoder_data` | chain, channels, index, database, coordinator state | uid 1000 |
 
-Two values cannot be generated: `PORTAL_SERVICE_TOKEN` (the portal operator issues it for your
-coordinator) and `COORDINATOR_REGISTRATION_TOKEN` (lets the coordinator join the mesh).
-The coordinator refuses to start in production without the portal token.
+One value cannot be generated: `COORDINATOR_REGISTRATION_TOKEN` (from enrolling the coordinator
+node in the portal; it lets the coordinator join the mesh and binds its key to that enrolment).
+No portal token is needed: the coordinator signs its calls to the portal with its own key, and
+checks the portal's calls against the portal's public key, which it reads from the signed
+coordinator registry (`PORTAL_ACTION_VERIFY_KEYS` stays empty; `--portal-key` overrides it).
 
 ### After the first run
 
