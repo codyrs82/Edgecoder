@@ -86,7 +86,8 @@ describe("signed registry members", () => {
     const withStatus = [
       entry({ peerId: "seed-ap", urls: ["https://ap.example"], region: "ap" }),
       entry({ peerId: "community-p", urls: ["https://p.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "probation" }),
-      entry({ peerId: "community-a", urls: ["https://a.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "active" }),
+      entry({ peerId: "community-a", urls: ["https://a.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "active", billingEnabled: true }),
+      entry({ peerId: "community-nobill", urls: ["https://nb.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "active" }),
       entry({ peerId: "community-s", urls: ["https://s.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "suspended" })
     ];
     expect(verifiedRegistryCoordinators(registry(true, withStatus)).map((c) => c.nodeId)).toEqual(["seed-ap"]);
