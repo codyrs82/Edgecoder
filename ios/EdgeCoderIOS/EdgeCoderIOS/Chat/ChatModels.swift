@@ -116,6 +116,8 @@ struct ChatRouteResult {
     let latencyMs: Int
     let creditsSpent: Int?
     let swarmTaskId: String?
+    /// Where it ran, when the route's own label isn't enough ("Over Bluetooth: Cody's Mac").
+    var routeLabel: String? = nil
 }
 
 // MARK: - Stream Progress

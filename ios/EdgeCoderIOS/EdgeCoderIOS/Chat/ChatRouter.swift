@@ -87,33 +87,7 @@ final class ChatRouter: ObservableObject {
             }
         }
 
-        // 2. BLE peer — if a nearby peer is discovered
-        let matchingPeer = requestedModel != nil
-            ? bleMeshManager.discoveredPeers.first(where: { $0.model == requestedModel })
-            : bleMeshManager.discoveredPeers.first
-        if let peer = matchingPeer {
-            let bleResult = await bleMeshManager.sendTask(
-                toAgentId: peer.agentId,
-                prompt: lastUserContent,
-                tag: "chat"
-            )
-            if bleResult.ok {
-                let elapsed = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-                let routeResult = ChatRouteResult(
-                    route: .blePeer,
-                    text: bleResult.output,
-                    model: "ble-\(peer.agentId)",
-                    latencyMs: elapsed,
-                    creditsSpent: nil,
-                    swarmTaskId: nil
-                )
-                lastRoute = .blePeer
-                lastLatencyMs = elapsed
-                return routeResult
-            }
-        }
-
-        // 3. Coordinator/swarm — a network model call (/inference/submit, SwarmChatProtocol)
+        // 2. Coordinator/swarm — a network model call (/inference/submit, SwarmChatProtocol)
         if swarmRuntime.isSwarmReady {
             do {
                 let history = messages
@@ -143,6 +117,12 @@ final class ChatRouter: ObservableObject {
             }
         }
 
+        // 3. The network can't be reached and this phone can't run it: a nearby device the user
+        // allowed, over Bluetooth, sealed, free (as on a Mac, bluetooth-failover.ts).
+        if let viaBluetooth = await runOverBluetooth(messages: messages, requestedModel: requestedModel, started: started) {
+            return viaBluetooth
+        }
+
         // 4. Offline stub
         let elapsed = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
         lastRoute = .offlineStub
@@ -155,6 +135,53 @@ final class ChatRouter: ObservableObject {
             creditsSpent: nil,
             swarmTaskId: nil
         )
+    }
+
+    // MARK: - Bluetooth failover (allowed nearby devices only)
+
+    /// Said on a reply that ran over Bluetooth because the network couldn't be reached (BLUETOOTH_FAILOVER_WHY).
+    static let bluetoothFailoverWhy = "ran over Bluetooth on your nearby device while the network was unavailable"
+
+    /// The allowed nearby devices to try, in order: the requested model first, then the biggest model,
+    /// then the strongest signal. Never an embedding model or one under 1B (bluetoothCandidates).
+    func bluetoothCandidates(requestedModel: String?) -> [(peer: BLEPeer, name: String)] {
+        bleMeshManager.allowedPeers
+            .filter { !$0.peer.model.isEmpty && $0.peer.model.range(of: "embed", options: .caseInsensitive) == nil && $0.peer.modelParamSize >= 1 }
+            .sorted { a, b in
+                let ra = a.peer.model == requestedModel ? 1 : 0, rb = b.peer.model == requestedModel ? 1 : 0
+                if ra != rb { return ra > rb }
+                if a.peer.modelParamSize != b.peer.modelParamSize { return a.peer.modelParamSize > b.peer.modelParamSize }
+                return a.peer.rssi > b.peer.rssi
+            }
+    }
+
+    /// Run the conversation on a nearby device the user allowed (Settings: "Use my nearby devices
+    /// over Bluetooth when offline"), sealed to its pinned key; nil when none is nearby or none could.
+    /// Scans for a few seconds when nothing allowed is in range yet. Nothing is paid or charged.
+    func runOverBluetooth(messages: [ChatMessage], requestedModel: String?, started: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()) async -> ChatRouteResult? {
+        let consent = BLEOfflineConsentStore.shared.load()
+        guard consent.enabled, !consent.devices.isEmpty else { return nil }
+        defer { swarmRuntime.stopBluetoothScanningIfIdle() }
+        // The radio may be off (hosting stopped): start it (a no-op when it runs) and give an allowed
+        // device a few seconds to show up.
+        swarmRuntime.startBluetoothScanning()
+        for _ in 0..<10 where bluetoothCandidates(requestedModel: requestedModel).isEmpty {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        let prompt = BLEOfflinePrompt.build(messages.filter { !$0.content.isEmpty }.map { ($0.role.rawValue, $0.content) })
+        for c in bluetoothCandidates(requestedModel: requestedModel) {
+            let r = await bleMeshManager.sendSealedTask(toAgentId: c.peer.agentId, prompt: prompt)
+            guard r.ok else {
+                print("[ChatRouter] \(c.name) couldn't run it over Bluetooth: \(r.error ?? "failed")")
+                continue
+            }
+            let elapsed = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
+            lastRoute = .blePeer
+            lastLatencyMs = elapsed
+            return ChatRouteResult(route: .blePeer, text: r.output, model: c.peer.model, latencyMs: elapsed, creditsSpent: nil, swarmTaskId: nil,
+                                   routeLabel: "Over Bluetooth: \(c.name)")
+        }
+        return nil
     }
 
     // MARK: - Route Chat (streaming with progress)
@@ -187,17 +214,6 @@ final class ChatRouter: ObservableObject {
                 routeDecision = .local
                 routeLabel = routeLabels[.local] ?? "local"
                 modelName = modelManager.selectedModel
-            }
-        }
-        // Only check BLE if we haven't found a route yet
-        if routeDecision == .offlineStub && !bleMeshManager.discoveredPeers.isEmpty {
-            let matchingPeer = requestedModel != nil
-                ? bleMeshManager.discoveredPeers.first(where: { $0.model == requestedModel })
-                : bleMeshManager.discoveredPeers.first
-            if matchingPeer != nil {
-                routeDecision = .blePeer
-                routeLabel = routeLabels[.blePeer] ?? "peer"
-                modelName = "ble-\(matchingPeer!.agentId)"
             }
         }
         if routeDecision == .offlineStub && swarmRuntime.isSwarmReady {
@@ -249,7 +265,7 @@ final class ChatRouter: ObservableObject {
             Task { @MainActor [self] in
                 let result = await self.routeChat(messages: messages, requestedModel: requestedModel)
                 routeDecision = result.route
-                routeLabel = routeLabels[result.route] ?? result.route.rawValue
+                routeLabel = result.routeLabel ?? routeLabels[result.route] ?? result.route.rawValue
                 modelName = result.model
                 // Simulate token-by-token for the progress counter
                 let words = result.text.split(separator: " ")
@@ -275,6 +291,7 @@ final class ChatRouter: ObservableObject {
             "modelLoaded": modelManager.state == .ready,
             "activeModel": modelManager.selectedModel,
             "blePeers": bleMeshManager.discoveredPeers.count,
+            "bleAllowedPeers": bleMeshManager.allowedPeers.count,
             "swarmEnabled": swarmRuntime.isSwarmReady
         ]
     }

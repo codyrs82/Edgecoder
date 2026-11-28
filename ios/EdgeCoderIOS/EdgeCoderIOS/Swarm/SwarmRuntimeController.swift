@@ -285,6 +285,23 @@ final class SwarmRuntimeController: ObservableObject {
         if !isCharging { appendEvent("On battery: network jobs and Bluetooth serving wait for charging.") }
     }
 
+    /// Bluetooth as a requester (Settings' nearby list, a chat that can't reach the network): start
+    /// the radio and scan, with this device's agent id and key for sealed requests, as a Mac's agent
+    /// does. Not hosting: nothing is advertised or served (that stays charging-only). On battery too,
+    /// since asking a nearby device isn't hosting.
+    func startBluetoothScanning() {
+        bleMeshManager.setRequesterIdentity(agentId: agentId, signingKey: resolveSigningKey())
+        bleMeshManager.start()
+        bleMeshManager.startScanning()
+    }
+
+    /// Stop scanning started by startBluetoothScanning when hosting isn't running and the phone isn't
+    /// offline (hosting scans on its own terms).
+    func stopBluetoothScanningIfIdle() {
+        guard state == .stopped, !bleMeshManager.isOffline else { return }
+        bleMeshManager.stopScanning()
+    }
+
     /// Pauses the coordinator loop (no jobs, no heartbeats); Bluetooth serving keeps following the
     /// charging state.
     func pause() {

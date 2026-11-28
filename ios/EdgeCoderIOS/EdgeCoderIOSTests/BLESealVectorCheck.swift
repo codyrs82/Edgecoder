@@ -3,12 +3,16 @@ import Foundation
 
 /// Loads tests/security/fixtures/ble-seal-vectors.json (made by Node from src/mesh/ble/ble-seal.ts,
 /// checked by vitest in tests/inference-api/bluetooth-failover.test.ts) and checks that `BLESeal`
-/// in OfflineLedger.swift opens the Node-sealed request and seals the reply byte for byte. No XCTest
+/// in OfflineLedger.swift opens the Node-sealed request and seals the reply byte for byte, and, as the
+/// requester, seals the same request byte for byte and opens the Node-sealed reply. No XCTest
 /// dependency, so it runs from Xcode (BLESealVectorsTests) and from Scripts/ble-seal-vectors (swiftc).
 struct BLESealFixture: Decodable {
     let responderPrivateHex: String
     let responderPublicB64: String
     let senderPublicB64: String
+    let senderPrivateHex: String
+    let ephemeralPrivateHex: String
+    let requestNonceB64: String
     let requestId: String
     let requesterId: String
     let providerId: String
@@ -92,6 +96,33 @@ enum BLESealVectorCheck {
             if e != .invalid { failures.append("tampered request: \(e)") }
         } catch {
             failures.append("tampered request: \(error)")
+        }
+        // Requester side: the same request sealed byte for byte from the fixture's keys and nonce,
+        // and the Node-sealed reply opens with the reply key (and not for another request id).
+        do {
+            let sender = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: hex(f.senderPrivateHex))
+            let eph = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: hex(f.ephemeralPrivateHex))
+            let sealed = try BLESeal.sealRequest(responderKey: own.publicKey.rawRepresentation, sender: sender, requestId: f.requestId, requesterId: f.requesterId,
+                                                 plaintext: Data(f.requestPlaintext.utf8), ephemeral: eph, nonce: Data(base64Encoded: f.requestNonceB64))
+            for field in ["type", "requestId", "requesterId", "epk", "spk", "rpk", "nonce", "ct"] where sealed.message[field] as? String != request[field] as? String {
+                failures.append("sealed request \(field)")
+            }
+            if (sealed.message["v"] as? Int) != 1 { failures.append("sealed request v") }
+            if sealed.replyKey.withUnsafeBytes({ Data($0) }) != hex(f.replyKeyHex) { failures.append("requester reply key") }
+            let reply = f.reply.mapValues { $0.value }
+            if let opened = BLESeal.openReply(reply, replyKey: sealed.replyKey, requestId: f.requestId) {
+                let body = try JSONSerialization.jsonObject(with: Data(f.replyPlaintext.utf8)) as? [String: Any] ?? [:]
+                if opened.ok != (body["status"] as? String == "completed") || opened.output != body["output"] as? String { failures.append("opened reply body") }
+            } else {
+                failures.append("open reply")
+            }
+            if BLESeal.openReply(reply, replyKey: sealed.replyKey, requestId: "other") != nil { failures.append("opened reply for another request") }
+            if BLESeal.openReply(reply, replyKey: SymmetricKey(size: .bits256), requestId: f.requestId) != nil { failures.append("opened reply with another key") }
+            if BLESeal.openReply(["requestId": f.requestId, "status": "completed", "output": "plain"], replyKey: sealed.replyKey, requestId: f.requestId) != nil {
+                failures.append("accepted a plain reply")
+            }
+        } catch {
+            failures.append("seal request: \(error)")
         }
         return failures
     }

@@ -10,6 +10,9 @@
 //   - #63: after a completed task, the requester sends the final credit transaction back over the
 //     same characteristics (`type: "cosign"`); the provider checks it and signs the canonical v3
 //     bytes (BLETxV3), the requester adds its signature, and only then is it written to OfflineLedger.
+//   - Sealed requests (BLESeal), as on a Mac: this device answers one without a mesh token only from a
+//     device the user allowed here (BLEOfflineConsent, pinned key), and, while offline, sends its own
+//     prompts only to allowed nearby devices, sealed to the key pinned for each. Free: no co-sign.
 
 import CoreBluetooth
 import CryptoKit
@@ -25,6 +28,8 @@ struct BLEPeer {
     let deviceType: String
     var rssi: Int
     var lastSeenAt: Date
+    /// The seal key it publishes (base64, BLESeal), pinned when the user allows it.
+    var sealKey: String? = nil
 }
 
 /// Closure type for handling incoming BLE task requests.
@@ -65,9 +70,18 @@ final class BLEMeshManager: NSObject, ObservableObject {
     var signingKey: Curve25519.Signing.PrivateKey?
     /// This device's seal key for sealed requests, derived from the agent key (stable across launches).
     private var sealKey: Curve25519.KeyAgreement.PrivateKey? { signingKey.map(BLESeal.sealKey(from:)) }
-    /// Sealed requests already answered (requestId -> when it goes stale), so one can't be replayed.
+    /// Sealed requests already answered (requestId|epk -> when it goes stale), so one can't be replayed.
     private var sealedSeen: [String: Date] = [:]
     private static let sealedMaxSkew: TimeInterval = 120
+    /// Sealed requests per requester per minute (ble-sealed-responder.ts: 6 a minute).
+    private var sealedHits: [String: [Date]] = [:]
+    private static let sealedPerRequester = 6
+    private static let sealedWindow: TimeInterval = 60
+    /// The devices the user allowed ("Use my nearby devices over Bluetooth when offline"), read on
+    /// every use so a change in Settings applies at once.
+    var consentStore = BLEOfflineConsentStore.shared
+    /// Sealed sends skipped for a missing or different key, logged once per device and key.
+    private var sealedSkipLogged = Set<String>()
     /// Tasks served recently, by requestId, for the co-sign step.
     private var servedTasks: [String: ServedBLETask] = [:]
     private static let servedTaskTTL: TimeInterval = 15 * 60
@@ -122,7 +136,11 @@ final class BLEMeshManager: NSObject, ObservableObject {
 
     // MARK: - Lifecycle
 
+    /// Whether start() has run (and stop() hasn't since).
+    var isStarted: Bool { centralManager != nil }
+
     func start() {
+        guard centralManager == nil else { return }
         let bleQueue = DispatchQueue(label: "io.edgecoder.ble", qos: .utility)
         centralManager = CBCentralManager(delegate: self, queue: bleQueue)
         peripheralManager = CBPeripheralManager(delegate: self, queue: bleQueue)
@@ -149,6 +167,9 @@ final class BLEMeshManager: NSObject, ObservableObject {
             centralManager?.cancelPeripheralConnection(peripheral)
         }
         connectedPeripherals.removeAll()
+        // Peripherals belong to the central being dropped; a later start() finds them again.
+        peripheralsByAgentId.removeAll()
+        discoveredPeers.removeAll()
         centralManager = nil
         peripheralManager = nil
     }
@@ -295,6 +316,8 @@ final class BLEMeshManager: NSObject, ObservableObject {
 
         let model = json["model"] as? String ?? ""
         let modelParamSize = json["modelParamSize"] as? Double ?? 0
+        // Its seal key (BLESeal), checked against the key pinned when it was allowed.
+        let sealKey = (json["sealKey"] as? String).flatMap { BLEOfflineConsent.isSealKey($0) ? $0 : nil }
 
         // Store peripheral reference for outbound task sending
         if let p = peripheral {
@@ -304,6 +327,7 @@ final class BLEMeshManager: NSObject, ObservableObject {
         if let idx = discoveredPeers.firstIndex(where: { $0.agentId == agentId }) {
             discoveredPeers[idx].rssi = rssi
             discoveredPeers[idx].lastSeenAt = Date()
+            discoveredPeers[idx].sealKey = sealKey
         } else {
             discoveredPeers.append(BLEPeer(
                 agentId: agentId,
@@ -314,7 +338,8 @@ final class BLEMeshManager: NSObject, ObservableObject {
                 currentLoad: 0,
                 deviceType: "laptop",
                 rssi: rssi,
-                lastSeenAt: Date()
+                lastSeenAt: Date(),
+                sealKey: sealKey
             ))
             print("[BLE] discovered peer: \(agentId) (model: \(model), rssi: \(rssi))")
         }
@@ -426,9 +451,11 @@ final class BLEMeshManager: NSObject, ObservableObject {
     }
 
     /// A sealed request (BLESeal): only this device can read the prompt, and the answer is sealed back
-    /// so the requester knows this device wrote it. Same limits as a plain request (serving only while
-    /// charging, one at a time, 5 s apart, 16 KiB prompts), plus freshness and no replays. Refusals
-    /// before opening are plain and carry nothing of the prompt; nothing is co-signed or paid.
+    /// so the requester knows this device wrote it. Admitted, as on a Mac (ble-sealed-responder.ts),
+    /// only when the requester proves the seal key the user pinned for it here (BLEOfflineConsent),
+    /// fresh (2 minutes, never seen), and within 6 a minute per requester. On an iPhone also only while
+    /// serving (charging), one at a time, 5 s apart per central, 16 KiB prompts. Refusals before
+    /// opening are plain and carry nothing of the prompt; nothing is co-signed or paid.
     private func handleSealedTaskRequest(_ json: [String: Any], central: CBCentral) {
         let requestId = (json["requestId"] as? String) ?? ""
         let providerId = currentAgentId ?? "unknown"
@@ -444,17 +471,28 @@ final class BLEMeshManager: NSObject, ObservableObject {
             opened = try BLESeal.openRequest(json, own: own)
         } catch BLESeal.SealError.keyMismatch {
             return refuse("key_mismatch")
+        } catch BLESeal.SealError.malformed {
+            return refuse("seal_malformed")
         } catch {
             return refuse("seal_invalid")
         }
+        guard consentStore.load().admitsSealed(requesterId: opened.requesterId, senderKey: opened.senderKey) else { return refuse("not_allowed") }
         let now = Date()
         sealedSeen = sealedSeen.filter { $0.value > now }
         guard abs(now.timeIntervalSince1970 * 1000 - opened.issuedAtMs) <= Self.sealedMaxSkew * 1000 else { return refuse("proof_expired") }
-        guard sealedSeen[opened.requestId] == nil else { return refuse("request_replayed") }
+        let seenKey = "\(opened.requestId)|\(json["epk"] as? String ?? "")"
+        guard sealedSeen[seenKey] == nil else { return refuse("request_replayed") }
+        let recent = (sealedHits[opened.requesterId] ?? []).filter { now.timeIntervalSince($0) < Self.sealedWindow }
+        guard recent.count < Self.sealedPerRequester else {
+            sealedHits[opened.requesterId] = recent
+            return refuse("rate_limited")
+        }
         guard !bleTaskInFlight else { return refuse("busy") }
         let centralId = central.identifier
         if let last = lastBleTaskAt[centralId], now.timeIntervalSince(last) < Self.bleTaskMinInterval { return refuse("rate_limited") }
-        sealedSeen[opened.requestId] = now.addingTimeInterval(Self.sealedMaxSkew)
+        sealedSeen[seenKey] = now.addingTimeInterval(Self.sealedMaxSkew)
+        sealedHits = sealedHits.filter { $0.value.contains { now.timeIntervalSince($0) < Self.sealedWindow } }
+        sealedHits[opened.requesterId] = recent + [now]
         lastBleTaskAt[centralId] = now
         let reply = { (ok: Bool, output: String, cpuSeconds: Double) in
             if let sealed = try? BLESeal.sealReply(replyKey: opened.replyKey, requestId: opened.requestId, providerId: providerId, plaintext: BLESeal.replyPlaintext(ok: ok, output: output, cpuSeconds: cpuSeconds)),
@@ -647,6 +685,72 @@ final class BLEMeshManager: NSObject, ObservableObject {
             await settleCredits(peerAgentId: agentId, peripheral: peripheral, requestId: requestId, prompt: prompt, response: json)
         }
         return result
+    }
+
+    // MARK: - Sealed sends to allowed devices (ble-offline-link.ts)
+
+    /// Set who this device is for its own sealed requests when hosting hasn't (hosting sets both too).
+    func setRequesterIdentity(agentId: String, signingKey: Curve25519.Signing.PrivateKey) {
+        if currentAgentId == nil { currentAgentId = agentId }
+        if self.signingKey == nil { self.signingKey = signingKey }
+    }
+
+    /// Nearby devices a prompt may go to now: allowed, sending on, and advertising the key pinned
+    /// for them, with the name the user gave them. None when the setting is off.
+    var allowedPeers: [(peer: BLEPeer, name: String)] {
+        let c = consentStore.load()
+        return discoveredPeers.compactMap { p in
+            guard c.usable(agentId: p.agentId, advertisedSealKey: p.sealKey) else { return nil }
+            return (p, c.devices.first(where: { $0.agentId == p.agentId })?.name ?? BLEOfflineConsent.defaultDeviceName(p.agentId))
+        }
+    }
+
+    /// Run `prompt` on an allowed nearby device, sealed to the key pinned for it, as a Mac does
+    /// (bleOfflineLink.run). Nothing is sent to a device that isn't allowed, or that advertises no
+    /// key or a different one; only a reply that opens with the reply key counts. Free: no co-sign.
+    func sendSealedTask(toAgentId agentId: String, prompt: String) async -> (ok: Bool, output: String, error: String?) {
+        let c = consentStore.load()
+        guard c.allows(agentId), let pinned = c.pinnedSealKey(agentId), let responderKey = Data(base64Encoded: pinned) else {
+            return (false, "", "not_allowed")
+        }
+        guard let peer = discoveredPeers.first(where: { $0.agentId == agentId }), let peripheral = peripheralsByAgentId[agentId] else {
+            return (false, "", "not nearby")
+        }
+        guard let advertised = peer.sealKey else {
+            if sealedSkipLogged.insert("nokey|\(agentId)").inserted {
+                print("[BLE] skipping \(agentId): it doesn't publish a seal key (needs a newer EdgeCoder version); nothing was sent")
+            }
+            return (false, "", "key_mismatch")
+        }
+        guard advertised == pinned else {
+            if sealedSkipLogged.insert("mismatch|\(agentId)|\(advertised)").inserted {
+                print("[BLE] skipping \(agentId): it advertises a different key than the one pinned when it was allowed; nothing was sent")
+            }
+            return (false, "", "key_mismatch")
+        }
+        guard let me = currentAgentId, let own = sealKey else { return (false, "", "no agent key") }
+        let requestId = "ble-offline-\(UUID().uuidString.lowercased())"
+        let sealed: BLESeal.SealedRequest
+        do {
+            sealed = try BLESeal.sealRequest(responderKey: responderKey, sender: own, requestId: requestId, requesterId: me,
+                                             plaintext: BLESeal.requestPlaintext(task: prompt, issuedAtMs: Int64(Date().timeIntervalSince1970 * 1000)))
+        } catch {
+            return (false, "", "not_allowed")
+        }
+        guard let payload = try? JSONSerialization.data(withJSONObject: sealed.message) else { return (false, "", "failed") }
+        bleTasksSent += 1
+        guard let data = await exchange(with: peripheral, payload: payload, requestId: requestId, timeoutSeconds: 90) else {
+            return (false, "", outboundError.isEmpty ? "failed" : outboundError)
+        }
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        guard let reply = BLESeal.openReply(json, replyKey: sealed.replyKey, requestId: requestId) else {
+            // A plain refusal (not charging, not allowed there, an older version) or a reply that
+            // doesn't open with the reply key: not from the pinned device, or nothing to use.
+            let reason = json["output"] as? String
+            return (false, "", reason.map { $0.count < 120 ? $0 : "no sealed reply" } ?? "no sealed reply")
+        }
+        lastBLETaskResult = reply.ok ? "" : reply.output
+        return reply.ok ? (true, reply.output, nil) : (false, "", String(reply.output.prefix(200)))
     }
 
     /// Requester side of the co-sign step (#63): build the final transaction, have the provider sign

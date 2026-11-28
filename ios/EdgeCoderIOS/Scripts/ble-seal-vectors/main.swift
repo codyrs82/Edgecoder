@@ -11,7 +11,7 @@ do {
     let failures = BLESealVectorCheck.run(try BLESealVectorCheck.loadFixture(at: url))
     for failure in failures { print("FAIL \(failure)") }
     if !failures.isEmpty { exit(1) }
-    print("ok   sealed request opens, reply seals byte for byte, wrong key and tampering refused")
+    print("ok   sealed request opens and seals, reply seals and opens byte for byte, wrong key and tampering refused")
 } catch {
     print("FAIL: could not load \(url.path): \(error)")
     exit(1)
