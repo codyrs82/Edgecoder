@@ -20,6 +20,7 @@ import {
   coordinatorPullTracker
 } from "../context.js";
 import { agentCapabilities, federatedCapabilities } from "../agent-state.js";
+import { swarmModelCounts } from "../../model-catalog.js";
 
 // ── Mesh-peer chat failover helper ──
 // Tries chat-capable mesh peers (from federatedCapabilities + bootstrap URLs).
@@ -113,13 +114,7 @@ export function registerPortalRoutes(app: CoordinatorApp): void {
       }
     } catch { /* Ollama not reachable */ }
 
-    // Build swarm model list from agent capabilities
-    const swarmModelMap: Record<string, number> = {};
-    for (const [, cap] of agentCapabilities) {
-      if (cap.activeModel) {
-        swarmModelMap[cap.activeModel] = (swarmModelMap[cap.activeModel] ?? 0) + 1;
-      }
-    }
+    const swarmModelMap = swarmModelCounts(agentCapabilities.values(), Date.now());
     const swarm = Object.entries(swarmModelMap).map(([model, agentCount]) => ({
       model,
       paramSize: 0,
@@ -182,13 +177,7 @@ export function registerPortalRoutes(app: CoordinatorApp): void {
       });
     }
 
-    // Build swarm model list from agent capabilities
-    const swarmModelMap: Record<string, number> = {};
-    for (const [, cap] of agentCapabilities) {
-      if (cap.activeModel) {
-        swarmModelMap[cap.activeModel] = (swarmModelMap[cap.activeModel] ?? 0) + 1;
-      }
-    }
+    const swarmModelMap = swarmModelCounts(agentCapabilities.values(), Date.now());
     const swarmModels = Object.entries(swarmModelMap).map(([model, agentCount]) => ({ model, agentCount }));
 
     const queueStatus = queue.status();
