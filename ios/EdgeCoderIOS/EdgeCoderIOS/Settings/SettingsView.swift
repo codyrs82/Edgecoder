@@ -21,6 +21,7 @@ struct SettingsView: View {
                     accountCard
                     chatCard
                     hostingCard
+                    BluetoothOfflineCard(swarmRuntime: swarmRuntime, bleMesh: bleMesh)
                     modelCard
                     networkCard
                     nodeCard
@@ -448,6 +449,134 @@ struct SettingsView: View {
 }
 
 // MARK: - Reusable Components
+
+// MARK: - Bluetooth when offline
+
+/// "Use my nearby devices over Bluetooth when offline", as in the desktop app's Settings (the same
+/// list and rules, BLEOfflineConsent): which nearby devices may run this iPhone's chats over
+/// Bluetooth while the network can't be reached, and which may send this iPhone their own sealed
+/// requests. Saved on this iPhone. Serving them still happens only while charging (HostingPowerPolicy).
+private struct BluetoothOfflineCard: View {
+    @ObservedObject var swarmRuntime: SwarmRuntimeController
+    @ObservedObject var bleMesh: BLEMeshManager
+    @State private var consent = BLEOfflineConsentStore.shared.load()
+    /// The name typed for each nearby device before allowing it (shown as "Over Bluetooth: <name>").
+    @State private var nameDraft: [String: String] = [:]
+    /// Scanning started from here ("Look for nearby devices"); stopped when Settings closes unless
+    /// hosting or being offline keeps it on.
+    @State private var startedScanning = false
+
+    private var nearby: [BLEPeer] {
+        bleMesh.discoveredPeers.filter { p in !consent.devices.contains(where: { $0.agentId == p.agentId }) }
+    }
+
+    var body: some View {
+        SettingsCard {
+            SettingsCardHeader(icon: "antenna.radiowaves.left.and.right", title: "Bluetooth", color: Theme.accent)
+
+            Toggle(isOn: Binding(get: { consent.enabled }, set: { on in
+                var next = consent
+                next.enabled = on
+                save(next)
+            })) {
+                Text("Use my nearby devices over Bluetooth when offline")
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textSecondary)
+            }
+            .tint(Theme.accent)
+            .accessibilityLabel("Use my nearby devices over Bluetooth when offline")
+
+            Text("When this iPhone can't reach the network and can't run a chat itself, one of the devices you allow below runs it over Bluetooth, free, and the chat goes back to the network once it's reachable. Allowing a device saves its key: prompts are encrypted to that key, so only that device can read them, and a device showing a different key is skipped. Prompts go as text (no tools), and an iPhone answers only while it's charging. Devices you allow here can also send this iPhone their own sealed requests.")
+                .font(.caption)
+                .foregroundColor(Theme.textMuted)
+
+            Divider().overlay(Theme.border)
+
+            Text("Allowed")
+                .font(.caption.weight(.medium))
+                .foregroundColor(Theme.textSecondary)
+            if consent.devices.isEmpty {
+                Text("No device allowed yet, so nothing is sent over Bluetooth.")
+                    .font(.caption)
+                    .foregroundColor(Theme.textMuted)
+            } else {
+                ForEach(consent.devices, id: \.agentId) { d in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(d.name).font(.caption).foregroundColor(Theme.textPrimary)
+                            Text(d.agentId).font(.caption2.monospaced()).foregroundColor(Theme.textMuted)
+                        }
+                        Spacer()
+                        Button("Remove") {
+                            var next = consent
+                            next.devices.removeAll { $0.agentId == d.agentId }
+                            save(next)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(Theme.red)
+                    }
+                }
+            }
+
+            Text("Nearby")
+                .font(.caption.weight(.medium))
+                .foregroundColor(Theme.textSecondary)
+            if !bleMesh.isScanning {
+                Button("Look for nearby devices") {
+                    swarmRuntime.startBluetoothScanning()
+                    startedScanning = true
+                }
+                .font(.caption.weight(.medium))
+                .foregroundColor(Theme.accent)
+            }
+            if nearby.isEmpty {
+                Text(bleMesh.isScanning ? "Looking for nearby EdgeCoder devices…" : "Nearby devices show here while Bluetooth is on.")
+                    .font(.caption)
+                    .foregroundColor(Theme.textMuted)
+            } else {
+                ForEach(nearby, id: \.agentId) { p in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(BLEOfflineConsent.defaultDeviceName(p.agentId)) \u{00B7} \(p.model.isEmpty ? "no model" : p.model)")
+                            .font(.caption)
+                            .foregroundColor(Theme.textPrimary)
+                        if let key = p.sealKey {
+                            HStack {
+                                TextField("Name (e.g. My Mac)", text: Binding(get: { nameDraft[p.agentId] ?? "" }, set: { nameDraft[p.agentId] = String($0.prefix(60)) }))
+                                    .font(.caption)
+                                    .textFieldStyle(.roundedBorder)
+                                    .accessibilityLabel("Name for \(BLEOfflineConsent.defaultDeviceName(p.agentId))")
+                                Button("Allow") {
+                                    var next = consent
+                                    let name = (nameDraft[p.agentId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                    next.devices.append(BLEOfflineDevice(agentId: p.agentId, name: name.isEmpty ? BLEOfflineConsent.defaultDeviceName(p.agentId) : name, sealKey: key))
+                                    save(next)
+                                    nameDraft[p.agentId] = nil
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(Theme.accent)
+                            }
+                        } else {
+                            Text("(needs a newer EdgeCoder version to be allowed)")
+                                .font(.caption2)
+                                .foregroundColor(Theme.textMuted)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            consent = BLEOfflineConsentStore.shared.load()
+        }
+        .onDisappear {
+            if startedScanning { swarmRuntime.stopBluetoothScanningIfIdle() }
+            startedScanning = false
+        }
+    }
+
+    private func save(_ next: BLEOfflineConsent) {
+        consent = BLEOfflineConsentStore.shared.save(next)
+    }
+}
 
 private struct SettingsCard<Content: View>: View {
     @ViewBuilder let content: Content

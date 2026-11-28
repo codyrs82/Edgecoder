@@ -95,7 +95,7 @@ struct ChatView: View {
                 localModels: chatRouter.modelManager.installedModels,
                 localActiveModel: chatRouter.modelManager.selectedModel,
                 catalogModels: chatRouter.modelManager.availableCatalog,
-                blePeers: chatRouter.bleMeshManager.discoveredPeers,
+                blePeers: chatRouter.bleMeshManager.allowedPeers.map(\.peer),
                 isSignedIn: sessionStore.isAuthenticated
             )
         }
@@ -236,7 +236,7 @@ struct ChatView: View {
         guard sessionStore.isAuthenticated else { return false }
         guard let m = conversation.selectedModel else { return true }
         if chatRouter.modelManager.installedModels.contains(where: { $0.modelId == m }) { return false }
-        if chatRouter.bleMeshManager.discoveredPeers.contains(where: { $0.model == m }) { return false }
+        if chatRouter.bleMeshManager.allowedPeers.contains(where: { $0.peer.model == m }) { return false }
         return true
     }
 
@@ -354,6 +354,14 @@ struct ChatView: View {
                     await sessionStore.refreshSession()
                 }
                 failure = ChatFailureInfo(message: Self.connectionMessage(error), retryText: text)
+                // The network can't be reached: a nearby device the user allowed runs it over
+                // Bluetooth, sealed, free (Settings: "Use my nearby devices over Bluetooth when offline").
+                if error is URLError, let viaBluetooth = await chatRouter.runOverBluetooth(messages: conversation.messages, requestedModel: nil) {
+                    streamingContent = viaBluetooth.text
+                    footer = [viaBluetooth.model, viaBluetooth.routeLabel, "free"].compactMap { $0 }.joined(separator: " \u{00B7} ")
+                    gotDone = true
+                    failure = nil
+                }
             }
         }
         if let failure, streamingContent.isEmpty {
