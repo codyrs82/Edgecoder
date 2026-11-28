@@ -347,7 +347,7 @@
       <div class="sp-group-title">Model and compute</div>
       <div class="sp-card">
         <div class="sp-row stack">
-          <span class="sp-text"><span class="sp-title">Where it runs</span><span class="sp-desc">{networkOnly ? "Network only never falls back to this machine or your other machines: with no cSats left today it stops and says so." : "When the network can't be paid for, it uses the best model on this machine or your other machines instead."}</span></span>
+          <span class="sp-text"><span class="sp-title">Where it runs</span><span class="sp-desc">{networkOnly ? "Network only: with no cSats left today it stops and says so. Only while the network is unreachable does it use this machine, then your allowed Bluetooth devices." : "When the network can't be paid for, it uses the best model on this machine or your other machines instead."}</span></span>
           <div class="bf-policies" role="radiogroup" aria-label="Where it runs">
             {#each COMPUTE_POLICY_OPTIONS as o (o.value)}
               {@const avail = availabilityOf(o.value)}

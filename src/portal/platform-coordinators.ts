@@ -110,7 +110,7 @@ export interface PlatformPickerOptions {
   registry?: () => { configured: boolean; snapshot(): RegistryPayload } | null;
   /**
    * Also hand new agents to active community (outside) registry members
-   * (REGISTRY_STEER_OUTSIDE_MEMBERS). Off until outside coordinators can bill; probation members never.
+   * (REGISTRY_STEER_OUTSIDE_MEMBERS). Only members that can bill (active + billingEnabled); probation members never.
    */
   includeOutside?: boolean;
   /** Caps each outside operator's share of new-agent assignments (used with includeOutside). */
