@@ -53,6 +53,9 @@ Most coordinator endpoints require the `x-mesh-token` header matching `MESH_AUTH
 | `GET` | `/models/available` | List available models across agents | mesh token |
 | `GET` | `/capacity` | Swarm capacity summary (agents, GPU/CPU, queue depth) | mesh token |
 | `GET` | `/identity` | Coordinator peer identity (peerId, publicKey, URL) | mesh token |
+| `GET` | `/inference/models` | The models agents on the network can run now, with agent counts, classes, prices and free hosts (cloud models included). The portal builds its model list from it (`src/portal/network-models.ts`, `GET /portal/api/models`), which is what web chat, the desktop app and the iOS app let users pick from. Restricted models are listed only to entitled accounts | agent signature (signed GET) or portal |
+| `GET` | `/network/registry` | Relay of the portal's signed coordinator registry (cached 30 s; the last good copy while the portal is down) | none |
+| `GET` | `/network/world` | The anonymized network world view for the app's Network page: coordinators (with `registryStatus`), agents, round trips | agent signature (signed GET) or portal |
 
 ### Economy and Payments
 
@@ -146,6 +149,20 @@ Most coordinator endpoints require the `x-mesh-token` header matching `MESH_AUTH
 | `POST` | `/stats/anchors/anchor-latest` | Anchor latest stats to Bitcoin (spends sats) | admin token |
 | `GET` | `/stats/anchors/verify` | Whether a checkpoint has a real anchor tx at the required confirmations, plus anchoring status | mesh token |
 | `GET` | `/stats/projections/summary` | Projected network stats summary | mesh token |
+
+### Ledger Service (seeds)
+
+EdgeCoder's seeds bill network calls for outside coordinators (`src/ledger-service/`, docs/discovery.md "Billing for outside coordinators"). Served only with `LEDGER_SERVICE_ENABLED=true`. Each request is a signed peer request by the calling coordinator's key; nonces are single-use across seeds. Callers must be community members of the verified signed registry that are `active`, have `billingEnabled`, and are not suspended on the seeds.
+
+| Method | Path | Description | Auth |
+|--------|------|-------------|------|
+| `POST` | `/ledger/v1/reserve` | Set aside msat from a buyer for one task (or top it up). A new task needs the buyer's proof: the portal's signed request for that member, naming the account, usable once | signed peer request (billing member) |
+| `POST` | `/ledger/v1/settle` | Charge one execution: host earning, fee pool and routing share (`LEDGER_SERVICE_ROUTING_SHARE_BPS`, default 40 % of the fee) in one transaction. Needs the agent-signed work claim. Peer work carries `peerWork: { executorPeerId }` | signed peer request (billing member) |
+| `POST` | `/ledger/v1/refund` | Close a task; what it set aside and did not use goes back to the buyer | signed peer request (billing member) |
+| `POST` | `/ledger/v1/balance` | Admission check: whether the buyer holds at least an amount (with the buyer's proof) | signed peer request (billing member) |
+| `GET` | `/admin/ledger-service/members/:peerId` | One member's billing state, caps and disputes | admin token |
+| `POST` | `/admin/ledger-service/members/disable` | Stop a member's billing on every seed: `{ peerId, reason? }` | admin token |
+| `POST` | `/admin/ledger-service/members/enable` | Resume a member's billing: `{ peerId }` | admin token |
 
 ### BLE Credits
 
@@ -504,14 +521,37 @@ Both routes share the auth rate limit (10 requests per minute per client IP).
 
 ### Internal APIs
 
-Used by the coordinator for node validation during agent registration.
+Used by coordinators for node validation during agent registration. A coordinator authenticates by signing the call with its own key (`COORDINATOR_PRIVATE_KEY_PEM`); the portal trusts that key per coordinator (`src/portal/coordinator-credentials.ts`, `src/portal/internal-auth.ts`): an active credential row, a listing in the signed registry (probation or active, current key), or the coordinator's first call carrying its `COORDINATOR_REGISTRATION_TOKEN`, which binds the key to its enrolment. A coordinator credential has the scopes `nodes:validate`, `nodes:lookup:self` and `stats:read`; every other `/internal` route refuses it. EdgeCoder's own services use `PORTAL_SERVICE_TOKEN`. The shared `PORTAL_COORDINATOR_TOKEN` is legacy: retired in production, accepted only where it is still set and `PORTAL_COORDINATOR_TOKEN_ACCEPTED` is on.
 
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
-| `POST` | `/internal/nodes/validate` | Validate a node registration | portal service token |
-| `POST` | `/internal/nodes/:nodeId/approval` | Approve/reject a node | portal service token |
-| `POST` | `/internal/nodes/lookup` | Lookup node details (batch) | portal service token |
-| `GET` | `/internal/nodes/pending` | List pending node approvals | portal service token |
+| `POST` | `/internal/nodes/validate` | Validate a node registration | service token, or coordinator signature (`nodes:validate`: agents registering to it, and its own node; answers carry no owner email, IP or country) |
+| `POST` | `/internal/nodes/:nodeId/approval` | Approve/reject a node | service token + `CONTROL_PLANE_ADMIN_TOKEN` |
+| `POST` | `/internal/nodes/lookup` | Lookup node details (batch) | service token, or coordinator signature (`nodes:lookup:self`: only nodes it validated) |
+| `GET` | `/internal/nodes/pending` | List pending node approvals | service token, or coordinator signature (`nodes:lookup:self`: only nodes it validated) |
+| `GET` | `/internal/stats/counts` | Network user and node counts | service token, or coordinator signature (`stats:read`) |
+| `GET` | `/internal/coordinator-credentials` | List coordinator credentials (`?coordinatorNodeId=`) | service token + `CONTROL_PLANE_ADMIN_TOKEN` |
+| `POST` | `/internal/coordinator-credentials` | Enrol a coordinator key: `{ coordinatorNodeId, publicKeyPem? \| publicKeyFingerprint?, scopes?, operatorUserId? }` | service token + `CONTROL_PLANE_ADMIN_TOKEN` |
+| `POST` | `/internal/coordinator-credentials/revoke` | Revoke by `coordinatorNodeId` or `credentialId` (`reason?`). A revoked coordinator cannot bind a new key itself | service token + `CONTROL_PLANE_ADMIN_TOKEN` |
+
+### Coordinator Registry
+
+The signed coordinator registry and its pool (docs/discovery.md, "Signed registry and steering").
+
+| Method | Path | Description | Auth |
+|--------|------|-------------|------|
+| `GET` | `/network/registry` | The signed registry document (members, status, `billingEnabled`, `portalActionKeys`) | none |
+| `GET` | `/network/registry/public-key` | The registry signing key's public half | none |
+| `GET` | `/network/portal-keys` | The portal's action public keys (current, then previous during a rotation); the same list as `portalActionKeys` | none |
+| `POST` | `/portal/api/coordinators/registry/apply` | Apply to list a community coordinator: `{ nodeId, publicKeyFingerprint, urls, region, contact, operatorName }` (verified email and a passkey; key challenge at every URL) | session |
+| `POST` | `/portal/api/coordinators/registry/rotate-key` | Rotate a member's key, signed by the old key | session (operator) |
+| `GET` | `/portal/api/coordinators/registry/mine` | The operator's own members | session |
+| `GET` | `/admin/network/registry` | The pool, every status | session (system admin) |
+| `GET` | `/admin/network/registry/audit` | The append-only audit trail, with chain check | session (system admin) |
+| `POST` | `/admin/network/registry/passkey-options` | Passkey challenge for approval or billing | session (system admin) |
+| `POST` | `/admin/network/registry/approve` | Approve (or reinstate) a member onto probation, with a passkey assertion | session (system admin) |
+| `POST` | `/admin/network/registry/suspend` | Suspend a member: `{ nodeId, reason }` (clears `billingEnabled`) | session (system admin) |
+| `POST` | `/admin/network/registry/billing` | Turn ledger-service billing on (passkey assertion required) or off: `{ nodeId, enabled }` | session (system admin) |
 
 ### Portal Pages (HTML)
 
@@ -565,7 +605,7 @@ Requests carrying a browser `Origin` that is not the portal's own get `403 cross
   | Portal chat | Auto → network best fit | when the network can't take it (no cSats, nothing fits) the coordinator's own chat answers, free |
   | App chat and Code view (ComputePicker) | "Auto · This computer only" (local, free) | the "Auto" row: free places first, then coordinator best fit |
   | `edgecoder code` and IDE sessions | `auto` | free places first, then coordinator best fit (hosted `auto` without an enrolled agent) |
-  | Bots | Auto (Local first is a choice) | agent steps want a 14B or larger model: free places that have one first, else coordinator best fit (sent as job `agentic`), within the bot's daily budget (sent as the `maxCSats` ceiling); "This computer only" and "My machines only" never use the network |
+  | Bits | Auto (Local first is a choice) | agent steps want a 14B or larger model: free places that have one first, else coordinator best fit (sent as job `agentic`), within the bit's daily budget (sent as the `maxCSats` ceiling); "This computer only" and "My machines only" never use the network. "Network only" uses the network alone, except when the network can't be reached: then the call runs on this computer's models, or else over Bluetooth on a nearby device the user allowed (sealed, free), and the next call tries the network again |
   | Tentacle helpers | `auto` | low-complexity pieces on this computer's model first when one can take them (tools, size, context; free), then coordinator best fit; medium and harder pieces and every retry go to best fit |
 
   These calls are what fill Settings → Network → "Routing decisions" (kept across restarts for `NETWORK_HISTORY_DAYS`).

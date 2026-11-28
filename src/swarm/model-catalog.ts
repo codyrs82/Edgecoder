@@ -42,6 +42,26 @@ export function routableModels(cap: ModelCapability | undefined): string[] {
   return (cap.localModelCatalog ?? []).filter((m) => m && m !== DEFAULT_CATALOG_ENTRY && !isFrontierModelId(m));
 }
 
+/**
+ * /portal/models `swarm`: how many recently seen agents serve each model. Counts every model an agent
+ * reports it can serve (a cloud host with glm-5.3 and deepseek-v4.1-flash counts for both), falling
+ * back to its active model for an agent that reports no list. Agents not heard from in `staleMs` are skipped.
+ */
+export function swarmModelCounts(
+  caps: Iterable<ModelCapability & { activeModel?: string; lastSeenMs?: number }>,
+  nowMs: number,
+  staleMs = 3 * 60_000
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const cap of caps) {
+    if (cap.lastSeenMs !== undefined && nowMs - cap.lastSeenMs > staleMs) continue;
+    const served = new Set(routableModels(cap));
+    if (served.size === 0 && cap.activeModel) served.add(cap.activeModel);
+    for (const model of served) counts[model] = (counts[model] ?? 0) + 1;
+  }
+  return counts;
+}
+
 /** The agent has `model` installed (reported). Inference runs any installed model by name. */
 export function agentHasModel(cap: ModelCapability | undefined, model: string | undefined): boolean {
   if (!model) return false;

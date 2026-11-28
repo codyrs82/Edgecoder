@@ -60,7 +60,7 @@ Everything below needs the owner's Apple account; nothing in the repo signs or u
 - XcodeGen (`brew install xcodegen`): `project.yml` is the source of truth for the Xcode project and Info.plist
 - Apple Developer account with App Store Connect access
 - Production backend endpoints:
-  - `https://edgecoder.io` (portal: sign-in, web chat API, bots, wallet)
+  - `https://edgecoder.io` (portal: sign-in, web chat API, bits, wallet)
   - `https://coordinator.edgecoder.io` (coordinator; the control plane runs in the same all-in-one process)
 
 ## 2) Project setup
@@ -93,7 +93,7 @@ nice -n 10 xcodebuild -project ios/EdgeCoderIOS/EdgeCoderIOS.xcodeproj -scheme E
   -destination 'generic/platform=iOS Simulator' -configuration Debug -jobs 2 build CODE_SIGNING_ALLOWED=NO
 ```
 
-Unit tests (chat-failure wording, the served/footer line, buy limits, chat stream / wallet / bots parsing,
+Unit tests (chat-failure wording, the served/footer line, buy limits, chat stream / wallet / bits parsing,
 the purchase policy, plus the request-signing and BLE vectors):
 
 ```bash
@@ -140,12 +140,13 @@ Core smoke checklist (signed in to a mainnet account with a desktop machine onli
   network (footer "N cSats · Network · best fit"); an account with 0 cSats shows "Couldn't run: out of cSats",
   the set-aside detail and "Signed in as ...", with Retry; no Buy button in a Release build.
 - Network badge: "mainnet" in the chat header and "Bitcoin mainnet · real sats" in the wallet.
-- Bots: list by machine, New bot (+) waits for a Mac (#414), open a bot, message it, Pause / Resume, approve or deny
+- Bits (the Bits tab): list by machine, New bit (+) waits for a Mac (#414), open a bit, message it, Pause / Resume, approve or deny
   a pending call; a view-only or offline machine is read-only.
-- Wallet: balance, activity, prices, earnings; withdraw asks for the emailed code, and with 2FA on (#420) for the
-  authenticator code (passkey-only 2FA points to the web); a locked account or a cooling-off payout address shows
-  the portal's reason; the coordinator's limits are shown. Debug builds also show Buy cSats with
-  its limits and the Lightning invoice (QR, copy, "Open in wallet" `lightning:` link).
+- Wallet: balance, activity and prices. A Release (App Store) build shows no host earnings, payouts or
+  withdrawals (`HostEarningsPolicy`, `EDGECODER_HOST_EARNINGS_IN_APP: NO`); check they are absent. Debug builds
+  also show earnings and withdraw (the emailed code, and with 2FA on (#420) the authenticator code; passkey-only
+  2FA points to the web; a locked account or a cooling-off payout address shows the portal's reason), and Buy
+  cSats with its limits and the Lightning invoice (QR, copy, "Open in wallet" `lightning:` link).
 - Settings: Delete account... opens a prefilled deletion request to support@edgecoder.io.
 - On-device runtime / BLE mesh: start, pause, stop; nearby Mac discovery (physical devices only).
 
@@ -172,7 +173,7 @@ See step 0.5 (archive, export with `ExportOptions.plist`, upload) and 0.6 (TestF
 
 ## 7) Known v1 constraints (deferred from the first TestFlight)
 
-- Bot settings edits; bot history and memory views (create, message, pause/resume and approvals are in).
+- Bit settings edits; bit history and memory views (create, message, pause/resume and approvals are in).
 - Passkey-only two-factor step-up and payout-address changes: the app sends those to edgecoder.io (TOTP step-up works in the app).
 - Picking a specific network compute class or a reserved machine in chat (Auto and a named network model only).
 - Syncing the portal's conversation list into the app (the app keeps its own history; replies still use the
@@ -184,7 +185,7 @@ See step 0.5 (archive, export with `ExportOptions.plist`, upload) and 0.6 (TestF
 
 ## 8) Payments and the App Store (decide before external TestFlight)
 
-cSats are spent inside the app (chat, bots), so App Review treats them as digital goods (Guideline 3.1.1).
+cSats are spent inside the app (chat, bits), so App Review treats them as digital goods (Guideline 3.1.1).
 Selling them inside the app with Lightning instead of In-App Purchase would be rejected; 3.1.5 (cryptocurrencies)
 permits wallets for orgs but does not exempt in-app sales of credits.
 
@@ -199,7 +200,7 @@ What the app does (`Core/PurchasePolicy.swift`, Info.plist `EdgeCoderPurchaseMod
 
 | Mode | Release default | Behaviour |
 |---|---|---|
-| `none` | **yes** | No buying and no call to action. Wallet shows balance, activity, earnings and withdrawals; out-of-cSats replies say so, without a Buy button. |
+| `none` | **yes** | No buying and no call to action. Wallet shows balance, activity and prices (no earnings or withdrawals in Release: `HostEarningsPolicy`); out-of-cSats replies say so, without a Buy button. |
 | `link-out-us` | opt-in | US storefront only (StoreKit `Storefront.current`): "Buy cSats on edgecoder.io" opens the web wallet in the browser. Elsewhere behaves as `none`. |
 | `in-app-lightning` | Debug only | The in-app Lightning invoice flow. Not for App Store builds. |
 
@@ -213,7 +214,8 @@ Two further review risks to address in the review notes:
   unrelated background processing such as crypto mining and 3.1.5(ii) forbids on-device mining; position it as
   opt-in, user-started, foreground or on-power compute sharing, and consider leaving it off by default for review.
 - **Withdrawals** (sending earned sats to a Lightning wallet) are wallet functionality: 3.1.5(i) requires the
-  developer account to be an organization.
+  developer account to be an organization. Release builds therefore leave host earnings, payouts and
+  withdrawals out of the app (`HostEarningsPolicy`, Debug only); hosts see and withdraw earnings on edgecoder.io.
 
 ## 9) Account deletion (Guideline 5.1.1(v))
 
