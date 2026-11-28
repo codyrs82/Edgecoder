@@ -201,7 +201,9 @@ Model access boundary:
   - `INFERENCE_COORDINATOR_PUBLIC_KEY_PEM`
   - or `INFERENCE_TRUSTED_COORDINATOR_KEYS_JSON`
 - Control-plane UI includes pending node approval actions for coordinators and agents.
-- Portal internal auth token: `PORTAL_SERVICE_TOKEN` (header: `x-portal-service-token`)
+- Portal internal auth token: `PORTAL_SERVICE_TOKEN` (header: `x-portal-service-token`), between the portal and EdgeCoder's own coordinators only
+- Coordinator to portal: each coordinator signs its `/internal` calls with `COORDINATOR_PRIVATE_KEY_PEM`; the portal trusts that key per coordinator (`src/portal/coordinator-credentials.ts`). No shared token; `PORTAL_COORDINATOR_TOKEN` is legacy and retired in production
+- Portal to coordinator: requests signed with the portal's `PORTAL_ACTION_SIGNING_KEY` for that coordinator's origin, verified against the keys in the signed registry (`portalActionKeys`) or `PORTAL_ACTION_VERIFY_KEYS`
 - Portal service URL from coordinator/control-plane: `PORTAL_SERVICE_URL`
 - Non-UI admin endpoints require valid admin token when configured.
 - Runtime discovery defaults:

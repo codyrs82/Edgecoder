@@ -225,6 +225,9 @@ coordinators. The routing is by steering, not by proxying.
 
 **Code side built (2026-11-02):** the signed registry (`GET /network/registry` on the portal,
 mirrored by every coordinator), portal health checks, admission rules as data, and client
-steering by latency with hysteresis in the agent and the desktop app. It stays off until the
-registry key is generated and its public half is pinned; see docs/discovery.md, "Signed registry
-and steering". Latency DNS for `coordinator.edgecoder.io` is a later ops step (same section).
+steering by latency with hysteresis in the agent and the desktop app. The registry keys were
+generated and pinned on 2026-11-27 (#638); see docs/discovery.md, "Signed registry and steering".
+Since then: registry storage, approval, probation and peer trust (#634), per-coordinator portal
+credentials (#647), the portal's verify key published in the registry (#650), and the ledger
+service that lets active outside coordinators bill network calls and earn 40 % of the network fee
+(#649, #654). Latency DNS for `coordinator.edgecoder.io` is a later ops step (same section).

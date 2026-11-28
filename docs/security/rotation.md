@@ -94,10 +94,12 @@ Held by: the portal, both seeds (coordinator and control plane), and the backup-
 5. Check: the wallet page, a chat, a node validation (`/internal/nodes/validate` from a seed).
 6. Unset the `_PREVIOUS` values and `TOKEN_PREVIOUS_UNTIL` on all three apps.
 
-`PORTAL_COORDINATOR_TOKEN` is deprecated (coordinators sign their calls; turn it off with
-`PORTAL_COORDINATOR_TOKEN_ACCEPTED=false` on the portal). While it is still set it has no previous-value support. Rotate it by unsetting it on
-the seeds first (they then send `PORTAL_SERVICE_TOKEN`, which the portal accepts), setting the new
-value on the portal, then setting it on the seeds.
+`PORTAL_COORDINATOR_TOKEN` is retired on EdgeCoder's production portal: coordinators sign their
+calls with their own key, so there is nothing to rotate. On a deployment that still sets it (legacy;
+turn it off with `PORTAL_COORDINATOR_TOKEN_ACCEPTED=false` on the portal), it has no previous-value
+support: unset it on the coordinators first (they then sign their calls, or send
+`PORTAL_SERVICE_TOKEN`), set the new value on the portal, then set it on the coordinators. Better,
+leave it unset.
 
 The withdraw and payout-destination routes do not trust this token alone once
 `REQUIRE_PORTAL_ACTION_SIGNATURE=true`; see the next section.

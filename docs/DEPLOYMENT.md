@@ -164,16 +164,19 @@ fly secrets set -a <seed app> \
   COORDINATOR_BOOTSTRAP_URLS="https://<seed-eu app>.fly.dev" \
   DATABASE_URL="postgresql://..."
 # same for <seed-eu app> (same MESH_AUTH_TOKEN / PORTAL_SERVICE_TOKEN; bootstrap URL = the other seed)
-# PORTAL_COORDINATOR_TOKEN is deprecated: coordinators sign their /internal calls with their own key
-# (per-coordinator credentials in the portal Postgres). The portal signs its calls to coordinators with
-# PORTAL_ACTION_SIGNING_KEY; set PORTAL_ACTION_VERIFY_KEYS on every coordinator. After the deploy, set
-# PORTAL_SERVICE_TOKEN_INBOUND=false on the seeds and PORTAL_COORDINATOR_TOKEN_ACCEPTED=false on the portal.
+# Coordinators sign their /internal calls with their own key (per-coordinator credentials in the portal
+# Postgres); PORTAL_COORDINATOR_TOKEN is retired (legacy, do not set it). The portal signs its calls to
+# coordinators with PORTAL_ACTION_SIGNING_KEY and publishes the public key in the signed registry
+# (portalActionKeys), so coordinators need no PORTAL_ACTION_VERIFY_KEYS (it only overrides the registry).
+# Once the seed logs show no portal_signature_refused_token_accepted, set PORTAL_SERVICE_TOKEN_INBOUND=false
+# on the seeds.
 # The portal sends PORTAL_SERVICE_TOKEN only to https coordinators on PORTAL_COORDINATOR_HOSTS
 # (default: the COORDINATOR_DISCOVERY_URLS hosts). Node approval needs CONTROL_PLANE_ADMIN_TOKEN.
 
 # Portal
 fly secrets set -a <portal app> \
   PORTAL_SERVICE_TOKEN="<same as seeds>" CONTROL_PLANE_ADMIN_TOKEN="<ADMIN_API_TOKEN of the seeds>" \
+  PORTAL_ACTION_SIGNING_KEY="<Ed25519 private key>" REGISTRY_SIGNING_KEY_PEM="<registry signing key PEM>" \
   RESEND_API_KEY="<key>" RESEND_FROM_EMAIL="noreply@<your-portal-domain>" \
   PORTAL_DATABASE_URL="postgresql://..." \
   SYSTEM_ADMIN_EMAILS="admin@example.com,ops@example.com" \

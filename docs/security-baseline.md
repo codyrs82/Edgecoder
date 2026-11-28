@@ -46,7 +46,11 @@ of these classes:
 
 The control plane forwards operator requests with both the mesh token and its `ADMIN_API_TOKEN`,
 which must equal the coordinator's. The portal's `/internal/*` read and validate routes accept
-`PORTAL_SERVICE_TOKEN` or `PORTAL_COORDINATOR_TOKEN`; node approval also needs
+`PORTAL_SERVICE_TOKEN` (EdgeCoder's own services) or a coordinator's own signature, checked against
+the key the portal trusts for that coordinator (`src/portal/coordinator-credentials.ts`,
+`src/portal/internal-auth.ts`; scopes `nodes:validate`, `nodes:lookup:self`, `stats:read`). The
+legacy shared `PORTAL_COORDINATOR_TOKEN` is retired in production and accepted only where it is still
+set and `PORTAL_COORDINATOR_TOKEN_ACCEPTED` is on. Node approval also needs
 `CONTROL_PLANE_ADMIN_TOKEN`. The portal sends its service token only to coordinator URLs that
 pass `src/portal/coordinator-url-policy.ts`.
 
