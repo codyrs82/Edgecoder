@@ -242,7 +242,7 @@ export const registryMirror = createRegistryMirror({
 });
 /**
  * The verified registry, for peer trust (src/discovery/registry-trust.ts): pinned keys from
- * DEFAULT_REGISTRY_PUBLIC_KEYS plus EDGECODER_REGISTRY_PUBLIC_KEYS (none pinned: adds nothing).
+ * DEFAULT_REGISTRY_PUBLIC_KEYS plus EDGECODER_REGISTRY_PUBLIC_KEYS (two keys pinned: signing + cold rotation).
  * Refreshed on its signed TTL; a peer that loses registry trust (suspended) and is not in the
  * allowlist is dropped from the peer table.
  */

@@ -86,7 +86,8 @@ describe("signed registry members", () => {
     const withStatus = [
       entry({ peerId: "seed-ap", urls: ["https://ap.example"], region: "ap" }),
       entry({ peerId: "community-p", urls: ["https://p.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "probation" }),
-      entry({ peerId: "community-a", urls: ["https://a.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "active" }),
+      entry({ peerId: "community-a", urls: ["https://a.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "active", billingEnabled: true }),
+      entry({ peerId: "community-nobill", urls: ["https://nb.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "active" }),
       entry({ peerId: "community-s", urls: ["https://s.example"], operator: { id: "op", name: "Op", kind: "community" }, status: "suspended" })
     ];
     expect(verifiedRegistryCoordinators(registry(true, withStatus)).map((c) => c.nodeId)).toEqual(["seed-ap"]);
@@ -155,9 +156,12 @@ describe("createPlatformCoordinatorPicker", () => {
   });
 
   it("hands new agents to active outside members only with outside steering on, within the operator's share", async () => {
-    const members = [entry({ peerId: "community-a", urls: ["https://a.example"], region: "us", operator: { id: "op", name: "Op", kind: "community" }, status: "active" })];
+    const members = [entry({ peerId: "community-a", urls: ["https://a.example"], region: "us", operator: { id: "op", name: "Op", kind: "community" }, status: "active", billingEnabled: true })];
     const off = createPlatformCoordinatorPicker({ coordinators: [], probe: async () => true, registry: () => registry(true, members) });
     expect(await off({ countryCode: "US" })).toBeNull();
+    const unbilled = members.map((m) => ({ ...m, billingEnabled: false }));
+    const noBill = createPlatformCoordinatorPicker({ coordinators: [], probe: async () => true, registry: () => registry(true, unbilled), includeOutside: true, now: () => 0 });
+    expect(await noBill({ countryCode: "US" })).toBeNull(); // active but cannot bill: never handed agents
     const cap = new OperatorShareCap(0.5, 60_000, 2, () => 0);
     const on = createPlatformCoordinatorPicker({ coordinators: [{ url: US, region: "us", source: "config" }], probe: async () => true, registry: () => registry(true, members), includeOutside: true, shareCap: cap, now: () => 0 });
     // the outside member is listed after the configured one in its region, so it is picked only when the seed is down

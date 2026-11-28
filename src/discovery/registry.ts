@@ -20,10 +20,8 @@ export const REGISTRY_FORMAT = "edgecoder-registry/1";
 
 /**
  * EdgeCoder's registry public keys, pinned in every client and coordinator (the signing key and a
- * cold second key for rotation). Empty until the owner generates the registry keys offline and
- * publishes their public halves here (docs/discovery.md, "Turning steering on"): with no key
- * pinned, clients never accept a registry and keep using the configured URL, and coordinators
- * trust peers by MESH_PEER_ALLOWLIST alone.
+ * cold second key for rotation), both generated offline 2026-11-27 (docs/discovery.md, "Turning
+ * steering on"). Clients accept only a registry signed by one of these keys (or an override below).
  * Override or extend with EDGECODER_REGISTRY_PUBLIC_KEYS (PEM, or 64-hex raw Ed25519 key; comma or
  * semicolon separated, for rotation).
  */
@@ -58,11 +56,13 @@ export function memberTrusted(entry: { status?: RegistryMemberStatus }): boolean
 
 /**
  * Whether clients may steer new agents to this member: EdgeCoder's own active coordinators, and
- * community members only when `includeOutside` is on (off until outside billing exists) and active.
+ * community members only when `includeOutside` is on and the member can bill (`memberBillable`:
+ * active with billingEnabled), so no agent lands on a coordinator whose network calls can't be paid.
  */
-export function memberSteerable(entry: { status?: RegistryMemberStatus; operator: { kind: OperatorKind } }, includeOutside = false): boolean {
+export function memberSteerable(entry: { status?: RegistryMemberStatus; operator: { kind: OperatorKind }; billingEnabled?: boolean }, includeOutside = false): boolean {
   if (memberStatus(entry) !== "active") return false;
-  return entry.operator.kind === "edgecoder" || includeOutside;
+  if (entry.operator.kind === "edgecoder") return true;
+  return includeOutside && memberBillable(entry);
 }
 
 /**
