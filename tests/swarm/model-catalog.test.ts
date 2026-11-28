@@ -5,7 +5,8 @@ import {
   normalizeReportedModels,
   resultModelMismatch,
   routableModels,
-  subtaskModelEligible
+  subtaskModelEligible,
+  swarmModelCounts
 } from "../../src/swarm/model-catalog.js";
 
 const reported = { modelsReported: true, activeModel: "qwen2.5-coder:7b", localModelCatalog: ["qwen2.5-coder:7b", "llama3.1:8b"] };
@@ -55,5 +56,23 @@ describe("#54 model catalog", () => {
     expect(resultModelMismatch("llama3.1:8b", "qwen2.5-coder:7b")).toBe(true);
     expect(resultModelMismatch("llama3.1:8b", undefined)).toBe(false);
     expect(resultModelMismatch(undefined, "qwen2.5-coder:7b")).toBe(false);
+  });
+});
+
+describe("swarmModelCounts (/portal/models swarm)", () => {
+  const now = 1_800_000_000_000;
+  it("counts every model an agent serves, not only its active one", () => {
+    const cloud = { modelsReported: true, activeModel: "glm-5.3", localModelCatalog: ["glm-5.3", "deepseek-v4.1-flash"], lastSeenMs: now - 1000 };
+    expect(swarmModelCounts([cloud, { ...reported, lastSeenMs: now }], now)).toEqual({
+      "glm-5.3": 1,
+      "deepseek-v4.1-flash": 1,
+      "qwen2.5-coder:7b": 1,
+      "llama3.1:8b": 1
+    });
+  });
+  it("falls back to the active model for an agent with no reported list, and skips stale agents", () => {
+    const old = { activeModel: "qwen2.5-coder:1.5b", lastSeenMs: now };
+    const stale = { ...reported, lastSeenMs: now - 10 * 60_000 };
+    expect(swarmModelCounts([old, old, stale], now)).toEqual({ "qwen2.5-coder:1.5b": 2 });
   });
 });
