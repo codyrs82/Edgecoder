@@ -465,6 +465,22 @@ private struct BluetoothOfflineCard: View {
     /// Scanning started from here ("Look for nearby devices"); stopped when Settings closes unless
     /// hosting or being offline keeps it on.
     @State private var startedScanning = false
+    /// The nearby device whose pairing code is showing before it's allowed.
+    @State private var pendingAllow: String?
+
+    /// The code both screens show for a device and this iPhone (BLEPairCode); nil without both keys.
+    private func pairCode(_ peerSealKey: String?) -> String? {
+        BLEPairCode.code(ownSealKey: bleMesh.ownSealKeyBase64, peerSealKey: peerSealKey)
+    }
+
+    private func allow(_ p: BLEPeer, key: String) {
+        var next = consent
+        let name = (nameDraft[p.agentId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        next.devices.append(BLEOfflineDevice(agentId: p.agentId, name: name.isEmpty ? BLEOfflineConsent.defaultDeviceName(p.agentId) : name, sealKey: key))
+        save(next)
+        nameDraft[p.agentId] = nil
+        pendingAllow = nil
+    }
 
     private var nearby: [BLEPeer] {
         bleMesh.discoveredPeers.filter { p in !consent.devices.contains(where: { $0.agentId == p.agentId }) }
@@ -505,6 +521,9 @@ private struct BluetoothOfflineCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(d.name).font(.caption).foregroundColor(Theme.textPrimary)
                             Text(d.agentId).font(.caption2.monospaced()).foregroundColor(Theme.textMuted)
+                            if let code = pairCode(d.sealKey) {
+                                Text("Code \(code)").font(.caption2.monospacedDigit()).foregroundColor(Theme.textMuted)
+                            }
                         }
                         Spacer()
                         Button("Remove") {
@@ -539,6 +558,9 @@ private struct BluetoothOfflineCard: View {
                         Text("\(BLEOfflineConsent.defaultDeviceName(p.agentId)) \u{00B7} \(p.model.isEmpty ? "no model" : p.model)")
                             .font(.caption)
                             .foregroundColor(Theme.textPrimary)
+                        if let code = pairCode(p.sealKey) {
+                            Text("Code \(code)").font(.caption2.monospacedDigit()).foregroundColor(Theme.textMuted)
+                        }
                         if let key = p.sealKey {
                             HStack {
                                 TextField("Name (e.g. My Mac)", text: Binding(get: { nameDraft[p.agentId] ?? "" }, set: { nameDraft[p.agentId] = String($0.prefix(60)) }))
@@ -546,14 +568,27 @@ private struct BluetoothOfflineCard: View {
                                     .textFieldStyle(.roundedBorder)
                                     .accessibilityLabel("Name for \(BLEOfflineConsent.defaultDeviceName(p.agentId))")
                                 Button("Allow") {
-                                    var next = consent
-                                    let name = (nameDraft[p.agentId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                    next.devices.append(BLEOfflineDevice(agentId: p.agentId, name: name.isEmpty ? BLEOfflineConsent.defaultDeviceName(p.agentId) : name, sealKey: key))
-                                    save(next)
-                                    nameDraft[p.agentId] = nil
+                                    // With a code, show it first so the user can check the other device shows the same.
+                                    if pairCode(key) != nil { pendingAllow = p.agentId } else { allow(p, key: key) }
                                 }
                                 .font(.caption.weight(.medium))
                                 .foregroundColor(Theme.accent)
+                            }
+                            if pendingAllow == p.agentId, let code = pairCode(key) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Code: \(code) \u{2014} check the other device shows the same code")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundColor(Theme.textPrimary)
+                                    HStack(spacing: 16) {
+                                        Button("Allow") { allow(p, key: key) }
+                                            .font(.caption.weight(.medium))
+                                            .foregroundColor(Theme.accent)
+                                        Button("Cancel") { pendingAllow = nil }
+                                            .font(.caption.weight(.medium))
+                                            .foregroundColor(Theme.textSecondary)
+                                    }
+                                }
+                                .accessibilityElement(children: .contain)
                             }
                         } else {
                             Text("(needs a newer EdgeCoder version to be allowed)")

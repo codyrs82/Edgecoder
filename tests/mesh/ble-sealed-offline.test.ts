@@ -9,6 +9,7 @@ import { request } from "undici";
 import { forwarderBluetoothLink } from "../../src/inference-api/bluetooth-failover.js";
 import { allowedBlePeers, loadBleOfflineConsent, parseBleOfflineConsent, saveBleOfflineConsent, type BleOfflineConsent } from "../../src/mesh/ble/ble-offline-consent.js";
 import { bleOfflineLink } from "../../src/mesh/ble/ble-offline-link.js";
+import { blePairCode } from "../../src/mesh/ble/ble-pair-code.js";
 import { bleSealKeyPairFromPem, generateSealKeyPair, openBleResult, openBleTask, sealBleResult, sealBleTask, sealKeyPairFromPrivate, type SealKeyPair } from "../../src/mesh/ble/ble-seal.js";
 import { bleSealedResponder } from "../../src/mesh/ble/ble-sealed-responder.js";
 import { MockBLETransport } from "../../src/mesh/ble/ble-transport.js";
@@ -119,7 +120,7 @@ function mesh(o: { responderKey?: SealKeyPair; advertisedKey?: string; pinnedKey
   const consent: BleOfflineConsent = { enabled: true, devices: [{ agentId: "ios-1", name: "My iPhone", sealKey: o.pinnedKey ?? b64(phoneKey) }] };
   const logs: string[] = [];
   const link = bleOfflineLink({ agentId: "mac-self", transport: mac, ownKey: macKey, consent: () => consent, log: (l) => logs.push(l) });
-  return { link, received, ran, logs, phoneKey };
+  return { link, received, ran, logs, phoneKey, macKey };
 }
 
 describe("this Mac sending: only to the pinned key, sealed", () => {
@@ -210,6 +211,12 @@ describe("the forwarder: /forward/ble works while the agent isn't registered", (
       expect((await link.peers()).map((p) => p.agentId)).toEqual(["ios-1"]);
       expect(await link.run("ios-1", "hello")).toMatchObject({ output: "Futures are up." });
       await expect(link.run("mac-other", "hello")).rejects.toThrow(/not_allowed/);
+      // Nearby: each device with the pairing code both screens show, and this agent's own key.
+      const nearby = await request(`${url}/forward/ble/nearby`, { headers: { authorization: "Bearer secret-token" } });
+      const body = (await nearby.body.json()) as { peers: Array<{ agentId: string; pairCode?: string }>; sealKey?: string };
+      expect(body.sealKey).toBe(b64(m.macKey));
+      expect(body.peers[0].pairCode).toBe(blePairCode(b64(m.phoneKey), b64(m.macKey)));
+      expect(body.peers[0].pairCode).toMatch(/^\d{3} \d{3}$/);
       const noAuth = await request(`${url}/forward/ble/peers`);
       expect(noAuth.statusCode).toBe(401);
       await noAuth.body.dump();

@@ -107,6 +107,8 @@ export interface ForwarderBlePeer {
   rssi: number;
   /** The seal key it publishes (base64; src/mesh/ble/ble-seal.ts), pinned when the user allows it. */
   sealKey?: string;
+  /** The code both screens show for this pair of devices (ble-pair-code.ts), with `sealKey`. */
+  pairCode?: string;
   /** Usable now: allowed, sending on, and advertising the key pinned for it. */
   allowed: boolean;
   /** On the user's list (whatever key it advertises now). */
@@ -118,6 +120,8 @@ export interface ForwarderBlePeer {
 export interface LocalForwarderBle {
   /** Every EdgeCoder device nearby now, each marked whether the user allowed it. */
   nearby(): ForwarderBlePeer[];
+  /** This agent's own seal key (base64), for the pairing codes of the devices the user allowed. */
+  ownSealKey?(): string;
   /** Run `prompt` sealed to `agentId`'s pinned key; refuses (not_allowed, key_mismatch) before sending anything. */
   run(agentId: string, prompt: string): Promise<{ ok: true; output: string; ms: number } | { ok: false; error: "not_allowed" | "key_mismatch" | "failed"; detail?: string }>;
 }
@@ -127,7 +131,7 @@ const MAX_BLE_PROMPT_BYTES = 64 * 1024;
 async function handleBle(deps: LocalForwarderDeps, req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
   const ble = deps.ble?.() ?? null;
   if (!ble) return send(res, 404, { error: "bluetooth_unavailable" });
-  if (req.method === "GET" && path === "/forward/ble/nearby") return send(res, 200, { peers: ble.nearby() });
+  if (req.method === "GET" && path === "/forward/ble/nearby") return send(res, 200, { peers: ble.nearby(), ...(ble.ownSealKey ? { sealKey: ble.ownSealKey() } : {}) });
   if (req.method === "GET" && path === "/forward/ble/peers") return send(res, 200, { peers: ble.nearby().filter((p) => p.allowed) });
   if (req.method === "POST" && path === "/forward/ble/run") {
     let body: { agentId?: unknown; prompt?: unknown };

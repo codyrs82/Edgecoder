@@ -70,6 +70,8 @@ final class BLEMeshManager: NSObject, ObservableObject {
     var signingKey: Curve25519.Signing.PrivateKey?
     /// This device's seal key for sealed requests, derived from the agent key (stable across launches).
     private var sealKey: Curve25519.KeyAgreement.PrivateKey? { signingKey.map(BLESeal.sealKey(from:)) }
+    /// This device's public seal key (base64), as published in its identity: for pairing codes (BLEPairCode).
+    var ownSealKeyBase64: String? { sealKey?.publicKey.rawRepresentation.base64EncodedString() }
     /// Sealed requests already answered (requestId|epk -> when it goes stale), so one can't be replayed.
     private var sealedSeen: [String: Date] = [:]
     private static let sealedMaxSkew: TimeInterval = 120

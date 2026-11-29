@@ -47,6 +47,7 @@ import { BotManager, agentBotRunner, botBranchPrefix, botComputeChat, botWorkRoo
 import { autoBackend, localBackend, networkBackend } from "../../inference-api/backends.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
 import { loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
+import { blePairCode } from "../../mesh/ble/ble-pair-code.js";
 import { registerCompatRoutes, respondWith } from "../../inference-api/routes.js";
 import type { RoutingHints } from "../../inference-api/job-descriptor.js";
 import { AUTO_MODEL_ID, AUTO_POLICIES, autoPolicyFromEnv, isUnpinnedModel, routeInputsFrom, routeLabel, routeSummary, type ComputePolicy, type PlanOptions, type Route, type RouteInputs } from "../../inference-api/auto-route.js";
@@ -217,19 +218,25 @@ app.post("/v1/ide/bluetooth/offline", async (req, reply) => {
     return reply.code(500).send({ error: "save_failed", message: (err as Error).message });
   }
 });
-// EdgeCoder devices nearby now (from this machine's agent), to choose which to allow.
+// EdgeCoder devices nearby now (from this machine's agent), to choose which to allow. Each nearby
+// device carries its pairing code (ble-pair-code.ts); `codes` has the code of each allowed device.
 app.get("/v1/ide/bluetooth/nearby", async () => {
-  if (!networkDeps) return { peers: [], available: false };
+  if (!networkDeps) return { peers: [], available: false, codes: {} };
   try {
     const res = await undiciRequest(`${networkDeps.forwarder}/forward/ble/nearby`, { method: "GET", headers: { authorization: `Bearer ${networkDeps.token()}` }, headersTimeout: 3_000, bodyTimeout: 3_000 });
     if (res.statusCode !== 200) {
       await res.body.dump().catch(() => undefined);
-      return { peers: [], available: false };
+      return { peers: [], available: false, codes: {} };
     }
-    const body = (await res.body.json()) as { peers?: unknown[] };
-    return { peers: Array.isArray(body.peers) ? body.peers : [], available: true };
+    const body = (await res.body.json()) as { peers?: unknown[]; sealKey?: unknown };
+    const codes: Record<string, string> = {};
+    for (const d of loadBleOfflineConsent().devices) {
+      const code = blePairCode(body.sealKey, d.sealKey);
+      if (code) codes[d.agentId] = code;
+    }
+    return { peers: Array.isArray(body.peers) ? body.peers : [], available: true, codes };
   } catch {
-    return { peers: [], available: false };
+    return { peers: [], available: false, codes: {} };
   }
 });
 

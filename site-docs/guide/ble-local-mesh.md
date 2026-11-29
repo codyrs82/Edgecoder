@@ -45,6 +45,11 @@ Bluetooth to a nearby device the user allowed, before falling back to the bit's 
   offline** (on by default, no device allowed until the user adds one) lists nearby devices. **Allow**
   pins `{ agentId, name, sealKey }` in `~/.edgecoder/ble-offline.json` (`EDGECODER_BLE_OFFLINE_FILE`
   overrides the path). A device without a seal key (an older version) can't be allowed.
+- **Pairing code.** Allow first shows a code to compare with the other device, which shows the same
+  one: sort the two 32-byte seal keys bytewise, `h = SHA-256("edgecoder-ble-pair-v1" || k1 || k2)`,
+  code = first 4 bytes of `h` (big-endian) mod 1,000,000, shown as `123 456`. Vectors:
+  `tests/security/fixtures/ble-pair-code-vectors.json` (TS `src/mesh/ble/ble-pair-code.ts`, Swift
+  `BLEPairCode`).
 - **Sealing** (`edgecoder-ble-seal/v1`): an ephemeral key plus the requester's seal key against the
   pinned responder key, HKDF-SHA256 to a request key and a reply key, AES-256-GCM with the request
   id and requester id as associated data. Only the pinned device can open the request, and only a

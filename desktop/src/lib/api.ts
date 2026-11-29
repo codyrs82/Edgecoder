@@ -1452,6 +1452,8 @@ export interface BleNearbyDevice {
   name: string;
   /** Absent on a device whose EdgeCoder version can't take sealed requests yet (it can't be allowed). */
   sealKey?: string;
+  /** The code both screens show for this device and this computer (src/mesh/ble/ble-pair-code.ts). */
+  pairCode?: string;
   model: string;
   deviceType: "phone" | "laptop" | "workstation";
   rssi: number;
@@ -1463,7 +1465,8 @@ export interface BleNearbyDevice {
 }
 export const getBleOfflineSetting = () => fsCall<BleOfflineSetting>("GET", "/v1/ide/bluetooth/offline");
 export const setBleOfflineSetting = (s: BleOfflineSetting) => fsCall<BleOfflineSetting>("POST", "/v1/ide/bluetooth/offline", s);
-export const listBleNearby = () => fsCall<{ peers: BleNearbyDevice[]; available: boolean }>("GET", "/v1/ide/bluetooth/nearby");
+/** `codes`: the pairing code of each allowed device (by agent id), when this computer's agent runs. */
+export const listBleNearby = () => fsCall<{ peers: BleNearbyDevice[]; available: boolean; codes?: Record<string, string> }>("GET", "/v1/ide/bluetooth/nearby");
 
 export interface IdeStreamEvent {
   type: "text" | "status" | "tool_call" | "tool_result" | "diff" | "shell_request" | "shell_output" | "plan" | "turn" | "file_change" | "usage" | "web" | "web_off" | "context" | "compacted" | "cost_note" | "done";

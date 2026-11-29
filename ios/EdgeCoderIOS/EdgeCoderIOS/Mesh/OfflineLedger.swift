@@ -372,6 +372,37 @@ enum BLESeal {
     }
 }
 
+// MARK: - Pairing code (src/mesh/ble/ble-pair-code.ts)
+
+/// The short code both screens show when allowing a nearby device, so the user can check it's the
+/// right one (like Bluetooth pairing). Same as src/mesh/ble/ble-pair-code.ts, checked against
+/// tests/security/fixtures/ble-pair-code-vectors.json by BLEPairCodeVectorsTests:
+///   sort the two 32-byte seal keys bytewise; h = SHA-256("edgecoder-ble-pair-v1" || k1 || k2);
+///   code = (h[0..4] as a big-endian UInt32) mod 1_000_000, 6 digits, shown "123 456".
+enum BLEPairCode {
+    static let domain = "edgecoder-ble-pair-v1"
+
+    static func code(_ a: Data, _ b: Data) -> String? {
+        guard a.count == 32, b.count == 32 else { return nil }
+        let (k1, k2) = a.lexicographicallyPrecedes(b) ? (a, b) : (b, a)
+        var input = Data(domain.utf8)
+        input.append(k1)
+        input.append(k2)
+        let h = Array(SHA256.hash(data: input))
+        let n = (UInt32(h[0]) << 24) | (UInt32(h[1]) << 16) | (UInt32(h[2]) << 8) | UInt32(h[3])
+        let raw = String(n % 1_000_000)
+        let digits = String(repeating: "0", count: 6 - raw.count) + raw
+        return "\(digits.prefix(3)) \(digits.suffix(3))"
+    }
+
+    /// The code for two base64 seal keys, or nil when either isn't one.
+    static func code(ownSealKey: String?, peerSealKey: String?) -> String? {
+        guard let o = ownSealKey, let p = peerSealKey, BLEOfflineConsent.isSealKey(o), BLEOfflineConsent.isSealKey(p),
+              let a = Data(base64Encoded: o), let b = Data(base64Encoded: p) else { return nil }
+        return code(a, b)
+    }
+}
+
 // MARK: - Allowed nearby devices (src/mesh/ble/ble-offline-consent.ts)
 
 /// A device the user allowed under "Use my nearby devices over Bluetooth when offline", pinned by

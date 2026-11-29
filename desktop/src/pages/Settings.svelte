@@ -149,6 +149,10 @@
   let bleMismatch = $state<string[]>([]);
   let bleOfflineNote = $state("");
   let bleOfflineSaving = $state(false);
+  /** The pairing code of each allowed device (src/mesh/ble/ble-pair-code.ts); the other device shows the same. */
+  let bleCodes = $state<Record<string, string>>({});
+  /** The nearby device whose code is showing before it's allowed. */
+  let blePending = $state<string | null>(null);
   $effect(() => {
     getBleOfflineSetting().then((s) => (bleOffline = normalBleOffline(s))).catch(() => {});
     void refreshBleNearby();
@@ -163,6 +167,7 @@
       const peers = Array.isArray(r?.peers) ? r.peers : [];
       bleNearby = peers.filter((p) => !p.pinned);
       bleMismatch = peers.filter((p) => p.pinned && p.keyMatches === false).map((p) => p.name);
+      bleCodes = r?.codes && typeof r.codes === "object" ? r.codes : {};
       if (!r?.available) bleOfflineNote = "Nearby devices show here while this computer's agent runs with Bluetooth on.";
     } catch {
       bleNearby = [];
@@ -187,8 +192,14 @@
   let bleNameDraft = $state<Record<string, string>>({});
   // Allowing pins the key the device advertises now: prompts are sealed to it, and a device that
   // later shows another key is skipped (src/mesh/ble/ble-seal.ts).
-  function allowBleDevice(d: BleNearbyDevice) {
+  // With a pairing code, Allow first shows it so the user can check the other device shows the same.
+  function allowBleDevice(d: BleNearbyDevice, confirmed = false) {
     if (!d.sealKey) return;
+    if (d.pairCode && !confirmed) {
+      blePending = d.agentId;
+      return;
+    }
+    blePending = null;
     const name = (bleNameDraft[d.agentId] ?? "").trim() || d.name;
     void saveBleOffline({ ...bleOffline, devices: [...bleOffline.devices, { agentId: d.agentId, name, sealKey: d.sealKey }] });
   }
@@ -606,7 +617,7 @@
           {#if bleOffline.devices.length}
             <span class="sp-desc">Allowed:</span>
             {#each bleOffline.devices as d (d.agentId)}
-              <span class="sp-desc">{d.name} <code>{d.agentId}</code> <button class="link-inline" disabled={bleOfflineSaving} onclick={() => void saveBleOffline({ ...bleOffline, devices: bleOffline.devices.filter((x) => x.agentId !== d.agentId) })}>Remove</button></span>
+              <span class="sp-desc">{d.name} <code>{d.agentId}</code> {#if bleCodes[d.agentId]}<span class="pair-code">Code {bleCodes[d.agentId]}</span>{/if} <button class="link-inline" disabled={bleOfflineSaving} onclick={() => void saveBleOffline({ ...bleOffline, devices: bleOffline.devices.filter((x) => x.agentId !== d.agentId) })}>Remove</button></span>
             {/each}
           {:else}
             <span class="sp-desc">No device allowed yet, so nothing is sent over Bluetooth.</span>
@@ -614,7 +625,10 @@
           {#if bleNearby.length}
             <span class="sp-desc">Nearby now:</span>
             {#each bleNearby as d (d.agentId)}
-              <span class="sp-desc">{d.name} · {d.model || "no model"} · {d.deviceType} <input type="text" placeholder="Name (e.g. My iPhone)" aria-label={`Name for ${d.name}`} maxlength="60" bind:value={bleNameDraft[d.agentId]} /> {#if d.sealKey}<button class="link-inline" disabled={bleOfflineSaving} onclick={() => allowBleDevice(d)}>Allow</button>{:else}(needs a newer EdgeCoder version to be allowed){/if}</span>
+              <span class="sp-desc">{d.name} · {d.model || "no model"} · {d.deviceType} {#if d.pairCode}<span class="pair-code">Code {d.pairCode}</span>{/if} <input type="text" placeholder="Name (e.g. My iPhone)" aria-label={`Name for ${d.name}`} maxlength="60" bind:value={bleNameDraft[d.agentId]} /> {#if d.sealKey}<button class="link-inline" disabled={bleOfflineSaving} onclick={() => allowBleDevice(d)}>Allow</button>{:else}(needs a newer EdgeCoder version to be allowed){/if}</span>
+              {#if blePending === d.agentId && d.pairCode}
+                <span class="sp-desc" role="group" aria-label={`Confirm ${d.name}`} data-testid="ble-pair-confirm">Code: <strong class="pair-code-big">{d.pairCode}</strong> — check the other device shows the same code <button class="link-inline" disabled={bleOfflineSaving} onclick={() => allowBleDevice(d, true)}>Allow</button> <button class="link-inline" onclick={() => (blePending = null)}>Cancel</button></span>
+              {/if}
             {/each}
           {/if}
           <span class="sp-desc"><button class="link-inline" onclick={() => void refreshBleNearby()}>Look for nearby devices</button></span>
@@ -739,5 +753,7 @@
   .general span.value { font-size: var(--fs-sm); }
   .general .save-row { display: flex; justify-content: flex-end; margin-top: 4px; }
   .general p { margin: 0; }
+  .general .pair-code { color: var(--text-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .general .pair-code-big { font-variant-numeric: tabular-nums; letter-spacing: 0.04em; white-space: nowrap; }
   .general .link-inline { background: none; border: none; padding: 0; min-height: 0; color: var(--accent); font-size: inherit; cursor: pointer; text-decoration: underline; }
 </style>

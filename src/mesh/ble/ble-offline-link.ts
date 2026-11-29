@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { BLETaskRequest, BLETaskResponse } from "../../common/types.js";
 import type { ForwarderBlePeer, LocalForwarderBle } from "../../swarm/local-forwarder.js";
 import { bleOfflineAllowed, defaultDeviceName, loadBleOfflineConsent, pinnedSealKey, type BleOfflineConsent } from "./ble-offline-consent.js";
+import { blePairCodeRaw } from "./ble-pair-code.js";
 import { openBleResult, parseSealKey, sealBleTask, type SealKeyPair } from "./ble-seal.js";
 import type { BLETransport } from "./ble-transport.js";
 
@@ -42,7 +43,13 @@ export function bleOfflineLink(deps: BleOfflineLinkDeps): LocalForwarderBle {
     logged.add(key);
     log(line);
   };
+  const ownSealKey = deps.ownKey.publicKey.toString("base64");
+  const code = (b64: string | undefined) => {
+    const k = parseSealKey(b64);
+    return k ? blePairCodeRaw(deps.ownKey.publicKey, k) : undefined;
+  };
   return {
+    ownSealKey: () => ownSealKey,
     nearby(): ForwarderBlePeer[] {
       const c = consent();
       return deps.transport.discoveredPeers().map((p) => {
@@ -54,7 +61,7 @@ export function bleOfflineLink(deps: BleOfflineLinkDeps): LocalForwarderBle {
           modelParamSize: p.modelParamSize,
           deviceType: p.deviceType,
           rssi: p.rssi,
-          ...(p.sealKey ? { sealKey: p.sealKey } : {}),
+          ...(p.sealKey ? { sealKey: p.sealKey, pairCode: code(p.sealKey) } : {}),
           // Allowed, sending on, and it still advertises the key pinned for it.
           allowed: bleOfflineAllowed(p.agentId, c) && !!pinned && pinned.sealKey === p.sealKey,
           ...(pinned ? { pinned: true, keyMatches: pinned.sealKey === p.sealKey } : {}),

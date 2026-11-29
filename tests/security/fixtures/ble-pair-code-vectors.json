@@ -1,0 +1,72 @@
+{
+  "domain": "edgecoder-ble-pair-v1",
+  "derivation": "sort the two 32-byte X25519 seal keys bytewise; h = SHA-256(domain || k1 || k2); code = uint32_be(h[0..4]) mod 1000000, 6 digits zero-padded, shown as \"123 456\"",
+  "vectors": [
+    {
+      "note": "seal fixture responder + sender",
+      "a": "rmli5KWTKHv8axZVPJj16qDB2N7tDkFEw/Wadz3LiQU=",
+      "b": "w/8XAvakvBmHqhyjz99RCjAj2Qk6QvF7PacyeE7gMiA=",
+      "code": "822 088"
+    },
+    {
+      "note": "all 0x01 + all 0x02",
+      "a": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "b": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "code": "461 297"
+    },
+    {
+      "note": "all 0x02 + all 0x01 (swapped order, same code)",
+      "a": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "b": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "code": "461 297"
+    },
+    {
+      "note": "keys differ only in the last byte",
+      "a": "f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/fwA=",
+      "b": "f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/fwE=",
+      "code": "599 035"
+    },
+    {
+      "note": "same key twice",
+      "a": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
+      "b": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
+      "code": "121 932"
+    },
+    {
+      "note": "derived pair 0",
+      "a": "sQJyqQi43z77Dgeln0c0jc1b85d+OjnwxR+vVvxpWpI=",
+      "b": "moGbLUUL4YYzNpOh3olNSOhyF4wZHy+sXzSju6QIbmc=",
+      "code": "565 498"
+    },
+    {
+      "note": "derived pair 1",
+      "a": "1MGJmI5J41gPX/Zqw+I6RMjVse8xkmSEuZavpCumca4=",
+      "b": "t1j5mB7YwHXsObFOl8beC8HYZKwLADGIv/m9ah/bWQM=",
+      "code": "952 680"
+    },
+    {
+      "note": "derived pair 2",
+      "a": "FBlntjKbEVE74ooAdNjxYgid+uAHIzcqo9CerfwgUCk=",
+      "b": "UducdhUCvDLHGEfbDgsYw3/Dsv4i1NAyomLVvtI+PbM=",
+      "code": "006 164"
+    },
+    {
+      "note": "derived pair 3",
+      "a": "slQh2wQrbT1symFJcEQ8vZuNc+pwPKTcbvg2EFVgM08=",
+      "b": "fvSVIy5mKNb4tr75tClC3fCuHz+OUkBg5FhZFoSrQvY=",
+      "code": "887 600"
+    },
+    {
+      "note": "derived pair 4",
+      "a": "0qVzy0shjwrSjfJvEeWHS9VAGzr93rfnZ4wZKjSfk8w=",
+      "b": "z+g4LXxpyC/JwMNf/G6GWFASpgshykxe3ER68F/XXdI=",
+      "code": "261 823"
+    },
+    {
+      "note": "derived pair 5",
+      "a": "Y99l4IFNwFPFCXs/FNIdO3x6KtrrboBLJCsELVvcFD4=",
+      "b": "f5kDGNMi+sBgEJoORGn7NH9pS1LbDd6coVe9WNK5aTU=",
+      "code": "196 386"
+    }
+  ]
+}
