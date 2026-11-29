@@ -49,7 +49,7 @@ export const CODE_LIST_JS = String.raw`
         var machines = await codeMachines();
         listState.machines = machines;
         if (!machines.length) {
-          box.innerHTML = '<div class="code-empty"><div class="empty-icon">' + CODE_ICONS.code + '</div><h3>No Macs yet</h3><p>Install the EdgeCoder desktop app on your Mac and sign in with this account. Then turn on <strong>Code from your phone</strong> in its Settings, and your projects and sessions show up here.</p><p><a href="/portal/settings/install">Install EdgeCoder</a></p></div>';
+          box.innerHTML = '<div class="code-empty"><div class="empty-icon">' + CODE_ICONS.code + '</div><h3>No Macs yet</h3><p>Install the desktop app, sign in, and turn on <strong>Code from your phone</strong>.</p><p><a href="/portal/settings/install">Install EdgeCoder</a></p></div>';
         } else {
           // Macs you can drive first, then the other online ones, then offline; by name within each.
           var rank = function(m) { return m.online ? (m.controls === "on" ? 0 : 1) : 2; };
