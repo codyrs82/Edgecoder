@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DocLink from "./sleek/DocLink.svelte";
   // A coding chat needs a project. With none open this is the one thing the chat shows: pick a
   // recent project, or create, clone or open one. A chat that already has messages (from before
   // chats were tied to projects) gets the compact form, under its messages, to link it to one.
@@ -22,10 +23,10 @@
 <section class="no-project" class:compact aria-labelledby="{uid}-title">
   {#if compact}
     <h2 id="{uid}-title">This chat isn't linked to a project</h2>
-    <p>Pick one to keep going. The agent then works in its folder and repository.</p>
+    <p>Pick one to keep going.</p>
   {:else}
     <h2 id="{uid}-title">Pick a project to start</h2>
-    <p>Coding chats work in a project: a folder and its git repository. The agent reads and edits its files, runs commands, and every change stays reviewable.</p>
+    <p>The agent works in its folder and repository. <DocLink path="guide/ide-integration">Learn more</DocLink></p>
   {/if}
 
   {#if recent.length > 0}

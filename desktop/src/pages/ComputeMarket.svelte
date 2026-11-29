@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DocLink from "../components/sleek/DocLink.svelte";
   import AgentPausedNotice from "../components/AgentPausedNotice.svelte";
   import ServiceNotice from "../components/ServiceNotice.svelte";
   import OfflinePlaceholder from "../components/OfflinePlaceholder.svelte";
@@ -132,7 +133,7 @@
 
 <div class="sp">
   <h1>Compute</h1>
-  <p class="sp-lead">Run on this computer and your own machines for free, on any machine on the network by the second, or reserve a machine so it works only for you. Pick what a chat uses from the menu in the chat box.</p>
+  <p class="sp-lead">Your machines are free; network machines bill by the second. <DocLink path="guide/using-compute">How compute works</DocLink></p>
 
   {#if $connectivity.state === "offline"}
     <OfflinePlaceholder detail="Models on this computer keep working. Network machines and reservations come back with the connection." />

@@ -14,6 +14,9 @@
   import { bots, cloudBots } from "../lib/bots-store";
   import { botStatusLine } from "../lib/bots";
   import BotAvatar from "./BotAvatar.svelte";
+  import InboxRow from "./sleek/InboxRow.svelte";
+  import IconButton from "./sleek/IconButton.svelte";
+  import { inboxTime } from "../lib/format";
   import BitsMark from "./BitsMark.svelte";
   import { parseChoice } from "../lib/compute-choice";
   import ProfileMenu from "./ProfileMenu.svelte";
@@ -299,44 +302,43 @@
     <div class="bots-section" aria-label="Bits">
       <div class="group-label bots-label">
         <span class="bits-title"><BitsMark size={14} /> Bits</span>
-        {#if onNewBot}<button class="bots-add" type="button" title="New bit" aria-label="New bit" onclick={onNewBot}><Plus size={13} /></button>{/if}
+        {#if onNewBot}<IconButton class="bots-add" size="sm" variant="raised" label="New bit" onclick={onNewBot}><Plus size={14} /></IconButton>{/if}
       </div>
       {#if $bots.length === 0 && (!onSelectCloudBot || $cloudBots.length === 0)}
         {#if onNewBot}<button class="bot-row empty-bot" type="button" onclick={onNewBot}>Create a bit that owns a job</button>{/if}
       {:else}
         {#each $bots as bot (bot.id)}
-          <button
-            class="bot-row"
-            type="button"
-            class:active={bot.id === activeBotId}
-            aria-current={bot.id === activeBotId ? "true" : undefined}
+          {@const at = bot.lastRun ? (bot.lastRun.endedAtMs ?? bot.lastRun.startedAtMs) : undefined}
+          <InboxRow
+            name={bot.name}
+            role={bot.role}
+            preview={botStatusLine(bot)}
+            previewClass="bot-status"
+            warn={bot.status === "needs_approval" || bot.status === "over_budget" || bot.status === "out_of_csats" || bot.status === "needs_folder" || !!bot.stuck}
+            time={at ? inboxTime(at) : undefined}
+            timeTitle={at ? new Date(at).toLocaleString() : undefined}
+            active={bot.id === activeBotId}
+            tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {botStatusLine(bot)}"
             onclick={() => { onSelectBot?.(bot.id); if (!inline) onClose(); }}
-            title="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {botStatusLine(bot)}"
           >
-            <BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status} size={26} decorative />
-            <span class="bot-text">
-              <span class="bot-name">{bot.name}{#if bot.role}<span class="bot-role"> · {bot.role}</span>{/if}</span>
-              <span class="bot-status" class:warn={bot.status === "needs_approval" || bot.status === "over_budget" || bot.status === "out_of_csats" || bot.status === "needs_folder" || !!bot.stuck}>{botStatusLine(bot)}</span>
-            </span>
-          </button>
+            {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status} size={40} decorative />{/snippet}
+          </InboxRow>
         {/each}
       {/if}
       {#if onSelectCloudBot}
         {#each $cloudBots as bot (bot.id)}
-          <button
-            class="bot-row"
-            type="button"
-            class:active={bot.id === activeCloudBotId}
-            aria-current={bot.id === activeCloudBotId ? "true" : undefined}
+          <InboxRow
+            name={bot.name}
+            role={bot.role}
+            preview={bot.status === "running" ? (bot.activity ?? "Working…") : bot.enabled ? "Idle" : "Paused"}
+            previewClass="bot-status"
+            active={bot.id === activeCloudBotId}
+            tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: runs in the cloud"
             onclick={() => { onSelectCloudBot?.(bot.id); if (!inline) onClose(); }}
-            title="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: runs in the cloud"
           >
-            <BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status === "running" ? "running" : bot.status === "error" ? "error" : "idle"} size={26} decorative />
-            <span class="bot-text">
-              <span class="bot-name">{bot.name}{#if bot.role}<span class="bot-role"> · {bot.role}</span>{/if}</span>
-              <span class="bot-status"><span class="cloud-chip">Cloud</span> {bot.status === "running" ? (bot.activity ?? "Working…") : bot.enabled ? "Idle" : "Paused"}</span>
-            </span>
-          </button>
+            {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status === "running" ? "running" : bot.status === "error" ? "error" : "idle"} size={40} decorative />{/snippet}
+            {#snippet tag()}<span class="cloud-chip">Cloud</span>{/snippet}
+          </InboxRow>
         {/each}
       {/if}
     </div>
@@ -470,25 +472,14 @@
     padding-left: 4px !important;
     padding-right: 2px !important;
   }
-  .bots-add {
+  .bots-label :global(.bots-add) {
     margin-left: auto;
-    display: inline-flex;
-    border: none;
-    background: none;
-    color: var(--text-secondary);
-    padding: 2px;
-    border-radius: 5px;
-    cursor: pointer;
-  }
-  .bots-add:hover {
-    background: var(--bg-surface);
-    color: var(--text-primary);
   }
   .bot-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 5px 8px;
+    padding: 8px 10px;
     border: none;
     border-radius: var(--radius-md);
     background: none;
@@ -497,38 +488,12 @@
     text-align: left;
     min-width: 0;
   }
-  .bot-row:hover,
-  .bot-row.active {
+  .bot-row:hover {
     background: var(--bg-surface);
   }
   .bot-row.empty-bot {
     font-size: 12.5px;
     color: var(--text-secondary);
-  }
-  .bot-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    flex: 1;
-  }
-  .bot-name {
-    font-size: 13px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .bot-role {
-    color: var(--text-secondary);
-  }
-  .bot-status {
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .bot-status.warn {
-    color: var(--yellow);
   }
   .side-nav {
     display: flex;
@@ -539,15 +504,15 @@
   .nav-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 30px;
-    padding: 0 10px;
+    gap: 12px;
+    height: 36px;
+    padding: 0 12px;
     border: none;
-    border-radius: var(--radius-md);
+    border-radius: 12px;
     background: none;
     color: var(--text-secondary);
     font: inherit;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     cursor: pointer;
     text-align: left;
   }
@@ -579,8 +544,9 @@
     border: 0;
   }
   .group-label {
-    padding: 14px 12px 4px;
-    font-size: 11px;
+    padding: 16px 12px 6px;
+    font-size: var(--fs-xs);
+    font-weight: 500;
     color: var(--text-muted);
   }
   .backdrop {
@@ -721,9 +687,9 @@
     align-items: center;
     gap: 4px;
     margin: 0 8px;
-    min-height: 30px;
-    padding: 2px 4px 2px 10px;
-    border-radius: var(--radius-md);
+    min-height: 36px;
+    padding: 2px 4px 2px 12px;
+    border-radius: 12px;
     cursor: pointer;
     transition: background 0.15s;
     position: relative;
@@ -734,7 +700,7 @@
   }
 
   .conversation-item.active {
-    background: var(--bg-surface);
+    background: var(--bg-elevated);
   }
 
   .conversation-item.active .convo-title {
@@ -773,7 +739,7 @@
   }
 
   .convo-title {
-    font-size: 13px;
+    font-size: var(--fs-base);
     font-weight: 400;
     color: var(--text-secondary);
     white-space: nowrap;

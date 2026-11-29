@@ -3,6 +3,7 @@
   import { Tabs } from "bits-ui";
   import ChatMessage from "../components/ChatMessage.svelte";
   import ChatInput from "../components/ChatInput.svelte";
+  import IconButton from "../components/sleek/IconButton.svelte";
   import QuoteSelection from "../components/QuoteSelection.svelte";
   import BotAvatar from "../components/BotAvatar.svelte";
   import BotFolderSetup from "../components/BotFolderSetup.svelte";
@@ -351,7 +352,7 @@
 
 {#snippet moreMenu()}
   <div class="more">
-    <button class="icon" onclick={toggleMenu} aria-haspopup="menu" aria-expanded={menuOpen} aria-label="More actions" title="More actions"><Ellipsis size={16} /></button>
+    <IconButton variant="raised" onclick={toggleMenu} aria-haspopup="menu" aria-expanded={menuOpen} label="More actions"><Ellipsis size={16} /></IconButton>
     {#if menuOpen}
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div class="menu-backdrop" onclick={closeMenu}></div>
@@ -369,10 +370,10 @@
 <div class="bot-view">
  <div class="bot-main">
   <header class="bot-head">
-    <BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status} size={36} />
+    <BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status} size={40} />
     <div class="who">
       <div class="line1">
-        <h2 class="name">{bot.name}{#if bot.role}<span class="role"> · {bot.role}</span>{/if}</h2>
+        <h2 class="name">{bot.name}{#if bot.role}<span class="role">{"\u00a0· "}{bot.role}</span>{/if}</h2>
         <span class="chip {chip.tone}" data-testid="bot-status-chip" title={bot.activity ?? chip.text}>{chip.text}</span>
       </div>
       {#if panelOpen}
@@ -411,7 +412,7 @@
     <div class="actions">
       <span class="auto-status {auto.tone}" role="status" aria-live="polite" data-testid="bot-auto-status">{auto.text}</span>
       {#if !panelOpen}{@render moreMenu()}{/if}
-      <button class="icon" class:on={panelOpen} onclick={togglePanel} aria-pressed={panelOpen} aria-label={panelOpen ? "Hide details" : "Show details"} title={panelOpen ? "Hide details" : "Show details"}><PanelRight size={16} /></button>
+      <IconButton variant="raised" onclick={togglePanel} aria-pressed={panelOpen} label={panelOpen ? "Hide details" : "Show details"}><PanelRight size={16} /></IconButton>
     </div>
   </header>
 
@@ -614,7 +615,7 @@
       onStop={stop}
       queue={[]}
       attach={{ vision: NO_VISION, who: bot.name, savedToFolder: true }}
-      placeholder={busy ? `${bot.name} is working; your message goes next…` : `Message ${bot.name}`}
+      placeholder={busy ? `${bot.name} is working; your message goes next…` : `Ask ${bot.name}`}
     >
       {#snippet controls()}
         <PermissionModePicker {mode} onChange={(m) => void setMode(m)} />
@@ -790,9 +791,6 @@
   }
   .status-line {
     text-overflow: ellipsis;
-  }
-  .actions button.icon.on {
-    color: var(--accent);
   }
   /* --- conversation --- */
   .bot-turn {
@@ -999,19 +997,6 @@
     display: flex;
     justify-content: flex-end;
     padding: 8px 10px 0;
-  }
-  .d-top .more > button {
-    display: inline-flex;
-    padding: 5px 6px;
-    border: none;
-    border-radius: 7px;
-    background: none;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-  .d-top .more > button:hover {
-    background: var(--bg-surface);
-    color: var(--text-primary);
   }
   .d-top .menu button {
     display: inline-flex;
@@ -1236,8 +1221,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 12px 20px;
-    border-bottom: 0.5px solid var(--border);
+    padding: 14px 20px 10px;
     min-width: 0;
   }
   .who {
@@ -1255,7 +1239,7 @@
   }
   .name {
     margin: 0;
-    font-size: 14.5px;
+    font-size: var(--fs-md);
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -1387,9 +1371,6 @@
     opacity: 0.5;
     cursor: not-allowed;
   }
-  .actions button.icon {
-    padding: 6px 7px;
-  }
   .more {
     position: relative;
   }
@@ -1518,23 +1499,23 @@
   }
   .tabs {
     display: flex;
-    gap: 2px;
-    padding: 6px 16px 0;
+    gap: 4px;
+    padding: 2px 20px 0;
   }
   .tabs :global(button) {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 10px;
+    padding: 6px 12px;
     border: none;
-    border-radius: 7px;
+    border-radius: 999px;
     background: none;
     color: var(--text-secondary);
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     cursor: pointer;
   }
   .tabs :global(button[data-state="active"]) {
-    background: var(--bg-surface);
+    background: var(--bg-elevated);
     color: var(--text-primary);
   }
   .error {
@@ -1548,11 +1529,11 @@
   .messages {
     flex: 1;
     overflow-y: auto;
-    padding: 20px 24px;
+    padding: 24px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 20px;
+    gap: 28px;
   }
   .messages > :global(*) {
     width: 100%;
@@ -1623,10 +1604,10 @@
     flex-shrink: 0;
     display: flex;
     justify-content: center;
-    padding: 8px 20px 16px;
+    padding: 8px 24px 20px;
   }
   .composer > :global(*) {
     width: 100%;
-    max-width: 820px;
+    max-width: 760px;
   }
 </style>

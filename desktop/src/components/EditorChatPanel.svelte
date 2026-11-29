@@ -1,6 +1,8 @@
 <script lang="ts">
   import { NO_VISION, attachmentLabel, attachmentsText, visionFor, type AttachmentPayload } from "../lib/attachments";
   import { ChevronDown, Plus, PanelRight } from "@lucide/svelte";
+  import IconButton from "./sleek/IconButton.svelte";
+  import DocLink from "./sleek/DocLink.svelte";
   import { setBusy as setRestartBusy, clearBusy as clearRestartBusy } from "../lib/auto-restart";
   import { menu } from "../lib/menu";
   import { onMount, onDestroy, untrack } from "svelte";
@@ -620,17 +622,21 @@
       title="Chats in this project"
       onclick={() => { showPicker = !showPicker; if (showPicker) void refreshConversationList(); }}
     >
-      <span class="convo-title-text">{conversation.title}</span>
+      <span class="convo-lines">
+        <span class="convo-title-text">{conversation.title}</span>
+      </span>
       <ChevronDown size={12} />
     </button>
-    {#if projectRoot && onToggleWorkspace}
-      <button class="icon-btn" class:on={workspaceOpen} aria-pressed={workspaceOpen} onclick={onToggleWorkspace} title={workspaceOpen ? "Hide files and editor" : "Show files and editor"} aria-label="Files and editor">
-        <PanelRight size={16} />
-      </button>
-    {/if}
-    <button class="icon-btn" onclick={newChat} disabled={!projectRoot} title={projectRoot ? "New chat in this project" : "Pick a project first"} aria-label="New coding chat">
-      <Plus size={16} />
-    </button>
+    <span class="header-actions">
+      {#if projectRoot && onToggleWorkspace}
+        <IconButton variant="raised" aria-pressed={workspaceOpen} onclick={onToggleWorkspace} tip={workspaceOpen ? "Hide files and editor" : "Show files and editor"} label="Files and editor">
+          <PanelRight size={16} />
+        </IconButton>
+      {/if}
+      <IconButton variant="raised" onclick={newChat} disabled={!projectRoot} tip={projectRoot ? "New chat in this project" : "Pick a project first"} label="New coding chat">
+        <Plus size={16} />
+      </IconButton>
+    </span>
   </div>
   {#if projectRoot}
     <ChatProjectHeader {projectRoot} refreshKey={gitRefreshKey} onChanged={onFilesChanged} {onReviewChanges} {onConnectGitHub} />
@@ -679,8 +685,8 @@
         {#if !projectRoot}
           <NoProjectPrompt onPick={(r) => onPickProject?.(r)} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} />
         {:else}
-          <p>The agent can read, search and edit files in this project and run commands. Mode: <strong>{modeOption(mode).title}</strong>, {modeOption(mode).desc.charAt(0).toLowerCase() + modeOption(mode).desc.slice(1)}</p>
-          <p class="hint">It sees the open file and your selection. Type @ to add a file.</p>
+          <p>Ask for a change in {projectName(projectRoot)}. Mode: <strong>{modeOption(mode).title}</strong>.</p>
+          <p class="hint">Type @ to add a file · <DocLink path="guide/ide-integration">How coding chats work</DocLink></p>
         {/if}
       </div>
     {:else}
@@ -750,7 +756,7 @@
       <ChatInput
         bind:this={chatInput}
         onSend={handleSend}
-        placeholder="Ask the agent to change {projectName(projectRoot)}… (@ to add a file)"
+        placeholder="Ask about {projectName(projectRoot)}… (@ to add a file)"
         streaming={isStreaming}
         onStop={stop}
         attach={{ vision: usePortalChat ? NO_VISION : visionFor($computeChoice), who: "This model" }}
@@ -782,48 +788,67 @@
   .editor-chat-panel {
     position: relative;
   }
+  /* A floating title pill in the middle, round controls on the right; no bar under it. */
   .panel-header {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 4px;
-    height: 36px;
-    padding: 0 6px 0 4px;
-    border-bottom: 0.5px solid var(--border);
+    justify-content: center;
+    gap: 6px;
+    min-height: 48px;
+    padding: 6px 10px;
     flex-shrink: 0;
   }
-
-  .conversation-selector {
-    flex: 1;
+  .header-actions {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
     display: flex;
-    align-items: center;
     gap: 6px;
-    height: var(--control-md);
-    padding: 0 8px;
-    border: none;
-    background: none;
+  }
+  .conversation-selector {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 96px);
+    min-height: 32px;
+    padding: 3px 14px 3px 18px;
+    border: 0.5px solid var(--border-strong);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: saturate(1.4) blur(14px);
+    backdrop-filter: saturate(1.4) blur(14px);
+    box-shadow: var(--shadow-sm);
     color: var(--text-primary);
     font: inherit;
     font-size: var(--fs-sm);
-    font-weight: 500;
+    font-weight: 600;
+    line-height: 1.2;
     cursor: pointer;
-    border-radius: var(--radius-sm);
-    text-align: left;
     min-width: 0;
     transition: background 0.15s;
   }
-  .conversation-selector:hover {
+  .conversation-selector:hover,
+  .conversation-selector[aria-expanded="true"] {
     background: var(--bg-elevated);
   }
+  .convo-lines {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+  }
   .convo-title-text {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-
   .conversation-picker {
     position: absolute;
-    top: 44px;
+    top: 50px;
     left: 8px;
     right: 8px;
     background: var(--bg-elevated);
@@ -900,9 +925,10 @@
     margin: 0;
   }
   .empty-state p.hint {
-    color: var(--text-muted);
+    color: var(--text-secondary);
     font-size: var(--fs-xs);
   }
+
 
   .messages {
     display: flex;

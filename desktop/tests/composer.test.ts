@@ -46,6 +46,9 @@ describe("one shared composer", () => {
     const src = read("components/ChatInput.svelte");
     expect(src).toContain('rows="1"');
     expect(src).toContain("window.innerHeight * 0.4");
-    expect(src).toMatch(/\.composer-box:has\(textarea:focus-visible\) \{\n\s+outline: 2px solid var\(--focus-ring\);/);
+    // The pill itself (sleek/ComposerPill.svelte) carries the focus ring for the textarea inside it.
+    expect(src).toContain("<ComposerPill");
+    const pill = read("components/sleek/ComposerPill.svelte");
+    expect(pill).toMatch(/\.composer-box:has\(:global\(textarea:focus-visible\)\) \{\n\s+outline: 2px solid var\(--focus-ring\);/);
   });
 });

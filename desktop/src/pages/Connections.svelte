@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DocLink from "../components/sleek/DocLink.svelte";
   import { onMount } from "svelte";
   import { open as openUrl } from "@tauri-apps/plugin-shell";
   import { Plus, Copy, Eye, EyeOff, RefreshCw, Trash2 } from "@lucide/svelte";
@@ -186,7 +187,7 @@
 
 <div class="sp">
   <h1>Connect your tools</h1>
-  <p class="sp-lead">Each connection is an address on this computer that Claude Code, Continue, Cline, aider, Zed or anything OpenAI- or Anthropic-compatible can use. Point different tools at different connections to run them on different compute at the same time.</p>
+  <p class="sp-lead">Local addresses your coding tools can use, each on its own compute. <DocLink path="guide/ide-integration">Set up a tool</DocLink></p>
 
   {#if error}<p class="sp-err">{error}</p>{/if}
 

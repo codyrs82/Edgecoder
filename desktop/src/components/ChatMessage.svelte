@@ -15,7 +15,7 @@
   import { usageText } from "../lib/compute-choice";
   import { servedBreakdown, servedLine, type CallUsage } from "../lib/served";
   import type { ToolEvent } from "../lib/types";
-  import { ChevronRight } from "@lucide/svelte";
+  import ActivityLine from "./sleek/ActivityLine.svelte";
   import { summarizeSteps, toolStepStatus } from "../lib/tool-steps";
   import { Copy, Check } from "@lucide/svelte";
   import { FAILURE_LINE, failureDetail, failureKind, splitModelError } from "../lib/failures";
@@ -74,6 +74,15 @@
 
   /** A finished turn's steps start folded into their summary line. */
   let stepsOpen = $state(false);
+  /** The folded line's icon: all commands, all web, all file work, or a mix. */
+  function activityKind(events: ToolEvent[]): "commands" | "web" | "files" | "steps" {
+    const tools = events.filter((e) => e.type === "tool_call" && e.tool !== COST_CHECK_TOOL).map((e) => e.tool ?? "");
+    const shell = events.some((e) => e.type === "shell_output");
+    if (tools.every((t) => t === "run_shell")) return "commands";
+    if (!shell && tools.every((t) => /^web_/.test(t))) return "web";
+    if (!shell && tools.every((t) => /(read|write|edit)_file|list_directory|search_files|search_codebase/.test(t))) return "files";
+    return "steps";
+  }
   let copied = $state(false);
   function copyReply() {
     void navigator.clipboard?.writeText(content).then(() => {
@@ -91,12 +100,8 @@
       {#if toolEvents && toolEvents.length > 0}
         {@const stepCount = toolEvents.filter((e) => (e.type === "tool_call" && e.tool !== COST_CHECK_TOOL) || e.type === "shell_output").length}
         {#if !streaming && stepCount >= 2}
-          <!-- A finished turn's steps fold into one line ("Read 2 files, edited 1 file · 5 steps"). -->
-          <button type="button" class="steps-summary" aria-expanded={stepsOpen} onclick={() => (stepsOpen = !stepsOpen)}>
-            <span class="steps-chev" class:open={stepsOpen} aria-hidden="true"><ChevronRight size={13} /></span>
-            <span class="steps-text">{summarizeSteps(toolEvents)}</span>
-            <span class="steps-count">· {stepCount} steps</span>
-          </button>
+          <!-- A finished turn's steps fold into one muted line ("Ran 2 commands, read 1 file · 5 steps ›"). -->
+          <ActivityLine text={summarizeSteps(toolEvents)} detail="{stepCount} steps" kind={activityKind(toolEvents)} expanded={stepsOpen} onToggle={() => (stepsOpen = !stepsOpen)} />
         {/if}
         {#if streaming || stepCount < 2 || stepsOpen}
         <div class="tool-events" class:folded={!streaming && stepCount >= 2}>
@@ -227,8 +232,8 @@
   /* The user's turn: a compact bubble on the right. */
   .user-bubble {
     max-width: min(80%, 560px);
-    padding: 8px 14px;
-    border-radius: var(--radius-xl);
+    padding: 10px 16px;
+    border-radius: 20px;
     background: var(--bg-elevated);
     color: var(--text-primary);
     font-size: var(--prose-size, var(--fs-md));
@@ -241,43 +246,6 @@
     width: 100%;
     color: var(--text-primary);
   }
-  .steps-summary {
-    display: inline-flex;
-    max-width: 100%;
-    align-items: center;
-    gap: 6px;
-    margin: 0 0 8px -6px;
-    padding: 3px 6px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--fs-sm);
-    cursor: pointer;
-  }
-  .steps-summary:hover {
-    background: var(--bg-surface);
-    color: var(--text-primary);
-  }
-  .steps-chev {
-    display: inline-flex;
-    transition: transform 0.15s;
-  }
-  .steps-chev.open {
-    transform: rotate(90deg);
-  }
-  .steps-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .steps-count {
-    flex-shrink: 0;
-    white-space: nowrap;
-    color: var(--text-muted);
-  }
   .tool-events {
     margin: 0 0 10px -6px;
   }
@@ -285,7 +253,14 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 6px 0 0 -4px;
+    margin: 10px 0 0 -6px;
+  }
+  .reply-footer .icon-btn {
+    border-radius: 999px;
+    color: var(--text-muted);
+  }
+  .reply-footer .icon-btn:hover {
+    color: var(--text-primary);
   }
   .reply-usage {
     font-size: var(--fs-xs);
