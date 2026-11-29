@@ -15,7 +15,7 @@
  * turn runs or waits, every 6 s otherwise, and slowly while the tab is hidden.
  */
 export const CODE_SESSION_JS = String.raw`
-    var cs = { agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
+    var cs = { follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
 
     function canDrive() { return !!(cs.machine && cs.machine.online && cs.machine.controls === "on"); }
     function sessionStatus() {
@@ -174,8 +174,19 @@ export const CODE_SESSION_JS = String.raw`
       live.innerHTML = html;
       var total = snap.session.messages || 0;
       document.getElementById("csOlder").hidden = cs.more === null ? !(total > list.length) : !cs.more;
-      if (cs.first || atBottom) scroll.scrollTop = scroll.scrollHeight;
+      // Reading pace (pages/sleek.ts): a new turn scrolls once to its start, then follows only while that start stays in view.
+      if (!cs.follow) cs.follow = streamScroller(scroll, document.querySelector("#codeSession .composer-inner"));
+      var runId = snap.running ? String(snap.running.turnId || "run") : null;
+      if (cs.first) cs.follow.toBottom();
       else if (cs.keepOffset) scroll.scrollTop = scroll.scrollHeight - before + scroll.scrollTop;
+      else if (runId && runId !== cs.followRun) {
+        cs.followRun = runId;
+        if (atBottom || cs.kick > 0) cs.follow.start(function() { return document.querySelector("#csLive .cmsg.running"); });
+        else cs.follow.sync();
+      } else if (runId) cs.follow.tick();
+      else if (cs.followRun) { cs.followRun = null; cs.follow.tick(); cs.follow.end(); }
+      else if (atBottom) cs.follow.toBottom();
+      else cs.follow.sync();
       cs.keepOffset = false;
       cs.first = false;
     }

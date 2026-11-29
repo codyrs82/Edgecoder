@@ -624,7 +624,17 @@ const BOTS_PAGE_JS = String.raw`
         ? all.map(messageHtml).join("") + askCardsHtml()
         : '<div class="bots-empty"><p>' + escapeHtml(b.lastRun ? "No messages yet. Its last run: " + (b.lastRun.summary || BOT_RUN_STATUS_TEXT[b.lastRun.status] || b.lastRun.status) : "No messages yet. Message " + b.name + " to get it started.") + "</p></div>" + askCardsHtml();
       box.querySelectorAll("details.tool-line").forEach(function(d, i) { if (opened[i]) d.open = true; });
-      if (atBottom || !state.loaded) scroll.scrollTop = scroll.scrollHeight;
+      // Reading pace (pages/sleek.ts): a new reply scrolls once to its start instead of to the bottom.
+      if (!state.follow) state.follow = streamScroller(scroll, document.querySelector("#bpComposer .composer-inner"));
+      var last = all.length ? all[all.length - 1] : null, lastId = last ? last.id : "";
+      if (!state.loaded) state.follow.toBottom();
+      else if (lastId && lastId !== state.lastMsgId && atBottom) {
+        var arts = box.querySelectorAll("article.msg");
+        state.follow.start(arts[arts.length - 1] || null);
+        state.follow.end();
+      } else if (atBottom) state.follow.toBottom();
+      else state.follow.sync();
+      state.lastMsgId = lastId;
       state.loaded = true;
     }
     async function loadOlder() {

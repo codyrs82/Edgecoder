@@ -27,7 +27,7 @@ app.get("/portal/chat", async (_req, reply) => {
       .content-stack { padding:0 !important; margin:0 !important; }
       .chat-layout { display:flex; }
       .chat-main { flex:1; display:flex; flex-direction:column; min-width:0; }
-      .chat-scroll { flex:1; overflow-y:auto; scroll-behavior:smooth; }
+      .chat-scroll { flex:1; overflow-y:auto; }
       .chat-msg .msg-body { color:var(--text); }
       /* ── Code blocks in chat ── */
       .chat-msg pre { position:relative; }
@@ -182,6 +182,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
     var webState = null;          // /portal/api/web/status for the chat's compute
     var CHAT_IDLE_TIMEOUT_MS = ${CHAT_IDLE_TIMEOUT_MS};
     var CHAT_FIRST_REPLY_TIMEOUT_MS = ${CHAT_FIRST_REPLY_TIMEOUT_MS};
+    // Reading pace: a streaming reply doesn't drag the view past where you are (pages/sleek.ts).
+    var chatFollow = streamScroller(document.getElementById("chatScroll"), document.querySelector(".chat-input-wrap"));
 
     // failureKind, FAILURE_LINE, BUY_CSATS_URL: the desktop app's wording (src/common/chat-failures.ts).
     ${CHAT_FAILURES_BROWSER_LIB}
@@ -304,23 +306,39 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
 
     // escapeHtml comes from the app shell (pages/escape.ts).
     function renderMarkdown(text) {
+      // escapeHtml first: every tag below is ours. It turns each backtick into &#96;.
       var html = escapeHtml(text);
-      // Code blocks (triple backtick) with copy button
-      html = html.replace(/\\\`\\\`\\\`([\\s\\S]*?)\\\`\\\`\\\`/g, function(m, code) {
+      var kept = [];
+      function keep(h) { kept.push(h); return "\\u0001" + (kept.length - 1) + "\\u0001"; }
+      // Code blocks (triple backtick, optional language line) with a copy button; kept out of the rest.
+      html = html.replace(/&#96;&#96;&#96;([A-Za-z0-9_+.#-]*)[ \\t]*\\n?([\\s\\S]*?)&#96;&#96;&#96;/g, function(m, lang, code) {
         var id = "codeblock-" + Math.random().toString(36).substring(2, 8);
-        return "<pre id=\\"" + id + "\\"><button class=\\"code-copy-btn\\" data-copy-block=\\"" + id + "\\">Copy</button><code>" + code.trim() + "</code></pre>";
+        return keep("<pre id=\\"" + id + "\\"><button class=\\"code-copy-btn\\" data-copy-block=\\"" + id + "\\">Copy</button><code" + (lang ? " data-lang=\\"" + lang + "\\"" : "") + ">" + code.replace(/\\n$/, "") + "</code></pre>");
       });
       // Inline code
-      html = html.replace(/\\\`([^\\\`]+?)\\\`/g, "<code>$1</code>");
-      // Links: [text](http(s)://...) only (sources under web answers).
-      html = html.replace(/\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-      // Bold
-      html = html.replace(/\\*\\*(.+?)\\*\\*/g, "<strong>$1</strong>");
-      // Italic
-      html = html.replace(/\\*(.+?)\\*/g, "<em>$1</em>");
-      // Newlines to br
-      html = html.replace(/\\n/g, "<br>");
-      return html;
+      html = html.replace(/&#96;([^\\n]+?)&#96;/g, function(m, code) { return keep("<code>" + code + "</code>"); });
+      // Links ([text](http(s)://...) only: sources under web answers), bold and italic, one line at a time.
+      function inline(line) {
+        return line
+          .replace(/\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+          .replace(/\\*\\*(.+?)\\*\\*/g, "<strong>$1</strong>")
+          .replace(/\\*(.+?)\\*/g, "<em>$1</em>");
+      }
+      // Lists: consecutive "- " / "* " lines, or "1. " lines, become one list; other lines join with <br>.
+      var lines = html.split("\\n"), parts = [], list = null;
+      for (var li = 0; li < lines.length; li++) {
+        var bullet = /^\\s*[-*+] +(.*)$/.exec(lines[li]), num = /^\\s*(\\d{1,9})[.)] +(.*)$/.exec(lines[li]);
+        var kind = bullet ? "ul" : num ? "ol" : null;
+        if (kind !== list && list) parts.push({ html: "</" + list + ">", block: true });
+        if (kind && kind !== list) parts.push({ html: kind === "ol" && num[1] !== "1" ? "<ol start=\\"" + Number(num[1]) + "\\">" : "<" + kind + ">", block: true });
+        list = kind;
+        parts.push(kind ? { html: "<li>" + inline(bullet ? bullet[1] : num[2]) + "</li>", block: true } : { html: inline(lines[li]), block: false });
+      }
+      if (list) parts.push({ html: "</" + list + ">", block: true });
+      // A blank line next to a list is the list's own spacing, not an extra break.
+      parts = parts.filter(function(p, k) { return p.block || p.html !== "" || !((parts[k - 1] && parts[k - 1].block) || (parts[k + 1] && parts[k + 1].block)); });
+      html = parts.map(function(p, k) { return (k > 0 && !p.block && !parts[k - 1].block ? "<br>" : "") + p.html; }).join("");
+      return html.replace(/\\u0001(\\d+)\\u0001/g, function(m, n) { return kept[Number(n)]; });
     }
 
     // Copy buttons inside rendered messages (no inline handlers: the CSP blocks them).
@@ -428,7 +446,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
         var saved = messages[bi];
         appendReplyFooter(bubbles[bi], saved.content || "", saved.usageMeta && Array.isArray(saved.usageMeta.calls) ? saved.usageMeta : Number(saved.creditsSpent) > 0 ? { cSats: Number(saved.creditsSpent), calls: [] } : null);
       }
-      scrollParent.scrollTop = scrollParent.scrollHeight;
+      chatFollow.toBottom();
     }
 
     async function loadConversations() {
@@ -536,7 +554,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
         chatMessages.appendChild(userBubble);
         if (sentImgs.length) { imageAttachShow(userBubble, sentImgs, "Not sent: " + CHAT_NO_IMAGES.toLowerCase()); chatImgs.clear(); }
       }
-      scrollParent.scrollTop = scrollParent.scrollHeight;
+      chatFollow.toBottom();
 
       // Start streaming
       isStreaming = true;
@@ -553,6 +571,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       assistantBubble.innerHTML = "<div class=\\"msg-header\\"><div class=\\"msg-role\\">EdgeCoder</div><div class=\\"msg-time\\">" + formatMsgTime(Date.now()) + "</div></div><div class=\\"msg-body\\" data-quotable></div>";
       chatMessages.appendChild(assistantBubble);
       var assistantBody = assistantBubble.querySelector(".msg-body");
+      // Bring the start of the reply into view once; follow it only while its first line stays on screen.
+      chatFollow.start(assistantBubble);
 
       var fullContent = "";
       var doneUsage = null;
@@ -665,7 +685,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
                   fullContent += parsed.content;
                   tokenCount++;
                   assistantBody.innerHTML = renderMarkdown(fullContent);
-                  scrollParent.scrollTop = scrollParent.scrollHeight;
+                  chatFollow.tick();
                   var elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
                   document.getElementById("streamStatus").textContent = "Streaming...";
                   document.getElementById("streamTokens").textContent = tokenCount + " chunks, " + elapsed + "s";
@@ -694,6 +714,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
 
       // Done streaming
       isStreaming = false;
+      chatFollow.tick();
+      chatFollow.end();
       abortController = null;
       indicator.classList.add("hidden");
 

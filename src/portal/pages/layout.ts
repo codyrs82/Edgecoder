@@ -320,7 +320,7 @@ export function portalAuthedPageHtml(input: {
       <script nonce="${CSP_NONCE}">
         const toast = document.getElementById("toast");
         ${CLIENT_ESCAPE_JS}
-        ${sleekClientJs({ tool: icon("wrench", 16), chevron: icon("chevronRight", 14, "chev"), copy: icon("copy", 16), check: icon("check", 16) })}
+        ${sleekClientJs({ tool: icon("wrench", 16), chevron: icon("chevronRight", 14, "chev"), copy: icon("copy", 16), check: icon("check", 16), down: icon("arrowDown", 18) })}
         function showToast(message, isError = false) {
           toast.textContent = message;
           toast.classList.remove("hidden");

@@ -124,6 +124,12 @@ export const SLEEK_CSS = `
         .sleek-msg .msg-body pre { background: var(--bg-soft); padding: 12px 14px; border-radius: 14px; overflow-x: auto; border: 1px solid color-mix(in srgb, var(--text) 7%, transparent); margin: 10px 0; }
         .sleek-msg .msg-body code { font-family: var(--font-mono); font-size: 13px; line-height: 1.55; }
         .sleek-msg .msg-body :not(pre) > code { background: color-mix(in srgb, var(--text) 8%, transparent); padding: 1px 6px; border-radius: 6px; font-size: 0.88em; }
+        .jump-latest { position: absolute; left: 50%; top: -54px; transform: translateX(-50%); z-index: 5; }
+        .jump-latest[hidden] { display: none; }
+        .composer-inner { position: relative; }
+        .sleek-msg .msg-body ul, .sleek-msg .msg-body ol { margin: 6px 0 10px; padding-left: 24px; }
+        .sleek-msg .msg-body li { margin: 4px 0; padding-left: 2px; }
+        .sleek-msg .msg-body li::marker { color: var(--muted); }
         .sleek-msg.note, .sleek-msg.event { font-size: 12.5px; color: var(--muted); text-align: center; padding: 6px 0; }
         /* The muted action row under a reply (copy, retry) and its cost line. */
         .msg-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 6px 0 0 -8px; font-size: 12px; color: var(--muted); }
@@ -220,7 +226,7 @@ export const SLEEK_CSS = `
  * Browser JS for the shell (plain functions, no DOM work): the one-line tool label and the icons the
  * pages build replies with. Shared by the Code session and the Bits page.
  */
-export function sleekClientJs(icons: { tool: string; chevron: string; copy: string; check: string }): string {
+export function sleekClientJs(icons: { tool: string; chevron: string; copy: string; check: string; down: string }): string {
   return `
         var SLEEK_ICONS = ${JSON.stringify(icons)};
         /* "Ran 2 commands", "Used web search", "Ran 1 command, used 2 tools": the collapsed tool line. */
@@ -232,6 +238,91 @@ export function sleekClientJs(icons: { tool: string; chevron: string; copy: stri
           var keys = Object.keys(names);
           if (other) parts.push((parts.length ? "used " : "Used ") + (keys.length === 1 ? keys[0] + (other > 1 ? " \\u00D7" + other : "") : other + " tools"));
           return parts.join(", ") || "Used tools";
+        }
+
+        /*
+         * Reading while a reply streams in. The view scrolls once so the start of the reply is in view,
+         * then follows the new text only while the reply's first line would stay on screen; past that it
+         * holds still so you can read at your own pace. Scrolling up (wheel, touch, keys, scrollbar)
+         * stops following for that reply. The round "jump to latest" button scrolls down and follows to
+         * the end ("pinned"). Modes: "start" (follow while the reply's top stays visible), "pinned"
+         * (follow to the bottom), "off". Both decisions are pure functions (tests/portal/sleek-scroll.test.ts).
+         *
+         * m: { mode, scrollTop, clientHeight, scrollHeight, replyTop (the reply's top in scroll
+         * coordinates), pad (space kept above it, under the title pill) } -> { mode, scrollTop }
+         */
+        function streamFollow(m) {
+          var bottom = Math.max(0, m.scrollHeight - m.clientHeight);
+          if (m.mode === "pinned") return { mode: "pinned", scrollTop: bottom };
+          if (m.mode !== "start") return { mode: "off", scrollTop: m.scrollTop };
+          var limit = Math.max(0, m.replyTop - m.pad);
+          if (bottom <= limit) return { mode: "start", scrollTop: bottom };
+          return { mode: "off", scrollTop: Math.max(Math.min(m.scrollTop, bottom), limit) };
+        }
+        /* After the reader scrolls: follow again only at the bottom, and ("start") only while the reply's top is in view. */
+        function streamFollowAfterScroll(m) {
+          var atBottom = m.scrollHeight - m.clientHeight - m.scrollTop <= 8;
+          if (!atBottom) return "off";
+          if (m.mode === "pinned") return "pinned";
+          if (m.replyTop == null) return "off";
+          return m.replyTop >= m.scrollTop && m.replyTop <= m.scrollTop + m.clientHeight ? "start" : "off";
+        }
+        /* The controller for one scroll pane; host gets the jump button (it needs position:relative). */
+        function streamScroller(scroll, host) {
+          var st = { mode: "off", reply: null, set: -1 };
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "jump-latest round-btn";
+          btn.setAttribute("aria-label", "Jump to latest");
+          btn.title = "Jump to latest";
+          btn.innerHTML = SLEEK_ICONS.down;
+          btn.hidden = true;
+          if (host) host.appendChild(btn);
+          function pad() { var v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar-h")); return (isFinite(v) ? v : 56) + 12; }
+          function replyEl() { return typeof st.reply === "function" ? st.reply() : st.reply; }
+          function replyTop() {
+            var el = replyEl();
+            return el && el.isConnected ? el.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop : null;
+          }
+          function metrics() { return { mode: st.mode, scrollTop: scroll.scrollTop, clientHeight: scroll.clientHeight, scrollHeight: scroll.scrollHeight, replyTop: replyTop(), pad: pad() }; }
+          function setTop(top) { if (Math.abs(scroll.scrollTop - top) > 1) { scroll.scrollTop = top; st.set = scroll.scrollTop; } }
+          function sync() { btn.hidden = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 80; }
+          function follow() {
+            var m = metrics();
+            if (m.replyTop == null && st.mode === "start") { st.mode = "off"; sync(); return; }
+            var r = streamFollow(m);
+            st.mode = r.mode;
+            setTop(r.scrollTop);
+            sync();
+          }
+          function stop() { st.mode = "off"; }
+          scroll.addEventListener("wheel", function(e) { if (e.deltaY < 0) stop(); }, { passive: true });
+          scroll.addEventListener("touchmove", stop, { passive: true });
+          scroll.addEventListener("keydown", function(e) { if (/^(ArrowUp|PageUp|Home)$/.test(e.key) || (e.key === " " && e.shiftKey)) stop(); });
+          scroll.addEventListener("scroll", function() {
+            if (Math.abs(scroll.scrollTop - st.set) <= 1) { sync(); return; }
+            st.set = -1;
+            st.mode = streamFollowAfterScroll(metrics());
+            sync();
+          }, { passive: true });
+          btn.addEventListener("click", function() {
+            st.mode = "pinned";
+            setTop(Math.max(0, scroll.scrollHeight - scroll.clientHeight));
+            sync();
+            // The button hides at the bottom: keep keyboard focus in the conversation.
+            if (document.activeElement === btn) { if (!scroll.hasAttribute("tabindex")) scroll.setAttribute("tabindex", "-1"); scroll.focus({ preventScroll: true }); }
+          });
+          return {
+            /* A reply starts: el is its element (or a function that finds it after a redraw). */
+            start: function(el) { st.reply = el; st.mode = "start"; follow(); },
+            /* New text arrived (or the pane was redrawn). */
+            tick: function() { if (st.mode !== "off") follow(); else sync(); },
+            /* The reply ended. */
+            end: function() { st.reply = null; if (st.mode === "start") st.mode = "off"; sync(); },
+            toBottom: function() { setTop(Math.max(0, scroll.scrollHeight - scroll.clientHeight)); sync(); },
+            sync: sync,
+            state: st
+          };
         }
         /* The floating title pill: the conversation, session or bit, and an optional subtitle line. */
         function setPageTitle(title, subtitle) {
