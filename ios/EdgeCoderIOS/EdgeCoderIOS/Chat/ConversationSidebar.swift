@@ -9,6 +9,8 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
     @ViewBuilder var footer: () -> Footer
 
     @State private var searchQuery = ""
+    /// Sections folded shut with their chevron (by section id).
+    @State private var collapsed: Set<String> = []
     @AccessibilityFocusState private var headingFocused: Bool
 
     var body: some View {
@@ -16,32 +18,20 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
         let hasAnything = !source.sections(matching: "").isEmpty
 
         VStack(alignment: .leading, spacing: 0) {
-            Text(source.title)
-                .font(.title3.weight(.semibold))
-                .foregroundColor(Theme.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityFocused($headingFocused)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-
-            if let newLabel = source.newLabel {
-                Button(action: onNew) {
-                    Label(newLabel, systemImage: "square.and.pencil")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(Theme.accent)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(Theme.bgElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(Theme.borderStrong, lineWidth: 0.5)
-                        )
+            HStack(spacing: 10) {
+                Text(source.title)
+                    .font(.title2.weight(.bold))
+                    .foregroundColor(Theme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($headingFocused)
+                Spacer(minLength: 0)
+                if let newLabel = source.newLabel {
+                    RoundIconButton(systemName: "square.and.pencil", label: newLabel, size: 44, prominent: true, action: onNew)
+                        .accessibilityIdentifier("drawerNew")
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
 
             if hasAnything {
                 HStack(spacing: 8) {
@@ -62,10 +52,9 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
                         .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Theme.bgInput)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Theme.bgElevated, in: Capsule())
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
             }
@@ -77,15 +66,36 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
             } else {
                 List {
                     ForEach(sections) { section in
+                        let isCollapsed = collapsed.contains(section.id) && searchQuery.isEmpty
                         Section {
-                            ForEach(section.rows) { row in
-                                rowView(row)
+                            if !isCollapsed {
+                                ForEach(section.rows) { row in
+                                    rowView(row)
+                                }
                             }
                         } header: {
-                            Text(section.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(Theme.textMuted)
-                                .textCase(nil)
+                            Button {
+                                if collapsed.contains(section.id) { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
+                            } label: {
+                                HStack {
+                                    Text(section.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(Theme.textMuted)
+                                        .textCase(nil)
+                                    Spacer()
+                                    Image(systemName: "chevron.up")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(Theme.textMuted)
+                                        .rotationEffect(.degrees(isCollapsed ? 180 : 0))
+                                        .accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 32)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(section.title)
+                            .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
+                            .accessibilityHint(isCollapsed ? "Shows these chats" : "Hides these chats")
                         }
                     }
                 }
@@ -97,7 +107,7 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
             footer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.bgSurface)
+        .background(Theme.bgBase)
         .onAppear {
             source.reload()
             if UIAccessibility.isVoiceOverRunning { headingFocused = true }
@@ -132,7 +142,7 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(row.title)
-                        .font(.subheadline.weight(.medium))
+                        .font(.body)
                         .foregroundColor(Theme.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -151,13 +161,20 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
                         .truncationMode(.tail)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        .listRowBackground(isActive ? Theme.accent.opacity(0.10) : Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 24, bottom: 2, trailing: 20))
+        // The open row: a rounded filled highlight.
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(isActive ? Theme.bgElevated : Color.clear)
+                .padding(.horizontal, 10)
+        )
 
         if source.canDelete {
             button.swipeActions(edge: .trailing) {

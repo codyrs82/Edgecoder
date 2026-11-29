@@ -121,7 +121,7 @@ final class SideDrawerTests: XCTestCase {
         XCTAssertTrue(src.sections(matching: "").isEmpty)
         XCTAssertFalse(src.canDelete)
         XCTAssertEqual(src.newLabel, "New session")
-        XCTAssertEqual(src.emptyMessage, "Code sessions on your computers will show here. Turn on 'Code from your phone' in the EdgeCoder desktop app.")
+        XCTAssertEqual(src.emptyMessage, "Turn on 'Code from your phone' in the desktop app.")
     }
 
     // MARK: - Mode persistence

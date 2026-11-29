@@ -15,27 +15,29 @@ struct BotsView: View {
     @State private var machineTargets: [BotTarget] = []
     @State private var cloudGitHub = true
     @State private var showNew = false
+    /// Debug screenshots (`-bitsFixture -bitScreen detail`): open the first sample bit.
+    @State private var fixtureDetail = false
 
     private var portal: URL { APIClient.shared.config.portalBaseURL }
     private var cloudBots: [BotSummary] { bots.filter(\.isCloud) }
+    /// Signed in (or the Debug screenshot fixture, which needs no account).
+    private var signedIn: Bool { sessionStore.isAuthenticated || BitsFixture.isEnabled }
 
     var body: some View {
         NavigationStack {
             List {
-                if !sessionStore.isAuthenticated {
+                if !signedIn {
                     Text("Sign in to see your bits.").foregroundColor(Theme.textSecondary)
                 } else if !error.isEmpty {
                     Text(error).foregroundColor(Theme.red)
                 } else if loaded && bots.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("No bits yet").font(.headline).foregroundColor(Theme.textPrimary)
-                        Text(cloudTarget != nil
-                             ? "Tap + to create one. A cloud bit needs no machine."
-                             : machines.isEmpty
-                                ? "Tap + to create one, or sign in to the EdgeCoder desktop app on one of your machines and its bits show up here."
-                                : "Tap + to create one on one of your machines, or create it in the EdgeCoder desktop app.")
-                            .font(.footnote).foregroundColor(Theme.textSecondary)
+                        Text("Tap + to create one.").font(.footnote).foregroundColor(Theme.textSecondary)
+                        Link("How bits work", destination: DocsLink.bits).font(.footnote)
                     }
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
                 if !pending.isEmpty {
                     Section("New bits") {
@@ -55,9 +57,10 @@ struct BotsView: View {
                             } label: {
                                 BotRow(bot: b)
                             }
+                            .botRowStyle()
                         }
                     } header: {
-                        Label("Cloud", systemImage: "cloud")
+                        Label("Cloud", systemImage: "cloud").botSectionHeader()
                     }
                 }
                 ForEach(machines.filter { $0.agentId != BotTarget.cloudId }) { m in
@@ -70,6 +73,7 @@ struct BotsView: View {
                                 } label: {
                                     BotRow(bot: b)
                                 }
+                                .botRowStyle()
                             }
                         } header: {
                             HStack(spacing: 6) {
@@ -78,14 +82,18 @@ struct BotsView: View {
                                 Text(m.online ? (m.controls == "on" ? "online" : "online · view only") : "offline")
                                     .foregroundColor(Theme.textMuted)
                             }
+                            .botSectionHeader()
                         }
                     }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Theme.bgBase)
             .overlay { if loading && !loaded { ProgressView() } }
             .navigationTitle("Bits")
             .toolbar {
-                if sessionStore.isAuthenticated {
+                if signedIn {
                     ToolbarItem(placement: .primaryAction) {
                         Button { showNew = true } label: { Image(systemName: "plus") }
                             .accessibilityLabel("New bit")
@@ -97,10 +105,20 @@ struct BotsView: View {
             }
             .refreshable { await load() }
             .task(id: sessionStore.isAuthenticated) { await load() }
+            .navigationDestination(isPresented: $fixtureDetail) {
+                BotDetailView(agentId: BotTarget.cloudId, botId: "b-brief", title: "Daily Briefing")
+            }
+            .onAppear { if BitsFixture.opensDetail { fixtureDetail = true } }
         }
     }
 
     private func load() async {
+        if BitsFixture.isEnabled, let r = BitsFixture.list {
+            machines = r.machines; bots = r.bots; pending = r.pending ?? []
+            cloudTarget = r.cloudTarget; machineTargets = r.machineTargets; cloudGitHub = r.cloudGitHub
+            loaded = true
+            return
+        }
         guard sessionStore.isAuthenticated else { machines = []; bots = []; pending = []; cloudTarget = nil; machineTargets = []; return }
         loading = true
         defer { loading = false; loaded = true }
@@ -119,35 +137,74 @@ struct BotsView: View {
     }
 }
 
+/// A bit's round avatar: its Bits character, or its colour with its initial.
+struct BitAvatar: View {
+    let name: String
+    let imageName: String?
+    let color: String?
+
+    var body: some View {
+        if let imageName {
+            Image(imageName).resizable().scaledToFit()
+                .padding(6)
+                .background(Circle().fill((Color(hex: color) ?? Theme.accent).opacity(0.18)))
+        } else {
+            InitialAvatar(name: name, color: Color(hex: color) ?? Theme.accent)
+        }
+    }
+}
+
+/// One bit in the list, like a messaging inbox: avatar, "name · role", the latest run's summary, its time.
 private struct BotRow: View {
     let bot: BotSummary
+
+    private var lastAt: Date? {
+        (bot.lastRun?.endedAtMs ?? bot.lastRun?.startedAtMs).map { Date(timeIntervalSince1970: $0 / 1000) }
+    }
+
+    /// Paused, running and waiting show first; otherwise the last run's summary.
+    private var preview: String {
+        let status = BotsFormat.status(bot)
+        let summary = bot.lastRun?.summary.flatMap { $0.isEmpty ? nil : $0 }
+        if bot.isPaused || bot.isRunning || (bot.pending?.isEmpty == false) || summary == nil {
+            return summary.map { "\(status) \u{00B7} \($0)" } ?? status
+        }
+        return summary ?? status
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            if let image = bot.bitAvatarImageName {
-                Image(image).resizable().scaledToFit().frame(width: 28, height: 28)
-                    .accessibilityHidden(true)
-            } else {
-                Circle().fill(Color(hex: bot.color) ?? Theme.accent).frame(width: 28, height: 28)
-                    .overlay(Text(String(bot.name.prefix(1)).uppercased()).font(.caption.weight(.bold)).foregroundColor(.white))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(bot.name).font(.subheadline.weight(.medium)).foregroundColor(Theme.textPrimary)
-                    if bot.isCloud {
-                        Text("Cloud").font(.caption2.weight(.semibold)).foregroundColor(Theme.accentSecondary)
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .overlay(Capsule().stroke(Theme.accentSecondary.opacity(0.6), lineWidth: 1))
+        InboxRow(
+            title: bot.name,
+            detail: bot.role.flatMap { $0.isEmpty ? nil : $0 },
+            preview: preview,
+            previewColor: bot.isPaused ? Theme.yellow : Theme.textSecondary,
+            time: lastAt.map { InboxRow<EmptyView>.timeLabel($0) },
+            badge: bot.pending.flatMap { $0.isEmpty ? nil : "\($0.count) to approve" }
+        ) {
+            BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
+                .overlay(alignment: .bottomTrailing) {
+                    if bot.isRunning {
+                        Circle().fill(Theme.green).frame(width: 13, height: 13)
+                            .overlay(Circle().stroke(Theme.bgBase, lineWidth: 2))
                     }
                 }
-                Text(BotsFormat.status(bot)).font(.caption).foregroundColor(bot.isPaused ? Theme.yellow : Theme.textSecondary).lineLimit(1)
-            }
-            Spacer()
-            if let n = bot.pending?.count, n > 0 {
-                Text("\(n) to approve").font(.caption2.weight(.semibold)).foregroundColor(Theme.accent)
-            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityValue(bot.isCloud ? "Cloud" : "")
+    }
+}
+
+private extension View {
+    /// Inbox rows: no separators or cards, just the rows on the background.
+    func botRowStyle() -> some View {
+        listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+    }
+
+    func botSectionHeader() -> some View {
+        font(.footnote.weight(.semibold))
+            .foregroundColor(Theme.textMuted)
+            .textCase(nil)
     }
 }
 
@@ -168,6 +225,22 @@ struct BotDetailView: View {
     @State private var note: (ok: Bool, text: String)?
     @State private var loadError = ""
     @State private var confirmDelete = false
+    /// The settings rows under Status are folded away so the conversation leads.
+    @State private var showDetails = false
+    @FocusState private var draftFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Whether a reply that arrives scrolls into view (see ReplyFollow).
+    @State private var follow = ReplyFollow()
+    @State private var scrollState = TranscriptScrollState()
+    private static let bottomId = "bit-transcript-bottom"
+
+    private func scrollTo(_ proxy: ScrollViewProxy, _ id: String, anchor: UnitPoint) {
+        if reduceMotion {
+            proxy.scrollTo(id, anchor: anchor)
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: anchor) }
+        }
+    }
 
     private var portal: URL { APIClient.shared.config.portalBaseURL }
     /// Cloud bots: /portal/api/bots/cloud/:botId (the same shape as a machine's bots).
@@ -176,11 +249,12 @@ struct BotDetailView: View {
     private var canControl: Bool { isCloud ? (machine?.canControl ?? true) : machine?.canControl == true }
 
     var body: some View {
+      ScrollViewReader { proxy in
         List {
             if !loadError.isEmpty { Text(loadError).foregroundColor(Theme.red) }
             if let bot {
                 Section {
-                    LabeledContent("Status", value: BotsFormat.status(bot))
+                  DisclosureGroup(isExpanded: $showDetails) {
                     LabeledContent("Runs on", value: isCloud ? "Cloud" : (machine?.machineName ?? bot.machine?.machineName ?? "Your machine"))
                     if let folder = bot.folderName, !folder.isEmpty { LabeledContent("Folder", value: folder) }
                     if let c = bot.cloud {
@@ -199,6 +273,14 @@ struct BotDetailView: View {
                             Text(summary).font(.footnote).foregroundColor(Theme.textPrimary)
                         }
                     }
+                    if isCloud && canControl {
+                        Button("Delete bit", role: .destructive) { confirmDelete = true }
+                            .disabled(sending)
+                    }
+                  } label: {
+                    LabeledContent("Status", value: BotsFormat.status(bot))
+                  }
+                  .tint(Theme.textMuted)
                     if canControl {
                         HStack {
                             Button(bot.isPaused ? "Resume" : "Pause") { Task { await command(bot.isPaused ? "resume" : "pause") } }
@@ -214,7 +296,7 @@ struct BotDetailView: View {
                         }
                         .disabled(sending)
                     } else {
-                        Text(machine?.online == false ? "This machine is offline. You can read, but not control, its bits." : "View only: approve and control this bit on its machine.")
+                        Text(machine?.online == false ? "Machine offline: read only." : "View only: control this bit on its machine.")
                             .font(.footnote).foregroundColor(Theme.textSecondary)
                     }
                 }
@@ -256,41 +338,82 @@ struct BotDetailView: View {
                         }
                     }
                 }
-                Section("Messages") {
+                Section {
                     let tail = bot.tail ?? []
-                    if tail.isEmpty { Text("No messages yet.").font(.footnote).foregroundColor(Theme.textSecondary) }
+                    if tail.isEmpty {
+                        Text("No messages yet.").font(.footnote).foregroundColor(Theme.textSecondary)
+                            .listRowSeparator(.hidden)
+                    }
                     ForEach(tail) { m in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(m.role == "user" ? "You" : m.role == "event" ? "Event" : bot.name)
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(m.role == "user" ? Theme.accent : Theme.textMuted)
-                            Text(m.content).font(.footnote).foregroundColor(Theme.textPrimary).textSelection(.enabled)
-                            ForEach(Array((m.steps ?? []).enumerated()), id: \.offset) { _, step in
-                                Text("\(step.tool) · \(step.detail)").font(.system(.caption2, design: .monospaced))
-                                    .foregroundColor(step.status == "error" || step.status == "denied" ? Theme.red : Theme.textMuted)
-                                    .lineLimit(2)
-                            }
-                        }
+                        BitMessageRow(message: m, botName: bot.name)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     }
                     if waitingReply {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("Waiting for a reply…").font(.caption).foregroundColor(Theme.textSecondary)
                         }
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                     }
+                } header: {
+                    Text("Messages").font(.footnote.weight(.semibold)).foregroundColor(Theme.textMuted).textCase(nil)
                 }
-                if isCloud && canControl {
-                    Section {
-                        Button("Delete bit", role: .destructive) { confirmDelete = true }
-                            .disabled(sending)
-                    }
-                }
+                Color.clear.frame(height: 1)
+                    .id(Self.bottomId)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .accessibilityHidden(true)
             } else if loadError.isEmpty {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.bgBase)
+        .transcriptScrollTracking($scrollState, follow: $follow)
+        .onChange(of: bot?.tail?.last?.id) { old, _ in
+            guard let last = bot?.tail?.last else { return }
+            if old == nil {
+                // First load: start at the end (once the list has laid out).
+                DispatchQueue.main.async { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+            } else if last.role == "user" {
+                // Your message: scroll once so it and the reply that follows are in view.
+                follow.replyStarted()
+                scrollTo(proxy, Self.bottomId, anchor: .bottom)
+            } else if follow.replyEnded() {
+                // The reply arrives whole: show its start, not its end.
+                scrollTo(proxy, last.id, anchor: .top)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !scrollState.atBottom && bot?.tail?.isEmpty == false {
+                JumpToLatestButton {
+                    follow.jumpedToLatest(replyArriving: false)
+                    scrollTo(proxy, Self.bottomId, anchor: .bottom)
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 8)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: scrollState.atBottom)
+      }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                FloatingTitlePill(title: title, subtitle: isCloud ? "Cloud" : (machine?.machineName ?? bot?.machine?.machineName)) {
+                    if let bot {
+                        BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
+                            .frame(width: 26, height: 26)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+        .toolbarBackground(Theme.bgBase, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .confirmationDialog("Delete \(title)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete bit", role: .destructive) {
                 Task {
@@ -306,26 +429,26 @@ struct BotDetailView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if canControl {
-                VStack(spacing: 4) {
-                    if let note { Text(note.text).font(.caption).foregroundColor(note.ok ? Theme.green : Theme.red) }
-                    HStack(alignment: .bottom) {
-                        TextField("Message \(title)…", text: $draft, axis: .vertical)
-                            .lineLimit(1...5)
-                            .textFieldStyle(.roundedBorder)
-                        Button {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let note {
+                        Text(note.text).font(.caption).foregroundColor(note.ok ? Theme.green : Theme.red)
+                            .padding(.horizontal, 12)
+                    }
+                    ComposerPill(
+                        text: $draft,
+                        placeholder: "Ask \(title)",
+                        focused: $draftFocused,
+                        canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending,
+                        onSend: {
                             let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                             Task {
                                 if await command("message", args: ["content": text]) { draft = "" }
                             }
-                        } label: {
-                            Image(systemName: "arrow.up.circle.fill").font(.title2)
                         }
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-                        .accessibilityLabel("Send message")
-                    }
+                    )
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.bar)
+                .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 8)
+                .background(ComposerBackdrop())
             }
         }
         .refreshable { await load() }
@@ -333,6 +456,11 @@ struct BotDetailView: View {
     }
 
     private func load() async {
+        if BitsFixture.isEnabled, let r = BitsFixture.detail {
+            bot = r.bot
+            machine = r.machine
+            return
+        }
         do {
             let r: BotDetailResponse = try await APIClient.shared.request(baseURL: portal, path: basePath)
             bot = r.bot
@@ -559,14 +687,15 @@ private struct NewBotSheet: View {
                             }
                         }
                     } else {
-                        Text("There's nowhere to run a bit yet. Cloud bits aren't available yet, and none of your machines can host bits. Sign in to the EdgeCoder desktop app on one of your machines to run bits there.")
+                        Text("Nowhere to run a bit yet.")
                             .font(.footnote).foregroundColor(Theme.textSecondary)
+                        Link("Run bits on your machines", destination: DocsLink.bits).font(.footnote)
                     }
                 } footer: {
                     if hasTargets {
                         Text(isCloud
                              ? "No machine needed. It runs in the cloud."
-                             : "The bit is created on that machine the next time EdgeCoder runs there. You pick its project folder on that machine.")
+                             : "Created there next time EdgeCoder runs; pick its folder there.")
                     }
                 }
                 Section {
@@ -692,6 +821,59 @@ private struct NewBotSheet: View {
             dismiss()
         } catch {
             self.error = "Couldn't create the bit: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// One message in a bit's conversation: yours in a bubble on the right, the bit's as plain text with
+/// its tool steps folded into one line, events as a quiet centred note.
+private struct BitMessageRow: View {
+    let message: BotMessage
+    let botName: String
+
+    var body: some View {
+        switch message.role {
+        case "user":
+            HStack {
+                Spacer(minLength: 48)
+                Text(message.content)
+                    .font(.body)
+                    .foregroundColor(Theme.textPrimary)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Theme.bgElevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("You: \(message.content)")
+        case "event":
+            Text(message.content)
+                .font(.caption)
+                .foregroundColor(Theme.textMuted)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .accessibilityLabel("Event: \(message.content)")
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                let steps = message.steps ?? []
+                if !steps.isEmpty {
+                    ToolActivityLine(summary: ToolActivityLine<EmptyView>.summary(tools: steps.map(\.tool))) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                                Text("\(step.tool) · \(step.detail)").font(.system(.caption2, design: .monospaced))
+                                    .foregroundColor(step.status == "error" || step.status == "denied" ? Theme.red : Theme.textMuted)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                }
+                Text(message.content)
+                    .font(.body)
+                    .lineSpacing(5)
+                    .foregroundColor(Theme.textPrimary)
+                    .textSelection(.enabled)
+                    .accessibilityLabel("\(botName): \(message.content)")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
