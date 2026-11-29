@@ -465,21 +465,44 @@ private struct BluetoothOfflineCard: View {
     /// Scanning started from here ("Look for nearby devices"); stopped when Settings closes unless
     /// hosting or being offline keeps it on.
     @State private var startedScanning = false
-    /// The nearby device whose pairing code is showing before it's allowed.
-    @State private var pendingAllow: String?
+    /// Allow's pairing step for one nearby device (BLEPair): getting a code, the code, or why none.
+    private enum PairStep: Equatable {
+        case pairing
+        case code(BLEPairSession)
+        case noCode
+        case error(String)
+    }
+    @State private var pairStep: (agentId: String, step: PairStep)?
 
-    /// The code both screens show for a device and this iPhone (BLEPairCode); nil without both keys.
-    private func pairCode(_ peerSealKey: String?) -> String? {
-        BLEPairCode.code(ownSealKey: bleMesh.ownSealKeyBase64, peerSealKey: peerSealKey)
+    private func startPair(_ p: BLEPeer) {
+        guard p.pair == BLEPair.version else {
+            pairStep = (p.agentId, .noCode)
+            return
+        }
+        pairStep = (p.agentId, .pairing)
+        Task {
+            let outcome = await bleMesh.pair(withAgentId: p.agentId, myName: UIDevice.current.name)
+            switch outcome {
+            case let .code(session): pairStep = (p.agentId, .code(session))
+            case .unsupported: pairStep = (p.agentId, .noCode)
+            case .mismatch: pairStep = (p.agentId, .error("The code didn't check out, so it wasn't allowed. Try again."))
+            case .failed: pairStep = (p.agentId, .error("Couldn't get a code from it. Try again."))
+            }
+        }
     }
 
-    private func allow(_ p: BLEPeer, key: String) {
+    private func confirm(_ pairId: String, accept: Bool, name: String? = nil) {
+        if let saved = bleMesh.confirmPair(pairId, accept: accept, name: name) { consent = saved } else { consent = BLEOfflineConsentStore.shared.load() }
+        pairStep = nil
+    }
+
+    private func allowWithoutCode(_ p: BLEPeer, key: String) {
         var next = consent
         let name = (nameDraft[p.agentId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         next.devices.append(BLEOfflineDevice(agentId: p.agentId, name: name.isEmpty ? BLEOfflineConsent.defaultDeviceName(p.agentId) : name, sealKey: key))
         save(next)
         nameDraft[p.agentId] = nil
-        pendingAllow = nil
+        pairStep = nil
     }
 
     private var nearby: [BLEPeer] {
@@ -521,9 +544,6 @@ private struct BluetoothOfflineCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(d.name).font(.caption).foregroundColor(Theme.textPrimary)
                             Text(d.agentId).font(.caption2.monospaced()).foregroundColor(Theme.textMuted)
-                            if let code = pairCode(d.sealKey) {
-                                Text("Code \(code)").font(.caption2.monospacedDigit()).foregroundColor(Theme.textMuted)
-                            }
                         }
                         Spacer()
                         Button("Remove") {
@@ -535,6 +555,24 @@ private struct BluetoothOfflineCard: View {
                         .foregroundColor(Theme.red)
                     }
                 }
+            }
+
+            // Another device's user tapped Allow for this iPhone (BLEPair): confirm with the same code.
+            ForEach(bleMesh.incomingPairs.filter { $0.expiresAt > Date() }) { s in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Allow \(s.name ?? BLEOfflineConsent.defaultDeviceName(s.agentId))? Code \(s.code)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundColor(Theme.textPrimary)
+                    HStack(spacing: 16) {
+                        Button("Allow") { confirm(s.pairId, accept: true) }
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(Theme.accent)
+                        Button("Cancel") { confirm(s.pairId, accept: false) }
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(Theme.textSecondary)
+                    }
+                }
+                .accessibilityElement(children: .contain)
             }
 
             Text("Nearby")
@@ -558,37 +596,19 @@ private struct BluetoothOfflineCard: View {
                         Text("\(BLEOfflineConsent.defaultDeviceName(p.agentId)) \u{00B7} \(p.model.isEmpty ? "no model" : p.model)")
                             .font(.caption)
                             .foregroundColor(Theme.textPrimary)
-                        if let code = pairCode(p.sealKey) {
-                            Text("Code \(code)").font(.caption2.monospacedDigit()).foregroundColor(Theme.textMuted)
-                        }
                         if let key = p.sealKey {
                             HStack {
                                 TextField("Name (e.g. My Mac)", text: Binding(get: { nameDraft[p.agentId] ?? "" }, set: { nameDraft[p.agentId] = String($0.prefix(60)) }))
                                     .font(.caption)
                                     .textFieldStyle(.roundedBorder)
                                     .accessibilityLabel("Name for \(BLEOfflineConsent.defaultDeviceName(p.agentId))")
-                                Button("Allow") {
-                                    // With a code, show it first so the user can check the other device shows the same.
-                                    if pairCode(key) != nil { pendingAllow = p.agentId } else { allow(p, key: key) }
-                                }
-                                .font(.caption.weight(.medium))
-                                .foregroundColor(Theme.accent)
+                                Button("Allow") { startPair(p) }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(Theme.accent)
+                                    .disabled(pairStep?.step == .pairing)
                             }
-                            if pendingAllow == p.agentId, let code = pairCode(key) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Code: \(code) \u{2014} check the other device shows the same code")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundColor(Theme.textPrimary)
-                                    HStack(spacing: 16) {
-                                        Button("Allow") { allow(p, key: key) }
-                                            .font(.caption.weight(.medium))
-                                            .foregroundColor(Theme.accent)
-                                        Button("Cancel") { pendingAllow = nil }
-                                            .font(.caption.weight(.medium))
-                                            .foregroundColor(Theme.textSecondary)
-                                    }
-                                }
-                                .accessibilityElement(children: .contain)
+                            if let ps = pairStep, ps.agentId == p.agentId {
+                                pairStepView(ps.step, peer: p, key: key)
                             }
                         } else {
                             Text("(needs a newer EdgeCoder version to be allowed)")
@@ -601,6 +621,7 @@ private struct BluetoothOfflineCard: View {
         }
         .onAppear {
             consent = BLEOfflineConsentStore.shared.load()
+            bleMesh.refreshPairs()
         }
         .onDisappear {
             if startedScanning { swarmRuntime.stopBluetoothScanningIfIdle() }
@@ -610,6 +631,50 @@ private struct BluetoothOfflineCard: View {
 
     private func save(_ next: BLEOfflineConsent) {
         consent = BLEOfflineConsentStore.shared.save(next)
+    }
+
+    @ViewBuilder
+    private func pairStepView(_ step: PairStep, peer p: BLEPeer, key: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch step {
+            case .pairing:
+                Text("Getting a code\u{2026}").font(.caption).foregroundColor(Theme.textMuted)
+            case let .code(session):
+                Text("Code: \(session.code) \u{2014} check the other device shows the same code")
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(Theme.textPrimary)
+                HStack(spacing: 16) {
+                    Button("Allow") {
+                        let typed = (nameDraft[p.agentId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        confirm(session.pairId, accept: true, name: typed.isEmpty ? nil : typed)
+                        nameDraft[p.agentId] = nil
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(Theme.accent)
+                    Button("Cancel") { confirm(session.pairId, accept: false) }
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(Theme.textSecondary)
+                }
+            case .noCode:
+                Text("Can't confirm this device's code (it needs a newer EdgeCoder version).")
+                    .font(.caption)
+                    .foregroundColor(Theme.textMuted)
+                HStack(spacing: 16) {
+                    Button("Allow") { allowWithoutCode(p, key: key) }
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(Theme.accent)
+                    Button("Cancel") { pairStep = nil }
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(Theme.textSecondary)
+                }
+            case let .error(message):
+                Text(message).font(.caption).foregroundColor(Theme.textMuted)
+                Button("OK") { pairStep = nil }
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(Theme.accent)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 

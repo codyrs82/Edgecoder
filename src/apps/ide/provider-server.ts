@@ -46,8 +46,7 @@ import { allowanceOffer, sharedAllowances, withAllowances } from "./session-allo
 import { BotManager, agentBotRunner, botBranchPrefix, botComputeChat, botWorkRoot, registerBotRoutes, type ApprovalEntry } from "./bots.js";
 import { autoBackend, localBackend, networkBackend } from "../../inference-api/backends.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
-import { loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
-import { blePairCode } from "../../mesh/ble/ble-pair-code.js";
+import { defaultDeviceName, loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
 import { registerCompatRoutes, respondWith } from "../../inference-api/routes.js";
 import type { RoutingHints } from "../../inference-api/job-descriptor.js";
 import { AUTO_MODEL_ID, AUTO_POLICIES, autoPolicyFromEnv, isUnpinnedModel, routeInputsFrom, routeLabel, routeSummary, type ComputePolicy, type PlanOptions, type Route, type RouteInputs } from "../../inference-api/auto-route.js";
@@ -218,25 +217,78 @@ app.post("/v1/ide/bluetooth/offline", async (req, reply) => {
     return reply.code(500).send({ error: "save_failed", message: (err as Error).message });
   }
 });
-// EdgeCoder devices nearby now (from this machine's agent), to choose which to allow. Each nearby
-// device carries its pairing code (ble-pair-code.ts); `codes` has the code of each allowed device.
+// EdgeCoder devices nearby now (from this machine's agent), to choose which to allow.
 app.get("/v1/ide/bluetooth/nearby", async () => {
-  if (!networkDeps) return { peers: [], available: false, codes: {} };
+  if (!networkDeps) return { peers: [], available: false };
   try {
     const res = await undiciRequest(`${networkDeps.forwarder}/forward/ble/nearby`, { method: "GET", headers: { authorization: `Bearer ${networkDeps.token()}` }, headersTimeout: 3_000, bodyTimeout: 3_000 });
     if (res.statusCode !== 200) {
       await res.body.dump().catch(() => undefined);
-      return { peers: [], available: false, codes: {} };
+      return { peers: [], available: false };
     }
-    const body = (await res.body.json()) as { peers?: unknown[]; sealKey?: unknown };
-    const codes: Record<string, string> = {};
-    for (const d of loadBleOfflineConsent().devices) {
-      const code = blePairCode(body.sealKey, d.sealKey);
-      if (code) codes[d.agentId] = code;
-    }
-    return { peers: Array.isArray(body.peers) ? body.peers : [], available: true, codes };
+    const body = (await res.body.json()) as { peers?: unknown[] };
+    return { peers: Array.isArray(body.peers) ? body.peers : [], available: true };
   } catch {
-    return { peers: [], available: false, codes: {} };
+    return { peers: [], available: false };
+  }
+});
+
+// Pairing codes (src/mesh/ble/ble-pair.ts): Allow runs a short exchange with the device through this
+// machine's agent so both screens show the same code; the user then allows it (or not) here. A
+// device the other side asked to pair shows here too. The key saved is the one the exchange proved.
+async function blePairCall(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = 5_000): Promise<{ status: number; body: unknown }> {
+  if (!networkDeps) return { status: 503, body: { error: "bluetooth_unavailable" } };
+  const res = await undiciRequest(`${networkDeps.forwarder}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${networkDeps.token()}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headersTimeout: timeoutMs,
+    bodyTimeout: timeoutMs,
+  });
+  return { status: res.statusCode, body: await res.body.json().catch(() => ({})) };
+}
+type PairSessionView = { pairId: string; role: "outgoing" | "incoming"; agentId: string; sealKey: string; name?: string; code: string; expiresAtMs: number };
+async function blePairSessions(): Promise<PairSessionView[]> {
+  const r = await blePairCall("GET", "/forward/ble/pair");
+  const sessions = (r.body as { sessions?: unknown })?.sessions;
+  return r.status === 200 && Array.isArray(sessions) ? (sessions as PairSessionView[]) : [];
+}
+app.post("/v1/ide/bluetooth/pair", async (req, reply) => {
+  const agentId = (req.body as { agentId?: unknown } | null)?.agentId;
+  if (typeof agentId !== "string" || !agentId) return reply.code(400).send({ error: "bad_request" });
+  try {
+    const r = await blePairCall("POST", "/forward/ble/pair", { agentId }, 70_000);
+    if (r.status === 404) return { ok: false, error: "unsupported" };
+    if (r.status !== 200) return { ok: false, error: "failed" };
+    const out = r.body as { ok?: boolean; session?: PairSessionView; error?: string };
+    // The key isn't needed by the app: confirming saves the one the exchange proved.
+    return out.ok && out.session ? { ok: true, pairId: out.session.pairId, code: out.session.code, expiresAtMs: out.session.expiresAtMs } : { ok: false, error: out.error ?? "failed" };
+  } catch {
+    return { ok: false, error: "failed" };
+  }
+});
+app.get("/v1/ide/bluetooth/pair", async () => {
+  try {
+    const incoming = (await blePairSessions()).filter((x) => x.role === "incoming");
+    return { incoming: incoming.map(({ pairId, agentId, name, code, expiresAtMs }) => ({ pairId, agentId, name: name || defaultDeviceName(agentId), code, expiresAtMs })) };
+  } catch {
+    return { incoming: [] };
+  }
+});
+app.post("/v1/ide/bluetooth/pair/confirm", async (req, reply) => {
+  const b = (req.body ?? {}) as { pairId?: unknown; accept?: unknown; name?: unknown };
+  if (typeof b.pairId !== "string" || !b.pairId) return reply.code(400).send({ error: "bad_request" });
+  try {
+    const s = (await blePairSessions()).find((x) => x.pairId === b.pairId);
+    await blePairCall("POST", "/forward/ble/pair/close", { pairId: b.pairId }).catch(() => undefined);
+    if (!s) return reply.code(410).send({ error: "pair_expired", message: "The code timed out. Tap Allow again." });
+    if (b.accept !== true) return loadBleOfflineConsent();
+    const c = loadBleOfflineConsent();
+    const typed = typeof b.name === "string" ? b.name.trim() : "";
+    const name = typed || s.name || defaultDeviceName(s.agentId);
+    return saveBleOfflineConsent({ ...c, devices: [...c.devices.filter((d) => d.agentId !== s.agentId), { agentId: s.agentId, name, sealKey: s.sealKey }] });
+  } catch (err) {
+    return reply.code(500).send({ error: "pair_failed", message: (err as Error).message });
   }
 });
 

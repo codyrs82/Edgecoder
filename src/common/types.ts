@@ -626,6 +626,8 @@ export interface BLEPeerEntry {
   taskFailCount?: number;
   /** The X25519 seal key it publishes (base64; src/mesh/ble/ble-seal.ts); absent on older versions. */
   sealKey?: string;
+  /** The pairing exchange it speaks (2: src/mesh/ble/ble-pair.ts); absent on older versions. */
+  pair?: number;
 }
 
 export interface BLETaskRequest {

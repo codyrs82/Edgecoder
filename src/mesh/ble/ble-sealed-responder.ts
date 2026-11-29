@@ -9,8 +9,12 @@
  * within the size limit and the per-requester rate. Refusals before the request is opened are
  * plain (they carry nothing of the prompt); the answer and any failure after opening are sealed.
  * Nothing is paid or charged: there is no co-sign for sealed requests.
+ *
+ * A sealed pairing step (ble-pair.ts) is answered by `pair` from any device, since pairing is how a
+ * device gets on the list; it runs nothing and only adds a pairing the user then confirms or not.
  */
 
+import { parseBlePairTask, type BlePairing } from "./ble-pair.js";
 import { BleSealError, openBleTask, sealBleResult, type SealKeyPair, type SealedResultMessage } from "./ble-seal.js";
 
 export interface BlePlainRefusal {
@@ -28,6 +32,8 @@ export interface BleSealedResponderDeps {
   /** Whether `requesterId` is allowed here with this pinned seal key. */
   senderAllowed: (requesterId: string, senderKey: Buffer) => boolean;
   run: (task: string) => Promise<{ ok: boolean; output: string; durationMs: number }>;
+  /** Answers sealed pairing steps (ble-pair.ts); without it they are treated like any request. */
+  pair?: Pick<BlePairing, "handle">;
   maxTaskBytes?: number;
   perRequester?: number;
   windowMs?: number;
@@ -56,12 +62,18 @@ export function bleSealedResponder(deps: BleSealedResponderDeps): (msg: unknown)
     } catch (err) {
       return refuse(err instanceof BleSealError ? err.reason : "seal_invalid");
     }
-    if (!deps.senderAllowed(opened.requesterId, opened.senderKey)) return refuse("not_allowed");
     const t = now();
     if (Math.abs(t - opened.issuedAtMs) > maxSkewMs) return refuse("proof_expired");
     for (const [k, until] of seen) if (until < t) seen.delete(k);
     const key = `${opened.requestId}|${(msg as { epk?: string }).epk}`;
     if (seen.has(key)) return refuse("request_replayed");
+    const pairStep = deps.pair ? parseBlePairTask(opened.task) : null;
+    if (pairStep && deps.pair) {
+      seen.set(key, opened.issuedAtMs + maxSkewMs);
+      const r = deps.pair.handle(opened, pairStep);
+      return sealBleResult(opened.replyKey, opened.requestId, deps.agentId, { status: r.status, output: r.output, cpuSeconds: 0 });
+    }
+    if (!deps.senderAllowed(opened.requesterId, opened.senderKey)) return refuse("not_allowed");
     const mine = (hits.get(opened.requesterId) ?? []).filter((x) => x > t - windowMs);
     if (mine.length >= perRequester) {
       hits.set(opened.requesterId, mine);

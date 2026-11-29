@@ -14,6 +14,8 @@ export interface BLEAdvertisement {
   meshTokenHash?: string;
   /** This device's seal key (base64), published in the identity characteristic (ble-seal.ts). */
   sealKey?: string;
+  /** The pairing exchange it speaks (ble-pair.ts: 2), published next to the seal key. */
+  pair?: number;
 }
 
 export type TaskRequestHandler = (req: BLETaskRequest) => Promise<BLETaskResponse>;
@@ -92,7 +94,8 @@ export class MockBLETransport implements BLETransport {
         deviceType: ad.deviceType,
         rssi: -50,
         lastSeenMs: Date.now(),
-        ...(ad.sealKey ? { sealKey: ad.sealKey } : {})
+        ...(ad.sealKey ? { sealKey: ad.sealKey } : {}),
+        ...(ad.pair ? { pair: ad.pair } : {})
       });
     }
     return peers;

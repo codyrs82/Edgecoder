@@ -73,6 +73,7 @@ import { autoUpdateSetting } from "../install/update-schedule.js";
 import { startUpdateDrain } from "./update-drain.js";
 import { createLocalForwarder, type LocalForwarderBle } from "./local-forwarder.js";
 import { bleOfflineLink as makeBleOfflineLink } from "../mesh/ble/ble-offline-link.js";
+import { BLE_PAIR_VERSION, BlePairing } from "../mesh/ble/ble-pair.js";
 import { loadBleOfflineConsent, pinnedSealKey } from "../mesh/ble/ble-offline-consent.js";
 import { bleSealKeyPairFromPem } from "../mesh/ble/ble-seal.js";
 import { bleSealedResponder } from "../mesh/ble/ble-sealed-responder.js";
@@ -2138,11 +2139,16 @@ async function loop(): Promise<void> {
         meshTokenHash: computeMeshTokenHash(),
         // Published so the user can pin it when allowing this Mac on another device (ble-seal.ts).
         sealKey: bleSealKey.publicKey.toString("base64"),
+        // It speaks the pairing-code exchange (ble-pair.ts).
+        pair: BLE_PAIR_VERSION,
       });
       bleTransport.startScanning();
       // The app's calls while the network is out of reach: allowed nearby devices only, sealed to the
       // key pinned for each, free (no co-sign).
-      bleOfflineLink = makeBleOfflineLink({ agentId: AGENT_ID, transport: bleTransport, ownKey: bleSealKey });
+      // Pairing codes: the exchange run when the user taps Allow here, and the one answered when
+      // another device's user taps Allow for this Mac (ble-pair.ts).
+      const blePairing = new BlePairing({ agentId: AGENT_ID, ownKey: bleSealKey, transport: bleTransport, name: () => hostname().replace(/\.local$/, ""), log: (line) => console.warn(line) });
+      bleOfflineLink = makeBleOfflineLink({ agentId: AGENT_ID, transport: bleTransport, ownKey: bleSealKey, pairing: blePairing });
       // Sealed requests: admitted without a mesh token from a device on this Mac's own list whose
       // pinned key the request proves (ble-sealed-responder.ts). Free: no co-sign.
       const answerSealed = bleSealedResponder({
@@ -2154,6 +2160,7 @@ async function loop(): Promise<void> {
           const response = await providers.current().generate({ prompt: task });
           return { ok: true, output: response.text, durationMs: Date.now() - started };
         },
+        pair: blePairing,
         log: (line) => console.warn(line),
       });
 

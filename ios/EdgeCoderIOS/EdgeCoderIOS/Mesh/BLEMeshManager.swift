@@ -30,6 +30,8 @@ struct BLEPeer {
     var lastSeenAt: Date
     /// The seal key it publishes (base64, BLESeal), pinned when the user allows it.
     var sealKey: String? = nil
+    /// The pairing-code exchange it speaks (BLEPair.version); nil: allowed without a code.
+    var pair: Int? = nil
 }
 
 /// Closure type for handling incoming BLE task requests.
@@ -70,8 +72,14 @@ final class BLEMeshManager: NSObject, ObservableObject {
     var signingKey: Curve25519.Signing.PrivateKey?
     /// This device's seal key for sealed requests, derived from the agent key (stable across launches).
     private var sealKey: Curve25519.KeyAgreement.PrivateKey? { signingKey.map(BLESeal.sealKey(from:)) }
-    /// This device's public seal key (base64), as published in its identity: for pairing codes (BLEPairCode).
-    var ownSealKeyBase64: String? { sealKey?.publicKey.rawRepresentation.base64EncodedString() }
+    /// Pairing codes (BLEPair): pairings other devices asked for, answered whether or not serving.
+    private var pairResponder: BLEPairResponder?
+    private var pairResponderKey: Data?
+    /// Pairings with a code another device asked for ("Allow <name>? Code 123 456" in Settings).
+    @Published private(set) var incomingPairs: [BLEPairSession] = []
+    /// Pairings started here whose code checked out, until allowed or cancelled.
+    private var outgoingPairs: [String: BLEPairSession] = [:]
+    private var outgoingPairHits: [String: [Date]] = [:]
     /// Sealed requests already answered (requestId|epk -> when it goes stale), so one can't be replayed.
     private var sealedSeen: [String: Date] = [:]
     private static let sealedMaxSkew: TimeInterval = 120
@@ -239,6 +247,8 @@ final class BLEMeshManager: NSObject, ObservableObject {
         // (BLESeal in OfflineLedger.swift, src/mesh/ble/ble-seal.ts).
         if let key = sealKey {
             identity["sealKey"] = key.publicKey.rawRepresentation.base64EncodedString()
+            // It speaks the pairing-code exchange (BLEPair, src/mesh/ble/ble-pair.ts).
+            identity["pair"] = BLEPair.version
         }
         let identityData = try? JSONSerialization.data(withJSONObject: identity)
 
@@ -320,6 +330,7 @@ final class BLEMeshManager: NSObject, ObservableObject {
         let modelParamSize = json["modelParamSize"] as? Double ?? 0
         // Its seal key (BLESeal), checked against the key pinned when it was allowed.
         let sealKey = (json["sealKey"] as? String).flatMap { BLEOfflineConsent.isSealKey($0) ? $0 : nil }
+        let pair = (json["pair"] as? Int).flatMap { $0 > 0 && $0 < 100 ? $0 : nil }
 
         // Store peripheral reference for outbound task sending
         if let p = peripheral {
@@ -330,6 +341,7 @@ final class BLEMeshManager: NSObject, ObservableObject {
             discoveredPeers[idx].rssi = rssi
             discoveredPeers[idx].lastSeenAt = Date()
             discoveredPeers[idx].sealKey = sealKey
+            discoveredPeers[idx].pair = pair
         } else {
             discoveredPeers.append(BLEPeer(
                 agentId: agentId,
@@ -341,7 +353,8 @@ final class BLEMeshManager: NSObject, ObservableObject {
                 deviceType: "laptop",
                 rssi: rssi,
                 lastSeenAt: Date(),
-                sealKey: sealKey
+                sealKey: sealKey,
+                pair: pair
             ))
             print("[BLE] discovered peer: \(agentId) (model: \(model), rssi: \(rssi))")
         }
@@ -466,8 +479,7 @@ final class BLEMeshManager: NSObject, ObservableObject {
             let refusal: [String: Any] = ["requestId": requestId, "providerId": providerId, "status": "failed", "output": reason, "cpuSeconds": 0, "providerSignature": ""]
             if let data = try? JSONSerialization.data(withJSONObject: refusal) { sendNotify(data, to: central, label: "sealed \(requestId)") }
         }
-        guard isServing else { return refuse(HostingPowerPolicy.notChargingReply) }
-        guard let own = sealKey, let handler = taskHandler else { return refuse("unavailable") }
+        guard let own = sealKey else { return refuse("unavailable") }
         let opened: BLESeal.OpenedRequest
         do {
             opened = try BLESeal.openRequest(json, own: own)
@@ -478,12 +490,27 @@ final class BLEMeshManager: NSObject, ObservableObject {
         } catch {
             return refuse("seal_invalid")
         }
-        guard consentStore.load().admitsSealed(requesterId: opened.requesterId, senderKey: opened.senderKey) else { return refuse("not_allowed") }
         let now = Date()
         sealedSeen = sealedSeen.filter { $0.value > now }
         guard abs(now.timeIntervalSince1970 * 1000 - opened.issuedAtMs) <= Self.sealedMaxSkew * 1000 else { return refuse("proof_expired") }
         let seenKey = "\(opened.requestId)|\(json["epk"] as? String ?? "")"
         guard sealedSeen[seenKey] == nil else { return refuse("request_replayed") }
+        // A pairing step (BLEPair): answered from any device, since pairing is how one gets allowed;
+        // it runs nothing, only shows a code the user then confirms here or not.
+        if let step = BLEPair.parseTask(opened.task) {
+            sealedSeen[seenKey] = now.addingTimeInterval(Self.sealedMaxSkew)
+            let responder = pairResponderFor(own)
+            let r = responder.handle(requesterId: opened.requesterId, senderKey: opened.senderKey, step: step)
+            incomingPairs = responder.sessions
+            if let sealed = try? BLESeal.sealReply(replyKey: opened.replyKey, requestId: opened.requestId, providerId: providerId, plaintext: BLESeal.replyPlaintext(ok: r.ok, output: r.output, cpuSeconds: 0)),
+               let data = try? JSONSerialization.data(withJSONObject: sealed) {
+                sendNotify(data, to: central, label: "pair \(opened.requestId)")
+            }
+            return
+        }
+        guard isServing else { return refuse(HostingPowerPolicy.notChargingReply) }
+        guard let handler = taskHandler else { return refuse("unavailable") }
+        guard consentStore.load().admitsSealed(requesterId: opened.requesterId, senderKey: opened.senderKey) else { return refuse("not_allowed") }
         let recent = (sealedHits[opened.requesterId] ?? []).filter { now.timeIntervalSince($0) < Self.sealedWindow }
         guard recent.count < Self.sealedPerRequester else {
             sealedHits[opened.requesterId] = recent
@@ -753,6 +780,87 @@ final class BLEMeshManager: NSObject, ObservableObject {
         }
         lastBLETaskResult = reply.ok ? "" : reply.output
         return reply.ok ? (true, reply.output, nil) : (false, "", String(reply.output.prefix(200)))
+    }
+
+    private func pairResponderFor(_ own: Curve25519.KeyAgreement.PrivateKey) -> BLEPairResponder {
+        let pub = own.publicKey.rawRepresentation
+        if let r = pairResponder, pairResponderKey == pub { return r }
+        let r = BLEPairResponder(ownPublicKey: pub)
+        pairResponder = r
+        pairResponderKey = pub
+        return r
+    }
+
+    enum PairOutcome: Equatable {
+        case code(BLEPairSession)
+        /// It doesn't speak the exchange (an older version): it can be allowed, without a code.
+        case unsupported
+        /// Its nonce didn't match its commitment: aborted, nothing allowed.
+        case mismatch
+        case failed(String)
+    }
+
+    /// Allow's first step (BLEPair): run commit / reveal with a nearby device, sealed to the key it
+    /// advertises, and show the code only when its commitment checks out.
+    func pair(withAgentId agentId: String, myName: String?) async -> PairOutcome {
+        guard let peer = discoveredPeers.first(where: { $0.agentId == agentId }), let peripheral = peripheralsByAgentId[agentId] else { return .failed("not nearby") }
+        guard let advertised = peer.sealKey, let peerKey = Data(base64Encoded: advertised), peer.pair == BLEPair.version else { return .unsupported }
+        guard let me = currentAgentId, let own = sealKey else { return .failed("no agent key") }
+        let started = Date()
+        let recent = (outgoingPairHits[agentId] ?? []).filter { started.timeIntervalSince($0) < 60 }
+        guard recent.count < 3 else { return .failed("rate_limited") }
+        outgoingPairHits[agentId] = recent + [started]
+        let pairId = BLEPair.randomBytes(16).map { String(format: "%02x", $0) }.joined()
+        func step(_ s: BLEPair.Step, _ n: Int) async -> [String: Any]? {
+            let requestId = "ble-pair-\(pairId)-\(n)"
+            guard let sealed = try? BLESeal.sealRequest(responderKey: peerKey, sender: own, requestId: requestId, requesterId: me,
+                                                        plaintext: BLESeal.requestPlaintext(task: BLEPair.task(s), issuedAtMs: Int64(Date().timeIntervalSince1970 * 1000))),
+                  let payload = try? JSONSerialization.data(withJSONObject: sealed.message),
+                  let data = await exchange(with: peripheral, payload: payload, requestId: requestId, timeoutSeconds: 20),
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let reply = BLESeal.openReply(json, replyKey: sealed.replyKey, requestId: requestId), reply.ok,
+                  let body = (try? JSONSerialization.jsonObject(with: Data(reply.output.utf8))) as? [String: Any] else { return nil }
+            return body
+        }
+        guard let c = await step(.commit(pairId: pairId, name: myName), 1), let cb = (c["cb"] as? String).flatMap({ Data(base64Encoded: $0) }) else {
+            return .failed("no code from it")
+        }
+        let na = BLEPair.randomBytes(BLEPair.nonceBytes)
+        guard let r = await step(.reveal(pairId: pairId, na: na), 2), let nb = (r["nb"] as? String).flatMap({ Data(base64Encoded: $0) }) else {
+            return .failed("no code from it")
+        }
+        guard let code = BLEPair.finish(cb: cb, nb: nb, requesterKey: own.publicKey.rawRepresentation, responderKey: peerKey, na: na) else {
+            print("[BLE] pairing with \(agentId) aborted: its nonce doesn't match its commitment")
+            return .mismatch
+        }
+        guard Date().timeIntervalSince(started) < BLEPair.ttl else { return .failed("timed out") }
+        let session = BLEPairSession(pairId: pairId, role: .outgoing, agentId: agentId, sealKey: advertised, name: nil, code: code, expiresAt: started.addingTimeInterval(BLEPair.ttl))
+        outgoingPairs[pairId] = session
+        return .code(session)
+    }
+
+    /// Allow (pin the key the exchange proved) or cancel a pairing, started here or asked by another
+    /// device. Returns the saved list; nil when the pairing timed out.
+    func confirmPair(_ pairId: String, accept: Bool, name: String?) -> BLEOfflineConsent? {
+        let now = Date()
+        let session = outgoingPairs[pairId] ?? incomingPairs.first(where: { $0.pairId == pairId })
+        outgoingPairs[pairId] = nil
+        pairResponder?.close(pairId)
+        incomingPairs = pairResponder?.sessions ?? []
+        guard let s = session, s.expiresAt > now else { return nil }
+        var c = consentStore.load()
+        guard accept else { return c }
+        let typed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosen = !typed.isEmpty ? typed : (s.name ?? BLEOfflineConsent.defaultDeviceName(s.agentId))
+        c.devices.removeAll { $0.agentId == s.agentId }
+        c.devices.append(BLEOfflineDevice(agentId: s.agentId, name: chosen, sealKey: s.sealKey))
+        return consentStore.save(c)
+    }
+
+    /// Drop timed-out pairings another device asked for.
+    func refreshPairs() {
+        incomingPairs = pairResponder?.sessions ?? []
+        outgoingPairs = outgoingPairs.filter { $0.value.expiresAt > Date() }
     }
 
     /// Requester side of the co-sign step (#63): build the final transaction, have the provider sign

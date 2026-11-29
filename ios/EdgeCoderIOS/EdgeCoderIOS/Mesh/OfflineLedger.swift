@@ -372,22 +372,44 @@ enum BLESeal {
     }
 }
 
-// MARK: - Pairing code (src/mesh/ble/ble-pair-code.ts)
+// MARK: - Pairing codes (src/mesh/ble/ble-pair.ts)
 
-/// The short code both screens show when allowing a nearby device, so the user can check it's the
-/// right one (like Bluetooth pairing). Same as src/mesh/ble/ble-pair-code.ts, checked against
-/// tests/security/fixtures/ble-pair-code-vectors.json by BLEPairCodeVectorsTests:
-///   sort the two 32-byte seal keys bytewise; h = SHA-256("edgecoder-ble-pair-v1" || k1 || k2);
-///   code = (h[0..4] as a big-endian UInt32) mod 1_000_000, 6 digits, shown "123 456".
-enum BLEPairCode {
-    static let domain = "edgecoder-ble-pair-v1"
+/// Pairing codes (edgecoder-ble-pair v2), as src/mesh/ble/ble-pair.ts: when the user allows a nearby
+/// device, both screens show the same 6-digit code. Fresh nonces behind a commitment, carried in two
+/// sealed requests (BLESeal), so an impostor gets one 1-in-a-million guess per attempt:
+///   1. A -> B {edgecoderPair:2, step:"commit", pairId, name?}; B replies {cb},
+///      cb = SHA-256("edgecoder-ble-pair-commit-v1" || pkB || pkA || Nb)
+///   2. A -> B {edgecoderPair:2, step:"reveal", pairId, na}; B replies {nb}; A checks cb.
+///   code = uint32_be(SHA-256("edgecoder-ble-pair-v2" || k1 || k2 || Na || Nb)[0..4]) mod 1_000_000,
+///          k1 <= k2 the two seal keys sorted bytewise, shown "123 456".
+/// Checked against tests/security/fixtures/ble-pair-code-vectors.json by BLEPairCodeVectorsTests.
+enum BLEPair {
+    static let version = 2
+    static let commitDomain = "edgecoder-ble-pair-commit-v1"
+    static let codeDomain = "edgecoder-ble-pair-v2"
+    static let ttl: TimeInterval = 60
+    static let nonceBytes = 16
 
-    static func code(_ a: Data, _ b: Data) -> String? {
-        guard a.count == 32, b.count == 32 else { return nil }
-        let (k1, k2) = a.lexicographicallyPrecedes(b) ? (a, b) : (b, a)
-        var input = Data(domain.utf8)
+    enum Step: Equatable {
+        case commit(pairId: String, name: String?)
+        case reveal(pairId: String, na: Data)
+    }
+
+    static func commit(responderKey: Data, requesterKey: Data, nb: Data) -> Data {
+        var input = Data(commitDomain.utf8)
+        input.append(responderKey)
+        input.append(requesterKey)
+        input.append(nb)
+        return Data(SHA256.hash(data: input))
+    }
+
+    static func code(_ a: Data, _ b: Data, na: Data, nb: Data) -> String {
+        let (k1, k2) = b.lexicographicallyPrecedes(a) ? (b, a) : (a, b)
+        var input = Data(codeDomain.utf8)
         input.append(k1)
         input.append(k2)
+        input.append(na)
+        input.append(nb)
         let h = Array(SHA256.hash(data: input))
         let n = (UInt32(h[0]) << 24) | (UInt32(h[1]) << 16) | (UInt32(h[2]) << 8) | UInt32(h[3])
         let raw = String(n % 1_000_000)
@@ -395,11 +417,139 @@ enum BLEPairCode {
         return "\(digits.prefix(3)) \(digits.suffix(3))"
     }
 
-    /// The code for two base64 seal keys, or nil when either isn't one.
-    static func code(ownSealKey: String?, peerSealKey: String?) -> String? {
-        guard let o = ownSealKey, let p = peerSealKey, BLEOfflineConsent.isSealKey(o), BLEOfflineConsent.isSealKey(p),
-              let a = Data(base64Encoded: o), let b = Data(base64Encoded: p) else { return nil }
-        return code(a, b)
+    static func isPairId(_ s: String) -> Bool {
+        s.count == 32 && s.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+
+    static func randomBytes(_ n: Int) -> Data {
+        Data((0..<n).map { _ in UInt8.random(in: 0...255) })
+    }
+
+    /// A pairing step carried as a sealed request's task, or nil for anything else.
+    static func parseTask(_ task: String) -> Step? {
+        guard task.hasPrefix("{"), task.contains("edgecoderPair"),
+              let o = (try? JSONSerialization.jsonObject(with: Data(task.utf8))) as? [String: Any],
+              (o["edgecoderPair"] as? Int) == version,
+              let pairId = o["pairId"] as? String, isPairId(pairId) else { return nil }
+        switch o["step"] as? String {
+        case "commit":
+            let name = (o["name"] as? String).map(BLEOfflineConsent.cleanName) ?? ""
+            return .commit(pairId: pairId, name: name.isEmpty ? nil : name)
+        case "reveal":
+            guard let b64 = o["na"] as? String, let na = Data(base64Encoded: b64), na.count == nonceBytes, na.base64EncodedString() == b64 else { return nil }
+            return .reveal(pairId: pairId, na: na)
+        default:
+            return nil
+        }
+    }
+
+    static func task(_ step: Step) -> String {
+        var o: [String: Any] = ["edgecoderPair": version]
+        switch step {
+        case let .commit(pairId, name):
+            o["step"] = "commit"
+            o["pairId"] = pairId
+            if let name, !name.isEmpty { o["name"] = String(name.prefix(60)) }
+        case let .reveal(pairId, na):
+            o["step"] = "reveal"
+            o["pairId"] = pairId
+            o["na"] = na.base64EncodedString()
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Requester: the code, only when B's revealed nonce matches its commitment (nil: abort).
+    static func finish(cb: Data, nb: Data, requesterKey: Data, responderKey: Data, na: Data) -> String? {
+        guard cb.count == 32, nb.count == nonceBytes, commit(responderKey: responderKey, requesterKey: requesterKey, nb: nb) == cb else { return nil }
+        return code(requesterKey, responderKey, na: na, nb: nb)
+    }
+}
+
+/// An open pairing with its code: started here (outgoing) or asked by another device (incoming).
+struct BLEPairSession: Equatable, Identifiable {
+    enum Role: Equatable { case outgoing, incoming }
+    let pairId: String
+    let role: Role
+    /// The other device's agent id and the seal key the exchange proved.
+    let agentId: String
+    let sealKey: String
+    var name: String?
+    let code: String
+    let expiresAt: Date
+    var id: String { pairId }
+}
+
+/// The responder side of BLEPair (ble-pair.ts BlePairing.handle): 3 pairings a minute per device,
+/// 4 open at once, 60 s each, pair ids never reused, and a reveal from another device or key, or a
+/// second reveal, aborts the pairing.
+final class BLEPairResponder {
+    private struct Incoming {
+        let pairId: String
+        let agentId: String
+        let key: Data
+        let name: String?
+        let nb: Data
+        var code: String?
+        let expiresAt: Date
+    }
+
+    private let ownPublicKey: Data
+    private let now: () -> Date
+    private let random: (Int) -> Data
+    private var incoming: [String: Incoming] = [:]
+    private var seenIds: [String: Date] = [:]
+    private var hits: [String: [Date]] = [:]
+
+    init(ownPublicKey: Data, now: @escaping () -> Date = Date.init, random: @escaping (Int) -> Data = BLEPair.randomBytes) {
+        self.ownPublicKey = ownPublicKey
+        self.now = now
+        self.random = random
+    }
+
+    private func sweep(_ t: Date) {
+        incoming = incoming.filter { $0.value.expiresAt > t }
+        seenIds = seenIds.filter { $0.value > t }
+        hits = hits.filter { $0.value.contains { t.timeIntervalSince($0) < 60 } }
+    }
+
+    func handle(requesterId: String, senderKey: Data, step: BLEPair.Step) -> (ok: Bool, output: String) {
+        let t = now()
+        sweep(t)
+        switch step {
+        case let .commit(pairId, name):
+            guard seenIds[pairId] == nil else { return (false, "pair_replayed") }
+            let recent = (hits[requesterId] ?? []).filter { t.timeIntervalSince($0) < 60 }
+            guard recent.count < 3 else { return (false, "rate_limited") }
+            hits[requesterId] = recent + [t]
+            guard incoming.count < 4 else { return (false, "pair_busy") }
+            seenIds[pairId] = t.addingTimeInterval(600)
+            let nb = random(BLEPair.nonceBytes)
+            incoming[pairId] = Incoming(pairId: pairId, agentId: requesterId, key: senderKey, name: name, nb: nb, code: nil, expiresAt: t.addingTimeInterval(BLEPair.ttl))
+            let cb = BLEPair.commit(responderKey: ownPublicKey, requesterKey: senderKey, nb: nb).base64EncodedString()
+            return (true, "{\"cb\":\"\(cb)\"}")
+        case let .reveal(pairId, na):
+            guard var s = incoming[pairId] else { return (false, "pair_unknown") }
+            guard s.agentId == requesterId, s.key == senderKey, s.code == nil else {
+                incoming[pairId] = nil
+                return (false, "pair_aborted")
+            }
+            s.code = BLEPair.code(ownPublicKey, s.key, na: na, nb: s.nb)
+            incoming[pairId] = s
+            return (true, "{\"nb\":\"\(s.nb.base64EncodedString())\"}")
+        }
+    }
+
+    /// Pairings another device asked for, revealed and not timed out.
+    var sessions: [BLEPairSession] {
+        sweep(now())
+        return incoming.values.compactMap { s in
+            s.code.map { BLEPairSession(pairId: s.pairId, role: .incoming, agentId: s.agentId, sealKey: s.key.base64EncodedString(), name: s.name, code: $0, expiresAt: s.expiresAt) }
+        }.sorted { $0.expiresAt < $1.expiresAt }
+    }
+
+    func close(_ pairId: String) {
+        incoming[pairId] = nil
     }
 }
 

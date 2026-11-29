@@ -1,72 +1,138 @@
 {
-  "domain": "edgecoder-ble-pair-v1",
-  "derivation": "sort the two 32-byte X25519 seal keys bytewise; h = SHA-256(domain || k1 || k2); code = uint32_be(h[0..4]) mod 1000000, 6 digits zero-padded, shown as \"123 456\"",
+  "domain": "edgecoder-ble-pair-v2",
+  "commitDomain": "edgecoder-ble-pair-commit-v1",
+  "derivation": "cb = SHA-256(commitDomain || pkB || pkA || nb), pkB the responder's key, pkA the requester's; code = uint32_be(SHA-256(domain || k1 || k2 || na || nb)[0..4]) mod 1000000, k1 <= k2 the two 32-byte seal keys sorted bytewise, 6 digits zero-padded, shown \"123 456\"; na, nb 16 bytes",
   "vectors": [
     {
-      "note": "seal fixture responder + sender",
-      "a": "rmli5KWTKHv8axZVPJj16qDB2N7tDkFEw/Wadz3LiQU=",
-      "b": "w/8XAvakvBmHqhyjz99RCjAj2Qk6QvF7PacyeE7gMiA=",
-      "code": "822 088"
+      "note": "seal fixture: requester = sender, responder = responder",
+      "requesterKey": "w/8XAvakvBmHqhyjz99RCjAj2Qk6QvF7PacyeE7gMiA=",
+      "responderKey": "rmli5KWTKHv8axZVPJj16qDB2N7tDkFEw/Wadz3LiQU=",
+      "na": "EREREREREREREREREREREQ==",
+      "nb": "IiIiIiIiIiIiIiIiIiIiIg==",
+      "commitHex": "0c11af97022031bb44135d7ec65173fd3ccf539a103e4472c656a59a8d583114",
+      "code": "246 957"
     },
     {
-      "note": "all 0x01 + all 0x02",
-      "a": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-      "b": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
-      "code": "461 297"
+      "note": "same keys, other nonces",
+      "requesterKey": "w/8XAvakvBmHqhyjz99RCjAj2Qk6QvF7PacyeE7gMiA=",
+      "responderKey": "rmli5KWTKHv8axZVPJj16qDB2N7tDkFEw/Wadz3LiQU=",
+      "na": "IiIiIiIiIiIiIiIiIiIiIg==",
+      "nb": "EREREREREREREREREREREQ==",
+      "commitHex": "9204cfa95a4dfef32792662abc8fa9a0c01a7e3c49f5662061dd741166830721",
+      "code": "103 039"
     },
     {
-      "note": "all 0x02 + all 0x01 (swapped order, same code)",
-      "a": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
-      "b": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-      "code": "461 297"
+      "note": "all 0x01 requester, all 0x02 responder",
+      "requesterKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "responderKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "na": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "nb": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "commitHex": "a6ebbb67c0a7d4e70ec95292be8dfef45214afc1981ba2e20d9876a087e42d17",
+      "code": "164 725"
     },
     {
-      "note": "keys differ only in the last byte",
-      "a": "f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/fwA=",
-      "b": "f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/fwE=",
-      "code": "599 035"
+      "note": "all 0x02 requester, all 0x01 responder (roles swapped)",
+      "requesterKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "responderKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "na": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "nb": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "commitHex": "fe67229849275a407f1bca8a65cd2125b7d6a4d8e0a860587e57dabe66a72e24",
+      "code": "164 725"
     },
     {
-      "note": "same key twice",
-      "a": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
-      "b": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
-      "code": "121 932"
+      "note": "derived 0",
+      "requesterKey": "7cCQnukTOJik1YaPY/5CIIH8D+qFXIYES0YwgF9yvyw=",
+      "responderKey": "fuQ9/XqXy5rT04oXhMmri/1fYhGuNfyvOdN+zC2GPDI=",
+      "na": "5HNNWgF+wGThKxJAR5UnPg==",
+      "nb": "leG1qvRAKpHevyTFpfCzQA==",
+      "commitHex": "d5dd7a48abdffa637c51f97442120fc2d017042f5b89fb0621f73e5212c1a216",
+      "code": "456 678"
     },
     {
-      "note": "derived pair 0",
-      "a": "sQJyqQi43z77Dgeln0c0jc1b85d+OjnwxR+vVvxpWpI=",
-      "b": "moGbLUUL4YYzNpOh3olNSOhyF4wZHy+sXzSju6QIbmc=",
-      "code": "565 498"
+      "note": "derived 1",
+      "requesterKey": "xcymqiEpS/x1HkQNH6MAXX+gZFiXoPtxoxTtAsq0hXQ=",
+      "responderKey": "+JREKFFvWNgDYtcFQelc5F8wE/X64/Tj2cxIzynGTLc=",
+      "na": "i3AhCVSvrTYsYd78uFwGBQ==",
+      "nb": "JTzkKi1PI6q35tWghj5y8w==",
+      "commitHex": "d9d5f30600e0a01d1ffe4fa1b26f68c74ff3a5d8876372a52126660fcb2db50c",
+      "code": "361 861"
     },
     {
-      "note": "derived pair 1",
-      "a": "1MGJmI5J41gPX/Zqw+I6RMjVse8xkmSEuZavpCumca4=",
-      "b": "t1j5mB7YwHXsObFOl8beC8HYZKwLADGIv/m9ah/bWQM=",
-      "code": "952 680"
+      "note": "derived 2",
+      "requesterKey": "4AgEMM0AQvG9eZKEVTTZ/YhJQsr82dUS7wBpLwS3esE=",
+      "responderKey": "H/gg8vkvCgu5odOCG8tNbyXhmt56wwvjVJ8u3JTlFU8=",
+      "na": "wQGLEtqZkv+1qicrQiVkUw==",
+      "nb": "LOenYCzoBfNWtXhEgQgTnQ==",
+      "commitHex": "124dcbf8154d8835e3e3699f1dd28155eb3e112a9179bbe14f1ab51c1a5b017d",
+      "code": "132 288"
     },
     {
-      "note": "derived pair 2",
-      "a": "FBlntjKbEVE74ooAdNjxYgid+uAHIzcqo9CerfwgUCk=",
-      "b": "UducdhUCvDLHGEfbDgsYw3/Dsv4i1NAyomLVvtI+PbM=",
-      "code": "006 164"
+      "note": "derived 3",
+      "requesterKey": "MQSWVUYK1aW/Qi/zP6/3f+WNsCk+gZXNSmP0MApKPy4=",
+      "responderKey": "whWreGnijG69Hr9JPh7s0Lu8+dHlnMg/Zn1n5GsN2V4=",
+      "na": "ug6zv2Dv2JYQzWzpg+nJAg==",
+      "nb": "Yh7/fTIm6FsUCmXL9C2flw==",
+      "commitHex": "1eceaefb7aa2e5274422e99de2f124599bf81b83bf93c98bd80f337fbea2d604",
+      "code": "715 757"
     },
     {
-      "note": "derived pair 3",
-      "a": "slQh2wQrbT1symFJcEQ8vZuNc+pwPKTcbvg2EFVgM08=",
-      "b": "fvSVIy5mKNb4tr75tClC3fCuHz+OUkBg5FhZFoSrQvY=",
-      "code": "887 600"
+      "note": "derived 4",
+      "requesterKey": "WIQAi0pSuoEDhYlfdmfvLyxGw1batls4Hf1UnzfRPgY=",
+      "responderKey": "lDjM9UFKiNiSHiLDXC6R9bgnJayOQF2RoioKdHXz53M=",
+      "na": "P8N7C0nzY/etFMqM0GObfw==",
+      "nb": "KsjT6+HSrEUfkjhfEPFHUA==",
+      "commitHex": "a2046cecacbc49dfe7e4eec21a6f821919df3040cd9e7e183330c21cef02d83e",
+      "code": "692 801"
     },
     {
-      "note": "derived pair 4",
-      "a": "0qVzy0shjwrSjfJvEeWHS9VAGzr93rfnZ4wZKjSfk8w=",
-      "b": "z+g4LXxpyC/JwMNf/G6GWFASpgshykxe3ER68F/XXdI=",
-      "code": "261 823"
+      "note": "derived 5",
+      "requesterKey": "4hktoGop1w9abj1FmGaVf+5r4W0du8OzMNmLAH1YYwE=",
+      "responderKey": "pi9WMxQEkirSDhgsvcTcFn41L1zdXMKKlBphMdKSibw=",
+      "na": "Z0q4YTcI6jh87+SaFS9YJw==",
+      "nb": "bIBHXJcXSni1so5Y0oQKeg==",
+      "commitHex": "0012004586cf0872ecbcb35e996804ceca17d25d30e18b818f77db7287667e94",
+      "code": "483 634"
     },
     {
-      "note": "derived pair 5",
-      "a": "Y99l4IFNwFPFCXs/FNIdO3x6KtrrboBLJCsELVvcFD4=",
-      "b": "f5kDGNMi+sBgEJoORGn7NH9pS1LbDd6coVe9WNK5aTU=",
-      "code": "196 386"
+      "note": "derived 6",
+      "requesterKey": "zdtPXeziRU590Mmo/XSJglSCEVKPD2A4UihKwrNVu/o=",
+      "responderKey": "D/ia6MgYc7B9FnPTA8WHKPZjaBV78oFVx/KGSEemiuY=",
+      "na": "YjYdBBhkf9aVV6GJkQPwpg==",
+      "nb": "xiyBs4sd7W64V/Gr2cTWAg==",
+      "commitHex": "f8f3ed0f0fd362054fcd652bf4833e5165deaa2b99d4bd96f4eb382c58c18696",
+      "code": "180 346"
+    },
+    {
+      "note": "derived 7",
+      "requesterKey": "fnisiDSXobNBjaOCvnnKWJ2utehQfvMdwkjkihBSKN4=",
+      "responderKey": "lXyUDAYTg+73/hwrp8QWuo4U1WT80X7SRnMXswq07nw=",
+      "na": "WzRLKb0kjAykZipg1KNNyw==",
+      "nb": "CxlLaxAcBoRKdPwBohBogw==",
+      "commitHex": "02f037a616efb7a99d16a17cc8821e544901b02e0702976ed682cc328bc04449",
+      "code": "182 340"
     }
-  ]
+  ],
+  "tasks": {
+    "valid": [
+      {
+        "task": "{\"edgecoderPair\":2,\"step\":\"commit\",\"pairId\":\"00112233445566778899aabbccddeeff\",\"name\":\"Cody's Mac\"}",
+        "step": "commit",
+        "pairId": "00112233445566778899aabbccddeeff",
+        "name": "Cody's Mac"
+      },
+      {
+        "task": "{\"step\":\"reveal\",\"pairId\":\"00112233445566778899aabbccddeeff\",\"na\":\"EREREREREREREREREREREQ==\",\"edgecoderPair\":2}",
+        "step": "reveal",
+        "pairId": "00112233445566778899aabbccddeeff",
+        "na": "EREREREREREREREREREREQ=="
+      }
+    ],
+    "invalid": [
+      "{\"edgecoderPair\":1,\"step\":\"commit\",\"pairId\":\"00112233445566778899aabbccddeeff\"}",
+      "{\"edgecoderPair\":2,\"step\":\"commit\",\"pairId\":\"short\"}",
+      "{\"edgecoderPair\":2,\"step\":\"reveal\",\"pairId\":\"00112233445566778899aabbccddeeff\",\"na\":\"AAAA\"}",
+      "{\"edgecoderPair\":2,\"step\":\"other\",\"pairId\":\"00112233445566778899aabbccddeeff\"}",
+      "What's the weather? edgecoderPair"
+    ]
+  }
 }
