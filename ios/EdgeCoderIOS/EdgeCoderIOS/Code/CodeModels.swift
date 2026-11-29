@@ -781,7 +781,7 @@ enum CodeError: Error, Equatable, LocalizedError {
 
 /// What the machine list says about a computer that can't be driven.
 enum CodeMachineCopy {
-    static let turnOnHint = "Turn on 'Code from your phone' in the EdgeCoder desktop app."
+    static let turnOnHint = "Turn on 'Code from your phone' in the desktop app."
 
     static func status(_ m: CodeMachine) -> String {
         switch m.availability {
@@ -795,9 +795,9 @@ enum CodeMachineCopy {
     static func hint(_ m: CodeMachine) -> String? {
         switch m.availability {
         case .ready: return nil
-        case .viewOnly: return "You can read sessions but not drive them. \(turnOnHint)"
+        case .viewOnly: return "Read only. \(turnOnHint)"
         case .off: return turnOnHint
-        case .offline: return "Open the EdgeCoder desktop app on this computer to reach it."
+        case .offline: return "Open EdgeCoder on this computer to reach it."
         }
     }
 }

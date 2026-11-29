@@ -63,6 +63,8 @@ struct ChatTabView: View {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-drawerOpen") { drawer.open() }
             if args.contains("-drawerHidden") { DispatchQueue.main.async { drawer.close() } }
+            // -chatFixture: Chat mode on a sample conversation.
+            if ChatFixture.isEnabled { mode = .chat }
             // -codeFixture [-codeScreen projects|session|diff]: Code mode on canned data.
             if CodeFixture.isEnabled {
                 mode = .code
@@ -97,17 +99,14 @@ struct ChatTabView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Button {
+        HStack(spacing: 10) {
+            RoundIconButton(
+                systemName: drawer.isPersistent ? "sidebar.leading" : "line.3.horizontal",
+                label: mode == .chat ? "Chats" : "Code sessions",
+                size: 40
+            ) {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) { drawer.toggle() }
-            } label: {
-                Image(systemName: drawer.isPersistent ? "sidebar.leading" : "line.3.horizontal")
-                    .font(.title3)
-                    .foregroundColor(Theme.textSecondary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
             }
-            .accessibilityLabel(mode == .chat ? "Chats" : "Code sessions")
             .accessibilityHint(drawer.isShowing ? "Hides the list" : "Shows the list")
             .accessibilityFocused($menuButtonFocused)
             .accessibilityIdentifier("drawerButton")
@@ -120,31 +119,25 @@ struct ChatTabView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 200)
+            .frame(maxWidth: 180)
             .accessibilityIdentifier("modeSwitch")
 
             Spacer(minLength: 0)
 
             HStack(spacing: 8) {
                 NetworkBadge(network: networkStatus.network, compact: true)
-                Button {
+                RoundIconButton(
+                    systemName: "square.and.pencil",
+                    label: mode == .chat ? "New chat" : "New code session",
+                    size: 40
+                ) {
                     if mode == .chat { chatCommand = .newChat } else { showNewCodeSession = true }
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.title3)
-                        .foregroundColor(Theme.textSecondary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel(mode == .chat ? "New chat" : "New code session")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
         .background(Theme.bgBase)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.border).frame(height: 0.5)
-        }
     }
 
     // MARK: - Drawer
@@ -190,10 +183,21 @@ struct ChatTabView: View {
             showSettings = true
             drawer.didSelect()
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "person.circle")
-                    .font(.title3)
-                    .foregroundColor(Theme.textSecondary)
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(Theme.bgElevated)
+                    .overlay(Circle().stroke(Theme.borderStrong, lineWidth: 0.5))
+                    .overlay(
+                        Group {
+                            if let initials = Self.initials(sessionStore.user?.email) {
+                                Text(initials).font(.subheadline.weight(.semibold)).foregroundColor(Theme.textPrimary)
+                            } else {
+                                Image(systemName: "person").foregroundColor(Theme.textSecondary)
+                            }
+                        }
+                    )
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Settings")
                         .font(.subheadline.weight(.medium))
@@ -204,15 +208,23 @@ struct ChatTabView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                Image(systemName: "gearshape")
+                    .foregroundColor(Theme.textMuted)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.border).frame(height: 0.5)
-        }
         .accessibilityIdentifier("drawerSettings")
+    }
+
+    /// "CS" from "cody.smith@…", "C" from "cody@…"; nil when signed out.
+    static func initials(_ email: String?) -> String? {
+        guard let local = email?.split(separator: "@").first, !local.isEmpty else { return nil }
+        let parts = local.split(whereSeparator: { ".-_+".contains($0) }).filter { !$0.isEmpty }
+        let letters = parts.prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
+        return letters.isEmpty ? nil : letters
     }
 }

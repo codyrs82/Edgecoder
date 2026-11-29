@@ -22,6 +22,7 @@ struct CodeSessionView: View {
     @State private var confirmUndo = false
     /// Full access was picked: the confirm alert is up.
     @State private var confirmFullAccess = false
+    @FocusState private var draftFocused: Bool
 
     static let pollInterval: UInt64 = 2_500_000_000
 
@@ -81,9 +82,10 @@ struct CodeSessionView: View {
             }
         }
         .background(Theme.bgBase)
-        .navigationTitle(snapshot?.session.title ?? machine?.sessions.first { $0.sessionId == sessionId }?.title ?? "Session")
+        .navigationTitle(sessionTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
+        .toolbarBackground(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom) { bottomBar }
         .refreshable { await refresh() }
         .task {
@@ -111,12 +113,27 @@ struct CodeSessionView: View {
 
     // MARK: - Pieces
 
+    private var sessionTitle: String {
+        snapshot?.session.title ?? machine?.sessions.first { $0.sessionId == sessionId }?.title ?? "Session"
+    }
+
+    /// "edgecoder · main" under the title.
+    private var sessionSubtitle: String? {
+        guard let s = snapshot?.session else { return machine?.name }
+        let line = [s.projectName, s.branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+        return line.isEmpty ? machine?.name : line
+    }
+
+    /// The newest turn that changed files (the "N files changed" chip above the composer).
+    private var lastChangedTurn: CodeMessage? {
+        guard let s = snapshot else { return nil }
+        return (older + s.tail).last { $0.turnId != nil && !$0.changedFiles.isEmpty && !$0.undone }
+    }
+
     private func header(_ s: CodeSessionSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 CodeStatusPill(text: status.label, color: status == .running ? Theme.green : status == .waiting ? Theme.accent : Theme.textMuted)
-                Text([s.session.projectName, s.session.branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .lineLimit(1)
                 Spacer(minLength: 0)
                 Label(s.session.modeLabel, systemImage: s.session.mode == CodeMode.full.rawValue ? "exclamationmark.shield" : "shield.lefthalf.filled")
                     .foregroundColor(s.session.mode == CodeMode.full.rawValue ? Theme.accent : Theme.textMuted)
@@ -130,7 +147,7 @@ struct CodeSessionView: View {
         }
         .font(.caption)
         .foregroundColor(Theme.textMuted)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.bottom, 4)
     }
 
@@ -141,14 +158,18 @@ struct CodeSessionView: View {
             MessageBubble(message: ChatMessage(role: .user, content: m.content))
         case "assistant":
             VStack(alignment: .leading, spacing: 4) {
-                if !m.steps.isEmpty { CodeStepsView(steps: m.steps).padding(.horizontal, 16) }
+                if !m.steps.isEmpty { CodeStepsView(steps: m.steps).padding(.horizontal, 20) }
                 if !m.content.isEmpty { MessageBubble(message: ChatMessage(role: .assistant, content: m.content)) }
                 if let turnId = m.turnId, !m.changedFiles.isEmpty {
                     NavigationLink(value: CodeRoute.diff(agentId: agentId, sessionId: sessionId, turnId: turnId)) {
-                        Label(m.undone ? "\(filesLabel(m.changedFiles.count)) (undone)" : filesLabel(m.changedFiles.count), systemImage: "doc.text.magnifyingglass")
-                            .font(.callout.weight(.medium))
+                        QuietChip {
+                            Image(systemName: "doc.text.magnifyingglass").accessibilityHidden(true)
+                            Text(m.undone ? "\(filesLabel(m.changedFiles.count)) (undone)" : filesLabel(m.changedFiles.count))
+                            Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+                        }
                     }
-                    .padding(.horizontal, 16)
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
                     .accessibilityHint("Shows what this turn changed")
                 } else if m.undone {
                     Text("Undone")
@@ -172,7 +193,7 @@ struct CodeSessionView: View {
 
     private func runningView(_ r: CodeRunningTurn) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !r.steps.isEmpty { CodeStepsView(steps: r.steps, expanded: true).padding(.horizontal, 16) }
+            if !r.steps.isEmpty { CodeStepsView(steps: r.steps, expanded: true).padding(.horizontal, 20) }
             MessageBubble(message: ChatMessage(role: .assistant, content: r.text), streaming: status == .running, statusText: status == .waiting ? "Waiting for your approval" : "Working on your computer…")
         }
     }
@@ -229,6 +250,9 @@ struct CodeSessionView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            FloatingTitlePill(title: sessionTitle, subtitle: sessionSubtitle)
+        }
         ToolbarItem(placement: .topBarTrailing) {
             if canDrive, let s = snapshot {
                 Menu {
@@ -262,66 +286,76 @@ struct CodeSessionView: View {
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if let note {
                 Text(note)
                     .font(.caption)
                     .foregroundColor(Theme.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
             }
             if canDrive {
-                HStack(spacing: 8) {
-                    if status.isActive {
-                        Button(role: .destructive) {
-                            Task { await act { try await store.api.cancel(agentId: agentId, sessionId: sessionId) } }
-                        } label: {
-                            Label("Stop", systemImage: "stop.circle")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if status.isActive {
+                            Button(role: .destructive) {
+                                Task { await act { try await store.api.cancel(agentId: agentId, sessionId: sessionId) } }
+                            } label: {
+                                QuietChip {
+                                    Image(systemName: "stop.circle").foregroundColor(Theme.red).accessibilityHidden(true)
+                                    Text("Stop")
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        } else if snapshot?.lastTurnId != nil {
+                            Button {
+                                confirmUndo = true
+                            } label: {
+                                QuietChip {
+                                    Image(systemName: "arrow.uturn.backward").accessibilityHidden(true)
+                                    Text("Undo last turn")
+                                }
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.bordered)
-                    } else if snapshot?.lastTurnId != nil {
-                        Button {
-                            confirmUndo = true
-                        } label: {
-                            Label("Undo last turn", systemImage: "arrow.uturn.backward")
+                        if let turn = lastChangedTurn, let turnId = turn.turnId {
+                            NavigationLink(value: CodeRoute.diff(agentId: agentId, sessionId: sessionId, turnId: turnId)) {
+                                QuietChip {
+                                    Text("Diff").foregroundColor(Theme.textPrimary)
+                                    Text(filesLabel(turn.changedFiles.count))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Shows what the last turn changed")
                         }
-                        .buttonStyle(.bordered)
+                        if busy { ProgressView().controlSize(.small) }
                     }
-                    Spacer(minLength: 0)
-                    if busy { ProgressView().controlSize(.small) }
+                    .padding(.horizontal, 4)
                 }
-                .font(.callout)
-                HStack(alignment: .bottom, spacing: 10) {
-                    TextField(status.isActive ? "Queue a message…" : "Message your computer…", text: $draft, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...6)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Theme.bgInput)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.borderStrong, lineWidth: 0.5))
-                    Button {
+                ComposerPill(
+                    text: $draft,
+                    placeholder: status.isActive ? "Queue a message\u{2026}" : "Message your computer\u{2026}",
+                    focused: $draftFocused,
+                    canSend: !sendDisabled,
+                    onSend: {
                         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                         Task {
                             if await act({ try await store.api.send(agentId: agentId, sessionId: sessionId, text: text) }) { draft = "" }
                         }
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
-                            .foregroundColor(sendDisabled ? Theme.textMuted : Theme.accent)
                     }
-                    .disabled(sendDisabled)
-                    .accessibilityLabel("Send message")
-                }
+                )
             } else if let m = machine {
                 Text(CodeMachineCopy.hint(m) ?? CodeMachineCopy.turnOnHint)
                     .font(.callout)
                     .foregroundColor(Theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(ComposerBackdrop())
     }
 
     private var sendDisabled: Bool {
@@ -394,7 +428,7 @@ struct CodeStepsView: View {
     @State var expanded = false
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
+        ToolActivityLine(summary: summary, systemImage: "list.bullet", expanded: expanded) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -419,23 +453,12 @@ struct CodeStepsView: View {
                     }
                 }
             }
-            .padding(.top, 4)
-        } label: {
-            Text(summary)
-                .font(.caption.weight(.medium))
-                .foregroundColor(Theme.textMuted)
         }
-        .tint(Theme.textMuted)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Theme.bgElevated.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    /// "Ran 2 commands", "Used edit_file", "Used 3 tools".
     private var summary: String {
-        let n = steps.count
-        let tools = Array(NSOrderedSet(array: steps.map(\.tool))).compactMap { $0 as? String }.prefix(3).joined(separator: ", ")
-        return "\(n) step\(n == 1 ? "" : "s") · \(tools)"
+        ToolActivityLine<EmptyView>.summary(tools: steps.map(\.tool))
     }
 
     private func icon(_ status: String) -> String {

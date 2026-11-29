@@ -55,7 +55,8 @@ struct ChatView: View {
                             .id("streaming")
                         }
                     }
-                    .padding(.vertical, 12)
+                    .padding(.top, conversation.messages.isEmpty ? 12 : 60)
+                    .padding(.bottom, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onTapGesture {
@@ -71,6 +72,12 @@ struct ChatView: View {
 
             // Input bar
             inputBar
+        }
+        .overlay(alignment: .top) {
+            if !conversation.messages.isEmpty {
+                FloatingTitlePill(title: conversation.title, subtitle: ModelChoice.label(conversation.selectedModel))
+                    .padding(.top, 8)
+            }
         }
         .background(Theme.bgBase)
         .onAppear {
@@ -134,8 +141,8 @@ struct ChatView: View {
                 .font(.headline)
                 .foregroundColor(Theme.textSecondary)
             Text(sessionStore.isAuthenticated
-                 ? "Replies run on your own machines first (free), then on the EdgeCoder network."
-                 : "Sign in to chat on your machines and the EdgeCoder network. Without an account, a model on this iPhone or a nearby device answers.")
+                 ? "Your machines first (free), then the network."
+                 : "Sign in to use your machines and the network.")
                 .font(.caption)
                 .foregroundColor(Theme.textMuted)
                 .multilineTextAlignment(.center)
@@ -147,49 +154,51 @@ struct ChatView: View {
 
     // MARK: - Input Bar
 
-    private var inputBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Message...", text: $inputText, axis: .vertical)
-                    .focused($inputFocused)
-                    .textFieldStyle(.plain)
-                    .font(.body)
-                    .foregroundColor(Theme.textPrimary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Theme.bgInput)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(Theme.borderStrong, lineWidth: 0.5)
-                    )
-                    .lineLimit(1...6)
-                    .onSubmit {
-                        sendMessage()
-                    }
+    private var canSend: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStreaming
+    }
 
-                Button {
-                    sendMessage()
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundColor(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStreaming ? Theme.textMuted : Theme.accent)
-                }
-                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStreaming)
-            }
+    private var inputBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ComposerPill(
+                text: $inputText,
+                placeholder: "Message\u{2026}",
+                focused: $inputFocused,
+                canSend: canSend,
+                onSend: { sendMessage() },
+                plusMenu: { plusMenuItems }
+            )
             HStack(spacing: 14) {
                 modelButton
                 if usesPortal { webMenu }
             }
-            .padding(.leading, 6)
+            .padding(.leading, 14)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Theme.bgBase)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Theme.border)
-                .frame(height: 0.5)
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .background(ComposerBackdrop())
+    }
+
+    /// The composer's "+" menu: the model, web search and a new chat.
+    @ViewBuilder
+    private var plusMenuItems: some View {
+        Button {
+            showModelPicker = true
+        } label: {
+            Label("Model: \(ModelChoice.label(conversation.selectedModel))", systemImage: "cpu")
+        }
+        if usesPortal {
+            Button {
+                conversation.webMode = WebSearchPreference.chatMode(on: !webOn, defaultOn: webAutoDefault)
+            } label: {
+                Label(webOn ? "Turn web search off" : "Turn web search on", systemImage: "globe")
+            }
+        }
+        Button {
+            newChat()
+        } label: {
+            Label("New chat", systemImage: "square.and.pencil")
         }
     }
 
@@ -445,6 +454,10 @@ struct ChatView: View {
     }
 
     private func restoreLastConversation() {
+        if ChatFixture.isEnabled {
+            conversation = ChatFixture.conversation
+            return
+        }
         if let lastId = conversationStore.lastId(source: .chat),
            let loaded = conversationStore.load(id: lastId) {
             conversation = loaded

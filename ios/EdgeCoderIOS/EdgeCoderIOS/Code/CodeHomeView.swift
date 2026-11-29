@@ -127,11 +127,12 @@ struct CodeMachineRow: View {
     let machine: CodeMachine
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 14) {
             Image(systemName: "laptopcomputer")
-                .font(.title3)
+                .font(.body.weight(.medium))
                 .foregroundColor(machine.canRead ? Theme.accent : Theme.textMuted)
-                .frame(width: 28)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Theme.bgElevated))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {

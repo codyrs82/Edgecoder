@@ -53,7 +53,8 @@ struct RootTabView: View {
             }
             #if DEBUG
             // Screenshots of the Chat tab without signing in: launch with -skipSignIn.
-            if ProcessInfo.processInfo.arguments.contains("-skipSignIn") || CodeFixture.isEnabled { return }
+            if BitsFixture.isEnabled { selectedTab = .bots; return }
+            if ProcessInfo.processInfo.arguments.contains("-skipSignIn") || CodeFixture.isEnabled || ChatFixture.isEnabled { return }
             #endif
             await purchasePolicy.refreshStorefront()
             if swarmRuntime.isLocalCoordinator {

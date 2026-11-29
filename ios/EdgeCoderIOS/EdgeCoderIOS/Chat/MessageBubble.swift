@@ -15,13 +15,15 @@ struct MessageBubble: View {
     @State private var verb = StreamProgress.randomVerb()
     @State private var pulseOpacity: Double = 1.0
 
+    @State private var copied = false
+
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if message.role == .user {
-                Spacer(minLength: 60)
+                Spacer(minLength: 56)
             }
 
-            VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
+            VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
                 // Content
                 if message.role == .assistant {
                     if !message.content.isEmpty { assistantContent }
@@ -45,10 +47,13 @@ struct MessageBubble: View {
                             .font(.caption2)
                             .foregroundColor(Theme.textMuted)
                     }
+                    if !streaming && !message.content.isEmpty { actionRow }
                 } else {
                     Text(message.content)
                         .font(.body)
+                        .lineSpacing(3)
                         .foregroundColor(Theme.textPrimary)
+                        .textSelection(.enabled)
                 }
 
                 // Streaming progress indicator
@@ -56,17 +61,53 @@ struct MessageBubble: View {
                     streamingProgressView
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            // Replies sit on the background (no bubble); your messages and notes get a soft bubble.
+            .padding(.horizontal, message.role == .assistant ? 0 : 16)
+            .padding(.vertical, message.role == .assistant ? 4 : 11)
             .background(bubbleBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
 
             if message.role == .assistant {
-                Spacer(minLength: 40)
+                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 3)
+        .frame(maxWidth: 720, alignment: message.role == .user ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, message.role == .assistant ? 8 : 6)
+    }
+
+    // MARK: - Actions under a reply
+
+    /// Copy (and Retry when the reply can be asked again), as muted icons.
+    private var actionRow: some View {
+        HStack(spacing: 4) {
+            Button {
+                UIPasteboard.general.string = message.content
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textMuted)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copied ? "Copied" : "Copy reply")
+            if let retryAction, message.failure == nil, message.cutShort != true {
+                Button(action: retryAction) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline)
+                        .foregroundColor(Theme.textMuted)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Retry")
+            }
+        }
+        .padding(.leading, -8)
     }
 
     // MARK: - Streaming Progress
@@ -206,13 +247,15 @@ struct MessageBubble: View {
     @ViewBuilder
     private var assistantContent: some View {
         let segments = parseContent(message.content)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(segments.indices, id: \.self) { i in
                 switch segments[i] {
                 case .text(let text):
                     Text(text)
                         .font(.body)
+                        .lineSpacing(5)
                         .foregroundColor(Theme.textPrimary)
+                        .textSelection(.enabled)
                 case .code(let code, let lang):
                     codeBlock(code: code, language: lang)
                 }
@@ -253,9 +296,9 @@ struct MessageBubble: View {
             }
             .background(Theme.bgInput)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Theme.border, lineWidth: 0.5)
         )
     }
@@ -263,9 +306,9 @@ struct MessageBubble: View {
     private var bubbleBackground: Color {
         switch message.role {
         case .user:
-            return Theme.accent.opacity(0.9)
+            return Theme.bgElevated
         case .assistant:
-            return Theme.bgSurface
+            return .clear
         case .system:
             return Theme.bgElevated
         }

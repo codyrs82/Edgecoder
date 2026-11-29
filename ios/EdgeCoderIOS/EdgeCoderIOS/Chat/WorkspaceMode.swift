@@ -29,5 +29,5 @@ enum WorkspaceMode: String, CaseIterable, Identifiable {
 
 /// Wording shared by the Code screens and the drawer's Code list.
 enum CodeCopy {
-    static let emptyState = "Code sessions on your computers will show here. Turn on 'Code from your phone' in the EdgeCoder desktop app."
+    static let emptyState = "Turn on 'Code from your phone' in the desktop app."
 }
