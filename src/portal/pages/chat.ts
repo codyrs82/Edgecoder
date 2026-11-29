@@ -25,28 +25,12 @@ app.get("/portal/chat", async (_req, reply) => {
     <style nonce="${CSP_NONCE}">
       .shell { max-width:none !important; margin:0 !important; padding:0 !important; }
       .content-stack { padding:0 !important; margin:0 !important; }
-      .chat-layout { display:flex; height:calc(100vh - var(--topbar-h)); height:calc(100dvh - var(--topbar-h)); }
+      .chat-layout { display:flex; }
       .chat-main { flex:1; display:flex; flex-direction:column; min-width:0; }
-      .chat-scroll { flex:1; overflow-y:auto; scroll-behavior:smooth; }
-      .chat-thread { max-width:768px; margin:0 auto; padding:16px 24px; }
-      .chat-msg { padding:18px 0; line-height:1.7; font-size:15px; }
-      .chat-msg + .chat-msg { border-top:1px solid var(--card-border); }
-      .chat-msg .msg-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
-      .chat-msg .msg-role {
-        font-size:11px; font-weight:700; text-transform:uppercase;
-        letter-spacing:0.5px; color:var(--muted);
-      }
-      .chat-msg .msg-time { font-size:10px; color:var(--muted); }
-      .chat-msg.user .msg-role { color:var(--brand); }
+      .chat-scroll { flex:1; overflow-y:auto; }
       .chat-msg .msg-body { color:var(--text); }
-      .chat-msg .msg-body p { margin:0 0 8px; }
-      .chat-msg .msg-body p:last-child { margin-bottom:0; }
       /* ── Code blocks in chat ── */
-      .chat-msg pre {
-        position:relative; background:var(--bg-input); padding:14px 16px;
-        border-radius:var(--radius-sm); overflow-x:auto; margin:10px 0;
-        border:1px solid color-mix(in srgb, var(--text) 6%, transparent);
-      }
+      .chat-msg pre { position:relative; }
       .chat-msg code {
         font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,monospace;
         font-size:13px; line-height:1.5;
@@ -76,37 +60,10 @@ app.get("/portal/chat", async (_req, reply) => {
         0%,60%,100% { transform:translateY(0); opacity:0.4; }
         30% { transform:translateY(-6px); opacity:1; }
       }
-      .chat-input-area { border-top:1px solid var(--card-border); background:var(--bg); }
-      .chat-input-wrap { max-width:768px; margin:0 auto; padding:14px 24px 18px; }
-      .chat-input-row {
-        display:flex; flex-direction:column; gap:4px;
-        background:var(--bg-input); border:1px solid var(--card-border);
-        border-radius:var(--radius-lg); padding:10px 10px 8px 14px;
-        transition:border-color var(--transition-fast), box-shadow var(--transition-fast);
-      }
-      .chat-input-row:focus-within { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft); }
-      .chat-input-row textarea {
-        width:100%; resize:none; max-height:200px; border:none; padding:2px 0; min-height:0;
-        background:transparent; font-family:inherit; font-size:15px;
-        color:var(--text); outline:none; line-height:1.5;
-      }
-      .chat-input-row textarea:focus { box-shadow:none; }
-      .chat-input-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-      .chat-send-btn {
-        padding:7px 16px; border-radius:var(--radius-sm); min-height:30px;
-        background:var(--brand); border:1px solid var(--brand); color:var(--on-accent); font-size:13px; font-weight:600;
-        cursor:pointer; white-space:nowrap;
-      }
-      .chat-send-btn:hover { background:var(--brand-2); border-color:var(--brand-2); color:var(--on-accent); }
-      .chat-send-btn:disabled { opacity:0.5; cursor:not-allowed; filter:none; box-shadow:none; }
+      .chat-input-area { flex:none; }
       /* ── Compute picker (where the chat runs), like the model picker in Claude or Cursor ── */
       .model-picker-wrap { position:relative; min-width:0; }
-      .model-trigger {
-        display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:28px;
-        padding:4px 8px; border:1px solid transparent; background:transparent; color:var(--text-secondary);
-        border-radius:var(--radius-sm); font-size:12.5px; font-weight:500; cursor:pointer;
-      }
-      .model-trigger:hover, .model-trigger.open { background:var(--bg-elevated); color:var(--text); border-color:transparent; }
+      .model-trigger { max-width:100%; }
       .model-trigger #modelLabel { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .model-trigger .chev { transition:transform 0.15s; flex:none; }
       .model-trigger.open .chev { transform:rotate(180deg); }
@@ -135,10 +92,8 @@ app.get("/portal/chat", async (_req, reply) => {
       .model-option .opt-check { flex:none; width:14px; color:var(--brand); visibility:hidden; }
       .model-option[aria-selected="true"] .opt-check { visibility:visible; }
       .model-empty { padding:12px 10px; font-size:12px; color:var(--muted); text-align:center; }
-      .msg-meta { margin-top:8px; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
-      .reply-footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-      .reply-copy { display:inline-flex; align-items:center; justify-content:center; height:24px; min-height:0; padding:0 8px; border:1px solid var(--card-border); border-radius:6px; background:transparent; color:var(--muted); font:inherit; font-size:11.5px; cursor:pointer; }
-      .reply-copy:hover { color:var(--text); background:var(--bg-surface); }
+      .msg-meta { font-variant-numeric:tabular-nums; }
+      .reply-footer { margin-top:6px; }
       .reply-usage { overflow-wrap:anywhere; }
       .msg-error { color:var(--danger); }
       .msg-failure { margin-top:4px; font-size:13.5px; }
@@ -155,20 +110,19 @@ app.get("/portal/chat", async (_req, reply) => {
       .spinner { width:14px; height:14px; border:2px solid var(--muted); border-top-color:var(--brand); border-radius:50%; animation:spin 0.8s linear infinite; display:inline-block; }
       @keyframes spin { to { transform:rotate(360deg); } }
       /* Empty thread and the streaming status line */
-      .chat-empty { padding:60px 0; text-align:center; }
-      .chat-empty-icon { display:inline-flex; width:44px; height:44px; border-radius:var(--radius-md); border:1px solid var(--card-border); background:var(--bg-surface); align-items:center; justify-content:center; color:var(--brand-2); margin-bottom:12px; }
-      .chat-empty .chat-empty-title { margin:0 0 6px; font-size:18px; color:var(--text); }
-${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicator { max-width:768px; margin:0 auto; display:flex; align-items:center; gap:8px; padding:6px 24px; color:var(--muted); font-size:12px; }
+      .chat-empty { padding:18vh 0 40px; text-align:center; }
+      .chat-empty-icon { display:inline-flex; width:52px; height:52px; border-radius:50%; background:var(--bg-surface); border:1px solid color-mix(in srgb, var(--text) 10%, transparent); align-items:center; justify-content:center; color:var(--brand-2); margin-bottom:14px; }
+      .chat-empty .chat-empty-title { margin:0 0 6px; font-size:22px; color:var(--text); }
+${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicator { width:100%; max-width:780px; margin:0 auto; display:flex; align-items:center; gap:8px; padding:4px 24px; color:var(--brand-2); font-size:13px; }
     </style>
-    <div class="chat-layout">
+    <div class="chat-layout floating-view">
       <!-- Conversations (New chat, Search, recent chats) live in the shell's sidebar. -->
       <div class="chat-main">
-        <div class="chat-scroll" id="chatScroll">
-          <div class="chat-thread" id="chatMessages">
+        <div class="chat-scroll floating-scroll" id="chatScroll">
+          <div class="chat-thread thread" id="chatMessages">
             <div class="chat-empty">
               <div class="chat-empty-icon">${icon("chat", 20)}</div>
-              <h2 class="chat-empty-title">Start a conversation</h2>
-              <div class="muted u-fs-13">Ask EdgeCoder anything about your code, infrastructure, or workflow.</div>
+              <h2 class="chat-empty-title">What can I help with?</h2>
             </div>
           </div>
         </div>
@@ -177,18 +131,19 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
           <span id="streamStatus">Thinking...</span>
           <span id="streamTokens" class="u-ml-auto"></span>
         </div>
-        <div class="chat-input-area">
-          <div class="chat-input-wrap">
-            <div class="chat-input-row" id="chatInputRow">
-              <div class="img-tray" id="chatImgs" aria-label="Images"></div><div class="img-note" id="chatImgNote" role="status"></div>
-              <textarea id="chatInput" rows="1" placeholder="Message EdgeCoder..." aria-label="Message"></textarea>
-              <div class="chat-input-tools">
-                <div class="chat-input-left">
-                <button type="button" class="img-attach" id="chatAttach" aria-label="Attach images" title="Attach images (or paste or drop them)">${icon("image", 16)}</button><input type="file" id="chatFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <div class="chat-input-area composer">
+          <div class="chat-input-wrap composer-inner">
+            <div class="img-tray" id="chatImgs" aria-label="Images"></div><div class="img-note" id="chatImgNote" role="status"></div>
+            <div class="chat-input-row composer-pill" id="chatInputRow">
+              <button type="button" class="img-attach pill-plus" id="chatAttach" aria-label="Attach images" title="Attach images (or paste or drop them)">${icon("plus", 18)}</button><input type="file" id="chatFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
+              <textarea id="chatInput" rows="1" placeholder="Message EdgeCoder…" aria-label="Message"></textarea>
+              <button type="button" class="chat-send-btn pill-send" id="sendBtn" aria-label="Send" title="Send (Enter)">${icon("arrowUp", 18)}</button>
+            </div>
+            <div class="chat-input-tools composer-chips">
                 <div class="model-picker-wrap" id="modelPickerWrap">
-                  <button type="button" class="model-trigger" id="modelTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelDropdown" title="Where this chat runs">
+                  <button type="button" class="model-trigger quiet-chip" id="modelTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelDropdown" title="Where this chat runs">
                     ${icon("cpu", 14)}<span id="modelLabel">Auto</span>
-                    <svg class="chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    <svg class="chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                   </button>
                   <div class="model-dropdown hidden" id="modelDropdown">
                     <input id="computeSearch" type="search" placeholder="Search models" aria-label="Search compute" autocomplete="off" />
@@ -204,12 +159,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
                     <button type="button" role="menuitemradio" aria-checked="false" data-web-mode="off"><span class="wm-title">Off for this chat</span><span class="wm-desc">Answers from the model alone.</span></button>
                   </div>
                 </div>
-                </div>
-                <button class="chat-send-btn" id="sendBtn">Send</button>
-              </div>
             </div>
-            <div class="muted u-fs-10 u-mt-6 u-center">Enter to send, Shift+Enter for newline</div>
-            <div class="muted u-fs-10 u-mt-6 u-center" id="aiNotice">${escapeHtml(NOTICES.aiOutput)}</div>
+            <div class="composer-hint" id="aiNotice">${escapeHtml(NOTICES.aiOutput)}</div>
           </div>
         </div>
       </div>
@@ -231,6 +182,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
     var webState = null;          // /portal/api/web/status for the chat's compute
     var CHAT_IDLE_TIMEOUT_MS = ${CHAT_IDLE_TIMEOUT_MS};
     var CHAT_FIRST_REPLY_TIMEOUT_MS = ${CHAT_FIRST_REPLY_TIMEOUT_MS};
+    // Reading pace: a streaming reply doesn't drag the view past where you are (pages/sleek.ts).
+    var chatFollow = streamScroller(document.getElementById("chatScroll"), document.querySelector(".chat-input-wrap"));
 
     // failureKind, FAILURE_LINE, BUY_CSATS_URL: the desktop app's wording (src/common/chat-failures.ts).
     ${CHAT_FAILURES_BROWSER_LIB}
@@ -353,23 +306,39 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
 
     // escapeHtml comes from the app shell (pages/escape.ts).
     function renderMarkdown(text) {
+      // escapeHtml first: every tag below is ours. It turns each backtick into &#96;.
       var html = escapeHtml(text);
-      // Code blocks (triple backtick) with copy button
-      html = html.replace(/\\\`\\\`\\\`([\\s\\S]*?)\\\`\\\`\\\`/g, function(m, code) {
+      var kept = [];
+      function keep(h) { kept.push(h); return "\\u0001" + (kept.length - 1) + "\\u0001"; }
+      // Code blocks (triple backtick, optional language line) with a copy button; kept out of the rest.
+      html = html.replace(/&#96;&#96;&#96;([A-Za-z0-9_+.#-]*)[ \\t]*\\n?([\\s\\S]*?)&#96;&#96;&#96;/g, function(m, lang, code) {
         var id = "codeblock-" + Math.random().toString(36).substring(2, 8);
-        return "<pre id=\\"" + id + "\\"><button class=\\"code-copy-btn\\" data-copy-block=\\"" + id + "\\">Copy</button><code>" + code.trim() + "</code></pre>";
+        return keep("<pre id=\\"" + id + "\\"><button class=\\"code-copy-btn\\" data-copy-block=\\"" + id + "\\">Copy</button><code" + (lang ? " data-lang=\\"" + lang + "\\"" : "") + ">" + code.replace(/\\n$/, "") + "</code></pre>");
       });
       // Inline code
-      html = html.replace(/\\\`([^\\\`]+?)\\\`/g, "<code>$1</code>");
-      // Links: [text](http(s)://...) only (sources under web answers).
-      html = html.replace(/\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-      // Bold
-      html = html.replace(/\\*\\*(.+?)\\*\\*/g, "<strong>$1</strong>");
-      // Italic
-      html = html.replace(/\\*(.+?)\\*/g, "<em>$1</em>");
-      // Newlines to br
-      html = html.replace(/\\n/g, "<br>");
-      return html;
+      html = html.replace(/&#96;([^\\n]+?)&#96;/g, function(m, code) { return keep("<code>" + code + "</code>"); });
+      // Links ([text](http(s)://...) only: sources under web answers), bold and italic, one line at a time.
+      function inline(line) {
+        return line
+          .replace(/\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+          .replace(/\\*\\*(.+?)\\*\\*/g, "<strong>$1</strong>")
+          .replace(/\\*(.+?)\\*/g, "<em>$1</em>");
+      }
+      // Lists: consecutive "- " / "* " lines, or "1. " lines, become one list; other lines join with <br>.
+      var lines = html.split("\\n"), parts = [], list = null;
+      for (var li = 0; li < lines.length; li++) {
+        var bullet = /^\\s*[-*+] +(.*)$/.exec(lines[li]), num = /^\\s*(\\d{1,9})[.)] +(.*)$/.exec(lines[li]);
+        var kind = bullet ? "ul" : num ? "ol" : null;
+        if (kind !== list && list) parts.push({ html: "</" + list + ">", block: true });
+        if (kind && kind !== list) parts.push({ html: kind === "ol" && num[1] !== "1" ? "<ol start=\\"" + Number(num[1]) + "\\">" : "<" + kind + ">", block: true });
+        list = kind;
+        parts.push(kind ? { html: "<li>" + inline(bullet ? bullet[1] : num[2]) + "</li>", block: true } : { html: inline(lines[li]), block: false });
+      }
+      if (list) parts.push({ html: "</" + list + ">", block: true });
+      // A blank line next to a list is the list's own spacing, not an extra break.
+      parts = parts.filter(function(p, k) { return p.block || p.html !== "" || !((parts[k - 1] && parts[k - 1].block) || (parts[k + 1] && parts[k + 1].block)); });
+      html = parts.map(function(p, k) { return (k > 0 && !p.block && !parts[k - 1].block ? "<br>" : "") + p.html; }).join("");
+      return html.replace(/\\u0001(\\d+)\\u0001/g, function(m, n) { return kept[Number(n)]; });
     }
 
     // Copy buttons inside rendered messages (no inline handlers: the CSP blocks them).
@@ -392,15 +361,15 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
     function appendReplyFooter(bubble, text, usage, computeText) {
       bubble._replyText = text;
       var footer = document.createElement("div");
-      footer.className = "msg-meta reply-footer";
+      footer.className = "msg-meta reply-footer msg-actions";
       footer.setAttribute("data-testid", "reply-footer");
       var copy = document.createElement("button");
       copy.type = "button";
-      copy.className = "reply-copy";
+      copy.className = "reply-copy icon-btn";
       copy.setAttribute("data-copy-reply", "");
       copy.title = "Copy reply";
       copy.setAttribute("aria-label", "Copy reply");
-      copy.textContent = "Copy";
+      copy.innerHTML = SLEEK_ICONS.copy;
       footer.appendChild(copy);
       var line = replyFooterLine(usage, computeText);
       if (line) {
@@ -419,9 +388,9 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       var text = typeof bubble._replyText === "string" ? bubble._replyText : (body ? body.innerText : "");
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(text).then(function() {
-        btn.textContent = "Copied";
+        btn.innerHTML = SLEEK_ICONS.check;
         btn.setAttribute("aria-label", "Copied");
-        setTimeout(function() { btn.textContent = "Copy"; btn.setAttribute("aria-label", "Copy reply"); }, 1500);
+        setTimeout(function() { btn.innerHTML = SLEEK_ICONS.copy; btn.setAttribute("aria-label", "Copy reply"); }, 1500);
       }, function() {});
     }
     function copyCodeBlock(id) {
@@ -458,7 +427,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       var container = document.getElementById("chatMessages");
       var scrollParent = container.parentElement;
       if (!messages || messages.length === 0) {
-        container.innerHTML = '<div class="chat-empty"><div class="chat-empty-icon">${icon("chat", 20)}</div><h2 class="chat-empty-title">Start a conversation</h2><div class="muted u-fs-13">Ask EdgeCoder anything about your code, infrastructure, or workflow.</div></div>';
+        container.innerHTML = '<div class="chat-empty"><div class="chat-empty-icon">${icon("chat", 20)}</div><h2 class="chat-empty-title">What can I help with?</h2></div>';
         return;
       }
       var html = "";
@@ -467,7 +436,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
         var role = m.role === "user" ? "user" : "assistant";
         var label = m.role === "user" ? "You" : "EdgeCoder";
         var timeStr = m.createdAt || m.timestamp ? formatMsgTime(m.createdAt || m.timestamp) : "";
-        html += "<div class=\\"chat-msg " + role + "\\"><div class=\\"msg-header\\"><div class=\\"msg-role\\">" + label + "</div>" + (timeStr ? "<div class=\\"msg-time\\">" + timeStr + "</div>" : "") + "</div><div class=\\"msg-body\\" data-quotable>" + renderMarkdown(m.content || "") + "</div></div>";
+        html += "<div class=\\"chat-msg sleek-msg " + role + "\\"><div class=\\"msg-header\\"><div class=\\"msg-role\\">" + label + "</div>" + (timeStr ? "<div class=\\"msg-time\\">" + timeStr + "</div>" : "") + "</div><div class=\\"msg-body\\" data-quotable>" + renderMarkdown(m.content || "") + "</div></div>";
       }
       container.innerHTML = html;
       // Each saved reply: Copy, and its footer (saved usage; older replies show cost only).
@@ -477,7 +446,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
         var saved = messages[bi];
         appendReplyFooter(bubbles[bi], saved.content || "", saved.usageMeta && Array.isArray(saved.usageMeta.calls) ? saved.usageMeta : Number(saved.creditsSpent) > 0 ? { cSats: Number(saved.creditsSpent), calls: [] } : null);
       }
-      scrollParent.scrollTop = scrollParent.scrollHeight;
+      chatFollow.toBottom();
     }
 
     async function loadConversations() {
@@ -504,8 +473,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       activeConvId = convId;
       renderConversations();
       var conv = conversations.find(function(c) { return c.conversationId === convId; });
-      var titleEl = document.getElementById("chatTitle");
-      if (titleEl) titleEl.textContent = (conv && conv.title) || "New chat";
+      setPageTitle((conv && conv.title) || "New chat", "");
       restoreCompute(convId);
       restoreWeb(convId);
       refreshWebStatus();
@@ -532,8 +500,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
         conversations = conversations.filter(function(c) { return c.conversationId !== convId; });
         if (activeConvId === convId) {
           activeConvId = conversations.length > 0 ? conversations[0].conversationId : null;
-          if (activeConvId) await loadMessages(activeConvId);
-          else renderMessages([]);
+          if (activeConvId) await selectConversation(activeConvId);
+          else { setPageTitle("Chat", ""); renderMessages([]); }
         }
         renderConversations();
       } catch (err) {
@@ -580,13 +548,13 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       if (emptyMsg) emptyMsg.remove();
       if (!isRetry) {
         var userBubble = document.createElement("div");
-        userBubble.className = "chat-msg user";
+        userBubble.className = "chat-msg sleek-msg user";
         var nowTime = formatMsgTime(Date.now());
         userBubble.innerHTML = "<div class=\\"msg-header\\"><div class=\\"msg-role\\">You</div><div class=\\"msg-time\\">" + nowTime + "</div></div><div class=\\"msg-body\\" data-quotable>" + renderMarkdown(text) + "</div>";
         chatMessages.appendChild(userBubble);
         if (sentImgs.length) { imageAttachShow(userBubble, sentImgs, "Not sent: " + CHAT_NO_IMAGES.toLowerCase()); chatImgs.clear(); }
       }
-      scrollParent.scrollTop = scrollParent.scrollHeight;
+      chatFollow.toBottom();
 
       // Start streaming
       isStreaming = true;
@@ -599,10 +567,12 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
 
       // Create assistant message block
       var assistantBubble = document.createElement("div");
-      assistantBubble.className = "chat-msg assistant";
+      assistantBubble.className = "chat-msg sleek-msg assistant";
       assistantBubble.innerHTML = "<div class=\\"msg-header\\"><div class=\\"msg-role\\">EdgeCoder</div><div class=\\"msg-time\\">" + formatMsgTime(Date.now()) + "</div></div><div class=\\"msg-body\\" data-quotable></div>";
       chatMessages.appendChild(assistantBubble);
       var assistantBody = assistantBubble.querySelector(".msg-body");
+      // Bring the start of the reply into view once; follow it only while its first line stays on screen.
+      chatFollow.start(assistantBubble);
 
       var fullContent = "";
       var doneUsage = null;
@@ -715,7 +685,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
                   fullContent += parsed.content;
                   tokenCount++;
                   assistantBody.innerHTML = renderMarkdown(fullContent);
-                  scrollParent.scrollTop = scrollParent.scrollHeight;
+                  chatFollow.tick();
                   var elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
                   document.getElementById("streamStatus").textContent = "Streaming...";
                   document.getElementById("streamTokens").textContent = tokenCount + " chunks, " + elapsed + "s";
@@ -744,6 +714,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
 
       // Done streaming
       isStreaming = false;
+      chatFollow.tick();
+      chatFollow.end();
       abortController = null;
       indicator.classList.add("hidden");
 
@@ -757,8 +729,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
             method: "PATCH",
             body: JSON.stringify({ title: newTitle })
           });
-          var titleEl = document.getElementById("chatTitle");
-          if (titleEl) titleEl.textContent = newTitle;
+          setPageTitle(newTitle, "");
           await loadConversations();
         } catch (renameErr) {
           // non-critical, ignore
@@ -981,7 +952,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
     title: "EdgeCoder Portal | Chat",
     activeTab: "chat",
     heading: "Chat",
-    subtitle: "Chat on the EdgeCoder network: pick where it runs below the message box.",
+    subtitle: "",
+    chrome: "floating",
     content,
     script
   }));

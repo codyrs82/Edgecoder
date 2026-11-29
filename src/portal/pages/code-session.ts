@@ -15,7 +15,7 @@
  * turn runs or waits, every 6 s otherwise, and slowly while the tab is hidden.
  */
 export const CODE_SESSION_JS = String.raw`
-    var cs = { agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
+    var cs = { follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
 
     function canDrive() { return !!(cs.machine && cs.machine.online && cs.machine.controls === "on"); }
     function sessionStatus() {
@@ -43,9 +43,9 @@ export const CODE_SESSION_JS = String.raw`
     function stepsHtml(steps, key, openByDefault) {
       if (!steps || !steps.length) return "";
       var open = key in cs.open ? cs.open[key] : openByDefault;
-      return '<details class="steps-d" data-key="' + escapeHtml(key) + '"' + (open ? " open" : "") + '><summary>' + escapeHtml(steps.length === 1 ? "1 tool step" : steps.length + " tool steps") + '</summary><ul class="steps">' + steps.map(function(s) {
+      return toolLineHtml(steps, '<ul class="steps">' + steps.map(function(s) {
         return '<li class="st-' + escapeHtml(s.status) + '"><span class="s-tool">' + escapeHtml(s.tool) + '</span><span class="s-detail" title="' + escapeHtml(s.detail) + '">' + escapeHtml(s.detail) + '</span>' + (s.sandboxed === true ? '<span class="chip" title="Ran in the sandbox on the Mac: project-only writes, no network">sandboxed</span>' : "") + '<span class="s-status">' + escapeHtml(STEP_STATUS[s.status] || s.status) + "</span></li>";
-      }).join("") + "</ul></details>";
+      }).join("") + "</ul>", key, open);
     }
     function changesHtml(m) {
       if (!m.turnId || !m.changedFiles || !m.changedFiles.length) return m.undone ? '<div class="cmsg-foot">Undone</div>' : "";
@@ -65,9 +65,9 @@ export const CODE_SESSION_JS = String.raw`
       return null;
     }
     function messageHtml(m) {
-      if (m.role === "note") return '<div class="cmsg note">' + escapeHtml(m.content) + "</div>";
+      if (m.role === "note") return '<div class="cmsg sleek-msg note">' + escapeHtml(m.content) + "</div>";
       var who = m.role === "user" ? (m.by === "remote" ? "You (phone or web)" : m.by === "terminal" ? "You (terminal)" : "You") : "EdgeCoder";
-      return '<article class="cmsg ' + (m.role === "user" ? "user" : "assistant") + '"><div class="cmsg-head"><span class="who">' + escapeHtml(who) + "</span>" + (m.plan ? '<span class="chip tone-accent">Plan</span>' : "") + "<time>" + escapeHtml(timeText(m.at)) + "</time></div>" +
+      return '<article class="cmsg sleek-msg ' + (m.role === "user" ? "user" : "assistant") + '"><div class="cmsg-head msg-head"><span class="who">' + escapeHtml(who) + "</span>" + (m.plan ? '<span class="chip tone-accent">Plan</span>' : "") + "<time>" + escapeHtml(timeText(m.at)) + "</time></div>" +
         stepsHtml(m.steps, "steps-" + m.id, false) + (m.content ? '<div class="msg-body">' + renderMarkdown(m.content) + "</div>" : "") + (m.role === "user" && sentImages(m) ? '<div data-sent-imgs="' + escapeHtml(m.id) + '"></div>' : "") + (m.role === "assistant" ? changesHtml(m) : "") + "</article>";
     }
     function newerMac() { return !!(cs.snap && cs.snap.session.remoteModes === true); }
@@ -100,6 +100,7 @@ export const CODE_SESSION_JS = String.raw`
       var s = cs.snap ? cs.snap.session : null;
       var title = (s && s.title) || (cs.summary && cs.summary.title) || "Session";
       document.getElementById("csTitle").textContent = title;
+      setPageTitle(title, [s ? s.projectName : cs.summary && cs.summary.projectName, cs.machine ? cs.machine.name : ""].filter(Boolean).join(" · "));
       document.title = "EdgeCoder | " + title;
       var chip = codeStatusChip(sessionStatus());
       var c = document.getElementById("csChip");
@@ -162,7 +163,7 @@ export const CODE_SESSION_JS = String.raw`
       box.querySelectorAll("[data-sent-imgs]").forEach(function(el) { imageAttachShow(el, cs.shown[el.getAttribute("data-sent-imgs")]); });
       var snap = cs.snap, html = "";
       if (snap.running) {
-        html += '<article class="cmsg assistant running"><div class="cmsg-head"><span class="who">EdgeCoder</span><span class="working"><span class="loading-spinner sm"></span>' + escapeHtml(snap.pending.length ? "Waiting for your approval" : "Working…") + "</span></div>" +
+        html += '<article class="cmsg sleek-msg assistant running"><div class="cmsg-head msg-head"><span class="who">EdgeCoder</span></div><div class="working"><span class="loading-spinner sm"></span>' + escapeHtml(snap.pending.length ? "Waiting for your approval" : "Working…") + "</div>" +
           stepsHtml(snap.running.steps, "steps-run-" + snap.running.turnId, true) + (snap.running.text ? '<div class="msg-body">' + renderMarkdown(snap.running.text) + "</div>" : "") + "</article>";
       }
       snap.queue.forEach(function(q) {
@@ -173,12 +174,29 @@ export const CODE_SESSION_JS = String.raw`
       live.innerHTML = html;
       var total = snap.session.messages || 0;
       document.getElementById("csOlder").hidden = cs.more === null ? !(total > list.length) : !cs.more;
-      if (cs.first || atBottom) scroll.scrollTop = scroll.scrollHeight;
+      // Reading pace (pages/sleek.ts): a new turn scrolls once to its start, then follows only while that start stays in view.
+      if (!cs.follow) cs.follow = streamScroller(scroll, document.querySelector("#codeSession .composer-inner"));
+      var runId = snap.running ? String(snap.running.turnId || "run") : null;
+      if (cs.first) cs.follow.toBottom();
       else if (cs.keepOffset) scroll.scrollTop = scroll.scrollHeight - before + scroll.scrollTop;
+      else if (runId && runId !== cs.followRun) {
+        cs.followRun = runId;
+        if (atBottom || cs.kick > 0) cs.follow.start(function() { return document.querySelector("#csLive .cmsg.running"); });
+        else cs.follow.sync();
+      } else if (runId) cs.follow.tick();
+      else if (cs.followRun) { cs.followRun = null; cs.follow.tick(); cs.follow.end(); }
+      else if (atBottom) cs.follow.toBottom();
+      else cs.follow.sync();
       cs.keepOffset = false;
       cs.first = false;
     }
-    function render() { renderHead(); renderNote(); renderThread(); renderComposer(); }
+    /* Above the composer: the files this session changed ("Changes · 3 files"), newest turn first on click. */
+    function renderSummary() {
+      var files = {}, n = 0, latest = null;
+      allMessages().forEach(function(m) { if (m.turnId && !m.undone && m.changedFiles && m.changedFiles.length) { latest = m.turnId; m.changedFiles.forEach(function(f) { if (!files[f]) { files[f] = 1; n++; } }); } });
+      document.getElementById("csSummary").innerHTML = n ? '<button type="button" class="summary-chip" data-show-changes="' + escapeHtml(latest) + '">' + CODE_ICONS.file + "<span>Changes</span><span class=\"n\">\u00B7 " + escapeHtml(n === 1 ? "1 file" : n + " files") + "</span></button>" : "";
+    }
+    function render() { renderHead(); renderNote(); renderThread(); renderSummary(); renderComposer(); }
 
     /* What changed decides what's redrawn (polls that bring nothing new leave the page alone, selection included). */
     function paint() {
@@ -302,6 +320,13 @@ export const CODE_SESSION_JS = String.raw`
       cs.sessionId = sessionId;
       document.getElementById("codeSession").hidden = false;
       var thread = document.getElementById("csScroll");
+      document.getElementById("csSummary").addEventListener("click", function(e) {
+        var b = e.target.closest && e.target.closest("[data-show-changes]");
+        var d = b && thread.querySelector('details.chg-d[data-turn="' + CSS.escape(b.getAttribute("data-show-changes")) + '"]');
+        if (!d) return;
+        d.open = true;
+        d.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      });
       // <details> toggles don't bubble: listen in the capture phase and remember each one's state across redraws.
       thread.addEventListener("toggle", function(e) {
         var d = e.target;

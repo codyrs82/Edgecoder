@@ -4,6 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { portalAuthedPageHtml } from "./layout.js";
 import { icon } from "./design-system.js";
+import { DOCS_SITE_URL } from "./urls.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { CLIENT_SAFE_MARKDOWN_JS } from "./safe-markdown.js";
 import { CLOUD_FIELDS, CLOUD_BOTS_PAGE_JS } from "./bots-cloud.js";
@@ -38,7 +39,7 @@ import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript 
 export function registerBotsPage(app: FastifyInstance): void {
   app.get("/portal/bots", async (_req, reply) => {
     const icons = {
-      send: icon("arrowRight", 16),
+      send: icon("arrowUp", 18),
       refresh: icon("refresh", 14),
       pause: icon("pause", 14),
       play: icon("play", 14),
@@ -56,13 +57,7 @@ export function registerBotsPage(app: FastifyInstance): void {
     <style nonce="${CSP_NONCE}">
       .shell { max-width:none !important; padding:0 !important; }
       .content-stack { padding:0 !important; }
-      .bots-list-wrap { max-width:var(--content-max); margin:0 auto; padding:20px 24px 40px; }
-      .bot-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; }
-      .bot-card { display:flex; gap:12px; align-items:flex-start; padding:14px; border:1px solid var(--card-border); border-radius:var(--radius-md); background:var(--card); color:var(--text); min-width:0; }
-      .bot-card:hover, .bot-card:focus-visible { border-color:var(--border-strong); }
-      .bot-card .bc-text { min-width:0; display:flex; flex-direction:column; gap:3px; }
-      .bot-card .bc-name { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .bot-card .bc-sub, .bot-card .bc-line { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .bots-list-wrap { max-width:808px; margin:0 auto; padding:calc(var(--topbar-h) + 8px) 24px 40px; }
       .bot-ava.lg { width:40px; height:40px; font-size:17px; }
       .bot-ava.md { width:32px; height:32px; font-size:14px; }
       .bot-ava.lg .bot-dot, .bot-ava.md .bot-dot { width:11px; height:11px; }
@@ -72,8 +67,8 @@ export function registerBotsPage(app: FastifyInstance): void {
       .bots-empty p { max-width:420px; margin:0 auto; font-size:13px; line-height:1.6; }
 
       /* ── One bit (the desktop's BotView layout) ── */
-      .bot-view { display:flex; height:calc(100vh - var(--topbar-h)); height:calc(100dvh - var(--topbar-h)); min-height:0; }
-      .bot-main { flex:1; min-width:0; display:flex; flex-direction:column; }${QUOTE_SELECTION_CSS}      .bot-head { display:flex; gap:12px; align-items:flex-start; padding:14px 20px; border-bottom:1px solid var(--card-border); }
+      .bot-view { display:flex; }
+      .bot-main { flex:1; min-width:0; display:flex; flex-direction:column; padding-top:var(--topbar-h); }${QUOTE_SELECTION_CSS}      .bot-head { display:flex; gap:12px; align-items:center; width:100%; max-width:820px; margin:0 auto; padding:6px 24px 8px; }
       .bot-head .who { flex:1; min-width:0; }
       .bot-head .line1 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       .bot-head h2 { font-size:16px; margin:0; }
@@ -82,61 +77,26 @@ export function registerBotsPage(app: FastifyInstance): void {
       .bot-head .meta .m { display:inline-flex; align-items:center; gap:4px; min-width:0; }
       .bot-head .where.offline { color:var(--yellow); }
       .bot-head .actions [hidden] { display:none; }
-      .bot-head .actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
-      .chip { font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; border:1px solid var(--card-border); color:var(--text-secondary); }
-      .chip.tone-accent { color:var(--brand-2); border-color:var(--brand-border); background:var(--brand-soft); }
-      .chip.tone-warn { color:var(--yellow); border-color:color-mix(in srgb, var(--yellow) 40%, transparent); background:color-mix(in srgb, var(--yellow) 10%, transparent); }
-      .chip.tone-err { color:var(--danger-ink); border-color:color-mix(in srgb, var(--danger) 40%, transparent); background:color-mix(in srgb, var(--danger) 10%, transparent); }
+      .bot-head .actions { display:flex; align-items:center; gap:2px 4px; flex-wrap:wrap; justify-content:flex-end; }
       .auto-status { font-size:12px; color:var(--muted); }
       .auto-status.tone-accent { color:var(--brand-2); } .auto-status.tone-warn { color:var(--yellow); } .auto-status.tone-err { color:var(--danger-ink); }
       .meter { display:inline-block; width:56px; height:5px; border-radius:3px; background:var(--bg-elevated); overflow:hidden; vertical-align:middle; }
       .meter > span { display:block; height:100%; width:0; background:var(--brand); }
-      .bot-tabs { display:flex; gap:4px; padding:6px 20px 0; border-bottom:1px solid var(--card-border); }
-      .bot-tabs [role="tab"], .d-tabs [role="tab"] { background:none; border:none; border-bottom:2px solid transparent; border-radius:0; padding:8px 10px; min-height:0; color:var(--text-secondary); font-size:13px; }
-      .bot-tabs [role="tab"][aria-selected="true"], .d-tabs [role="tab"][aria-selected="true"] { color:var(--text); border-bottom-color:var(--brand); }
-      .offline-note { margin:10px 20px 0; }
+      .bot-tabs-row { width:100%; max-width:820px; margin:0 auto; padding:2px 24px 4px; }
+      .d-tabs [role="tab"] { background:none; border:none; border-bottom:2px solid transparent; border-radius:0; padding:8px 10px; min-height:0; color:var(--text-secondary); font-size:13px; }
+      .d-tabs [role="tab"][aria-selected="true"] { color:var(--text); border-bottom-color:var(--brand); }
+      .offline-note { width:calc(100% - 48px); max-width:772px; margin:6px auto 0; }
       .bot-scroll { flex:1; overflow-y:auto; min-height:0; }
-      .bot-thread { max-width:820px; margin:0 auto; padding:12px 20px 20px; }
-      .older-row { text-align:center; padding:6px 0 10px; }
-      .msg { padding:12px 0; line-height:1.65; font-size:14px; }
-      .msg + .msg { border-top:1px solid var(--card-border); }
-      .msg .msg-head { display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:11px; color:var(--muted); }
-      .msg .msg-who { font-weight:700; text-transform:uppercase; letter-spacing:0.4px; }
-      .msg.user .msg-who { color:var(--brand-2); }
-      .msg.event { font-size:12px; color:var(--muted); padding:6px 0; }
       .msg-body { overflow-wrap:anywhere; }
       .msg-served { display:flex; align-items:flex-start; gap:4px; margin-top:6px; font-size:11.5px; line-height:1.5; color:var(--muted); overflow-wrap:anywhere; }
       .msg-served svg { flex:none; margin-top:2px; }
-      .msg-body pre { background:var(--bg-input); padding:10px 12px; border-radius:var(--radius-sm); overflow-x:auto; border:1px solid var(--card-border); }
-      .msg-body code { font-family:var(--font-mono); font-size:12.5px; }
-      .msg-body :not(pre) > code { background:var(--bg-elevated); padding:1px 5px; border-radius:4px; }
-      .steps { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:3px; }
-      .steps li { font-size:12px; color:var(--text-secondary); display:flex; gap:6px; min-width:0; }
-      .steps .s-tool { font-family:var(--font-mono); color:var(--muted); flex:none; }
-      .steps .s-detail { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-      .steps .st-error, .steps .st-denied { color:var(--danger-ink); }
-      .ask-card { margin:10px 0; padding:12px 14px; border:1px solid color-mix(in srgb, var(--yellow) 45%, transparent); border-radius:var(--radius-md); background:color-mix(in srgb, var(--yellow) 6%, var(--bg-surface)); }
-      .ask-card .ask-q { font-weight:600; font-size:13px; margin-bottom:6px; }
-      .ask-card code { display:block; font-family:var(--font-mono); font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg-input); padding:6px 8px; border-radius:var(--radius-sm); }
-      .ask-card .ask-choices { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center; }
-      .ask-card .on-mac { font-size:12px; color:var(--muted); }
       .runs-table { width:100%; border-collapse:collapse; font-size:12.5px; }
       .runs-table th, .runs-table td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--card-border); vertical-align:top; }
       .runs-table th { color:var(--muted); font-weight:600; font-size:11px; }
       .runs-table .num { text-align:right; font-variant-numeric:tabular-nums; }
       .runs-table .sum { max-width:360px; overflow-wrap:anywhere; }
       .st-failed { color:var(--danger-ink); } .st-done { color:var(--ok); }
-      .composer { border-top:1px solid var(--card-border); padding:10px 20px 14px; }
-      .composer-pill {
-        max-width:820px; margin:0 auto; display:flex; align-items:flex-end; gap:8px; padding:6px 6px 6px 16px;
-        border:1px solid var(--card-border); border-radius:22px; background:var(--bg-input);
-        transition:border-color var(--transition-fast), box-shadow var(--transition-fast);
-      }
-      .composer-pill:focus-within { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft); }
-      .composer-pill textarea { flex:1; resize:none; border:none; background:transparent; color:var(--text); font:inherit; font-size:14px; line-height:1.5; padding:6px 0; min-height:0; max-height:40vh; outline:none; box-shadow:none; }
-      .composer-pill .send { width:32px; height:32px; min-height:0; padding:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; }
-      .composer .controls { max-width:820px; margin:6px auto 0; font-size:11.5px; color:var(--muted); display:flex; gap:10px; justify-content:space-between; }
-      .details { width:320px; flex:none; border-left:1px solid var(--card-border); background:var(--bg-soft); overflow-y:auto; }
+      .details { width:320px; flex:none; border-left:1px solid color-mix(in srgb, var(--text) 7%, transparent); background:var(--bg-soft); overflow-y:auto; padding-top:var(--topbar-h); }
       .details[hidden] { display:none; }
       .d-who { display:flex; flex-direction:column; align-items:center; gap:6px; padding:18px 16px 10px; text-align:center; }
       .d-name { font-weight:600; }
@@ -172,9 +132,8 @@ export function registerBotsPage(app: FastifyInstance): void {
       .bot-edit fieldset legend { font-size:12px; color:var(--text-secondary); padding:0 4px; }
       .bot-edit fieldset:disabled .trig { color:var(--muted); }
       .bot-edit .foot { display:flex; justify-content:flex-end; gap:8px; }
-      .bots-toolbar { display:flex; justify-content:flex-end; margin-bottom:12px; }
-      .bot-card.pending { border-style:dashed; }
-      .bot-card.pending .bc-actions { margin-top:6px; display:flex; gap:6px; }
+      .bots-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+      .bots-toolbar p { margin:0; font-size:13px; color:var(--muted); }
       .bot-edit .hint { font-size:11px; color:var(--muted); }
       .bot-edit fieldset { border:1px solid var(--card-border); border-radius:var(--radius-sm); padding:8px 10px; display:flex; flex-direction:column; gap:6px; }
       .bot-edit .cloud-fields { display:flex; flex-direction:column; gap:12px; }
@@ -184,16 +143,15 @@ export function registerBotsPage(app: FastifyInstance): void {
       .bot-edit .sched select { flex:1 1 160px; }
       .bot-edit .sched input { width:120px; flex:none; }
       .bot-edit [hidden] { display:none !important; }
-      .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
       @media (max-width:1100px) {
-        .details { position:fixed; right:0; top:var(--topbar-h); bottom:0; z-index:50; box-shadow:var(--shadow-2); width:min(340px, 92vw); }
+        .details { position:fixed; right:0; top:0; bottom:0; z-index:50; box-shadow:var(--shadow-2); width:min(340px, 92vw); }
       }
       @media (max-width:700px) {
-        .bot-head { flex-wrap:wrap; padding:12px 14px; }
+        .bot-head { flex-wrap:wrap; padding:6px 16px 6px; }
         .bot-head .actions { width:100%; justify-content:flex-start; }
-        .bot-tabs, .composer { padding-left:14px; padding-right:14px; }
-        .bot-thread { padding:10px 14px 16px; }
-        .bots-list-wrap { padding:14px; }
+        .bot-tabs-row { padding:2px 16px 4px; }
+        .offline-note { width:calc(100% - 32px); }
+        .bots-list-wrap { padding:calc(var(--topbar-h) + 4px) 16px 32px; }
         .bot-edit .row2 { grid-template-columns:1fr; }
         .runs-table .opt { display:none; }
       }
@@ -201,13 +159,13 @@ export function registerBotsPage(app: FastifyInstance): void {
     <section id="botList" aria-labelledby="botListHeading" hidden>
       <div class="bots-list-wrap">
         <h2 id="botListHeading" class="visually-hidden">Your bits</h2>
-        <div class="bots-toolbar"><button type="button" class="primary sm" id="bnOpen" hidden>${icons.plus}<span>New bit</span></button></div>
+        <div class="bots-toolbar"><p>Bits in the cloud and on your machines. <a href="${DOCS_SITE_URL}/guide/bots" target="_blank" rel="noreferrer">How bits work</a></p><button type="button" class="primary sm pill-btn" id="bnOpen" hidden>${icons.plus}<span>New bit</span></button></div>
         <div id="botCards"><div class="loading-state"><span class="loading-spinner sm"></span> Loading your bits…</div></div>
       </div>
       <dialog class="bot-edit" id="bnDialog" aria-labelledby="bnTitle">
         <form id="bnForm" method="dialog" novalidate>
           <h3 id="bnTitle" class="u-m-0">New bit</h3>
-          <p class="muted u-fs-12 u-m-0" id="bnIntro">It runs on one of your machines. When it gets there, the EdgeCoder app asks for its folder; it starts once you pick one there.</p>
+          <p class="muted u-fs-12 u-m-0" id="bnIntro">Runs on one of your machines once you pick its folder there.</p>
           <label>Start from<select name="template" id="bnTemplate"></select></label>
           <div class="row2">
             <label>Name<input name="name" maxlength="60" required placeholder="Harry" /></label>
@@ -244,7 +202,7 @@ export function registerBotsPage(app: FastifyInstance): void {
       </dialog>
     </section>
     <section id="botPage" hidden>
-      <div class="bot-view">
+      <div class="bot-view floating-view">
         <div class="bot-main">
           <header class="bot-head">
             <span id="bpAva"></span>
@@ -255,33 +213,36 @@ export function registerBotsPage(app: FastifyInstance): void {
             </div>
             <div class="actions">
               <span class="auto-status" id="bpAuto" role="status" aria-live="polite"></span>
-              <button type="button" class="sm" id="bpCheck">${icons.refresh}<span>Check now</span></button>
-              <button type="button" class="sm" id="bpStop" hidden>${icons.stop}<span>Stop</span></button>
-              <button type="button" class="sm" id="bpPause"></button>
-              <button type="button" class="sm" id="bpEdit">${icons.edit}<span>Edit</span></button>
-              <button type="button" class="sm danger" id="bpDelete" hidden>${icons.trash}<span>Delete</span></button>
-              <button type="button" class="sm ghost" id="bpPanel" aria-controls="bpDetails" aria-pressed="true" aria-label="Show details" title="Details">${icons.panel}</button>
+              <button type="button" class="quiet-chip" id="bpCheck">${icons.refresh}<span>Check now</span></button>
+              <button type="button" class="quiet-chip" id="bpStop" hidden>${icons.stop}<span>Stop</span></button>
+              <button type="button" class="quiet-chip" id="bpPause"></button>
+              <button type="button" class="quiet-chip" id="bpEdit">${icons.edit}<span>Edit</span></button>
+              <button type="button" class="quiet-chip danger" id="bpDelete" hidden>${icons.trash}<span>Delete</span></button>
+              <button type="button" class="icon-btn" id="bpPanel" aria-controls="bpDetails" aria-pressed="true" aria-label="Show details" title="Details">${icons.panel}</button>
             </div>
           </header>
           <div class="callout warn offline-note" id="bpOffline" role="status" hidden></div>
-          <div class="bot-tabs" role="tablist" aria-label="Bit views">
+          <div class="bot-tabs-row"><div class="bot-tabs segmented" role="tablist" aria-label="Bit views">
             <button type="button" role="tab" id="tabChat" aria-controls="bpConv" aria-selected="true">Conversation</button>
             <button type="button" role="tab" id="tabRuns" aria-controls="bpRuns" aria-selected="false" tabindex="-1">Runs</button>
-          </div>
+          </div></div>
           <div class="bot-scroll" id="bpScroll">
-            <div class="bot-thread" id="bpConv" role="tabpanel" aria-labelledby="tabChat">
+            <div class="bot-thread thread" id="bpConv" role="tabpanel" aria-labelledby="tabChat">
               <div class="older-row"><button type="button" class="sm ghost" id="bpOlder" hidden>Load earlier messages</button></div>
               <div id="bpMessages" aria-live="polite" aria-relevant="additions"></div>
             </div>
-            <div class="bot-thread" id="bpRuns" role="tabpanel" aria-labelledby="tabRuns" hidden></div>
+            <div class="bot-thread thread" id="bpRuns" role="tabpanel" aria-labelledby="tabRuns" hidden></div>
           </div>
           <div class="composer" id="bpComposer">
-            <div class="composer-pill">
-              <label for="bpInput" class="visually-hidden">Message the bit</label>
-              <textarea id="bpInput" rows="1" placeholder="Message…" autocomplete="off"></textarea>
-              <button type="button" class="primary send" id="bpSend" aria-label="Send">${icons.send}</button>
+            <div class="composer-inner">
+              <div class="summary-chips"><span class="accent-status" id="bpWorking" role="status"></span></div>
+              <div class="composer-pill">
+                <label for="bpInput" class="visually-hidden">Message the bit</label>
+                <textarea id="bpInput" rows="1" placeholder="Message…" autocomplete="off"></textarea>
+                <button type="button" class="primary send pill-send" id="bpSend" aria-label="Send" title="Send (Enter)">${icons.send}</button>
+              </div>
+              <div class="composer-hint" id="bpComposerNote"></div>
             </div>
-            <div class="controls"><span id="bpComposerNote">Enter to send, Shift+Enter for a new line</span><span id="bpWorking"></span></div>
           </div>
         </div>
         <aside class="details" id="bpDetails" aria-label="Bit details">
@@ -338,7 +299,8 @@ export function registerBotsPage(app: FastifyInstance): void {
         title: "EdgeCoder | Bits",
         activeTab: "bots",
         heading: "Bits",
-        subtitle: "Bits in the cloud and on your machines",
+        subtitle: "",
+        chrome: "floating",
         content,
         script,
       }),
@@ -391,8 +353,19 @@ const BOTS_PAGE_JS = String.raw`
       if (p.state === "sent") return "Sending to " + (p.machineName || "your machine") + "…";
       return p.target ? "Waiting for " + (p.machineName || p.target) + " to come online" : "Waiting for one of your machines to come online";
     }
+    /* The inbox time: its last message, else its last run, else its last update. */
+    function botLastAt(b) { return (b.last && b.last.atMs) || (b.lastRun && b.lastRun.startedAtMs) || b.updatedAtMs || 0; }
+    function botListTime(ms) {
+      if (!ms) return "";
+      var d = new Date(ms), start = new Date(); start.setHours(0, 0, 0, 0);
+      if (ms >= start.getTime()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+      if (ms >= start.getTime() - 86400000) return "Yesterday";
+      if (ms >= start.getTime() - 6 * 86400000) return d.toLocaleDateString(undefined, { weekday: "long" });
+      return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    }
     async function showList() {
       document.getElementById("botList").hidden = false;
+      setPageTitle("Bits", "");
       var box = document.getElementById("botCards");
       try {
         var res = await api("/portal/api/bots", { method: "GET", headers: {} });
@@ -405,22 +378,21 @@ const BOTS_PAGE_JS = String.raw`
         clearTimeout(listState.timer);
         if (pending.length) listState.timer = setTimeout(showList, 8000);
         if (!bots.length && !pending.length) {
-          box.innerHTML = '<div class="bots-empty"><div class="empty-icon">' + BOT_ICONS.bot + '</div><h3>No bits yet</h3><p>Create one with New bit. It can run in the cloud, with no machine needed, or on one of your machines with its folder and tools. From here you can message it, pause it and change its settings.</p></div>';
+          box.innerHTML = '<div class="bots-empty"><div class="empty-icon">' + BOT_ICONS.bot + '</div><h3>No bits yet</h3><p>Make one with New bit, in the cloud or on one of your machines.</p></div>';
           return;
         }
-        box.innerHTML = '<div class="bot-cards">' + pending.map(function(p) {
-          return '<div class="bot-card pending" data-pending="' + escapeHtml(p.requestId) + '">' + botAvatarHtml({ name: p.name, color: p.color, status: "idle" }, false, "lg") +
-            '<span class="bc-text"><span class="bc-name">' + escapeHtml(botTitle(p)) + '</span><span class="bc-sub">' + (p.state === "failed" ? "Not created" : "Pending") + '</span><span class="bc-line">' + escapeHtml(pendingLine(p)) + "</span>" +
-            '<span class="bc-actions"><button type="button" class="sm ghost" data-cancel-pending="' + escapeHtml(p.requestId) + '">' + (p.state === "failed" ? "Dismiss" : "Cancel") + "</button></span></span></div>";
-        }).join("") + bots.map(function(b) {
-          var online = b.machine.online;
-          if (b.runtime === "cloud") {
-            return '<a class="bot-card" href="' + botHref("cloud", b.id) + '">' + botAvatarHtml(b, true, "lg") +
-              '<span class="bc-text"><span class="bc-name">' + escapeHtml(botTitle(b)) + '</span><span class="bc-sub">Cloud</span><span class="bc-line">' + escapeHtml(botAutoStatus(b).text) + "</span></span></a>";
-          }
-          var line = online ? botAutoStatus(b).text : "Offline · last seen " + (b.machine.reportedAtMs ? botRelative(b.machine.reportedAtMs) : "a while ago");
-          return '<a class="bot-card" href="' + botHref(b.machine.agentId, b.id) + '">' + botAvatarHtml(b, online, "lg") +
-            '<span class="bc-text"><span class="bc-name">' + escapeHtml(botTitle(b)) + '</span><span class="bc-sub">on ' + escapeHtml(b.machine.machineName) + (online ? "" : " · offline") + '</span><span class="bc-line">' + escapeHtml(line) + "</span></span></a>";
+        box.innerHTML = '<div class="inbox bot-cards" role="list">' + pending.map(function(p) {
+          return '<div class="inbox-row pending bot-card" role="listitem" data-pending="' + escapeHtml(p.requestId) + '">' + botAvatarHtml({ name: p.name, color: p.color, status: "idle" }, false, "xl") +
+            '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(botTitle(p)) + '</span><span class="ir-time">' + (p.state === "failed" ? "Not created" : "Pending") + '</span></span><span class="ir-preview">' + escapeHtml(pendingLine(p)) + "</span>" +
+            '<span class="ir-actions"><button type="button" class="sm ghost" data-cancel-pending="' + escapeHtml(p.requestId) + '">' + (p.state === "failed" ? "Dismiss" : "Cancel") + "</button></span></span></div>";
+        }).join("") + bots.slice().sort(function(a, b) { return botLastAt(b) - botLastAt(a); }).map(function(b) {
+          var cloud = b.runtime === "cloud", online = cloud || b.machine.online;
+          var status = cloud || online ? botAutoStatus(b).text : "Offline · last seen " + (b.machine.reportedAtMs ? botRelative(b.machine.reportedAtMs) : "a while ago");
+          var preview = b.last && b.last.content ? (b.last.role === "user" ? "You: " : "") + b.last.content : status;
+          var where = cloud ? "Cloud" : "on " + b.machine.machineName + (online ? "" : " · offline");
+          return '<a class="inbox-row bot-card" role="listitem" href="' + botHref(cloud ? "cloud" : b.machine.agentId, b.id) + '">' + botAvatarHtml(b, online, "xl") +
+            '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> \u00B7 ' + escapeHtml(b.role) + "</span>" : "") + '</span><span class="ir-time">' + escapeHtml(botListTime(botLastAt(b))) + "</span></span>" +
+            '<span class="ir-preview">' + escapeHtml(preview) + '</span><span class="ir-where">' + escapeHtml(where + (preview !== status ? " \u00B7 " + status : "")) + "</span></span></a>";
         }).join("") + "</div>";
         paintBotAvatars(box);
       } catch (err) {
@@ -473,7 +445,7 @@ const BOTS_PAGE_JS = String.raw`
       var cloud = f.agentId.value === "cloud";
       document.getElementById("bnCloudOnly").hidden = !cloud;
       document.getElementById("bnMachineOnly").hidden = cloud;
-      setText("bnIntro", cloud ? "It runs on EdgeCoder's servers, with no machine or folder: message it from here, the EdgeCoder app or your phone." : "It runs on one of your machines. When it gets there, the EdgeCoder app asks for its folder; it starts once you pick one there.");
+      setText("bnIntro", cloud ? "Runs on EdgeCoder's servers: no machine or folder needed." : "Runs on one of your machines once you pick its folder there.");
       cloudFieldsChanged(f, "bn");
       document.getElementById("bnClassWrap").hidden = f.computePolicy.value !== "network_only";
       var hasRepo = !!f.repository.value.trim();
@@ -570,6 +542,7 @@ const BOTS_PAGE_JS = String.raw`
     function renderHeader() {
       var b = state.bot, m = state.machine, chip = botStatusChip(b), auto = botAutoStatus(b);
       document.title = "EdgeCoder | " + b.name;
+      setPageTitle(b.name, [b.role, isCloud ? "Cloud" : m.machineName].filter(Boolean).join(" \u00B7 "));
       document.getElementById("bpAva").innerHTML = botAvatarHtml(b, online(), "lg");
       document.getElementById("bpName").innerHTML = escapeHtml(b.name) + (b.role ? '<span class="role"> · ' + escapeHtml(b.role) + "</span>" : "");
       var chipEl = document.getElementById("bpChip");
@@ -612,7 +585,7 @@ const BOTS_PAGE_JS = String.raw`
       var input = document.getElementById("bpInput"), send = document.getElementById("bpSend");
       var noFolder = b.status === "needs_folder";
       input.disabled = !ctl || noFolder; send.disabled = !ctl || noFolder;
-      input.placeholder = noFolder ? "Choose its folder on the machine first" : ctl ? "Message " + b.name + "…" : online() ? "Read-only: message it on the machine" : "Offline: message it when the machine is back";
+      input.placeholder = noFolder ? "Choose its folder on the machine first" : ctl ? "Ask " + b.name + "…" : online() ? "Read-only: message it on the machine" : "Offline: message it when the machine is back";
       setText("bpWorking", busy && online() ? botAutoStatus(b).text : "");
       // The details panel header.
       document.getElementById("bpDAva").innerHTML = botAvatarHtml(b, online(), "md");
@@ -625,9 +598,9 @@ const BOTS_PAGE_JS = String.raw`
     }
 
     function messageHtml(m) {
-      if (m.role === "event") return '<div class="msg event">' + escapeHtml(m.content) + " · " + escapeHtml(when(m.atMs)) + "</div>";
+      if (m.role === "event") return '<div class="msg sleek-msg event">' + escapeHtml(m.content) + " · " + escapeHtml(when(m.atMs)) + "</div>";
       var who = m.role === "user" ? "You" : state.bot.name;
-      return '<article class="msg ' + escapeHtml(m.role) + '"><div class="msg-head"><span class="msg-who">' + escapeHtml(who) + "</span><time>" + escapeHtml(when(m.atMs)) + '</time></div><div class="msg-body" data-quotable>' + renderMarkdown(m.content || "") + "</div>" + stepsHtml(m.steps) + botServedHtml(m, BOT_ICONS.cpu) + "</article>";
+      return '<article class="msg sleek-msg ' + escapeHtml(m.role) + '"><div class="msg-head"><span class="msg-who">' + escapeHtml(who) + "</span><time>" + escapeHtml(when(m.atMs)) + '</time></div>' + stepsHtml(m.steps) + '<div class="msg-body" data-quotable>' + renderMarkdown(m.content || "") + "</div>" + botServedHtml(m, BOT_ICONS.cpu) + "</article>";
     }
     function renderConversation() {
       var b = state.bot, tail = b.tail || [];
@@ -645,10 +618,23 @@ const BOTS_PAGE_JS = String.raw`
       var scroll = document.getElementById("bpScroll");
       var atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120;
       var box = document.getElementById("bpMessages");
+      // Tool lines the reader opened stay open across redraws (matched by position).
+      var opened = Array.prototype.map.call(box.querySelectorAll("details.tool-line"), function(d) { return d.open; });
       box.innerHTML = all.length
         ? all.map(messageHtml).join("") + askCardsHtml()
         : '<div class="bots-empty"><p>' + escapeHtml(b.lastRun ? "No messages yet. Its last run: " + (b.lastRun.summary || BOT_RUN_STATUS_TEXT[b.lastRun.status] || b.lastRun.status) : "No messages yet. Message " + b.name + " to get it started.") + "</p></div>" + askCardsHtml();
-      if (atBottom || !state.loaded) scroll.scrollTop = scroll.scrollHeight;
+      box.querySelectorAll("details.tool-line").forEach(function(d, i) { if (opened[i]) d.open = true; });
+      // Reading pace (pages/sleek.ts): a new reply scrolls once to its start instead of to the bottom.
+      if (!state.follow) state.follow = streamScroller(scroll, document.querySelector("#bpComposer .composer-inner"));
+      var last = all.length ? all[all.length - 1] : null, lastId = last ? last.id : "";
+      if (!state.loaded) state.follow.toBottom();
+      else if (lastId && lastId !== state.lastMsgId && atBottom) {
+        var arts = box.querySelectorAll("article.msg");
+        state.follow.start(arts[arts.length - 1] || null);
+        state.follow.end();
+      } else if (atBottom) state.follow.toBottom();
+      else state.follow.sync();
+      state.lastMsgId = lastId;
       state.loaded = true;
     }
     async function loadOlder() {

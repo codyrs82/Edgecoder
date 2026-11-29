@@ -9,6 +9,7 @@ import { CLIENT_ESCAPE_JS } from "./escape.js";
 import { CLIENT_BOT_HELPERS_JS } from "./bot-helpers.js";
 import { LEGAL_FOOTER_CSS, legalFooterHtml } from "./legal-footer.js";
 import { SIDEBAR_MODE_CSS, sidebarModeJs, sidebarModeSwitchHtml } from "./sidebar-mode.js";
+import { SLEEK_CSS, sleekClientJs } from "./sleek.js";
 
 /** Account menu entries (the popup above the avatar row), in the desktop app's order. */
 export const ACCOUNT_MENU_ITEMS: Array<{ href: string; label: string; icon: string; external?: boolean; adminOnly?: boolean; separatorBefore?: boolean }> = [
@@ -65,7 +66,14 @@ export function portalAuthedPageHtml(input: {
    * so its sections take over the left pane, as in Claude and Cursor, with a way back to the app.
    */
   sidebarNav?: string;
+  /**
+   * "floating": the conversation screens (Chat, Code, Bits). No header bar: the title and subtitle
+   * sit in a small blurred pill over the content (#pageTitle, #pageSubtitle; pages may set them),
+   * the menu and theme buttons are round, and the page's view fills the window (pages/sleek.ts).
+   */
+  chrome?: "floating";
 }): string {
+  const floating = input.chrome === "floating";
   const onChat = input.activeTab === "chat";
   const fixedMode = onChat ? "chat" : input.activeTab === "code" ? "code" : null;
   // On the chat page New chat starts a chat in place; elsewhere it opens the chat page on a new chat.
@@ -118,7 +126,7 @@ export function portalAuthedPageHtml(input: {
         .conv-list { display: flex; flex-direction: column; }
         .conv-group-label { font-size: 11px; font-weight: 600; color: var(--muted); padding: 10px 10px 4px; }
         .conv-item {
-          position: relative; display: block; padding: 6px 28px 6px 10px; margin: 1px 0; border-radius: var(--radius-sm);
+          position: relative; display: block; padding: 6px 28px 6px 10px; margin: 1px 0; border-radius: 10px;
           font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
           transition: background var(--transition-fast), color var(--transition-fast);
         }
@@ -134,13 +142,12 @@ export function portalAuthedPageHtml(input: {
         .conv-empty { padding: 6px 10px; font-size: 12px; color: var(--muted); }
         .nav-link {
           position: relative; display: flex; align-items: center; gap: 10px;
-          padding: 8px 10px; margin: 1px 0; border-radius: var(--radius-sm);
+          padding: 8px 10px; margin: 1px 0; border-radius: 10px;
           font-size: 13px; font-weight: 500; color: var(--text-secondary);
           transition: background var(--transition-fast), color var(--transition-fast);
         }
         .nav-link:hover { background: var(--bg-elevated); color: var(--text); }
-        .nav-link.active { background: var(--brand-soft); color: var(--brand-2); }
-        .nav-link.active::before { content: ""; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 3px; border-radius: 0 2px 2px 0; background: var(--brand); }
+        .nav-link.active { background: var(--bg-elevated); color: var(--text); }
         .nav-link .icon { flex: none; opacity: 0.9; }
         .nav-link .nav-ext { margin-left: auto; opacity: 0.5; }
         /* ── Bits: the bits on your desktop machines (pages/bots.ts) ── */
@@ -148,7 +155,7 @@ export function portalAuthedPageHtml(input: {
         .nav-group-link:hover, .nav-group-link.active { color: var(--text); background: var(--bg-elevated); }
         .bot-nav-list { display: flex; flex-direction: column; }
         .bot-nav-item {
-          display: flex; align-items: center; gap: 8px; padding: 5px 10px; margin: 1px 0; border-radius: var(--radius-sm);
+          display: flex; align-items: center; gap: 8px; padding: 5px 10px; margin: 1px 0; border-radius: 10px;
           color: var(--text-secondary); font-size: 13px; min-width: 0;
         }
         .bot-nav-item:hover, .bot-nav-item.active { background: var(--bg-elevated); color: var(--text); }
@@ -174,7 +181,7 @@ export function portalAuthedPageHtml(input: {
         .topbar-lead { display: flex; align-items: center; gap: 10px; min-width: 0; }
         /* ── Profile row + account menu (bottom of the sidebar) ── */
         .sidebar-foot { position: relative; border-top: 1px solid var(--card-border); padding: 8px; }
-        .profile-row { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-sm); }
+        .profile-row { display: flex; align-items: center; gap: 4px; border-radius: 12px; }
         .profile-row:hover, .profile-row.open { background: var(--bg-elevated); }
         .profile-btn {
           flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px;
@@ -227,6 +234,7 @@ export function portalAuthedPageHtml(input: {
         .verify-banner-close { flex: none; min-height: 0; padding: 4px; }
         ${SIDEBAR_MODE_CSS}
         ${LEGAL_FOOTER_CSS}
+        ${SLEEK_CSS}
         .main > .legal-footer { margin-top: auto; }
         /* ── Mobile ── */
         @media (max-width: 900px) {
@@ -284,12 +292,13 @@ export function portalAuthedPageHtml(input: {
           </div>
         </aside>
         <div class="scrim" id="navScrim"></div>
-        <div class="main">
+        <div class="main${floating ? " floating" : ""}">
           <header class="topbar">
             <div class="topbar-lead">
               <button class="hamburger-btn ghost" id="hamburgerBtn" aria-label="Open navigation">${icon("menu", 18)}</button>
-              <div class="topbar-title"><h1>${input.heading}</h1><div class="sub">${input.subtitle}</div></div>
+              ${floating ? "" : `<div class="topbar-title"><h1 id="pageTitle">${input.heading}</h1><div class="sub" id="pageSubtitle">${input.subtitle}</div></div>`}
             </div>
+            ${floating ? `<div class="topbar-title title-pill"><h1 id="pageTitle">${input.heading}</h1><div class="sub" id="pageSubtitle">${input.subtitle}</div></div>` : ""}
             <div class="topbar-actions">${input.actions ?? ""}${themeToggleButton()}</div>
           </header>
           <div class="shell">
@@ -311,6 +320,7 @@ export function portalAuthedPageHtml(input: {
       <script nonce="${CSP_NONCE}">
         const toast = document.getElementById("toast");
         ${CLIENT_ESCAPE_JS}
+        ${sleekClientJs({ tool: icon("wrench", 16), chevron: icon("chevronRight", 14, "chev"), copy: icon("copy", 16), check: icon("check", 16), down: icon("arrowDown", 18) })}
         function showToast(message, isError = false) {
           toast.textContent = message;
           toast.classList.remove("hidden");

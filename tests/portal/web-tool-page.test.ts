@@ -51,7 +51,7 @@ describe("the web chat's Web indicator and sources (docs/web-tool.md)", () => {
     const fn = /function renderMarkdown\(text\) \{[\s\S]*?\n    \}/.exec(script)![0];
     const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const render = new Function("escapeHtml", `${fn}; return renderMarkdown;`)(escapeHtml) as (t: string) => string;
-    expect(render("1. [Docs](https://example.com/a?b=1&c=2)")).toBe('1. <a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">Docs</a>');
+    expect(render("1. [Docs](https://example.com/a?b=1&c=2)")).toBe('<ol><li><a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">Docs</a></li></ol>');
     expect(render("[x](javascript:alert(1))")).not.toContain("<a ");
     expect(render('[x](https://e.com/"onmouseover="y)')).not.toContain('"onmouseover');
   });

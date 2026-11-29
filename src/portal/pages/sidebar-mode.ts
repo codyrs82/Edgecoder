@@ -25,10 +25,10 @@ export function sidebarModeSwitchHtml(current: SidebarMode | null): string {
 }
 
 export const SIDEBAR_MODE_CSS = `
-        .mode-switch { display: flex; gap: 2px; padding: 2px; margin: 0 0 8px; border-radius: var(--radius-sm); background: var(--bg-elevated); }
+        .mode-switch { display: flex; gap: 2px; padding: 3px; margin: 0 0 8px; border-radius: 999px; background: var(--bg-elevated); }
         .mode-tab {
           flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0;
-          padding: 5px 8px; border-radius: var(--radius-sm); font-size: 12.5px; font-weight: 500; color: var(--text-secondary);
+          padding: 6px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 500; color: var(--text-secondary);
           transition: background var(--transition-fast), color var(--transition-fast);
         }
         .mode-tab:hover { color: var(--text); }

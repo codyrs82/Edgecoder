@@ -11,10 +11,10 @@
 export const BOT_ASKS_PAGE_JS = `
     function stepsHtml(steps) {
       if (!steps || !steps.length) return "";
-      return '<ul class="steps" aria-label="Steps">' + steps.map(function(s) {
+      return toolLineHtml(steps, '<ul class="steps" aria-label="Steps">' + steps.map(function(s) {
         var mark = s.status === "ok" ? "✓" : s.status === "error" ? "✗" : s.status === "denied" ? "denied" : s.status === "pending" ? "waiting" : "…";
         return '<li class="st-' + escapeHtml(s.status) + '"><span class="s-tool">' + escapeHtml(s.tool) + '</span><span class="s-detail" title="' + escapeHtml(s.detail) + '">' + escapeHtml(s.detail) + '</span><span class="s-mark">' + escapeHtml(mark) + "</span></li>";
-      }).join("") + "</ul>";
+      }).join("") + "</ul>");
     }
     function askCardsHtml() {
       var b = state.bot;

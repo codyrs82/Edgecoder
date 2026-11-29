@@ -205,6 +205,8 @@ describe("text on tinted backgrounds keeps 4.5:1 in both themes (#27)", () => {
     expect(reviews).toMatch(/\.diff-line-num \{[^}]*color:var\(--muted\)/);
     expect(reviews).toMatch(/\.diff-line\.removed \.diff-line-num \{[^}]*color:var\(--text-secondary\)/);
     expect(reviews).toMatch(/\.diff-line\.added \.diff-line-num \{[^}]*color:var\(--text-secondary\)/);
-    expect(readFileSync(new URL("chat.ts", PAGES_DIR), "utf8")).toMatch(/\.msg-time \{ font-size:10px; color:var\(--muted\); \}/);
+    // Chat replies carry no visible timestamp any more (the role and time are for screen readers);
+    // the muted action row under a reply (Copy, cost) uses --muted at full opacity.
+    expect(readFileSync(new URL("sleek.ts", PAGES_DIR), "utf8")).toMatch(/\.msg-actions \{[^}]*color: var\(--muted\); \}/);
   });
 });

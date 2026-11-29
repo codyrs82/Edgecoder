@@ -375,6 +375,12 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     return reply.code(a.status).send(a.body);
   });
 
+  /** The list's one-line preview: the newest message (not an event), its first 160 characters. */
+  const lastPreview = (tail: Array<{ role: string; content: string; atMs: number }> | undefined) => {
+    const m = [...(tail ?? [])].reverse().find((x) => x.role === "user" || x.role === "assistant");
+    return m ? { last: { role: m.role, content: String(m.content ?? "").replace(/\s+/g, " ").trim().slice(0, 160), atMs: m.atMs } } : {};
+  };
+
   app.get("/portal/api/bots", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (req, reply) => {
     const user = await deps.getCurrentUser(req as never);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
@@ -384,8 +390,8 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     return reply.send({
       machines: machines.map((m) => m.machine),
       bots: [
-        ...cloudBots.map(({ tail: _tail, instructions: _i, ...b }) => b),
-        ...machines.flatMap((m) => m.bots.map(({ tail: _tail, instructions: _i, ...b }) => ({ ...b, runtime: "desktop", machine: m.machine }))),
+        ...cloudBots.map(({ tail, instructions: _i, ...b }) => ({ ...b, ...lastPreview(tail) })),
+        ...machines.flatMap((m) => m.bots.map(({ tail, instructions: _i, ...b }) => ({ ...b, ...lastPreview(tail), runtime: "desktop", machine: m.machine }))),
       ],
       pending: pending.map((p) => pendingView(p, machines.map((m) => m.machine))),
       // Cloud first: there is always somewhere to make a bot, with or without a machine.
