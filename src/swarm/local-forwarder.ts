@@ -89,6 +89,12 @@ export interface LocalForwarderDeps {
   registrationWaitMs?: number;
   /** This agent's Bluetooth mesh, once it runs one (macOS with Bluetooth on); null until then. */
   ble?: () => LocalForwarderBle | null;
+  /**
+   * A /v1/tools/web/search or /read this machine is making itself is being relayed: the agent may
+   * run the coordinator's local_web frame for it until the returned release is called (when the
+   * coordinator has answered). src/web-tool/local-web.ts beginOwnCall.
+   */
+  ownWebCall?: (target: string, body: unknown) => (() => void) | null;
 }
 
 /** A nearby device as the /forward/ble routes describe it (no prompt or account data). */
@@ -215,20 +221,27 @@ export function createLocalForwarder(deps: LocalForwarderDeps): Server {
       const target = req.method === "POST" ? SIGNED_POSTS[path] : undefined;
       if (target) {
         const raw = await readBody(req);
+        let parsed: unknown;
         try {
-          JSON.parse(raw);
+          parsed = JSON.parse(raw);
         } catch {
           return send(res, 400, { error: "invalid_json" });
         }
-        const upstream = await request(`${coordinator}${target}`, {
-          method: "POST",
-          headers: { "content-type": "application/json", ...deps.meshHeaders(), ...deps.signedHeaders(target, raw) },
-          body: raw,
-          // /submit splits the prompt into subtasks before it answers; a stream read long-polls.
-          headersTimeout: Math.max(timeoutMs, 60_000),
-          bodyTimeout: Math.max(timeoutMs, 60_000)
-        });
-        return send(res, upstream.statusCode, await upstream.body.text());
+        // This machine's own web call: the coordinator may ask this agent to run it locally meanwhile.
+        const release = target === "/v1/tools/web/search" || target === "/v1/tools/web/read" ? (deps.ownWebCall?.(target, parsed) ?? null) : null;
+        try {
+          const upstream = await request(`${coordinator}${target}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...deps.meshHeaders(), ...deps.signedHeaders(target, raw) },
+            body: raw,
+            // /submit splits the prompt into subtasks before it answers; a stream read long-polls.
+            headersTimeout: Math.max(timeoutMs, 60_000),
+            bodyTimeout: Math.max(timeoutMs, 60_000)
+          });
+          return send(res, upstream.statusCode, await upstream.body.text());
+        } finally {
+          release?.();
+        }
       }
 
       // Signed GETs whose answer the coordinator scopes to the signer (models; the world view marks its own machines).

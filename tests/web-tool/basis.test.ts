@@ -6,8 +6,10 @@ import { summarizeUsage, type UsageRecord } from "../../src/economy/usage.js";
 // calls are kept (counted, no cSats).
 
 describe("ownMachineBasis", () => {
-  it("the portal's claim stands (it resolved the compute itself)", () => {
-    expect(ownMachineBasis({ accountId: "acct-u1", via: "portal" }, true)).toEqual({ ownMachine: true });
+  it("the portal's claim stands (it resolved the compute itself), with no requesting device: never local web", () => {
+    const basis = ownMachineBasis({ accountId: "acct-u1", via: "portal" }, true);
+    expect(basis).toEqual({ ownMachine: true });
+    expect(basis).not.toHaveProperty("requesterAgentId");
   });
 
   it("no claim, no basis", () => {
@@ -16,7 +18,7 @@ describe("ownMachineBasis", () => {
   });
 
   it("a signed agent linked to the billed account may claim it (the desktop's local model)", () => {
-    expect(ownMachineBasis({ accountId: "acct-u1", via: "agent", agentId: "a1", ownerAccountId: "acct-u1" }, true)).toEqual({ ownMachine: true, agentId: "a1" });
+    expect(ownMachineBasis({ accountId: "acct-u1", via: "agent", agentId: "a1", ownerAccountId: "acct-u1" }, true)).toEqual({ ownMachine: true, requesterAgentId: "a1" });
   });
 
   it("an agent from another account, or one linked to no account, can't claim free", () => {

@@ -21,9 +21,12 @@
  * hour's limits. Past a daily cap the call is paid as usual (cSats when the balance allows, else
  * needs_csats). Free calls move no cSats; they are counted (recordFree) for ops visibility only.
  *
- * Searched on your own machine (local-web.ts): with the same own-machine basis, a search goes first
- * to the account's own machine's SearXNG, and a page read to that machine, when one reported it can
- * (deps.local). Its answer costs nothing, counts toward no daily cap (it cost EdgeCoder nothing) and
+ * Searched on the requesting machine (local-web.ts): with the same own-machine basis and a
+ * requesting device's agent the route could verify (basis.requesterAgentId: the signed caller), a
+ * search goes first to that machine's SearXNG, and a page read to that machine, when it reported it
+ * can (deps.local). Never to another machine of the account: web calls never run on the machine
+ * serving the chat's model unless it is the requester itself. Without a requester agent (the portal)
+ * the call runs here. Its answer costs nothing, counts toward no daily cap (it cost EdgeCoder nothing) and
  * works without BRAVE_SEARCH_API_KEY; LOCAL_WEB_PER_HOUR bounds the relaying. When the machine has
  * nothing (none, down, late, no results), the call takes the path above as if it hadn't been asked.
  */
@@ -56,18 +59,21 @@ export const WEB_TOOL_DEFAULTS = { searchCSats: 0.5, readCSats: 0.2, searchesPer
 /** Why a call may be free: the chat's model runs on the account's own machine (decided by the route, never by a client). */
 export interface WebCallBasis {
   ownMachine?: boolean;
-  /** The calling agent (a signed agent caller): its own machine is asked first for local web. */
-  agentId?: string;
+  /**
+   * The requesting device's own agent, proven by the request's signature (a signed agent caller).
+   * Local web (deps.local) is asked only for this agent; without it the call never leaves here.
+   */
+  requesterAgentId?: string;
 }
 
 /** Calls relayed to the account's own machines per account per hour (searches and reads together). */
 export const LOCAL_WEB_PER_HOUR = 600;
 
-/** The account's own machines (src/swarm/coordinator/local-web.ts); null: nothing from them. */
+/** The requesting device's own machine (src/swarm/coordinator/local-web.ts); null: nothing from it. */
 export interface LocalWebBackend {
-  available: (accountId: string, preferAgentId?: string) => Promise<LocalWebCapability>;
-  search: (accountId: string, query: string, count: number, preferAgentId?: string) => Promise<SearchResult[] | null>;
-  read: (accountId: string, url: string, preferAgentId?: string) => Promise<FetchedPage | null>;
+  available: (accountId: string, requesterAgentId: string) => Promise<LocalWebCapability>;
+  search: (accountId: string, query: string, count: number, requesterAgentId: string) => Promise<SearchResult[] | null>;
+  read: (accountId: string, url: string, requesterAgentId: string) => Promise<FetchedPage | null>;
 }
 
 /** An account's free calls today (after a free call; for the usage record). */
@@ -87,7 +93,7 @@ export interface WebToolDeps {
   recordFree?: (accountId: string, count: FreeWebCount) => void | Promise<void>;
   search?: (query: string, count: number) => Promise<SearchResult[]>;
   read?: (url: string) => Promise<FetchedPage>;
-  /** Searches and page reads on the account's own machine (own-machine basis only). */
+  /** Searches and page reads on the requesting device's machine (own-machine basis with a requester agent only). */
   local?: LocalWebBackend;
   now?: () => number;
 }
@@ -191,8 +197,9 @@ export class WebToolService {
     const now = this.now();
     const balance = await this.deps.balance(accountId).catch(() => null);
     const left = basis.ownMachine ? this.freeLeft(accountId, now) : null;
-    // Searched on your own machine: free with no daily cap (the caps below are the fallback's).
-    const local = basis.ownMachine && this.deps.local ? await this.deps.local.available(accountId, basis.agentId).catch(() => null) : null;
+    // Searched on the requesting machine: free with no daily cap (the caps below are the fallback's).
+    const requester = basis.ownMachine ? basis.requesterAgentId : undefined;
+    const local = requester && this.deps.local ? await this.deps.local.available(accountId, requester).catch(() => null) : null;
     const localSearch = !!local?.search && this.localCalls.remaining(accountId, now) > 0;
     const free = localSearch || (!!left && left.searches > 0);
     const configured = this.configured || localSearch;
@@ -219,8 +226,8 @@ export class WebToolService {
     if (q.length > 400) return { ok: false, status: 400, error: "invalid_query", message: "The query is too long (400 characters at most)." };
     const n = Math.max(1, Math.min(SEARCH_MAX_COUNT, Math.floor(count) || 5));
     // Untrusted like Brave's (the host's word): cleaned here too; nothing found counts as no answer.
-    const local = await this.onOwnMachine(accountId, basis, async (l) => {
-      const found = cleanResults((await l.search(accountId, q, n, basis.agentId)) ?? [], n);
+    const local = await this.onOwnMachine(accountId, basis, async (l, requester) => {
+      const found = cleanResults((await l.search(accountId, q, n, requester)) ?? [], n);
       return found.length ? found : null;
     });
     if (local) return { ok: true, value: { query: q, results: local }, cSats: 0, free: true, local: true };
@@ -232,21 +239,22 @@ export class WebToolService {
 
   async read(accountId: string, url: string, requestId: string, basis: WebCallBasis = {}): Promise<WebToolResult<FetchedPage>> {
     if (!url.trim()) return { ok: false, status: 400, error: "invalid_url", message: "read_page needs a URL." };
-    const local = await this.onOwnMachine(accountId, basis, (l) => l.read(accountId, url.trim(), basis.agentId));
+    const local = await this.onOwnMachine(accountId, basis, (l, requester) => l.read(accountId, url.trim(), requester));
     if (local) return { ok: true, value: local, cSats: 0, free: true, local: true };
     return this.charged(accountId, "read_page", this.reads, this.config.readCSats, requestId, basis, () => (this.deps.read ?? ((u: string) => fetchPage(u)))(url));
   }
 
   /**
-   * The account's own machine answers (own-machine basis only): its value, or null to take the
-   * usual path. Counts toward LOCAL_WEB_PER_HOUR only when it answered.
+   * The requesting device's machine answers (own-machine basis with a requester agent only): its
+   * value, or null to take the usual path. Counts toward LOCAL_WEB_PER_HOUR only when it answered.
    */
-  private async onOwnMachine<T>(accountId: string, basis: WebCallBasis, run: (l: LocalWebBackend) => Promise<T | null>): Promise<T | null> {
+  private async onOwnMachine<T>(accountId: string, basis: WebCallBasis, run: (l: LocalWebBackend, requesterAgentId: string) => Promise<T | null>): Promise<T | null> {
     const l = this.deps.local;
-    if (!basis.ownMachine || !l) return null;
+    const requester = basis.requesterAgentId;
+    if (!basis.ownMachine || !requester || !l) return null;
     const now = this.now();
     if (!this.localCalls.take(accountId, now)) return null;
-    const value = await run(l).catch(() => null);
+    const value = await run(l, requester).catch(() => null);
     if (value === null || value === undefined) this.localCalls.untake(accountId);
     return value ?? null;
   }

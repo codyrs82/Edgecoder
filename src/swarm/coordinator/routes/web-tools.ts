@@ -15,9 +15,11 @@
  * signed agent linked to the very account the call is billed to (the desktop's local model on that
  * agent's machine). Anything else is ignored and the call is paid as usual.
  *
- * Searched on your own machine (src/web-tool/local-web.ts, ../local-web.ts): with that basis the
- * search (or page read) is first sent to one of the account's own machines that has local web, as a
- * signed local_web frame down its mesh WebSocket; it answers on
+ * Searched on the requesting machine (src/web-tool/local-web.ts, ../local-web.ts): with that basis
+ * and a signed agent caller, the search (or page read) is first sent to that very agent (the device
+ * that made the call; never another machine of the account, so never a machine serving the chat's
+ * model for it) when it has local web, as a signed local_web frame down its mesh WebSocket. A portal
+ * caller has no device it can prove, so its calls run here. The agent answers on
  *   POST /agent-control/agents/:agentId/web/result   the agent itself (signed)
  * Free and uncapped when it answers; otherwise the usual path.
  */
@@ -32,13 +34,11 @@ import { CC, coordinatorKeys, identity, saveUsage } from "../context.js";
 import { freeWebUsageRecord, ownMachineBasis } from "../../../web-tool/basis.js";
 import { localWebResultSchema, type LocalWebResult } from "../../../web-tool/local-web.js";
 import { accountsFor } from "../agent-accounts.js";
-import { agentCapabilities } from "../agent-state.js";
 import { acceptLocalWebResult, defaultLocalWebDeps, LocalWebRelay } from "../local-web.js";
 
 export const localWebRelay = new LocalWebRelay(
   defaultLocalWebDeps({
     accountsFor: (ids, now) => accountsFor(ids, now),
-    lastSeenMs: (id) => agentCapabilities.get(id)?.lastSeenMs ?? 0,
     coordinatorId: () => identity.peerId,
     privateKeyPem: () => coordinatorKeys.privateKeyPem,
   }),
@@ -54,9 +54,9 @@ export const webToolService = new WebToolService(webToolConfigFromEnv(CC), {
   balance: async (accountId) => (pgStore ? await pgStore.creditBalance(accountId) : creditEngine.balance(accountId)),
   recordFree: (accountId, count) => saveUsage(freeWebUsageRecord(accountId, count, identity.peerId)),
   local: {
-    available: (accountId, prefer) => localWebRelay.available(accountId, prefer),
-    search: (accountId, query, count, prefer) => localWebRelay.search(accountId, query, count, prefer),
-    read: (accountId, url, prefer) => localWebRelay.read(accountId, url, prefer),
+    available: (accountId, requester) => localWebRelay.available(accountId, requester),
+    search: (accountId, query, count, requester) => localWebRelay.search(accountId, query, count, requester),
+    read: (accountId, url, requester) => localWebRelay.read(accountId, url, requester),
   },
 });
 

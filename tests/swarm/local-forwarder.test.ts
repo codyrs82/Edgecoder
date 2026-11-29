@@ -88,6 +88,35 @@ describe("local forwarder", () => {
     expect(seen[0].headers.authorization).toBeUndefined();
   });
 
+  it("marks this machine's own web search/read as in flight while the coordinator answers (local web runs only for those)", async () => {
+    const events: string[] = [];
+    let open = 0;
+    const own = createLocalForwarder({
+      token: () => "secret-token",
+      coordinatorUrl: () => registered,
+      meshHeaders: () => ({}),
+      signedHeaders: () => ({}),
+      agentId: "mac-1",
+      ownWebCall: (target, body) => {
+        events.push(`begin ${target} ${JSON.stringify(body)}`);
+        open++;
+        return () => {
+          open--;
+          events.push(`end ${target}`);
+        };
+      },
+    });
+    const url = await listen(own);
+    const post = (path: string, body: unknown) => request(`${url}/forward${path}`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.body.text());
+    await post("/v1/tools/web/search", { query: "news" });
+    await post("/v1/tools/web/read", { url: "https://e.example/" });
+    await post("/v1/tools/web/status", { ownMachine: true });
+    await post("/submit", { taskId: "t1", prompt: "p" });
+    expect(events).toEqual([`begin /v1/tools/web/search {"query":"news"}`, "end /v1/tools/web/search", `begin /v1/tools/web/read {"url":"https://e.example/"}`, "end /v1/tools/web/read"]);
+    expect(open).toBe(0);
+    own.close();
+  });
+
   it("relays the world view as a signed GET to the coordinator", async () => {
     const res = await request(`${fwdUrl}/forward/network/world`, { headers: auth });
     expect(res.statusCode).toBe(200);

@@ -4,9 +4,12 @@
 /**
  * Web calls on the owner's own machine, coordinator side (src/web-tool/local-web.ts has the chain).
  *
- *   - Which machine: an agent whose verified owner (agent_ownership) is the chat's account, that
- *     reported local web in a signed heartbeat in the last few minutes, and whose mesh WebSocket
- *     proved its key. The calling agent first (the desktop's own machine), then the most recently seen.
+ *   - Which machine: only the requesting device's own agent (the signed caller, basis.ts), and only
+ *     when its verified owner (agent_ownership) is the chat's account, it reported local web in a
+ *     signed heartbeat in the last few minutes, and its mesh WebSocket proved its key. Never "another
+ *     machine of the account", so never the machine serving the chat's model unless that machine is
+ *     the requester itself. No requester agent (the portal: a browser or the phone can't prove one),
+ *     or that agent can't do it: null, and the call runs on EdgeCoder's servers.
  *   - The frame is signed with this coordinator's identity key and goes only down that socket.
  *   - The answer settles only a command this coordinator sent to that very agent, once; it is
  *     cleaned again before anything uses it. No answer in time: null, and the caller falls back.
@@ -35,12 +38,19 @@ export function noteLocalWebReport(agentId: string, cap: LocalWebCapability | un
   else reports.set(agentId, { search: cap.search, read: cap.read, atMs: nowMs });
 }
 
+/**
+ * The rule (docs/web-tool.md, "Where it runs"): a local_web frame goes only to the agent of the
+ * device that made the call. Checked again right before any frame is sent.
+ */
+export function mayRunLocalWeb(targetAgentId: string, requesterAgentId: string | undefined): boolean {
+  return typeof requesterAgentId === "string" && requesterAgentId.length > 0 && targetAgentId === requesterAgentId;
+}
+
 export interface LocalWebDeps {
   /** Owner account per agent (agent_ownership; agent-accounts.ts accountsFor). */
   accountsFor: (agentIds: string[], nowMs: number) => Promise<Map<string, string | null>>;
   connected: (agentId: string) => boolean;
   send: (agentId: string, frame: string) => boolean;
-  lastSeenMs: (agentId: string) => number;
   coordinatorId: () => string;
   privateKeyPem: () => string;
   now?: () => number;
@@ -52,25 +62,29 @@ export class LocalWebRelay {
     return this.d.now?.() ?? Date.now();
   }
 
-  /** The account's machines that can do `kind` now, best first. */
-  async candidates(accountId: string, kind: keyof LocalWebCapability, preferAgentId?: string): Promise<string[]> {
+  /**
+   * The requesting device's agent when it can do `kind` now (its owner is the account, a fresh
+   * report, an authenticated socket), else null. Never any other machine of the account.
+   */
+  async target(accountId: string, kind: keyof LocalWebCapability, requesterAgentId: string | undefined): Promise<string | null> {
+    if (!requesterAgentId) return null;
     const now = this.now();
-    const ids = [...reports].filter(([id, r]) => r[kind] && now - r.atMs < LOCAL_WEB_REPORT_TTL_MS && this.d.connected(id)).map(([id]) => id);
-    if (!ids.length) return [];
-    const owners = await this.d.accountsFor(ids, now);
-    return ids
-      .filter((id) => owners.get(id) === accountId)
-      .sort((a, b) => (a === preferAgentId ? -1 : b === preferAgentId ? 1 : this.d.lastSeenMs(b) - this.d.lastSeenMs(a)));
+    const r = reports.get(requesterAgentId);
+    if (!r || !r[kind] || now - r.atMs >= LOCAL_WEB_REPORT_TTL_MS || !this.d.connected(requesterAgentId)) return null;
+    const owners = await this.d.accountsFor([requesterAgentId], now);
+    return owners.get(requesterAgentId) === accountId ? requesterAgentId : null;
   }
 
-  /** What the account's own machines can do now (status). */
-  async available(accountId: string, preferAgentId?: string): Promise<LocalWebCapability> {
-    const [search, read] = await Promise.all([this.candidates(accountId, "search", preferAgentId), this.candidates(accountId, "read", preferAgentId)]);
-    return { search: search.length > 0, read: read.length > 0 };
+  /** What the requesting device can do itself now (status). */
+  async available(accountId: string, requesterAgentId: string | undefined): Promise<LocalWebCapability> {
+    const [search, read] = await Promise.all([this.target(accountId, "search", requesterAgentId), this.target(accountId, "read", requesterAgentId)]);
+    return { search: search !== null, read: read !== null };
   }
 
   /** Send one command to one agent and wait for its answer (null: undelivered, refused, failed or late). */
-  private ask(agentId: string, accountId: string, request: LocalWebRequest, waitMs: number): Promise<LocalWebResult | null> {
+  private ask(agentId: string, requesterAgentId: string, accountId: string, request: LocalWebRequest, waitMs: number): Promise<LocalWebResult | null> {
+    // The guard: whatever picked `agentId`, a frame never goes to a machine other than the requester's.
+    if (!mayRunLocalWeb(agentId, requesterAgentId)) return Promise.resolve(null);
     if (pending.size >= MAX_PENDING) return Promise.resolve(null);
     const frame = createLocalWebFrame({ request, agentId, coordinatorId: this.d.coordinatorId(), requestedBy: accountId, privateKeyPem: this.d.privateKeyPem(), nowMs: this.now() });
     return new Promise((resolve) => {
@@ -89,21 +103,21 @@ export class LocalWebRelay {
     });
   }
 
-  /** Results from the account's own SearXNG, or null (none, down, late, or nothing found). */
-  async search(accountId: string, query: string, count: number, preferAgentId?: string): Promise<SearchResult[] | null> {
-    const [agentId] = await this.candidates(accountId, "search", preferAgentId);
-    if (!agentId) return null;
-    const r = await this.ask(agentId, accountId, { action: "search", args: { query: query.slice(0, 400), count } }, LOCAL_SEARCH_WAIT_MS);
+  /** Results from the requesting device's own SearXNG, or null (none, down, late, or nothing found). */
+  async search(accountId: string, query: string, count: number, requesterAgentId: string | undefined): Promise<SearchResult[] | null> {
+    const agentId = await this.target(accountId, "search", requesterAgentId);
+    if (!agentId || !requesterAgentId) return null;
+    const r = await this.ask(agentId, requesterAgentId, accountId, { action: "search", args: { query: query.slice(0, 400), count } }, LOCAL_SEARCH_WAIT_MS);
     if (!r || r.status !== "done") return null;
     const results = cleanLocalResults(r.results, count);
     return results.length ? results : null;
   }
 
-  /** A page read by the account's own machine, or null. */
-  async read(accountId: string, url: string, preferAgentId?: string): Promise<FetchedPage | null> {
-    const [agentId] = await this.candidates(accountId, "read", preferAgentId);
-    if (!agentId) return null;
-    const r = await this.ask(agentId, accountId, { action: "read", args: { url } }, LOCAL_READ_WAIT_MS);
+  /** A page read by the requesting device itself, or null. */
+  async read(accountId: string, url: string, requesterAgentId: string | undefined): Promise<FetchedPage | null> {
+    const agentId = await this.target(accountId, "read", requesterAgentId);
+    if (!agentId || !requesterAgentId) return null;
+    const r = await this.ask(agentId, requesterAgentId, accountId, { action: "read", args: { url } }, LOCAL_READ_WAIT_MS);
     if (!r || r.status !== "done") return null;
     return cleanLocalPage(r.page);
   }
@@ -120,8 +134,8 @@ export function acceptLocalWebResult(agentId: string, result: LocalWebResult): {
   return { ok: true };
 }
 
-/** The coordinator's relay (agentCapabilities, ownership rows, the mesh socket, its identity key). */
-export function defaultLocalWebDeps(input: Pick<LocalWebDeps, "accountsFor" | "lastSeenMs" | "coordinatorId" | "privateKeyPem">): LocalWebDeps {
+/** The coordinator's relay (ownership rows, the mesh socket, its identity key). */
+export function defaultLocalWebDeps(input: Pick<LocalWebDeps, "accountsFor" | "coordinatorId" | "privateKeyPem">): LocalWebDeps {
   return { ...input, connected: agentControlConnected, send: sendAgentControlFrame };
 }
 
