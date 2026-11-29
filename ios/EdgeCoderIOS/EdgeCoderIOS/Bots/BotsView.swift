@@ -106,7 +106,7 @@ struct BotsView: View {
             .refreshable { await load() }
             .task(id: sessionStore.isAuthenticated) { await load() }
             .navigationDestination(isPresented: $fixtureDetail) {
-                BotDetailView(agentId: BotTarget.cloudId, botId: "b-chief", title: "Chief of Staff")
+                BotDetailView(agentId: BotTarget.cloudId, botId: "b-brief", title: "Daily Briefing")
             }
             .onAppear { if BitsFixture.opensDetail { fixtureDetail = true } }
         }
@@ -228,6 +228,19 @@ struct BotDetailView: View {
     /// The settings rows under Status are folded away so the conversation leads.
     @State private var showDetails = false
     @FocusState private var draftFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Whether a reply that arrives scrolls into view (see ReplyFollow).
+    @State private var follow = ReplyFollow()
+    @State private var scrollState = TranscriptScrollState()
+    private static let bottomId = "bit-transcript-bottom"
+
+    private func scrollTo(_ proxy: ScrollViewProxy, _ id: String, anchor: UnitPoint) {
+        if reduceMotion {
+            proxy.scrollTo(id, anchor: anchor)
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: anchor) }
+        }
+    }
 
     private var portal: URL { APIClient.shared.config.portalBaseURL }
     /// Cloud bots: /portal/api/bots/cloud/:botId (the same shape as a machine's bots).
@@ -236,6 +249,7 @@ struct BotDetailView: View {
     private var canControl: Bool { isCloud ? (machine?.canControl ?? true) : machine?.canControl == true }
 
     var body: some View {
+      ScrollViewReader { proxy in
         List {
             if !loadError.isEmpty { Text(loadError).foregroundColor(Theme.red) }
             if let bot {
@@ -258,6 +272,10 @@ struct BotDetailView: View {
                             Text("Last run").font(.caption).foregroundColor(Theme.textMuted)
                             Text(summary).font(.footnote).foregroundColor(Theme.textPrimary)
                         }
+                    }
+                    if isCloud && canControl {
+                        Button("Delete bit", role: .destructive) { confirmDelete = true }
+                            .disabled(sending)
                     }
                   } label: {
                     LabeledContent("Status", value: BotsFormat.status(bot))
@@ -343,18 +361,44 @@ struct BotDetailView: View {
                 } header: {
                     Text("Messages").font(.footnote.weight(.semibold)).foregroundColor(Theme.textMuted).textCase(nil)
                 }
-                if isCloud && canControl {
-                    Section {
-                        Button("Delete bit", role: .destructive) { confirmDelete = true }
-                            .disabled(sending)
-                    }
-                }
+                Color.clear.frame(height: 1)
+                    .id(Self.bottomId)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .accessibilityHidden(true)
             } else if loadError.isEmpty {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.bgBase)
+        .transcriptScrollTracking($scrollState, follow: $follow)
+        .onChange(of: bot?.tail?.last?.id) { old, _ in
+            guard let last = bot?.tail?.last else { return }
+            if old == nil {
+                // First load: start at the end (once the list has laid out).
+                DispatchQueue.main.async { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+            } else if last.role == "user" {
+                // Your message: scroll once so it and the reply that follows are in view.
+                follow.replyStarted()
+                scrollTo(proxy, Self.bottomId, anchor: .bottom)
+            } else if follow.replyEnded() {
+                // The reply arrives whole: show its start, not its end.
+                scrollTo(proxy, last.id, anchor: .top)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !scrollState.atBottom && bot?.tail?.isEmpty == false {
+                JumpToLatestButton {
+                    follow.jumpedToLatest(replyArriving: false)
+                    scrollTo(proxy, Self.bottomId, anchor: .bottom)
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 8)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: scrollState.atBottom)
+      }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -368,7 +412,8 @@ struct BotDetailView: View {
                 }
             }
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(Theme.bgBase, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .confirmationDialog("Delete \(title)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete bit", role: .destructive) {
                 Task {

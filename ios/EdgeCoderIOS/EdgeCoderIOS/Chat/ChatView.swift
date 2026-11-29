@@ -24,6 +24,11 @@ struct ChatView: View {
     @AppStorage(WebSearchPreference.storageKey) private var webAutoDefault = true
 
     @FocusState private var inputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Whether the transcript follows the reply as it streams (see ReplyFollow).
+    @State private var follow = ReplyFollow()
+    @State private var scrollState = TranscriptScrollState()
+    @State private var streamingHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,21 +58,49 @@ struct ChatView: View {
                                 statusText: streamStatus
                             )
                             .id("streaming")
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { streamingHeight = $0 }
                         }
+                        Color.clear.frame(height: 1).id(Self.bottomId)
                     }
-                    .padding(.top, conversation.messages.isEmpty ? 12 : 60)
+                    .padding(.top, conversation.messages.isEmpty ? 12 : 76)
                     .padding(.bottom, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .transcriptScrollTracking($scrollState, follow: $follow)
                 .onTapGesture {
                     inputFocused = false
                 }
-                .onChange(of: conversation.messages.count) { _, _ in
-                    scrollToBottom(proxy)
+                .onChange(of: conversation.id) { _, _ in
+                    // Another chat opened: start at its end.
+                    follow = ReplyFollow()
+                    DispatchQueue.main.async { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+                }
+                .onChange(of: conversation.messages.count) { old, new in
+                    guard new > old, let last = conversation.messages.last else { return }
+                    if last.role == .user {
+                        // You sent a message: scroll once so it and the start of the reply are in view.
+                        scrollToBottom(proxy, animated: true)
+                    } else if follow.replyEnded() {
+                        scrollToBottom(proxy, animated: false)
+                    }
                 }
                 .onChange(of: streamingContent) { _, _ in
-                    scrollToBottom(proxy)
+                    // Follow the text only while you're at the bottom and the reply's start stays on screen.
+                    if follow.replyGrew(replyHeight: streamingHeight, visibleHeight: scrollState.visibleHeight, reserved: Self.reservedTop) {
+                        scrollToBottom(proxy, animated: false)
+                    }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if !scrollState.atBottom && !conversation.messages.isEmpty {
+                        JumpToLatestButton {
+                            follow.jumpedToLatest(replyArriving: isStreaming)
+                            scrollToBottom(proxy, animated: true)
+                        }
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 8)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: scrollState.atBottom)
             }
 
             // Input bar
@@ -75,8 +108,12 @@ struct ChatView: View {
         }
         .overlay(alignment: .top) {
             if !conversation.messages.isEmpty {
-                FloatingTitlePill(title: conversation.title, subtitle: ModelChoice.label(conversation.selectedModel))
-                    .padding(.top, 8)
+                ZStack(alignment: .top) {
+                    // Messages fade out under the header and the pill instead of showing around it.
+                    TopFade(height: 104)
+                    FloatingTitlePill(title: conversation.title, subtitle: ModelChoice.label(conversation.selectedModel))
+                        .padding(.top, 8)
+                }
             }
         }
         .background(Theme.bgBase)
@@ -261,9 +298,12 @@ struct ChatView: View {
         streamingContent = ""
         streamProgress = nil
         streamStatus = ""
+        follow.replyStarted()
 
         Task {
-            if usesPortal {
+            if ChatFixture.streamsDemo {
+                await streamDemoReply()
+            } else if usesPortal {
                 await sendViaPortal(text, resend: isRetry)
             } else {
                 await sendOnDevice()
@@ -396,6 +436,15 @@ struct ChatView: View {
         }
     }
 
+    /// Debug screenshots (`-chatFixture -chatStream`): a long reply streamed word by word.
+    private func streamDemoReply() async {
+        for word in ChatFixture.demoReply.split(separator: " ", omittingEmptySubsequences: false) {
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            streamingContent += (streamingContent.isEmpty ? "" : " ") + word
+        }
+        conversation.addMessage(role: .assistant, content: streamingContent, footer: "qwen2.5-coder-7b · your machines · free")
+    }
+
     /// A dropped connection in the web chat's words ("Load failed" and friends map to it).
     static func connectionMessage(_ error: Error) -> String {
         if let u = error as? URLError {
@@ -456,6 +505,12 @@ struct ChatView: View {
     private func restoreLastConversation() {
         if ChatFixture.isEnabled {
             conversation = ChatFixture.conversation
+            if ChatFixture.streamsDemo {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    inputText = ChatFixture.demoQuestion
+                    sendMessage()
+                }
+            }
             return
         }
         if let lastId = conversationStore.lastId(source: .chat),
@@ -470,13 +525,15 @@ struct ChatView: View {
         }
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        withAnimation(.easeOut(duration: 0.2)) {
-            if isStreaming {
-                proxy.scrollTo("streaming", anchor: .bottom)
-            } else if let last = conversation.messages.last {
-                proxy.scrollTo(last.id, anchor: .bottom)
-            }
+    private static let bottomId = "transcript-bottom"
+    /// The title pill and fade at the top, plus your message above the reply.
+    private static let reservedTop: CGFloat = 120
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
+        if animated && !reduceMotion {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(Self.bottomId, anchor: .bottom)
         }
     }
 }

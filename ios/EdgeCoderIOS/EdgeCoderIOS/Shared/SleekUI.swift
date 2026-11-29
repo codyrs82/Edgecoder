@@ -81,8 +81,13 @@ struct FloatingTitlePill<Leading: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, subtitle?.isEmpty == false ? 5 : 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Theme.border, lineWidth: 0.5))
+        // A real blur plus a tint of the page colour, so text scrolling under it never reads through.
+        .background {
+            Capsule().fill(.regularMaterial)
+            Capsule().fill(Theme.bgBase.opacity(0.6))
+        }
+        .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
         .frame(maxWidth: 280)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -154,6 +159,25 @@ extension ComposerPill where PlusMenu == EmptyView {
     init(text: Binding<String>, placeholder: String, focused: FocusState<Bool>.Binding, canSend: Bool,
          sendLabel: String = "Send message", onSend: @escaping () -> Void) {
         self.init(text: text, placeholder: placeholder, focused: focused, canSend: canSend, sendLabel: sendLabel, onSend: onSend, plusMenu: nil)
+    }
+}
+
+/// Fades content out as it scrolls up under a header or a floating title pill.
+struct TopFade: View {
+    var height: CGFloat = 76
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Theme.bgBase, location: 0),
+                .init(color: Theme.bgBase.opacity(0.95), location: 0.6),
+                .init(color: Theme.bgBase.opacity(0), location: 1)
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
+        .frame(height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -320,5 +344,131 @@ struct InitialAvatar: View {
                     .font(.title3.weight(.bold))
                     .foregroundColor(.white)
             )
+    }
+}
+
+// MARK: - Following a reply as it arrives
+
+/// Whether the transcript follows a reply as its text arrives. The screen scrolls once so the
+/// reply's start is in view, then follows only while you stay at the bottom and the whole reply
+/// still fits (its first line would otherwise scroll away while you read). Scrolling up stops it
+/// for that reply; "Jump to latest" goes to the bottom and follows again.
+struct ReplyFollow: Equatable {
+    enum Mode: Equatable {
+        /// No reply arriving.
+        case idle
+        /// A reply is arriving and fits on screen: keep its end in view.
+        case following
+        /// You jumped to the latest text: keep the bottom in view even when the reply is long.
+        case live
+        /// You scrolled away, or the reply grew past the screen: leave the scroll where it is.
+        case stopped
+    }
+
+    private(set) var mode: Mode = .idle
+
+    /// Within this distance of the end counts as "at the bottom".
+    static let bottomSlack: CGFloat = 48
+
+    /// A new reply started (after your message): the caller scrolls to the bottom once.
+    mutating func replyStarted() {
+        mode = .following
+    }
+
+    /// You scrolled up while a reply was arriving.
+    mutating func userScrolledUp() {
+        if mode == .following || mode == .live { mode = .stopped }
+    }
+
+    /// "Jump to latest": the caller scrolls to the bottom; a reply still arriving is followed.
+    mutating func jumpedToLatest(replyArriving: Bool) {
+        mode = replyArriving ? .live : .idle
+    }
+
+    /// More of the reply arrived. Returns true when the caller should scroll to the bottom.
+    /// - Parameters:
+    ///   - replyHeight: the reply's height so far.
+    ///   - visibleHeight: the height of the transcript you can see.
+    ///   - reserved: space at the top covered by a title pill or fade, plus what sits above the reply.
+    mutating func replyGrew(replyHeight: CGFloat, visibleHeight: CGFloat, reserved: CGFloat = 0) -> Bool {
+        switch mode {
+        case .idle, .stopped:
+            return false
+        case .live:
+            return true
+        case .following:
+            // Unknown sizes (not measured yet): don't move.
+            guard visibleHeight > 0 else { return false }
+            if replyHeight + reserved <= visibleHeight { return true }
+            mode = .stopped
+            return false
+        }
+    }
+
+    /// The reply finished. Returns true when the caller should scroll to the end (it was following).
+    mutating func replyEnded() -> Bool {
+        let follow = mode == .following || mode == .live
+        mode = .idle
+        return follow
+    }
+}
+
+/// What the scroll view reports to the screen: whether it is at the bottom, and how tall the
+/// visible part is (iOS 18 and later; on iOS 17 replies are not followed after the first scroll).
+struct TranscriptScrollState: Equatable {
+    var atBottom = true
+    var visibleHeight: CGFloat = 0
+}
+
+extension View {
+    /// Tracks the bottom and the visible height, and tells `follow` when you scroll up.
+    func transcriptScrollTracking(_ state: Binding<TranscriptScrollState>, follow: Binding<ReplyFollow>) -> some View {
+        modifier(TranscriptScrollTracking(state: state, follow: follow))
+    }
+}
+
+private struct TranscriptScrollTracking: ViewModifier {
+    @Binding var state: TranscriptScrollState
+    @Binding var follow: ReplyFollow
+    @State private var userScrolling = false
+
+    private struct Metrics: Equatable {
+        var offset: CGFloat
+        var distanceToEnd: CGFloat
+        var visibleHeight: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollPhaseChange { _, phase in
+                    userScrolling = phase == .interacting || phase == .tracking
+                }
+                .onScrollGeometryChange(for: Metrics.self) { g in
+                    Metrics(
+                        offset: g.contentOffset.y,
+                        // visibleRect spans the insets too (List and ScrollView report containerSize differently).
+                        distanceToEnd: g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY,
+                        visibleHeight: g.visibleRect.height - g.contentInsets.top - g.contentInsets.bottom
+                    )
+                } action: { old, new in
+                    if userScrolling && new.offset < old.offset - 1 { follow.userScrolledUp() }
+                    let s = TranscriptScrollState(atBottom: new.distanceToEnd <= ReplyFollow.bottomSlack, visibleHeight: new.visibleHeight)
+                    if s != state { state = s }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// The small round "↓" that jumps to the latest message.
+struct JumpToLatestButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        RoundIconButton(systemName: "arrow.down", label: "Jump to latest", size: 40, action: action)
+            .accessibilityIdentifier("jumpToLatest")
+            .transition(.opacity.combined(with: .scale(scale: 0.8)))
     }
 }

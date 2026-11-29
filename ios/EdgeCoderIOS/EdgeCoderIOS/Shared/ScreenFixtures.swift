@@ -27,6 +27,22 @@ enum ChatFixture {
         )
         return c
     }
+
+    /// `-chatStream` (with `-chatFixture`): sends a question and streams a long reply, to check
+    /// that the transcript stops following once the reply no longer fits.
+    static var streamsDemo: Bool {
+        #if DEBUG
+        return isEnabled && ProcessInfo.processInfo.arguments.contains("-chatStream")
+        #else
+        return false
+        #endif
+    }
+
+    static let demoQuestion = "Walk me through how a reply finds a machine to run on."
+
+    static let demoReply = (1...8).map { i in
+        "Step \(i). The coordinator looks at your machines first, because they answer for free. If one is online and has the model loaded, the request goes there and the reply streams back to this phone as it is written. If none can take it, the request moves to the EdgeCoder network, where a host with the model and spare capacity picks it up."
+    }.joined(separator: "\n\n")
 }
 
 /// Sample bits for screenshots: launch a Debug build with `-bitsFixture` and the app opens on the
@@ -63,17 +79,17 @@ enum BitsFixture {
     static let listJSON = #"""
     {"machines":[{"agentId":"agent-mbp-7f3a","machineName":"Cody's MacBook Pro","online":true,"controls":"on","reportedAtMs":1763459990000}],
      "bots":[
-      {"id":"b-chief","name":"Chief of Staff","role":"Daily briefings","color":"#f7931a","avatarShape":"coin","status":"idle","enabled":true,"runtime":"cloud","agentId":"cloud",
-       "lastRun":{"id":"r1","startedAtMs":1763459700000,"endedAtMs":1763459760000,"status":"ok","summary":"Node is healthy with 151 peers; the 24 h hashrate is 2% above the week's average."}},
+      {"id":"b-brief","name":"Daily Briefing","role":"Morning summary","color":"#f7931a","avatarShape":"coin","status":"idle","enabled":true,"runtime":"cloud","agentId":"cloud",
+       "lastRun":{"id":"r1","startedAtMs":1763459700000,"endedAtMs":1763459760000,"status":"ok","summary":"3 PRs merged overnight; the coordinator release finished at 7:40."}},
       {"id":"b-ci","name":"CI Watcher","role":"Pull requests","color":"#5aa9ff","avatarShape":"bolt","status":"waiting_approval","enabled":true,"runtime":"cloud","agentId":"cloud",
        "pending":[{"callId":"c1","tool":"github_comment","detail":"Comment on #668"}],
-       "lastRun":{"id":"r2","startedAtMs":1763457600000,"endedAtMs":1763457660000,"status":"ok","summary":"CI passed on #668; one flaky test retried in the wallet suite."}},
-      {"id":"b-miner","name":"Miner Monitor","role":"Pool stats","color":"#3ecf8e","avatarShape":"miner","status":"running","activity":"reading pool stats","enabled":true,
+       "lastRun":{"id":"r2","startedAtMs":1763457600000,"endedAtMs":1763457660000,"status":"ok","summary":"Build green on main; one lint warning in the desktop app."}},
+      {"id":"b-miner","name":"Fleet Monitor","role":"Agent health","color":"#3ecf8e","avatarShape":"miner","status":"running","activity":"checking agents","enabled":true,
        "machine":{"agentId":"agent-mbp-7f3a","machineName":"Cody's MacBook Pro","online":true,"controls":"on"},
-       "lastRun":{"id":"r3","startedAtMs":1763452800000,"endedAtMs":1763452900000,"status":"ok","summary":"Active workers are down 76 to 2,057, but sessions are back up to 2,174."}},
+       "lastRun":{"id":"r3","startedAtMs":1763452800000,"endedAtMs":1763452900000,"status":"ok","summary":"All 6 agents online; average reply time 1.8 s."}},
       {"id":"b-sec","name":"Security Digest","role":"Weekly summary","color":"#e9b949","avatarShape":"vault","status":"paused","enabled":false,
        "machine":{"agentId":"agent-mbp-7f3a","machineName":"Cody's MacBook Pro","online":true,"controls":"on"},
-       "lastRun":{"id":"r4","startedAtMs":1763373600000,"endedAtMs":1763373700000,"status":"ok","summary":"No new advisories for the packages in this repository."}}
+       "lastRun":{"id":"r4","startedAtMs":1763373600000,"endedAtMs":1763373700000,"status":"ok","summary":"No new advisories for this repository's dependencies."}}
      ],
      "targets":[{"agentId":"cloud","machineName":"Cloud","online":true,"canCreate":true}],
      "canCreate":true}
@@ -81,15 +97,15 @@ enum BitsFixture {
 
     /// Shaped like GET /portal/api/bots/cloud/:botId.
     static let detailJSON = #"""
-    {"bot":{"id":"b-chief","name":"Chief of Staff","role":"Daily briefings","color":"#f7931a","avatarShape":"coin","status":"idle","enabled":true,"runtime":"cloud","agentId":"cloud",
+    {"bot":{"id":"b-brief","name":"Daily Briefing","role":"Morning summary","color":"#f7931a","avatarShape":"coin","status":"idle","enabled":true,"runtime":"cloud","agentId":"cloud",
       "schedule":"Daily at 08:00","runsToday":2,"maxRunsPerDay":12,
       "cloud":{"compute":"auto","web":true},
       "tail":[
-       {"id":"m1","role":"user","content":"How is the node doing this morning?","atMs":1763459600000},
-       {"id":"m2","role":"assistant","content":"The node is healthy with 151 peers. The 24 h hashrate is 2% above the week's average, and the last block was found at 8:12.","atMs":1763459700000,
-        "steps":[{"tool":"web_fetch","detail":"pool status","status":"ok"},{"tool":"web_fetch","detail":"node peers","status":"ok"}]},
-       {"id":"m3","role":"user","content":"Anything odd?","atMs":1763459720000},
-       {"id":"m4","role":"assistant","content":"One small oddity: the pool's status page reports a 1.5% fee, but its API shows the 0.75% intro tier. I haven't changed anything.","atMs":1763459760000}
+       {"id":"m1","role":"user","content":"What changed overnight?","atMs":1763459600000},
+       {"id":"m2","role":"assistant","content":"Three pull requests merged and the coordinator release finished at 7:40. The test suite is green on main.","atMs":1763459700000,
+        "steps":[{"tool":"github_search","detail":"merged PRs since 18:00","status":"ok"},{"tool":"github_search","detail":"workflow runs on main","status":"ok"}]},
+       {"id":"m3","role":"user","content":"Anything I should look at?","atMs":1763459720000},
+       {"id":"m4","role":"assistant","content":"One lint warning in the desktop app's settings page. It doesn't block anything; I left it for you.","atMs":1763459760000}
       ]},
      "machine":null}
     """#

@@ -23,6 +23,15 @@ struct CodeSessionView: View {
     /// Full access was picked: the confirm alert is up.
     @State private var confirmFullAccess = false
     @FocusState private var draftFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Whether the transcript follows a running turn (see ReplyFollow).
+    @State private var follow = ReplyFollow()
+    @State private var scrollState = TranscriptScrollState()
+    @State private var runningHeight: CGFloat = 0
+    /// Bumped to scroll to the end (after you send a message).
+    @State private var scrollToEndTick = 0
+    /// The first snapshot has been shown (scrolled to its end).
+    @State private var initialScrollDone = false
 
     static let pollInterval: UInt64 = 2_500_000_000
 
@@ -77,15 +86,48 @@ struct CodeSessionView: View {
                 }
                 .padding(.vertical, 8)
             }
-            .onChange(of: snapshot?.seq) { _, _ in
-                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            .transcriptScrollTracking($scrollState, follow: $follow)
+            .onChange(of: snapshot?.seq) { old, _ in
+                if old == nil {
+                    // First load: start at the end; a turn already running is followed while it fits.
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                    if snapshot?.running != nil { follow.replyStarted() }
+                    initialScrollDone = true
+                } else if follow.replyGrew(replyHeight: runningHeight, visibleHeight: scrollState.visibleHeight, reserved: 40) {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
+            .onChange(of: snapshot?.running != nil) { _, running in
+                guard initialScrollDone else { return }
+                if running {
+                    // A turn started: scroll once so its start is in view, then follow only while it fits.
+                    follow.replyStarted()
+                    scrollToEnd(proxy, animated: true)
+                } else if follow.replyEnded() {
+                    scrollToEnd(proxy, animated: false)
+                }
+            }
+            .onChange(of: scrollToEndTick) { _, _ in scrollToEnd(proxy, animated: true) }
+            .overlay(alignment: .bottomTrailing) {
+                if !scrollState.atBottom && snapshot != nil {
+                    JumpToLatestButton {
+                        follow.jumpedToLatest(replyArriving: snapshot?.running != nil)
+                        scrollToEnd(proxy, animated: true)
+                    }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 8)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: scrollState.atBottom)
         }
+        // The transcript fades out under the title pill instead of showing around it.
+        .overlay(alignment: .top) { TopFade(height: 28) }
         .background(Theme.bgBase)
         .navigationTitle(sessionTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(Theme.bgBase, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .safeAreaInset(edge: .bottom) { bottomBar }
         .refreshable { await refresh() }
         .task {
@@ -195,6 +237,15 @@ struct CodeSessionView: View {
         VStack(alignment: .leading, spacing: 4) {
             if !r.steps.isEmpty { CodeStepsView(steps: r.steps, expanded: true).padding(.horizontal, 20) }
             MessageBubble(message: ChatMessage(role: .assistant, content: r.text), streaming: status == .running, statusText: status == .waiting ? "Waiting for your approval" : "Working on your computer…")
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { runningHeight = $0 }
+    }
+
+    private func scrollToEnd(_ proxy: ScrollViewProxy, animated: Bool) {
+        if animated && !reduceMotion {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+        } else {
+            proxy.scrollTo("bottom", anchor: .bottom)
         }
     }
 
@@ -340,7 +391,11 @@ struct CodeSessionView: View {
                     onSend: {
                         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                         Task {
-                            if await act({ try await store.api.send(agentId: agentId, sessionId: sessionId, text: text) }) { draft = "" }
+                            if await act({ try await store.api.send(agentId: agentId, sessionId: sessionId, text: text) }) {
+                                draft = ""
+                                follow.replyStarted()
+                                scrollToEndTick += 1
+                            }
                         }
                     }
                 )
