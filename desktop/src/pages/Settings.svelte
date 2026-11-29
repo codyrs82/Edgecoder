@@ -1,6 +1,6 @@
 <script lang="ts">
   import AgentPausedNotice from "../components/AgentPausedNotice.svelte";
-  import { computeOverview, getIdentity, getDashboardOverview, getModelList, backendReady, isRemoteMode, getProjectsFolder, setProjectsFolder, portalWebUrl, getCliStatus, installCliTool, getBleOfflineSetting, setBleOfflineSetting, listBleNearby, type CliStatus, type ProjectsFolder, type BleOfflineSetting, type BleNearbyDevice } from "../lib/api";
+  import { computeOverview, getIdentity, getDashboardOverview, getModelList, backendReady, isRemoteMode, getProjectsFolder, setProjectsFolder, portalWebUrl, getCliStatus, installCliTool, getBleOfflineSetting, setBleOfflineSetting, listBleNearby, startBlePair, listBlePairIncoming, confirmBlePair, type BlePairIncoming, type CliStatus, type ProjectsFolder, type BleOfflineSetting, type BleNearbyDevice } from "../lib/api";
   import { loadSettings, saveSetting } from "../lib/stores";
   import { coordinatorUrl as currentCoordinatorUrl, portalUrl as currentPortalUrl, setEndpoint, resetEndpoints, syncEndpointsToShell, testEndpoint, validateEndpointUrl, defaultEndpoints, type EndpointKind } from "../lib/endpoints";
   import { checkForUpdate, onUpdateStatus, downloadAndInstall, autoUpdateEnabled, type UpdateStatus } from "../lib/updater";
@@ -152,6 +152,11 @@
   $effect(() => {
     getBleOfflineSetting().then((s) => (bleOffline = normalBleOffline(s))).catch(() => {});
     void refreshBleNearby();
+    // Another device's user tapped Allow for this computer: show its code here to confirm.
+    const poll = () => listBlePairIncoming().then((r) => (blePairIncoming = Array.isArray(r?.incoming) ? r.incoming : [])).catch(() => {});
+    void poll();
+    const t = setInterval(poll, 3000);
+    return () => clearInterval(t);
   });
   /** The setting as the server sent it, or the default (on, nothing allowed) for anything else (an older server). */
   function normalBleOffline(s: Partial<BleOfflineSetting> | null | undefined): BleOfflineSetting {
@@ -187,8 +192,44 @@
   let bleNameDraft = $state<Record<string, string>>({});
   // Allowing pins the key the device advertises now: prompts are sealed to it, and a device that
   // later shows another key is skipped (src/mesh/ble/ble-seal.ts).
-  function allowBleDevice(d: BleNearbyDevice) {
+  // Allow first runs the pairing exchange (src/mesh/ble/ble-pair.ts) so both screens show the same
+  // code; the key saved is the one the exchange proved. A device without it is allowed without a code.
+  type BlePairStep = { agentId: string; state: "pairing" } | { agentId: string; state: "code"; pairId: string; code: string } | { agentId: string; state: "nocode" } | { agentId: string; state: "error"; message: string };
+  let blePair = $state<BlePairStep | null>(null);
+  let blePairIncoming = $state<BlePairIncoming[]>([]);
+  async function allowBleDevice(d: BleNearbyDevice) {
     if (!d.sealKey) return;
+    if (!d.pair) {
+      blePair = { agentId: d.agentId, state: "nocode" };
+      return;
+    }
+    blePair = { agentId: d.agentId, state: "pairing" };
+    try {
+      const r = await startBlePair(d.agentId);
+      if (r.ok) blePair = { agentId: d.agentId, state: "code", pairId: r.pairId, code: r.code };
+      else if (r.error === "unsupported") blePair = { agentId: d.agentId, state: "nocode" };
+      else blePair = { agentId: d.agentId, state: "error", message: r.error === "mismatch" ? "The code didn't check out, so it wasn't allowed. Try again." : "Couldn't get a code from it. Try again." };
+    } catch {
+      blePair = { agentId: d.agentId, state: "error", message: "Couldn't get a code from it. Try again." };
+    }
+  }
+  async function confirmBlePairing(pairId: string, accept: boolean, name?: string) {
+    bleOfflineSaving = true;
+    bleOfflineNote = "";
+    try {
+      bleOffline = normalBleOffline(await confirmBlePair(pairId, accept, name));
+      await refreshBleNearby();
+    } catch (e) {
+      bleOfflineNote = (e as Error).message || "Couldn't save.";
+    } finally {
+      bleOfflineSaving = false;
+      blePair = null;
+      blePairIncoming = blePairIncoming.filter((x) => x.pairId !== pairId);
+    }
+  }
+  function allowBleWithoutCode(d: BleNearbyDevice) {
+    if (!d.sealKey) return;
+    blePair = null;
     const name = (bleNameDraft[d.agentId] ?? "").trim() || d.name;
     void saveBleOffline({ ...bleOffline, devices: [...bleOffline.devices, { agentId: d.agentId, name, sealKey: d.sealKey }] });
   }
@@ -611,10 +652,22 @@
           {:else}
             <span class="sp-desc">No device allowed yet, so nothing is sent over Bluetooth.</span>
           {/if}
+          {#each blePairIncoming as p (p.pairId)}
+            <span class="sp-desc" role="group" aria-label={`Allow ${p.name}?`} data-testid="ble-pair-incoming">Allow {p.name}? Code <strong class="pair-code">{p.code}</strong> <button class="link-inline" disabled={bleOfflineSaving} onclick={() => void confirmBlePairing(p.pairId, true)}>Allow</button> <button class="link-inline" onclick={() => void confirmBlePairing(p.pairId, false)}>Cancel</button></span>
+          {/each}
           {#if bleNearby.length}
             <span class="sp-desc">Nearby now:</span>
             {#each bleNearby as d (d.agentId)}
-              <span class="sp-desc">{d.name} · {d.model || "no model"} · {d.deviceType} <input type="text" placeholder="Name (e.g. My iPhone)" aria-label={`Name for ${d.name}`} maxlength="60" bind:value={bleNameDraft[d.agentId]} /> {#if d.sealKey}<button class="link-inline" disabled={bleOfflineSaving} onclick={() => allowBleDevice(d)}>Allow</button>{:else}(needs a newer EdgeCoder version to be allowed){/if}</span>
+              <span class="sp-desc">{d.name} · {d.model || "no model"} · {d.deviceType} <input type="text" placeholder="Name (e.g. My iPhone)" aria-label={`Name for ${d.name}`} maxlength="60" bind:value={bleNameDraft[d.agentId]} /> {#if d.sealKey}<button class="link-inline" disabled={bleOfflineSaving || blePair?.state === "pairing"} onclick={() => void allowBleDevice(d)}>Allow</button>{:else}(needs a newer EdgeCoder version to be allowed){/if}</span>
+              {#if blePair?.agentId === d.agentId}
+                {@const step = blePair}
+                <span class="sp-desc" role="group" aria-label={`Confirm ${d.name}`} data-testid="ble-pair-confirm">
+                  {#if step.state === "pairing"}Getting a code…
+                  {:else if step.state === "code"}Code: <strong class="pair-code">{step.code}</strong> — check the other device shows the same code <button class="link-inline" disabled={bleOfflineSaving} onclick={() => void confirmBlePairing(step.pairId, true, (bleNameDraft[d.agentId] ?? "").trim() || undefined)}>Allow</button> <button class="link-inline" onclick={() => void confirmBlePairing(step.pairId, false)}>Cancel</button>
+                  {:else if step.state === "nocode"}Can't confirm this device's code (it needs a newer EdgeCoder version). <button class="link-inline" disabled={bleOfflineSaving} onclick={() => allowBleWithoutCode(d)}>Allow</button> <button class="link-inline" onclick={() => (blePair = null)}>Cancel</button>
+                  {:else}{step.message} <button class="link-inline" onclick={() => (blePair = null)}>OK</button>{/if}
+                </span>
+              {/if}
             {/each}
           {/if}
           <span class="sp-desc"><button class="link-inline" onclick={() => void refreshBleNearby()}>Look for nearby devices</button></span>
@@ -739,5 +792,6 @@
   .general span.value { font-size: var(--fs-sm); }
   .general .save-row { display: flex; justify-content: flex-end; margin-top: 4px; }
   .general p { margin: 0; }
+  .general .pair-code { font-variant-numeric: tabular-nums; letter-spacing: 0.04em; white-space: nowrap; }
   .general .link-inline { background: none; border: none; padding: 0; min-height: 0; color: var(--accent); font-size: inherit; cursor: pointer; text-decoration: underline; }
 </style>

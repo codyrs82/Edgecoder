@@ -1452,6 +1452,8 @@ export interface BleNearbyDevice {
   name: string;
   /** Absent on a device whose EdgeCoder version can't take sealed requests yet (it can't be allowed). */
   sealKey?: string;
+  /** It speaks the pairing-code exchange (src/mesh/ble/ble-pair.ts); absent: allowed without a code. */
+  pair?: number;
   model: string;
   deviceType: "phone" | "laptop" | "workstation";
   rssi: number;
@@ -1463,6 +1465,20 @@ export interface BleNearbyDevice {
 }
 export const getBleOfflineSetting = () => fsCall<BleOfflineSetting>("GET", "/v1/ide/bluetooth/offline");
 export const setBleOfflineSetting = (s: BleOfflineSetting) => fsCall<BleOfflineSetting>("POST", "/v1/ide/bluetooth/offline", s);
+/** Allow's first step: the code both screens show (src/mesh/ble/ble-pair.ts), or why there is none. */
+export type BlePairStart = { ok: true; pairId: string; code: string; expiresAtMs: number } | { ok: false; error: "unsupported" | "not_nearby" | "mismatch" | "rate_limited" | "failed" };
+/** Another device asked to pair with this computer: "Allow <name>? Code 123 456". */
+export interface BlePairIncoming {
+  pairId: string;
+  agentId: string;
+  name: string;
+  code: string;
+  expiresAtMs: number;
+}
+export const startBlePair = (agentId: string) => fsCall<BlePairStart>("POST", "/v1/ide/bluetooth/pair", { agentId });
+export const listBlePairIncoming = () => fsCall<{ incoming: BlePairIncoming[] }>("GET", "/v1/ide/bluetooth/pair");
+/** Allow (saves the key the exchange proved) or cancel a pairing. */
+export const confirmBlePair = (pairId: string, accept: boolean, name?: string) => fsCall<BleOfflineSetting>("POST", "/v1/ide/bluetooth/pair/confirm", { pairId, accept, ...(name ? { name } : {}) });
 export const listBleNearby = () => fsCall<{ peers: BleNearbyDevice[]; available: boolean }>("GET", "/v1/ide/bluetooth/nearby");
 
 export interface IdeStreamEvent {

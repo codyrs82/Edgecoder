@@ -22,6 +22,9 @@
  *                                                                src/inference-api/bluetooth-failover.ts)
  *   GET  /forward/ble/nearby                                  -> every EdgeCoder device nearby, for choosing which to allow
  *   POST /forward/ble/run  {agentId, prompt}                  -> run one prompt on an allowed device over Bluetooth (free)
+ *   POST /forward/ble/pair {agentId}                          -> pairing code exchange with a nearby device (ble-pair.ts)
+ *   GET  /forward/ble/pair                                    -> open pairings with their codes (started here or asked)
+ *   POST /forward/ble/pair/close {pairId}                     -> drop a pairing once allowed or cancelled
  *   (the /forward/ble routes work while the agent isn't registered: that is when they're needed)
  *
  * Every route needs `Authorization: Bearer <IDE token>`; browser requests (an Origin header)
@@ -31,6 +34,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request } from "undici";
 import { safeTokenEqual } from "../apps/ide/ide-auth.js";
+import type { BlePairSession, BlePairStartResult } from "../mesh/ble/ble-pair.js";
 import type { LifecycleStatus } from "./agent-lifecycle.js";
 import type { ServingView } from "./serving-jobs.js";
 
@@ -107,6 +111,8 @@ export interface ForwarderBlePeer {
   rssi: number;
   /** The seal key it publishes (base64; src/mesh/ble/ble-seal.ts), pinned when the user allows it. */
   sealKey?: string;
+  /** The pairing exchange it speaks (src/mesh/ble/ble-pair.ts); absent: allowed without a code. */
+  pair?: number;
   /** Usable now: allowed, sending on, and advertising the key pinned for it. */
   allowed: boolean;
   /** On the user's list (whatever key it advertises now). */
@@ -118,6 +124,12 @@ export interface ForwarderBlePeer {
 export interface LocalForwarderBle {
   /** Every EdgeCoder device nearby now, each marked whether the user allowed it. */
   nearby(): ForwarderBlePeer[];
+  /** Pairing codes (src/mesh/ble/ble-pair.ts): run the exchange with a nearby device. */
+  pair?(agentId: string): Promise<BlePairStartResult>;
+  /** Open pairings with a code (started here or asked by another device). */
+  pairSessions?(): BlePairSession[];
+  /** Drop a pairing (allowed or cancelled). */
+  closePair?(pairId: string): void;
   /** Run `prompt` sealed to `agentId`'s pinned key; refuses (not_allowed, key_mismatch) before sending anything. */
   run(agentId: string, prompt: string): Promise<{ ok: true; output: string; ms: number } | { ok: false; error: "not_allowed" | "key_mismatch" | "failed"; detail?: string }>;
 }
@@ -128,6 +140,25 @@ async function handleBle(deps: LocalForwarderDeps, req: IncomingMessage, res: Se
   const ble = deps.ble?.() ?? null;
   if (!ble) return send(res, 404, { error: "bluetooth_unavailable" });
   if (req.method === "GET" && path === "/forward/ble/nearby") return send(res, 200, { peers: ble.nearby() });
+  if (path === "/forward/ble/pair" || path === "/forward/ble/pair/close") {
+    if (!ble.pair || !ble.pairSessions || !ble.closePair) return send(res, 404, { error: "pairing_unavailable" });
+    if (req.method === "GET" && path === "/forward/ble/pair") return send(res, 200, { sessions: ble.pairSessions() });
+    if (req.method === "POST") {
+      let body: { agentId?: unknown; pairId?: unknown };
+      try {
+        body = JSON.parse(await readBody(req)) as typeof body;
+      } catch {
+        return send(res, 400, { error: "bad_request" });
+      }
+      if (path === "/forward/ble/pair/close") {
+        if (typeof body.pairId !== "string") return send(res, 400, { error: "bad_request" });
+        ble.closePair(body.pairId);
+        return send(res, 200, { ok: true });
+      }
+      if (typeof body.agentId !== "string" || !body.agentId) return send(res, 400, { error: "bad_request" });
+      return send(res, 200, await ble.pair(body.agentId));
+    }
+  }
   if (req.method === "GET" && path === "/forward/ble/peers") return send(res, 200, { peers: ble.nearby().filter((p) => p.allowed) });
   if (req.method === "POST" && path === "/forward/ble/run") {
     let body: { agentId?: unknown; prompt?: unknown };

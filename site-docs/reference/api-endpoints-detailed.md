@@ -269,6 +269,9 @@ Local to the desktop app (`127.0.0.1:4304`), IDE token required, loopback only.
 | POST | `/v1/ide/bots/:id/frontier` | the owner's answer to "Use Claude for this run?": `{ callId, choice: run \| day \| decline }` ([frontier keys](https://github.com/codyrs82/Edgecoder/blob/main/docs/frontier-keys.md#bits-and-your-key)) |
 | GET / POST | `/v1/ide/bluetooth/offline` | the setting "Use my nearby devices over Bluetooth when offline" and the devices allowed, each with its pinned seal key (`~/.edgecoder/ble-offline.json`); a bit on Network only runs on them when the network and this computer can't take a call ([BLE local mesh](/guide/ble-local-mesh)) |
 | GET | `/v1/ide/bluetooth/nearby` | EdgeCoder devices nearby now, from this machine's agent: `{ peers, available }` |
+| POST | `/v1/ide/bluetooth/pair` | `{ agentId }`: run the pairing-code exchange with a nearby device: `{ ok, pairId, code }` or `{ ok: false, error }` (`unsupported` means it can be allowed without a code) |
+| GET | `/v1/ide/bluetooth/pair` | pairings other devices asked for: `{ incoming: [{ pairId, agentId, name, code }] }` |
+| POST | `/v1/ide/bluetooth/pair/confirm` | `{ pairId, accept, name? }`: allow (saves the key the exchange proved) or cancel |
 | POST | `/v1/ide/code-chats/sync` | the desktop Code view's chat (its messages, mode and model) mirrored as a session for Code from your phone; marks the folder as used in the Code view |
 | GET | `/v1/ide/code/remote/snapshot` | Code from your phone: trusted projects and sessions for the account signed in on this machine |
 | POST | `/v1/ide/code/remote/command` | Code from your phone: one command (`create`, `message`, `approve`, `cancel`, `undo`, `plan`, `settings`, `unqueue`, or a read such as `snapshot`) |

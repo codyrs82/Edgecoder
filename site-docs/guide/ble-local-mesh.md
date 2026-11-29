@@ -45,6 +45,16 @@ Bluetooth to a nearby device the user allowed, before falling back to the bit's 
   offline** (on by default, no device allowed until the user adds one) lists nearby devices. **Allow**
   pins `{ agentId, name, sealKey }` in `~/.edgecoder/ble-offline.json` (`EDGECODER_BLE_OFFLINE_FILE`
   overrides the path). A device without a seal key (an older version) can't be allowed.
+- **Pairing code** (`src/mesh/ble/ble-pair.ts`, Swift `BLEPair`). Allow first runs two sealed
+  requests, so each step is bound to both seal keys. B commits to a fresh 16-byte `Nb`
+  (`cb = SHA-256("edgecoder-ble-pair-commit-v1" || pkB || pkA || Nb)`), A sends a fresh `Na`, and B
+  reveals `Nb`. A checks `cb` and aborts if it doesn't match. The code is
+  `uint32_be(SHA-256("edgecoder-ble-pair-v2" || k1 || k2 || Na || Nb)[0..4]) mod 1e6`, where k1 and
+  k2 are the two keys sorted. Both screens show it, and each user allows the other device on their
+  own screen, which saves the key the exchange proved. An impostor gets one 1-in-a-million guess per
+  attempt. Limits: 60 s per pairing, 3 a minute per device, 4 open at once, and pair ids are never
+  reused. A device advertises `pair: 2` in its identity when it supports this. Without it, the device
+  can be allowed with no code. Vectors: `tests/security/fixtures/ble-pair-code-vectors.json`.
 - **Sealing** (`edgecoder-ble-seal/v1`): an ephemeral key plus the requester's seal key against the
   pinned responder key, HKDF-SHA256 to a request key and a reply key, AES-256-GCM with the request
   id and requester id as associated data. Only the pinned device can open the request, and only a
