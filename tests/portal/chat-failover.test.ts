@@ -135,7 +135,7 @@ describe("default chat picks a coordinator with a model", () => {
     expect(text(res.body)).toBe("eu-1 eu-2");
     expect(res.body.endsWith("data: [DONE]\n\n")).toBe(true);
     expect(us.paths("/portal/chat")).toHaveLength(0);
-    expect(eu.paths("/portal/chat")).toEqual([{ path: "/portal/chat", token: "svc", body: { messages: [{ role: "user", content: "hi" }], model: "qwen3.5:4b" } }]);
+    expect(eu.paths("/portal/chat")).toEqual([{ path: "/portal/chat", token: "svc", body: { messages: [{ role: "user", content: "hi" }], client: "web", model: "qwen3.5:4b" } }]);
     expect(p.saved()).toEqual(["eu-1 eu-2"]);
   });
 

@@ -31,7 +31,8 @@ sending them. To show images to a coding agent, use **Code** (below).
 
 Under the message box, **Web: Auto** means the model may search the web and read pages when a
 question needs fresh information: news, prices, release versions, a specific page. Coding questions
-are answered without searching. Answers list their sources with links, and a footer such as
+are answered without searching, and so are questions about EdgeCoder itself ("how do I change the
+model?"): every chat (web, desktop and iOS) knows how the app it runs in works and answers from that. Answers list their sources with links, and a footer such as
 `2 searches · 1 page · 1.2 cSats`.
 
 - The menu has **Auto** and **Off for this chat**.

@@ -69,6 +69,13 @@ chats and bits) does two things around the agent loop:
   "Searching the web…" and the sources as usual. Not in **Manual** (web calls ask first), and for
   bits only on a message the owner wrote (a schedule's or GitHub's prompt never becomes a search on
   its own). Coding questions don't trigger it, so they cost nothing.
+- **Questions about EdgeCoder itself.** "How do I change my models here in EdgeCoder?" is never
+  searched: web results for "EdgeCoder" are other projects. `isAboutEdgeCoderApp`
+  (`src/model/app-help.ts`: the message names EdgeCoder, or says "this app" / "here in" and asks how
+  to use a model, setting, cSats, bits or machines; not with a link or an explicit "search the web")
+  turns grounding off, and the portal (`/portal/api/chat`) and the desktop app (`/v1/ide/chat`,
+  `/v1/ide/web-chat`) don't offer the web tools for that reply. Every chat's system prompt carries
+  its client's "Using the EdgeCoder app" help (`appHelpBlock`: web, desktop, iOS), which it answers from.
 - **Post-check.** Once web results were provided, a sentence such as "I don't have access to
   real-time data" or "As an AI I can't browse the internet" is dropped from the streamed answer
   (`DisclaimerFilter`, held back only to the end of the current sentence). Stripping was chosen over

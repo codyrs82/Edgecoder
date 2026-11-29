@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerPortalPages } from "../../src/portal/pages/index.js";
 import { registerChatApiRoutes } from "../../src/portal/routes/chat.js";
+import { chatAppPrompt } from "../../src/model/app-help.js";
 import { computeLabel, computeOptions, networkTargetFor, registerComputeRoutes, timeLeft } from "../../src/portal/routes/compute.js";
 
 describe("compute helpers", () => {
@@ -152,7 +153,7 @@ describe("portal compute routes", () => {
     expect(r.body).toContain('"compute":"Network · qwen3.5:9b · GPU"');
     expect(r.body.trim().endsWith("data: [DONE]")).toBe(true);
     const submit = coord.seen.filter((s) => s.path === "/inference/submit").at(-1)!;
-    expect(submit.body).toMatchObject({ submitterAccountId: "acct-u1", model: "qwen3.5:9b", computeClass: "gpu", messages: [{ role: "user", content: "hi" }] });
+    expect(submit.body).toMatchObject({ submitterAccountId: "acct-u1", model: "qwen3.5:9b", computeClass: "gpu", messages: [{ role: "system", content: chatAppPrompt("web") }, { role: "user", content: "hi" }] });
     expect(store.addMessage).toHaveBeenLastCalledWith(expect.objectContaining({ role: "assistant", content: "Hello", creditsSpent: 0.42 }));
   });
 

@@ -90,7 +90,8 @@ final class ChatRouter: ObservableObject {
         // 2. Coordinator/swarm — a network model call (/inference/submit, SwarmChatProtocol)
         if swarmRuntime.isSwarmReady {
             do {
-                let history = messages
+                // The app's help first (EdgeCoderAppHelp), so questions about the app are answered from it.
+                let history = [SwarmChatProtocol.Message(role: "system", content: EdgeCoderAppHelp.block)] + messages
                     .filter { !$0.content.isEmpty }
                     .map { SwarmChatProtocol.Message(role: $0.role.rawValue, content: $0.content) }
                 let swarmResult = try await swarmRuntime.submitChatTask(messages: history, requestedModel: requestedModel)
@@ -168,7 +169,7 @@ final class ChatRouter: ObservableObject {
         for _ in 0..<10 where bluetoothCandidates(requestedModel: requestedModel).isEmpty {
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        let prompt = BLEOfflinePrompt.build(messages.filter { !$0.content.isEmpty }.map { ($0.role.rawValue, $0.content) })
+        let prompt = BLEOfflinePrompt.build([("system", EdgeCoderAppHelp.block)] + messages.filter { !$0.content.isEmpty }.map { ($0.role.rawValue, $0.content) })
         for c in bluetoothCandidates(requestedModel: requestedModel) {
             let r = await bleMeshManager.sendSealedTask(toAgentId: c.peer.agentId, prompt: prompt)
             guard r.ok else {

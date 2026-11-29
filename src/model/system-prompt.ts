@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { TOOL_DEFINITIONS } from "../apps/ide/tool-types.js";
+import { appHelpBlock, type ChatClient } from "./app-help.js";
 
 export interface SystemPromptContext {
   activeModel: string;
@@ -14,6 +15,8 @@ export interface SystemPromptContext {
   connectedAgents: number;
   pullInProgress?: { model: string; progressPct: number };
   routeUsed?: string;
+  /** The app the chat runs in: its "Using the EdgeCoder app" help goes in the prompt (app-help.ts). */
+  client?: ChatClient;
 }
 
 // Static reference card — hand-authored compact overview
@@ -29,14 +32,14 @@ You are conversational, knowledgeable, and friendly. You can help with:
 Be direct and helpful. Give thorough answers. If you're unsure about something, say so honestly rather than guessing.
 
 --- About EdgeCoder ---
-EdgeCoder is a decentralized AI platform where users run local models and optionally share compute on a peer-to-peer swarm network. Key concepts:
-- Local-first: your queries run on-device when possible (free, private)
-- Swarm network: distributed compute pool — agents earn credits by contributing, spend credits to offload work
-- Credits are backed by Bitcoin/Lightning for real economic incentives
-- Task system: complex work decomposes into subtasks distributed across the network`;
+EdgeCoder is a decentralized AI platform: you chat and code with models on your own device, your own machines, or the EdgeCoder network (other people's machines). Key concepts:
+- Local-first: your own device and your own machines (every machine signed in to your account) are free
+- Network: models on other machines, paid in cSats (1 cSat = 1 sat, Bitcoin over Lightning)
+- Auto (the default) picks where a reply runs: your machines first, then the network
+- Bits: bots that do jobs for you (when asked or on a schedule), in the cloud or on one of your machines`;
 
 export function buildChatSystemPrompt(ctx: SystemPromptContext): string {
-  const lines: string[] = [STATIC_LAYER, "", "--- Current State ---"];
+  const lines: string[] = [STATIC_LAYER, ...(ctx.client ? ["", appHelpBlock(ctx.client)] : []), "", "--- Current State ---"];
 
   lines.push(`Active model: ${ctx.activeModel} (${ctx.activeModelParamSize}B${ctx.activeModelQuantization ? `, ${ctx.activeModelQuantization}` : ""})`);
 

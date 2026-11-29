@@ -637,7 +637,8 @@ export async function streamPortalChat(
   const res = await fetch(`${portalBase()}/portal/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ conversationId, message, ...(web ? { web: true, compute: { target: "auto" } } : {}) }),
+    // client: the portal puts the desktop app's help in the prompt (src/model/app-help.ts).
+    body: JSON.stringify({ conversationId, message, client: "desktop", ...(web ? { web: true, compute: { target: "auto" } } : {}) }),
     signal,
     credentials: "include",
   });
