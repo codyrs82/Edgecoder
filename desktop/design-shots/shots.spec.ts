@@ -225,3 +225,61 @@ test.describe("network world view", () => {
     });
   }
 });
+
+// The sleek pass (SLEEK=1): Chat with folded tool activity, a bit's conversation, and a coding chat
+// in the chat-first Code view, in both themes at 1440x900.
+const BIT_EVENTS = [
+  { type: "tool_call", id: "t1", tool: "run_shell", args: { command: "npm test" } },
+  { type: "tool_result", id: "t1", result: "214 passed" },
+  { type: "tool_call", id: "t2", tool: "run_shell", args: { command: "git status --short" } },
+  { type: "tool_result", id: "t2", result: "" },
+  { type: "text", content: "All **214 tests** pass on `main`, and the working tree is clean.\n\nI'll check again in 30 minutes, or sooner if a pull request opens." },
+];
+const CODE_EVENTS = [
+  { type: "tool_call", id: "c1", tool: "read_file", args: { path: "src/main.ts" } },
+  { type: "tool_result", id: "c1", result: "…" },
+  { type: "tool_call", id: "c2", tool: "edit_file", args: { path: "src/main.ts" } },
+  { type: "tool_result", id: "c2", result: "ok" },
+  { type: "tool_call", id: "c3", tool: "run_shell", args: { command: "npm run build" } },
+  { type: "tool_result", id: "c3", result: "built" },
+];
+
+test.describe("sleek pass", () => {
+  test.skip(!process.env.SLEEK, "SLEEK=1 only");
+  test.use({ viewport: SIZES[0] });
+  for (const theme of ["dark", "light"] as const) {
+    test(theme, async ({ page }) => {
+      await page.addInitScript((t) => localStorage.setItem("edgecoder-theme", t), theme);
+      await page.addInitScript(({ now, root, events }) => {
+        const req = indexedDB.open("edgecoder-chat", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("conversations", { keyPath: "id" });
+        req.onsuccess = () => {
+          const tx = req.result.transaction("conversations", "readwrite");
+          tx.objectStore("conversations").put({ id: "e1", title: "Add a greeting test", source: "editor", projectRoot: root, createdAt: now - 90_000, updatedAt: now - 60_000, selectedModel: "auto", messages: [
+            { id: "em1", role: "user", content: "Add a test for greet()", timestamp: now - 90_000 },
+            { id: "em2", role: "assistant", content: "Added `src/main.test.ts` with two cases for `greet()`, and the build passes.", timestamp: now - 60_000, toolEvents: events.filter((e: { type: string }) => e.type === "tool_call").map((e: Record<string, unknown>) => ({ ...e, approval_status: "approved", result: "ok" })) },
+          ] });
+          tx.oncomplete = () => req.result.close();
+        };
+        localStorage.setItem(`edgecoder-last-editor-id:${root}`, "e1");
+      }, { now: NOW, root: ROOT, events: CODE_EVENTS });
+      await open(page, true);
+      await expect(page.getByText("How it works").first()).toBeVisible();
+      await shot(page, `sleek-chat-${theme}`);
+      // Registered after the catch-all stub so it answers first.
+      await page.route(/\/v1\/ide\/bots\/bot_ada\/messages/, (route) => route.fulfill({ status: 200, json: { messages: [
+        { id: "bm1", role: "user", content: "Are the tests green?", atMs: NOW - 7_300_000 },
+        { id: "bm2", role: "assistant", content: "", atMs: NOW - 7_100_000, runId: "run_2", events: BIT_EVENTS },
+      ] } }));
+      await page.getByRole("button", { name: /^Ada/ }).first().click();
+      await page.waitForLoadState("networkidle");
+      await shot(page, `sleek-bit-${theme}`);
+      await editorTab(page);
+      await page.getByRole("button", { name: /^Add a greeting test/ }).first().click({ timeout: 3_000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      await shot(page, `sleek-code-${theme}`);
+      await page.getByRole("button", { name: /Ran|Read|Edited|steps/ }).first().click({ timeout: 2_000 }).catch(() => {});
+      await shot(page, `sleek-code-open-${theme}`);
+    });
+  }
+});

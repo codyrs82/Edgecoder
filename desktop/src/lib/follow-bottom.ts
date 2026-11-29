@@ -3,6 +3,11 @@
 // While a reply streams the view stays at the bottom only if the reader was there (within 80 px);
 // someone who scrolled up to read is left where they are, and the "Jump to latest" button shows
 // (with a dot when something new arrived meanwhile).
+//
+// A reply is read from its start: when one begins (replyStarted) the view keeps the reader's message
+// and the reply's first lines in view, and follows the live text only while that start stays on
+// screen. Once following would scroll the start off the top, it stops there for this reply (the
+// reader reads at their own pace); Jump to latest goes to the end and follows from then on.
 
 /** Within this many pixels of the bottom counts as at the bottom. */
 export const NEAR_BOTTOM = 80;
@@ -12,6 +17,34 @@ export interface FollowState {
   atBottom: boolean;
   /** Something new arrived while scrolled up. */
   unseen: boolean;
+}
+
+/** How far above the reply's start the view may sit: the reader's own message stays in view. */
+export const REPLY_TOP_MARGIN = 12;
+/** For a tall message of the reader's, the reply's start sits this far below the view's top. */
+export const REPLY_START_ROOM = 120;
+
+/**
+ * Where a followed view should scroll next (pure, so it can be tested without layout).
+ * `anchor`: the reader's message the reply answers, in the scroller's content coordinates, or null
+ * when no reply is anchored (opening a chat, after Jump to latest). Returns the scrollTop to move to
+ * (null: stay) and whether to keep following.
+ */
+export function followStep(s: {
+  following: boolean;
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  anchor: { top: number; bottom: number } | null;
+}): { top: number | null; following: boolean } {
+  if (!s.following) return { top: null, following: false };
+  const bottom = Math.max(0, s.scrollHeight - s.clientHeight);
+  if (!s.anchor) return { top: bottom, following: true };
+  // The furthest down the view may go and still show the reply's start (and the message above it).
+  const limit = Math.max(0, s.anchor.top - REPLY_TOP_MARGIN, s.anchor.bottom - REPLY_START_ROOM);
+  if (bottom <= limit) return { top: bottom, following: true };
+  // Following further would push the start off the top: stop at the limit, never scroll back up.
+  return { top: s.scrollTop < limit ? limit : null, following: false };
 }
 
 export function distanceFromBottom(el: HTMLElement): number {
@@ -30,7 +63,16 @@ export interface Follower {
   contentChanged: () => void;
   /** The "Jump to latest" button: scroll smoothly to the bottom and follow from there. */
   jump: () => void;
+  /**
+   * A reply to the reader's message began (call right after reset() on send): follow it only while
+   * its start stays in view. `anchorSelector` finds the reader's messages in the scroller (the last
+   * one is the anchor).
+   */
+  replyStarted: (anchorSelector?: string) => void;
 }
+
+const reducedMotion = (): boolean =>
+  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function createFollower(onChange: (s: FollowState) => void): Follower {
   let node: HTMLElement | null = null;
@@ -42,6 +84,20 @@ export function createFollower(onChange: (s: FollowState) => void): Follower {
   // Frames left in which a pinned view is put back at the bottom (a chat still loading and laying out).
   let settle = 0;
   let reported: FollowState | null = null;
+  // The reply being read from its start: the selector for the reader's messages, or null.
+  let anchorSel: string | null = null;
+
+  /** The anchor's box in content coordinates; null without one, or before layout (no size yet). */
+  const anchorBox = (): { top: number; bottom: number } | null => {
+    if (!node || !anchorSel) return null;
+    const all = node.querySelectorAll<HTMLElement>(anchorSel);
+    const el = all[all.length - 1];
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.height) return null;
+    const top = r.top - node.getBoundingClientRect().top + node.scrollTop;
+    return { top, bottom: top + r.height };
+  };
 
   const report = () => {
     const s = { atBottom: pinned, unseen };
@@ -51,7 +107,7 @@ export function createFollower(onChange: (s: FollowState) => void): Follower {
   };
   const toBottom = (smooth = false) => {
     if (!node) return;
-    if (smooth && typeof node.scrollTo === "function") node.scrollTo({ top: node.scrollHeight, behavior: "smooth" });
+    if (smooth && typeof node.scrollTo === "function") node.scrollTo({ top: node.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
     else {
       node.scrollTop = node.scrollHeight;
       // Our own move is not the reader scrolling (a smooth one only ever moves down).
@@ -59,13 +115,32 @@ export function createFollower(onChange: (s: FollowState) => void): Follower {
     }
     lastHeight = node.scrollHeight;
   };
+  /** One step of following: to the bottom, or (with a reply anchored) no further than its start allows. */
+  const follow = () => {
+    if (!node) return;
+    const step = followStep({ following: pinned, scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight, anchor: anchorBox() });
+    if (!step.following) {
+      // Stopped for this reply: the reader reads from the start; Jump to latest shows.
+      pinned = false;
+      settle = 0;
+      if (step.top !== null) {
+        node.scrollTop = step.top;
+        lastTop = node.scrollTop;
+      }
+      lastHeight = node.scrollHeight;
+      unseen = true;
+      report();
+      return;
+    }
+    toBottom();
+  };
   const schedule = () => {
     if (pending) return;
     pending = frame(() => {
       pending = 0;
       if (!pinned) return;
-      toBottom();
-      if (settle > 0) {
+      follow();
+      if (pinned && settle > 0) {
         settle--;
         schedule();
       }
@@ -77,6 +152,8 @@ export function createFollower(onChange: (s: FollowState) => void): Follower {
     const movedUp = top < lastTop - 1;
     lastTop = top;
     if (distanceFromBottom(node) <= NEAR_BOTTOM) {
+      // Back at the bottom by hand: follow again (still only while the reply's start shows).
+      if (!pinned) schedule();
       pinned = true;
       unseen = false;
     } else if (movedUp) {
@@ -116,6 +193,7 @@ export function createFollower(onChange: (s: FollowState) => void): Follower {
       };
     },
     reset() {
+      anchorSel = null;
       pinned = true;
       unseen = false;
       settle = 4;
@@ -131,10 +209,15 @@ export function createFollower(onChange: (s: FollowState) => void): Follower {
       }
     },
     jump() {
+      anchorSel = null;
       pinned = true;
       unseen = false;
       toBottom(true);
       report();
+    },
+    replyStarted(anchorSelector = ".message.user") {
+      anchorSel = anchorSelector;
+      schedule();
     },
   };
 }

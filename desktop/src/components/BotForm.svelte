@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DocLink from "./sleek/DocLink.svelte";
   import "../styles/settings-page.css";
   import Dialog from "./ui/Dialog.svelte";
   import Select from "./ui/Select.svelte";
@@ -213,7 +214,7 @@
 <Dialog labelledby="bf-title" width="680px" {onClose}>
   <form class="sp bf-form" onsubmit={save}>
     <h1 id="bf-title">{initial ? `Edit ${initial.name}` : "New bit"}</h1>
-    <p class="sp-lead">A bit owns a job and keeps its own home folder. It works on its own: it starts when you save it, checks in on its project (or runs on its schedule), follows up on unfinished work, and answers your messages, on the compute you choose below. Pause it any time.</p>
+    <p class="sp-lead">A bit owns a job, works on its own and answers your messages. <DocLink path="guide/bots">How bits work</DocLink></p>
 
     <div class="sp-group">
       <div class="sp-group-title">Who it is</div>
@@ -269,14 +270,14 @@
       <div class="sp-group-title">Where and when</div>
       <div class="sp-card">
         <div class="sp-row">
-          <span class="sp-text"><span class="sp-title">Home folder</span><span class="sp-desc">Where it keeps its own notes and memory. Without a repository, it also works here.</span></span>
+          <span class="sp-text"><span class="sp-title">Home folder</span><span class="sp-desc">Its notes and memory; its workspace without a repository.</span></span>
           <div class="sp-controls">
             <input type="text" class="bf-path" bind:value={projectRoot} placeholder="/Users/you/Agents/Harry" required aria-label="Home folder" />
             <button type="button" onclick={chooseFolder}>Choose…</button>
           </div>
         </div>
         <label class="sp-row" data-testid="bot-repository-slot">
-          <span class="sp-text"><span class="sp-title">Repository</span><span class="sp-desc">A GitHub repository (owner/repo) it works in. Cloned into your projects folder when you save, and updated before each run.</span><span class="sp-desc bf-project" data-testid="bot-project-folder">{projectFolderText}</span></span>
+          <span class="sp-text"><span class="sp-title">Repository</span><span class="sp-desc">The GitHub owner/repo it works in.</span><span class="sp-desc bf-project" data-testid="bot-project-folder">{projectFolderText}</span></span>
           <input type="text" class="bf-path" bind:value={repository} placeholder="owner/repo" maxlength="500" spellcheck="false" autocomplete="off" aria-label="Repository" />
         </label>
         <div class="sp-row">
@@ -292,12 +293,12 @@
         </div>
         {#if !schedule.trim()}
           <div class="sp-row">
-            <span class="sp-text"><span class="sp-title">Check in</span><span class="sp-desc">How often it looks for work without a schedule. While nothing in the project changes it waits longer (up to 8 hours).</span></span>
+            <span class="sp-text"><span class="sp-title">Check in</span><span class="sp-desc">How often it looks for work.</span></span>
             <Select bind:value={heartbeat} ariaLabel="Check in" options={heartbeatOptions} />
           </div>
         {/if}
         <label class="sp-row">
-          <span class="sp-text"><span class="sp-title">Runs a day</span><span class="sp-desc">At most this many runs it starts on its own each day (your messages don't count).</span></span>
+          <span class="sp-text"><span class="sp-title">Runs a day</span><span class="sp-desc">Runs it may start on its own each day.</span></span>
           <input type="number" min="1" max="500" step="1" bind:value={runsPerDayText} class="bf-num" />
         </label>
       </div>
@@ -307,7 +308,7 @@
       <div class="sp-group-title">Triggers</div>
       <div class="sp-card">
         <div class="sp-row stack">
-          <span class="sp-text"><span class="sp-title">GitHub events</span><span class="sp-desc">Each one starts a run. Checked every 2 minutes while EdgeCoder is open, through your GitHub CLI login. Pausing the bit pauses them.</span></span>
+          <span class="sp-text"><span class="sp-title">GitHub events</span><span class="sp-desc">Each one starts a run.</span></span>
         </div>
         {#each triggers as t, i (i)}
           <div class="sp-row bf-trigger">
@@ -337,7 +338,7 @@
           </div>
         </div>
         <label class="sp-row">
-          <span class="sp-text"><span class="sp-title">Trigger runs an hour</span><span class="sp-desc">At most this many runs from triggers each hour; more events are skipped and noted in the conversation.</span></span>
+          <span class="sp-text"><span class="sp-title">Trigger runs an hour</span><span class="sp-desc">Most trigger runs an hour.</span></span>
           <input type="number" min="1" max="60" step="1" bind:value={maxRunsText} class="bf-num" />
         </label>
       </div>
@@ -347,7 +348,7 @@
       <div class="sp-group-title">Model and compute</div>
       <div class="sp-card">
         <div class="sp-row stack">
-          <span class="sp-text"><span class="sp-title">Where it runs</span><span class="sp-desc">{networkOnly ? "Network only: with no cSats left today it stops and says so. Only while the network is unreachable does it use this machine, then your allowed Bluetooth devices." : "When the network can't be paid for, it uses the best model on this machine or your other machines instead."}</span></span>
+          <span class="sp-text"><span class="sp-title">Where it runs</span><span class="sp-desc">{networkOnly ? "Network only. Only while the network is unreachable does it use this machine." : "Falls back to your machines when the network can't be paid for."}</span></span>
           <div class="bf-policies" role="radiogroup" aria-label="Where it runs">
             {#each COMPUTE_POLICY_OPTIONS as o (o.value)}
               {@const avail = availabilityOf(o.value)}
@@ -385,7 +386,7 @@
           </div>
         {/if}
         <label class="sp-row">
-          <span class="sp-text"><span class="sp-title">Daily budget</span><span class="sp-desc">cSats a day for the network. A run stops when it's spent, and the network is never asked for more than what's left. Empty: no limit (your balance still caps it). This machine and your other machines are free.</span></span>
+          <span class="sp-text"><span class="sp-title">Daily budget</span><span class="sp-desc">cSats a day for the network. Empty: no limit. Your machines are free.</span></span>
           <input type="number" min="0" step="any" bind:value={budgetText} placeholder="No limit" class="bf-num" />
         </label>
       </div>
@@ -400,8 +401,8 @@
               <span class="sp-title">Lead with {frontierName(leadModel)} (your key)</span>
               <span class="sp-desc">
                 {frontierBlocked
-                  ? "Off while it has GitHub triggers: anyone who opens a pull request or issue could start it. Bits use your key only when only you can start them."
-                  : "It asks you in its chat before each run that would use your key (approve this run, approve for today, or decline), and stops at the caps below. Its compute above does the rest. The provider bills you."}
+                  ? "Off while it has GitHub triggers: others could start it."
+                  : "Asks before each run that uses your key. The provider bills you."}
               </span>
             </span>
             <button type="button" class="sp-switch" role="switch" aria-checked={frontierOn} aria-label="Lead with your frontier key" disabled={!frontierOn && (frontierBlocked || frontierModels.length === 0)} onclick={() => (frontierOn = !frontierOn)}></button>
@@ -462,7 +463,7 @@
     background: var(--bg-base);
     color: var(--text-primary);
     border: 0.5px solid var(--border-strong);
-    border-radius: 8px;
+    border-radius: 12px;
     font: inherit;
     font-size: 13px;
     resize: vertical;

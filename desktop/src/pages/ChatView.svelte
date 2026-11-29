@@ -317,8 +317,9 @@
     conversation.selectedModel = get(computeChoice);
     if (projectRoot) conversation.projectRoot = projectRoot;
     conversation = conversation; // trigger reactivity
-    // Your own message: show it, and follow the reply.
+    // Your own message: show it, then the reply from its start (followed only while that shows).
     follower.reset();
+    follower.replyStarted();
 
     isStreaming = true;
     streamingContent = "";
@@ -614,7 +615,7 @@
   {#if conversation.messages.length === 0 && !isStreaming}
     <div class="empty-state">
       <h2>What would you like to build?</h2>
-      <p>Ask a question, or describe a change. With a project open, the agent can read and edit its files and run commands.</p>
+      <p>Ask a question, or describe a change.</p>
       <div class="quick-actions">
         {#each quickActions as action}
           <button class="chip" onclick={() => handleQuickAction(action.prompt)}>
@@ -712,11 +713,11 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 28px;
     max-width: 760px;
     width: 100%;
     margin: 0 auto;
-    padding: 24px 24px 16px;
+    padding: 24px 24px 24px;
     box-sizing: border-box;
   }
   .service-notice { padding: 0.75rem 1rem 0; }

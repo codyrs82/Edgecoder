@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DocLink from "../components/sleek/DocLink.svelte";
   import { onMount } from "svelte";
   import { Download } from "@lucide/svelte";
   import { getUsage, computeErrorText, type UsageSummary, type UsageSlice } from "../lib/api";
@@ -62,7 +63,7 @@
 
 <div class="sp">
   <h1>Usage</h1>
-  <p class="sp-lead">What you ran, where it ran and what it cost. Your own machines are free. Network model calls are paid per token and code jobs and reservations per second, in cSats (1 cSat = 1 sat).</p>
+  <p class="sp-lead">What you ran, where it ran and what it cost. <DocLink path="guide/buy-csats">How pricing works</DocLink></p>
 
   <div class="sp-group">
     <div class="sp-group-title">

@@ -36,6 +36,8 @@
   import { computeChoice } from "./lib/compute-choice";
   import { Settings as SettingsIcon, Plus, SquarePen, FolderPlus, FolderOpen, FolderGit2, Folder, PanelLeft } from "@lucide/svelte";
   import BitsMark from "./components/BitsMark.svelte";
+  import IconButton from "./components/sleek/IconButton.svelte";
+  import TitlePill from "./components/sleek/TitlePill.svelte";
   import ProjectSidebar from "./components/ProjectSidebar.svelte";
   import LiveSessionPanel from "./components/LiveSessionPanel.svelte";
   import { listPublishedSessions, type SessionSummary } from "./lib/api";
@@ -624,7 +626,7 @@
     <!-- Title bar: drawn by the page (macOS overlay title bar leaves room for the traffic lights). -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-side" data-tauri-drag-region>
-        <button class="icon-btn" title={sidebarToggleLabel} aria-label={sidebarToggleLabel} aria-pressed={activeTab === "chat" ? historyOpen : codeSidebarOpen}
+        <IconButton label={sidebarToggleLabel} aria-pressed={activeTab === "chat" ? historyOpen : codeSidebarOpen}
           onclick={() => {
             if (activeTab === "chat") historyOpen = !historyOpen;
             else {
@@ -633,11 +635,11 @@
             }
           }}>
           <PanelLeft size={16} />
-        </button>
+        </IconButton>
         <div class="new-menu-wrap">
-          <button bind:this={newMenuTrigger} class="icon-btn" title="New" aria-label="New" aria-haspopup="menu" aria-expanded={newMenuOpen} onclick={() => { recentForMenu = loadRecentProjects().slice(0, 5); newMenuOpen = !newMenuOpen; }}>
+          <IconButton bind:el={newMenuTrigger} variant="raised" label="New" aria-haspopup="menu" aria-expanded={newMenuOpen} onclick={() => { recentForMenu = loadRecentProjects().slice(0, 5); newMenuOpen = !newMenuOpen; }}>
             <Plus size={16} />
-          </button>
+          </IconButton>
           {#if newMenuOpen}
             <!-- The same keyboard menu as the conversation list (#161): arrows, Home/End, Escape, click away. -->
             <div class="new-menu" role="menu" aria-label="New" tabindex="-1"
@@ -660,15 +662,14 @@
         {#if switchSpot === "titlebar"}<TabSwitcher {activeTab} onSwitch={switchView} />{/if}
       </div>
 
-      <div class="tb-title" data-tauri-drag-region title={activeTab === "editor" && projectRoot ? projectRoot : titleText}>
-        <span class="tb-name" data-tauri-drag-region>{titleText}</span>
-        {#if titleDetail}<span class="tb-detail" data-tauri-drag-region>{titleDetail}</span>{/if}
+      <div class="tb-title" data-tauri-drag-region>
+        <TitlePill title={titleText} subtitle={titleDetail} tip={activeTab === "editor" && projectRoot ? projectRoot : undefined} drag />
       </div>
 
       <div class="tb-side tb-right" data-tauri-drag-region>
-        <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => openSettings()}>
+        <IconButton label="Settings" onclick={() => openSettings()}>
           <SettingsIcon size={16} />
-        </button>
+        </IconButton>
       </div>
     </header>
 
@@ -833,9 +834,8 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
     align-items: center;
     gap: 12px;
-    height: 44px;
-    padding: 0 8px 0 10px;
-    border-bottom: 0.5px solid var(--border);
+    height: 48px;
+    padding: 0 10px 0 10px;
     background: var(--bg-deep);
     flex-shrink: 0;
     -webkit-app-region: drag;
@@ -848,7 +848,7 @@
   .tb-side {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 6px;
     min-width: 0;
   }
   .tb-right {
@@ -873,26 +873,8 @@
   }
   .tb-title {
     display: flex;
-    align-items: baseline;
     justify-content: center;
-    gap: 8px;
     min-width: 0;
-    font-size: var(--fs-sm);
-    line-height: 1;
-  }
-  .tb-name {
-    color: var(--text-primary);
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .tb-detail {
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   /* Content */
@@ -943,7 +925,7 @@
     flex-shrink: 0;
     display: flex;
     justify-content: center;
-    padding: 4px 24px 16px;
+    padding: 8px 24px 20px;
   }
   .composer > :global(*) {
     width: 100%;

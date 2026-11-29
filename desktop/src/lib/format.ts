@@ -25,3 +25,15 @@ export function timeAgo(timestampMs: number): string {
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86400)}d ago`;
 }
+
+/** An inbox row's time: "2:52 PM" today, "Yesterday", a weekday this week, else "Nov 3". */
+export function inboxTime(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const today = new Date(now);
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (ms >= startOfToday) return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const days = Math.ceil((startOfToday - ms) / 86_400_000);
+  if (days <= 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString("en-US", { weekday: "long" });
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}

@@ -312,8 +312,7 @@ gh auth login</pre>
     align-items: center;
     gap: 8px;
     min-height: 36px;
-    padding: 0 8px 0 12px;
-    border-bottom: 0.5px solid var(--border);
+    padding: 0 12px 0 16px;
     font-size: var(--fs-xs);
     color: var(--text-secondary);
     flex-shrink: 0;

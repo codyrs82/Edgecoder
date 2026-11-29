@@ -450,7 +450,7 @@
       <div class="sp-row">
         <div class="sp-text">
           <span class="sp-title">Search the web automatically</span>
-          <span class="sp-desc">In chats, the model searches the web when a question needs fresh information (news, prices, versions, a specific page) and cites its sources. Each search and page read costs a little cSats. Turn it off for one chat from the Web menu under the message box.</span>
+          <span class="sp-desc">Searches the web when a chat needs fresh facts; each search costs a little cSats.</span>
         </div>
         <div class="sp-controls">
           <button class="sp-switch" role="switch" aria-checked={webAuto} aria-label="Search the web automatically" onclick={toggleWebAuto}></button>

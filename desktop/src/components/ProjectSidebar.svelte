@@ -304,15 +304,15 @@
   .nav-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 30px;
-    padding: 0 10px;
+    gap: 12px;
+    height: 36px;
+    padding: 0 12px;
     border: none;
-    border-radius: var(--radius-md);
+    border-radius: 12px;
     background: none;
     color: var(--text-secondary);
     font: inherit;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     cursor: pointer;
     text-align: left;
   }
@@ -356,8 +356,8 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    height: 30px;
-    border-radius: var(--radius-md);
+    height: 34px;
+    border-radius: 12px;
   }
   .project-row:hover {
     background: var(--bg-surface);
@@ -430,15 +430,18 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    min-height: 28px;
+    min-height: 32px;
     padding: 0 2px 0 34px;
-    border-radius: var(--radius-md);
+    border-radius: 12px;
   }
   .loose .chat-row {
     padding-left: 10px;
   }
-  .chat-row:hover, .chat-row.active {
+  .chat-row:hover {
     background: var(--bg-surface);
+  }
+  .chat-row.active {
+    background: var(--bg-elevated);
   }
   .chat-open {
     flex: 1;
@@ -446,7 +449,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 28px;
+    height: 32px;
     padding: 0;
     border: none;
     background: none;

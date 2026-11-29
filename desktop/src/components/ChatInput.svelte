@@ -5,6 +5,7 @@
   import { menu } from "../lib/menu";
   import { insertQuoteText } from "../lib/quote-selection";
   import { balanceState, requestBuy, suggestedTopUpSats } from "../lib/buy-csats";
+  import ComposerPill from "./sleek/ComposerPill.svelte";
 
   interface Props {
     /** `attachments`: files attached in the box (only when `attach` is set). */
@@ -368,8 +369,7 @@
     <p class="running-low" data-testid="composer-running-low">Running low on cSats · <button type="button" class="link-btn" onclick={() => requestBuy({ amountSats: suggestedTopUpSats() })}>Buy cSats</button></p>
   {/if}
   <!-- One slim row: + on the left, the text inline, Send (or Stop while working) on the right. It grows with the text. -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer-box" class:dragging data-testid="composer-box" ondragover={onDragOver} ondragleave={() => (dragging = false)} ondrop={onDrop}>
+  <ComposerPill {dragging} ondragover={onDragOver} ondragleave={() => (dragging = false)} ondrop={onDrop}>
     {#if mention && matches.length > 0}
       <div class="mentions" role="listbox" aria-label="Mention a file">
         {#each matches as m, i (m.path)}
@@ -428,10 +428,10 @@
     {/if}
     {#if !(streaming && onStop) || sendWhileWorking}
       <button type="button" class="round-btn send-btn" aria-label="Send message" onclick={send} disabled={!canSend} title={streaming && sendWhileWorking && queue ? "Send now: the session takes it next (Enter)" : streaming ? "Queue: sent when the reply ends (Enter)" : "Send (Enter)"}>
-        <ArrowUp size={16} strokeWidth={2.25} />
+        <ArrowUp size={18} strokeWidth={2.25} />
       </button>
     {/if}
-  </div>
+  </ComposerPill>
   {#if controls || streaming}
     <div class="controls" data-testid="composer-controls">
       {@render controls?.()}
@@ -500,33 +500,14 @@
     flex: 1;
     min-width: 0;
   }
-  .composer-box {
-    position: relative;
-    display: flex;
-    align-items: flex-end;
-    gap: 4px;
-    min-height: 44px;
-    box-sizing: border-box;
-    padding: 5px 6px;
-    background: var(--bg-surface);
-    border: 0.5px solid var(--border-control);
-    border-radius: 22px;
-    box-shadow: var(--shadow-sm);
-    transition: border-color 0.15s;
-  }
-  /* The textarea draws no outline of its own; the whole pill carries the focus ring. */
-  .composer-box:has(textarea:focus-visible) {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
-  }
   textarea {
     flex: 1;
     min-width: 0;
     box-sizing: border-box;
-    height: 32px;
-    min-height: 32px;
+    height: 36px;
+    min-height: 36px;
     max-height: 40vh;
-    padding: 5px 6px;
+    padding: 7px 6px;
     margin: 0;
     border: none;
     background: none;
@@ -542,8 +523,8 @@
     color: var(--text-muted);
   }
   .round-btn {
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     border: none;
     display: flex;
@@ -553,13 +534,14 @@
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
   }
+  /* + : a soft filled circle on the pill's left. */
   .add {
-    background: none;
-    color: var(--text-secondary);
-  }
-  .add:hover {
-    background: var(--bg-elevated);
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
     color: var(--text-primary);
+  }
+  .add:hover,
+  .add[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--text-primary) 14%, transparent);
   }
   .send-btn {
     background: var(--accent);
@@ -568,10 +550,9 @@
   .send-btn:hover:not(:disabled) {
     background: var(--accent-hover);
   }
-  /* Nothing to send yet: a quiet grey button instead of a faded orange one. */
+  /* Nothing to send yet: the same accent circle, dimmed. */
   .send-btn:disabled {
-    background: var(--bg-elevated);
-    color: var(--text-muted);
+    opacity: 0.4;
     cursor: not-allowed;
   }
   .send-btn.stop {
@@ -585,7 +566,7 @@
     align-items: center;
     gap: 2px 8px;
     min-height: var(--control-sm);
-    padding: 4px 8px 0;
+    padding: 6px 14px 0;
     font-size: var(--fs-xs);
     color: var(--text-secondary);
   }
@@ -616,10 +597,6 @@
   }
   .file-input {
     display: none;
-  }
-  .composer-box.dragging {
-    border-color: var(--accent);
-    border-style: dashed;
   }
   .queue-hint {
     align-self: center;
