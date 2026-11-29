@@ -93,7 +93,8 @@ describe("detectPlatform", () => {
     expect(info.shell).toBe("powershell");
   });
 
-  it("returns valid PlatformInfo without overrides (real host)", () => {
+  // Real-host detection shells out (package manager, shell, systemd probes); slow on Windows CI runners.
+  it("returns valid PlatformInfo without overrides (real host)", { timeout: 30_000 }, () => {
     const info = detectPlatform();
     expect(["macos", "linux", "windows", "ios", "android"]).toContain(info.os);
     expect(["x64", "arm64", "arm"]).toContain(info.arch);
