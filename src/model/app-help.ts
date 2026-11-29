@@ -20,7 +20,20 @@
 export type ChatClient = "web" | "desktop" | "ios";
 export const CHAT_CLIENTS: readonly ChatClient[] = ["web", "desktop", "ios"];
 
-export const EDGECODER_DOCS_URL = "https://docs.edgecoder.io";
+/** The docs site named in the help (as src/portal/pages/seo.ts: DOCS_SITE_URL overrides it when it is https). */
+export const DEFAULT_PUBLIC_DOCS_URL = "https://docs.edgecoder.io";
+export const EDGECODER_DOCS_URL = docsUrlFrom(process.env.DOCS_SITE_URL);
+
+/** An https DOCS_SITE_URL without its trailing slash, else the default. */
+export function docsUrlFrom(raw: string | undefined): string {
+  try {
+    const u = new URL(String(raw ?? ""));
+    if (u.protocol === "https:") return u.href.replace(/\/+$/, "");
+  } catch {
+    // unset or not a URL
+  }
+  return DEFAULT_PUBLIC_DOCS_URL;
+}
 
 const RULE = `Questions about EdgeCoder itself: answer from this; if unsure say so and point to the docs; don't invent settings, files or models. Don't web-search them (results for "EdgeCoder" are other projects).`;
 
@@ -38,7 +51,7 @@ const HELP: Record<ChatClient, string> = {
 - Chat / Code switch at the top. Code opens a project with the editor and coding agent.
 - Bits (your bots): left sidebar; New bit in the + menu.
 - Settings: gear at the top right. Wallet (cSats balance; mainnet = real sats, others test sats), Compute (your machines), Models (download local models), General (web default; Bluetooth: "Use my nearby devices over Bluetooth when offline").`,
-  web: `--- Using the EdgeCoder app (you are its chat, on edgecoder.io) ---
+  web: `--- Using the EdgeCoder app (you are its chat, on the EdgeCoder website) ---
 - Change the model: the model picker in the message box (shows "Auto", next to Web: Auto). Auto = your machines first (free), then the network's best fit (cSats). Also: My machines, Network, Reserved, EdgeCoder's free models.
 - Web: Auto searches when a question needs fresh info; its menu turns it off per chat.
 - Chat / Code switch at the top of the sidebar; Code lists coding sessions on your computers. Bits (your bots) are in the sidebar.

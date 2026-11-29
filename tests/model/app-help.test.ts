@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { appHelpBlock, chatAppPrompt, chatClientOf, CHAT_CLIENTS, EDGECODER_DOCS_URL, isAboutEdgeCoderApp } from "../../src/model/app-help.js";
+import { appHelpBlock, chatAppPrompt, chatClientOf, CHAT_CLIENTS, docsUrlFrom, EDGECODER_DOCS_URL, isAboutEdgeCoderApp } from "../../src/model/app-help.js";
 import { buildChatSystemPrompt, buildIdeAgentSystemPrompt, type SystemPromptContext } from "../../src/model/system-prompt.js";
 import { groundingSearch, webSystemNote } from "../../src/web-tool/tools.js";
 
@@ -30,7 +30,7 @@ describe("appHelpBlock (Using the EdgeCoder app)", () => {
     expect(appHelpBlock("ios")).toContain("Tabs: Chat, Bits (your bots), Wallet");
     expect(appHelpBlock("desktop")).toContain("gear at the top right");
     expect(appHelpBlock("desktop")).toContain('"This computer only"');
-    expect(appHelpBlock("web")).toContain("on edgecoder.io");
+    expect(appHelpBlock("web")).toContain("on the EdgeCoder website");
     expect(appHelpBlock("web")).toContain("Nodes (your machines)");
   });
 
@@ -51,6 +51,14 @@ describe("appHelpBlock (Using the EdgeCoder app)", () => {
     const p = chatAppPrompt("ios");
     expect(p).toMatch(/^You are EdgeCoder's chat assistant/);
     expect(p.endsWith(appHelpBlock("ios"))).toBe(true);
+  });
+});
+
+describe("docsUrlFrom", () => {
+  it("takes an https DOCS_SITE_URL, else the default docs site", () => {
+    expect(docsUrlFrom("https://docs.example.org/")).toBe("https://docs.example.org");
+    expect(docsUrlFrom("http://localhost:5173")).toBe("https://docs.edgecoder.io");
+    expect(docsUrlFrom(undefined)).toBe("https://docs.edgecoder.io");
   });
 });
 
