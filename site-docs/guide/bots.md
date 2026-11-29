@@ -128,8 +128,11 @@ Chats (desktop app and web chat) and bits can search the web (`web_search`) and 
   web tools aren't offered. Per reply, at most 3 searches and 4 page reads.
 - **Free on your own machine:** a chat whose model runs on your own machine searches for free, within
   a daily allowance (100 searches and 200 page reads per account). Linux hosts set up by the
-  installer can run their own search (SearXNG), which your chats on that machine use with no daily
-  cap.
+  installer can run their own search (SearXNG), which chats and bits made on that machine use with
+  no daily cap.
+- **Where searches run:** on the computer you're chatting from, or on EdgeCoder's servers. Never on
+  a machine that only serves the chat's model, whether a host on the network or another of your own
+  machines. The web chat and the iPhone app search through EdgeCoder's servers.
 - **Safety:** page reads go only to public addresses on ports 80 and 443, at most 2 MB and 10
   seconds. Page content is marked as untrusted data, and after a page has been read, commands and
   other actions ask first for the rest of that reply or run, even ones the mode would run (Full

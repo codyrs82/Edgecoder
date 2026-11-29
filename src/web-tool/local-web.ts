@@ -2,20 +2,28 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * Web calls on the owner's own machine (docs/web-tool.md, "Searches on your own machine").
+ * Web calls on the requesting machine (docs/web-tool.md, "Searches on your own machine").
  *
- * A chat whose model runs on the account's own machine (the coordinator decides that basis; a
- * client can't claim it, basis.ts) searches with that machine's SearXNG and reads pages from that
- * machine, so the traffic comes from the owner's own connection and costs nothing:
+ * The rule: a web call runs on the machine that asked for it, or on EdgeCoder's servers; never on a
+ * machine that only serves the chat's model. A chat whose model runs on the account's own machine
+ * (the coordinator decides that basis; a client can't claim it, basis.ts), made from a device with
+ * its own agent (the desktop app's IDE server, through that agent's local forwarder), searches with
+ * that device's SearXNG and reads pages from that device, so the traffic comes from the requester's
+ * own connection and costs nothing:
  *
- *   coordinator (/v1/tools/web/search | /read, ownMachine basis, an agent of that very account that
- *   reported local web in its signed heartbeat and has an authenticated mesh WebSocket)
+ *   coordinator (/v1/tools/web/search | /read, ownMachine basis, the signing agent itself: owned by
+ *   that very account, reported local web in its signed heartbeat, authenticated mesh WebSocket)
  *     -> agent: a local_web frame signed with the coordinator's identity key, down that WebSocket
  *        (pinned key, own agent id, 30 s lifetime, replay cache), the same chain as bot_control
  *     -> agent: its local SearXNG on 127.0.0.1 (searxng.ts), or fetchPage with the server reader's
  *        SSRF rules (public addresses only, pinned connection, ports 80/443, 2 MB, 10 s)
  *     -> coordinator: the result in a signed request; it settles only a command this coordinator
  *        sent to this agent, and is cleaned again there (cleanResults / cleanLocalPage).
+ *
+ * The agent checks the same rule itself: it runs a frame only while its own forwarder is relaying
+ * that very search or page read for this machine (beginOwnCall). A frame for anything else (another
+ * device's call, from a coordinator with a bug or an older one that picked any machine of the
+ * account) is refused, and the coordinator falls back to its servers.
  *
  * Anything else (no such machine, SearXNG down, no answer in time, no results) falls back to the
  * usual path: free with daily caps on your own machine, then paid. A host can't turn its claim
@@ -202,6 +210,25 @@ export interface LocalWebAgentDeps {
   log?: (msg: string) => void;
 }
 
+/** A web call this machine is making itself (its IDE server's, relayed by its local forwarder). */
+export type OwnWebCall = { action: "search"; query: string } | { action: "read"; url: string };
+
+/** The coordinator sends the trimmed query (at most 400 characters) and the trimmed URL. */
+function ownCallKey(c: OwnWebCall): string {
+  return c.action === "search" ? `s\n${c.query.trim().slice(0, 400)}` : `r\n${c.url.trim()}`;
+}
+
+/** The own call a forwarded /v1/tools/web/search or /read body is (null: not one). */
+export function ownWebCallFor(target: string, body: unknown): OwnWebCall | null {
+  const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  if (target === "/v1/tools/web/search" && typeof b.query === "string" && b.query.trim()) return { action: "search", query: b.query };
+  if (target === "/v1/tools/web/read" && typeof b.url === "string" && b.url.trim()) return { action: "read", url: b.url };
+  return null;
+}
+
+/** Own calls in flight at once (more are not registered, so their frames are refused: the server path). */
+const MAX_OWN_CALLS = 256;
+
 /** How often the agent re-checks its SearXNG (the heartbeat carries the last answer). */
 export const SEARXNG_HEALTH_EVERY_MS = 60_000;
 
@@ -210,6 +237,8 @@ export class LocalWebAgent {
   private recent: number[] = [];
   private health: { ok: boolean; atMs: number } | null = null;
   private checking: Promise<void> | null = null;
+  /** This machine's own web calls in flight (key -> count). */
+  private readonly own = new Map<string, number>();
 
   constructor(private readonly deps: LocalWebAgentDeps) {}
 
@@ -235,6 +264,24 @@ export class LocalWebAgent {
       await this.checking;
     }
     return { search: !!base && this.health?.ok === true, read: true };
+  }
+
+  /**
+   * This machine is making `call` itself (its local forwarder is relaying it now): a local_web frame
+   * for it may run here until the returned release is called.
+   */
+  beginOwnCall(call: OwnWebCall): () => void {
+    const key = ownCallKey(call);
+    if (!this.own.has(key) && this.own.size >= MAX_OWN_CALLS) return () => {};
+    this.own.set(key, (this.own.get(key) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const n = (this.own.get(key) ?? 1) - 1;
+      if (n > 0) this.own.set(key, n);
+      else this.own.delete(key);
+    };
   }
 
   private limited(): boolean {
@@ -264,6 +311,9 @@ export class LocalWebAgent {
       return result;
     };
     if (!this.deps.enabled) return finish({ status: "refused", error: "local_web_off" });
+    // Only a call this machine is making itself: a host never runs a web call for another device.
+    const own = request.action === "search" ? ownCallKey({ action: "search", query: request.args.query }) : ownCallKey({ action: "read", url: request.args.url });
+    if (!this.own.has(own)) return finish({ status: "refused", error: "not_requested_here" });
     if (this.limited()) return finish({ status: "refused", error: "agent_rate_limited" });
     if (request.action === "search") {
       const base = this.deps.searxngUrl;

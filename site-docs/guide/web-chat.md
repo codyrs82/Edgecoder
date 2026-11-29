@@ -39,6 +39,8 @@ are answered without searching. Answers list their sources with links, and a foo
 - Each search (0.5 cSats by default) and page read (0.2 cSats) costs a little. With no cSats the chat
   answers without the web and the indicator says **needs cSats**.
 - A chat that runs on your own machine searches for free, within a daily allowance.
+- Searches and page reads run on EdgeCoder's servers, never on the machine that runs the chat's
+  model (a host's, or one of yours).
 
 More in [Bits, cloud bits and web search](/guide/bots#web-search).
 

@@ -94,7 +94,7 @@ import { BOT_CONTROL_FRAME_TYPE, botRelayMode } from "../common/bot-relay.js";
 import { BotRelayAgent, httpProviderClient } from "./bot-relay-agent.js";
 import { CODE_CONTROL_FRAME_TYPE, codeRelayMode } from "../common/code-relay.js";
 import { CodeRelayAgent, httpCodeProviderClient } from "./code-relay-agent.js";
-import { LOCAL_WEB_FRAME_TYPE, LocalWebAgent, localWebEnabled } from "../web-tool/local-web.js";
+import { LOCAL_WEB_FRAME_TYPE, LocalWebAgent, localWebEnabled, ownWebCallFor } from "../web-tool/local-web.js";
 import { searxngBaseUrl, searxngHealthy, searxngSearch } from "../web-tool/searxng.js";
 import { fetchPage } from "../web-tool/fetch-page.js";
 
@@ -745,6 +745,15 @@ if (LOCAL_FORWARD_PORT > 0) {
     meshHeaders,
     signedHeaders,
     agentId: AGENT_ID,
+    // This machine's own web calls: the only ones its local_web handler runs (src/web-tool/local-web.ts).
+    ownWebCall: (target, body) => {
+      const own = ownWebCallFor(target, body);
+      try {
+        return own ? localWeb.beginOwnCall(own) : null;
+      } catch {
+        return null; // before localWeb exists: no local run, the coordinator's servers answer
+      }
+    },
     // The app is waiting on a call: offline, probe now rather than at the next backoff step (up to 5
     // min); online but unregistered, register on the next tick. At most once per RECONNECT_PROBE_MIN_MS.
     nudgeRegistration: () => {
@@ -1044,8 +1053,9 @@ const codeRelay: CodeRelayAgent | null = LOCAL_FORWARD_PORT > 0 && codeRelayMode
       log: (m) => console.log(`[agent:${AGENT_ID}] ${m}`)
     })
   : null;
-// Web calls on this machine for its owner's own chats (src/web-tool/local-web.ts): searches on the
-// host's SearXNG (SEARXNG_URL, loopback only) and page reads, asked by our pinned coordinator.
+// Web calls on this machine for its owner's own chats made on this machine (src/web-tool/local-web.ts):
+// searches on its SearXNG (SEARXNG_URL, loopback only) and page reads, asked by our pinned coordinator,
+// and only for a call this machine's own forwarder is relaying (never for a chat it serves a model to).
 const localWeb = new LocalWebAgent({
   agentId: AGENT_ID,
   searxngUrl: searxngBaseUrl(W.SEARXNG_URL),

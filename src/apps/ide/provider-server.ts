@@ -240,7 +240,8 @@ const hosted = hostedConfigFromEnv();
 /**
  * The web tool's calls (docs/web-tool.md): to the coordinator's /v1/tools/web/* through this
  * machine's agent (signed, billed to its owner), else the hosted endpoint with the API key. The
- * search and the page fetch run on EdgeCoder's servers; nothing is fetched from this machine.
+ * search and the page fetch run on EdgeCoder's servers, or (an own-machine chat through this
+ * machine's agent) on this very machine, never on another machine that serves the chat's model.
  */
 const webCall: WebToolCall | null = networkDeps
   ? (path, body, signal) => networkCall(networkDeps, "POST", path, body, signal)

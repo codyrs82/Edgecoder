@@ -13,12 +13,17 @@ import type { FreeWebCount, WebCallBasis } from "./service.js";
  * Whether a call's `ownMachine` claim stands. The portal (service token) is trusted: it set the claim
  * from the compute it resolved. A signed agent only for the account it belongs to: its owner must
  * be the billed account (an unlinked agent, or one whose owner differs, can't make anything free).
+ *
+ * `requesterAgentId` is the requesting device's own agent, the only machine local web may run on
+ * (docs/web-tool.md, "Where it runs"). Only a signed agent caller has one: its signature proves the
+ * call came from that machine. The portal's callers (the web chat in a browser, the iPhone app) have
+ * no agent the portal can prove, so the portal gets none and their calls run on EdgeCoder's servers,
+ * never on whichever of the account's machines happens to serve the chat's model.
  */
 export function ownMachineBasis(caller: CallerAccount, claimed: boolean | undefined): WebCallBasis {
   if (claimed !== true) return {};
   if (caller.via === "portal") return { ownMachine: true };
-  // Its own machine is asked first for local web (local-web.ts); the account check is the same either way.
-  return caller.ownerAccountId !== null && caller.ownerAccountId === caller.accountId ? { ownMachine: true, agentId: caller.agentId } : {};
+  return caller.ownerAccountId !== null && caller.ownerAccountId === caller.accountId ? { ownMachine: true, requesterAgentId: caller.agentId } : {};
 }
 
 /**
