@@ -32,6 +32,7 @@ final class PortalAPIParsingTests: XCTestCase {
         XCTAssertEqual(on["message"] as? String, "What's new?")
         XCTAssertEqual(on["compute"] as? [String: String], ["target": "auto"])
         XCTAssertNil(on["resend"])
+        XCTAssertEqual(on["client"] as? String, "ios", "The portal puts the iOS app's help in the prompt")
 
         let off = PortalChatClient.chatBody(conversationId: "c1", message: "hi", compute: .network(model: "qwen3-coder:30b"), resend: true, web: false)
         XCTAssertNil(off["web"], "Off omits the flag, as the web page does")
@@ -42,6 +43,20 @@ final class PortalAPIParsingTests: XCTestCase {
         let data = try! JSONSerialization.data(withJSONObject: on)
         let back = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         XCTAssertEqual(back["web"] as? Bool, true)
+    }
+
+    /// The chat's "Using the EdgeCoder app" help (src/model/app-help.ts): the model picker answer, the
+    /// docs, and nothing about host earnings or payouts (App Store builds).
+    func testAppHelpBlock() {
+        let help = EdgeCoderAppHelp.block
+        XCTAssertTrue(help.contains("tap the model picker under the message box"))
+        XCTAssertTrue(help.contains("https://docs.edgecoder.io"))
+        XCTAssertTrue(help.contains("don't invent settings, files or models"))
+        XCTAssertTrue(EdgeCoderAppHelp.onDeviceSystemPrompt.hasSuffix(help))
+        for word in ["payout", "withdraw", "earn"] {
+            XCTAssertFalse(help.lowercased().contains(word), word)
+        }
+        XCTAssertLessThan(help.utf8.count, 1_200, "Short enough for the on-device model's context")
     }
 
     func testWebPreference() {

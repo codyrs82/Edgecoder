@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerChatApiRoutes } from "../../src/portal/routes/chat.js";
 import { forgetWebAvailability } from "../../src/web-tool/tools.js";
+import { chatAppPrompt } from "../../src/model/app-help.js";
 
 // Web is automatic (docs/web-tool.md): /portal/api/web/status says why it can't be used, and
 // /portal/api/chat with web doesn't offer the tools to an account without cSats (it notes it once).
@@ -226,6 +227,34 @@ describe("web grounding (portal)", () => {
       expect(stored.creditsSpent).toBeGreaterThanOrEqual(0.5);
     });
   }
+
+  it("a question about the EdgeCoder app isn't searched or offered the web; the iOS app's help is in the prompt", async () => {
+    const submitted: Array<Record<string, unknown>> = [];
+    const logs: Array<Record<string, unknown>> = [];
+    const q = "How do I change my models here in edgecoder?";
+    const c = await coordinator({ configured: true, canAfford: true, searchesLeftThisHour: 10 }, { submitted, results: RESULTS, answer: "Tap the model picker." });
+    const app = portal(c.url, { logs, history: q, ownMachineModels: async () => ["qwen3-coder:30b"] });
+    const res = await app.inject({ method: "POST", url: "/portal/api/chat", headers: { "user-agent": "EdgeCoder/45 CFNetwork/1568.100.1 Darwin/24.0.0" }, payload: { conversationId: "c1", message: q, web: true, compute: { target: "auto" } } });
+    expect(res.statusCode).toBe(200);
+    // No web status call, no search: the plain chat on your machine answers.
+    expect(c.seen).toEqual([]);
+    expect(logs.filter((l) => l.msg === "portal_web_decision")[0]).toMatchObject({ computeNullReason: "edgecoder_app_question", path: "runAuto" });
+    const msgs = submitted[0].messages as Array<{ role: string; content: string }>;
+    expect(msgs[0]).toEqual({ role: "system", content: chatAppPrompt("ios") });
+    expect(msgs[0].content).toContain("tap the model picker under the message box");
+    expect(msgs.at(-1)).toEqual({ role: "user", content: q });
+    expect(submitted[0].tools).toBeUndefined();
+  });
+
+  it("the web loop's system prompt carries the client's help before the web note", async () => {
+    const submitted: Array<Record<string, unknown>> = [];
+    const c = await coordinator({ configured: true, canAfford: true, searchesLeftThisHour: 10 }, { submitted, results: RESULTS, answer: "Here." });
+    await portal(c.url, { history: Q, ownMachineModels: async () => ["qwen3-coder:30b"] }).inject({ method: "POST", url: "/portal/api/chat", payload: { conversationId: "c1", message: Q, web: true, compute: { target: "auto" }, client: "desktop" } });
+    const sys = (submitted[0].messages as Array<{ role: string; content: string }>)[0];
+    expect(sys.role).toBe("system");
+    expect(sys.content.startsWith(chatAppPrompt("desktop"))).toBe(true);
+    expect(sys.content).toContain("You have live web access");
+  });
 
   it("a coding question isn't searched", async () => {
     const c = await coordinator({ configured: true, canAfford: true, searchesLeftThisHour: 10 }, { results: RESULTS, answer: "Use a loop." });

@@ -18,6 +18,7 @@ import type { Served } from "../../common/served.js";
 import type { ReplyUsage } from "../reply-usage.js";
 import { backendChat, runAgentLoop, makeToolRunner } from "../../apps/ide/agent-loop.js";
 import type { IdeStreamEvent } from "../../apps/ide/tool-types.js";
+import { chatAppPrompt, chatClientOf, isAboutEdgeCoderApp, type ChatClient } from "../../model/app-help.js";
 import { FREE_USED_NOTE, webSystemNote, webGrounding, WebToolSession, citedSources, forgetWebAvailability, isWebTool, sourcesMarkdown, webAvailability, webFooter, webReplyLimitsFromEnv, webStatusReason, webToolSchemas, type WebToolCall } from "../../web-tool/tools.js";
 import { modelCallsTools } from "../../web-tool/model-support.js";
 import { portalCoordinatorTransport } from "./compute.js";
@@ -468,6 +469,8 @@ export function registerChatApiRoutes(
       resend: z.boolean().optional(),
       /** The chat's Web toggle: web_search and read_page on EdgeCoder's servers, billed per call (docs/web-tool.md). */
       web: z.boolean().optional(),
+      /** Which app sent it, for the prompt's "Using the EdgeCoder app" help (app-help.ts); unknown values are ignored. */
+      client: z.string().max(20).optional(),
     }).safeParse(req.body);
     if (!parsedBody.success) return reply.code(400).send({ error: "invalid_chat_request" });
     const body = parsedBody.data;
@@ -495,8 +498,15 @@ export function registerChatApiRoutes(
     // Only a bounded tail of the conversation is loaded and sent upstream.
     const history = boundChatHistory(await store.getConversationMessages(body.conversationId, CHAT_HISTORY_MAX_MESSAGES));
     const messages = history.map((m) => ({ role: m.role, content: m.content }));
+    // The app the chat is in: its help goes in the system prompt, so "how do I change the model?"
+    // is answered from the app (app-help.ts), not guessed or searched for.
+    const client = chatClientOf(body.client, req.headers["user-agent"]);
+    const withHelp = [{ role: "system" as const, content: chatAppPrompt(client) }, ...messages];
+    // A question about the EdgeCoder app itself isn't searched: web results for "EdgeCoder" are other projects.
+    const appQuestion = isAboutEdgeCoderApp(messages.filter((m) => m.role === "user").at(-1)?.content);
 
-    const chatPayload: Record<string, unknown> = { messages };
+    // The coordinator's own chat adds its system prompt (with this client's help) itself.
+    const chatPayload: Record<string, unknown> = { messages, client };
     if (body.model) chatPayload.model = body.model;
     // From here a slow first token keeps the browser's request alive (heartbeats after a short grace).
     const out = chatResponse(reply, deps.chatKeepalive ?? CHAT_KEEPALIVE);
@@ -508,7 +518,9 @@ export function registerChatApiRoutes(
       if (webDecision) req.log.info({ ...webDecision, path }, "portal_web_decision");
     };
     try {
-      if (body.web && body.compute && webDecision) {
+      if (body.web && body.compute && webDecision && appQuestion) {
+        webDecision.computeNullReason = "edgecoder_app_question";
+      } else if (body.web && body.compute && webDecision) {
         // Web (docs/web-tool.md): offered by default, the model decides when to search. An agent loop
         // with only the web tool, on the chat's compute (Auto: your own machines first, then the
         // network's best fit), for a model that calls tools and an account that can pay for a search.
@@ -531,7 +543,7 @@ export function registerChatApiRoutes(
           Object.assign(webDecision, { availOffer: avail.offer, availReason: avail.reason, ownMachine });
           if (avail.offer) {
             decided("web_loop");
-            return await runWebChat(req, reply, out, user.userId, body.conversationId, compute, messages);
+            return await runWebChat(req, reply, out, user.userId, body.conversationId, compute, messages, client);
           }
           // No cSats (or the hour's searches used): the tools aren't offered and the chat answers
           // without the web; the page says so once, quietly.
@@ -542,11 +554,11 @@ export function registerChatApiRoutes(
       }
       if (body.compute?.target === "auto") {
         decided("runAuto");
-        return await runAuto(req, reply, out, user.userId, body.conversationId, body.compute, messages, chatPayload);
+        return await runAuto(req, reply, out, user.userId, body.conversationId, body.compute, withHelp, chatPayload);
       }
       if (body.compute) {
         decided("runOnNetwork");
-        return await runOnNetwork(req, reply, out, user.userId, body.conversationId, body.compute, messages);
+        return await runOnNetwork(req, reply, out, user.userId, body.conversationId, body.compute, withHelp);
       }
       decided("default_chat");
       return await runDefaultChat(req, reply, out, body.conversationId, chatPayload);
@@ -572,6 +584,7 @@ export function registerChatApiRoutes(
     conversationId: string,
     compute: ChatCompute,
     messages: Array<{ role: "user" | "assistant" | "system"; content: string }>,
+    client: ChatClient,
   ) {
     const ac = new AbortController();
     reply.raw.on("close", () => ac.abort());
@@ -643,7 +656,7 @@ export function registerChatApiRoutes(
     try {
       await runAgentLoop({
         chat: chatFn,
-        systemPrompt: () => webSystemNote(),
+        systemPrompt: () => `${chatAppPrompt(client)}\n\n${webSystemNote()}`,
         messages,
         ...grounding,
         sendEvent,

@@ -20,6 +20,7 @@ import {
   formatOpenAiModelsResponse,
 } from "./openai-compat.js";
 import { buildChatSystemPrompt, buildIdeAgentSystemPrompt, type SystemPromptContext } from "../../model/system-prompt.js";
+import { chatAppPrompt, isAboutEdgeCoderApp } from "../../model/app-help.js";
 import { ollamaTags } from "../../model/swap.js";
 import { PullTracker } from "../../model/pull-tracker.js";
 import { ToolExecutor, hasGitHubOrigin, preparePullRequestArgs } from "./tool-executor.js";
@@ -419,6 +420,10 @@ const chatRequestSchema = z.object({
 });
 
 app.post("/v1/chat/completions", async (req, reply) => {
+  // The desktop app's own chat (not an API client): its "Using the EdgeCoder app" help goes first
+  // (app-help.ts), on every route below (Auto, network, this computer).
+  const raw = req.body as { user?: unknown; messages?: unknown } | null;
+  if (raw && raw.user === "edgecoder-desktop-chat" && Array.isArray(raw.messages)) raw.messages = [{ role: "system", content: chatAppPrompt("desktop") }, ...raw.messages];
   const body = chatRequestSchema.parse(req.body);
   const requestId = `chatcmpl-${randomUUID()}`;
   // "auto": the cheapest place that fits this request (tools and all, so through the shared writer).
@@ -1540,7 +1545,8 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   const chatModel =
     body.model || process.env.OLLAMA_MODEL || "qwen3.5:9b";
 
-  const promptCtx = await agentPromptContext(chatModel);
+  // The desktop app's chats (Chat and Code views) carry its "Using the EdgeCoder app" help.
+  const promptCtx: SystemPromptContext = { ...(await agentPromptContext(chatModel)), ...(body.origin ? { client: "desktop" as const } : {}) };
   const projectRules = readProjectRules(projectRoot);
   const nodeNote = toolchainNote(projectRoot);
   const messages = withAttachments(body.messages, body.attachments ?? [], chatModel);
@@ -1594,7 +1600,9 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   // searches): the reply goes ahead without the web and the app notes it once.
   // On your own machine (this computer's model, My machines) the web is free.
   const ownMachine = !isFrontierModelId(chatModel) && webOnOwnMachine(body.compute, chatModel);
-  const avail = body.web && webCall ? await webAvailability(webCall, "local", { signal: abort.signal, ownMachine }) : null;
+  // A question about the EdgeCoder app itself isn't searched (web results for "EdgeCoder" are other projects).
+  const appQuestion = isAboutEdgeCoderApp(lastUser?.content);
+  const avail = body.web && webCall && !appQuestion ? await webAvailability(webCall, "local", { signal: abort.signal, ownMachine }) : null;
   if (avail && !avail.offer && avail.reason !== "not_configured") sendEvent({ type: "web_off", reason: avail.reason ?? "unreachable", message: avail.message ?? "" });
   const web = avail?.offer && webCall ? new WebToolSession({ call: webCall, emit: sendEvent, signal: abort.signal, ownMachine }) : null;
   if (web) executor.web = (tool, args) => web.run(tool, args);
@@ -1784,12 +1792,14 @@ app.post("/v1/ide/web-chat", async (req, reply) => {
   const chatModel = body.model || process.env.OLLAMA_MODEL || "qwen3.5:9b";
   const ollamaHost = process.env.OLLAMA_HOST || "http://127.0.0.1:11434";
   // Web is offered only to a model that calls tools, and only when the account can pay for a search
-  // (no failed searches); otherwise 409 web_off and the app answers through the plain chat.
+  // (no failed searches); otherwise 409 web_off and the app answers through the plain chat. A
+  // question about the EdgeCoder app itself goes there too: it isn't searched (app-help.ts).
+  if (isAboutEdgeCoderApp([...body.messages].reverse().find((m) => m.role === "user")?.content)) return reply.status(409).send({ error: "web_off", reason: "app_question", message: "" });
   if (!modelCallsTools(body.model ?? chatModel)) return reply.status(409).send({ error: "web_off", reason: "no_tools", message: "Web is unavailable with this model." });
   const ownMachine = !isFrontierModelId(chatModel) && webOnOwnMachine(body.compute, chatModel);
   const avail = await webAvailability(webCall, "local", { ownMachine });
   if (!avail.offer) return reply.status(409).send({ error: "web_off", reason: avail.reason, message: avail.message ?? "" });
-  const promptCtx = await agentPromptContext(chatModel);
+  const promptCtx: SystemPromptContext = { ...(await agentPromptContext(chatModel)), client: "desktop" };
   writeSseHead(reply);
   let clientDisconnected = false;
   reply.raw.on("close", () => {

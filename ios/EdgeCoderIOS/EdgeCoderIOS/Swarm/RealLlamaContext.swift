@@ -8,7 +8,7 @@ final class RealLlamaContext: LlamaContextProtocol {
     private var modelPath: String?
     private(set) var isLoaded = false
 
-    private static let systemPrompt = "You are a helpful coding assistant running locally on the user's device via EdgeCoder. Answer questions clearly and concisely. When asked about code, provide working examples. For general questions, give a direct, helpful response."
+    private static let systemPrompt = EdgeCoderAppHelp.onDeviceSystemPrompt
 
     func loadModel(path: String) throws {
         unloadModel()

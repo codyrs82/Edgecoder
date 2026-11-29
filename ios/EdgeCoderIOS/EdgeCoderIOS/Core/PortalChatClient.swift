@@ -194,8 +194,9 @@ final class PortalChatClient {
 
     /// The POST /portal/api/chat body. `web`: offer the web tools (the chat's "Web: Auto"); the portal
     /// still answers without them when they can't be used (no cSats, a model that can't call tools).
+    /// `client` "ios": the portal puts this app's help in the prompt (src/model/app-help.ts).
     static func chatBody(conversationId: String, message: String, compute: PortalChatCompute, resend: Bool = false, web: Bool) -> [String: Any] {
-        var body: [String: Any] = ["conversationId": conversationId, "message": message, "compute": compute.json]
+        var body: [String: Any] = ["conversationId": conversationId, "message": message, "compute": compute.json, "client": "ios"]
         if resend { body["resend"] = true }
         if web { body["web"] = true }
         return body
@@ -277,4 +278,27 @@ enum WebSearchPreference {
         default: return nil
         }
     }
+}
+
+/// "Using the EdgeCoder app" for the iOS chat (src/model/app-help.ts, client "ios"; keep the two the
+/// same: tests/model/app-help.test.ts compares them). It goes in every prompt this app writes itself:
+/// the on-device model (RealLlamaContext), a network chat without the portal, and a nearby device over
+/// Bluetooth (ChatRouter). Chats through the portal get it there (`client` "ios" in chatBody).
+/// Short (about 250 tokens) for the on-device model's 2,048-token context. The App Store build never
+/// mentions host earnings, payouts or withdrawals, so neither does this.
+enum EdgeCoderAppHelp {
+    static let block = """
+        --- Using the EdgeCoder app (you are its chat, on iPhone/iPad) ---
+        - Change the model: tap the model picker under the message box (shows "Auto"). Auto = your machines first (free), then the EdgeCoder network (cSats). Also: On This Device, Nearby Devices, My machines, EdgeCoder Network.
+        - Web: Auto (under the message box) searches when a question needs fresh info; its menu turns it off per chat.
+        - Chat | Code switch at the top. Code drives coding sessions on your computers.
+        - Tabs: Chat, Bits (your bots), Wallet (cSats balance; 1 cSat = 1 sat), Machines (your computers), Network (live map).
+        - Top badge: "mainnet" = real sats; others = test sats.
+        - Settings (top-left menu, at the bottom): Chat (web default), Hosting (only while charging), Local Model, Bluetooth ("Use my nearby devices over Bluetooth when offline").
+        Docs: https://docs.edgecoder.io
+        Questions about EdgeCoder itself: answer from this; if unsure say so and point to the docs; don't invent settings, files or models. Don't web-search them (results for "EdgeCoder" are other projects).
+        """
+
+    /// The on-device model's system prompt.
+    static let onDeviceSystemPrompt = "You are EdgeCoder's assistant, running on this device in the EdgeCoder app. Answer clearly and concisely; for code, give working examples.\n\n" + block
 }

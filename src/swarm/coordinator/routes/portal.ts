@@ -8,6 +8,7 @@ import type { FastifyReply } from "fastify";
 import { request } from "undici";
 import { z } from "zod";
 import { buildChatSystemPrompt, type SystemPromptContext } from "../../../model/system-prompt.js";
+import { parseChatClient } from "../../../model/app-help.js";
 import type { CoordinatorApp } from "../app.js";
 import {
   OLLAMA_HOST,
@@ -130,7 +131,9 @@ export function registerPortalRoutes(app: CoordinatorApp): void {
       messages: z.array(z.object({ role: z.string(), content: z.string() })).min(1),
       model: z.string().optional(),
       temperature: z.number().optional(),
-      max_tokens: z.number().optional()
+      max_tokens: z.number().optional(),
+      /** The app the chat is in (the portal sends it): its "Using the EdgeCoder app" help goes in the prompt. */
+      client: z.string().max(20).optional(),
     }).parse(req.body);
 
     const ollamaHost = OLLAMA_HOST ?? "http://127.0.0.1:11434";
@@ -193,6 +196,7 @@ export function registerPortalRoutes(app: CoordinatorApp): void {
       queueDepth: queueStatus.queued,
       connectedAgents: agentCapabilities.size,
       pullInProgress: pullProgress ? { model: pullProgress.model, progressPct: pullProgress.progressPct } : undefined,
+      client: parseChatClient(body.client) ?? undefined,
     };
 
     const systemPrompt = buildChatSystemPrompt(systemPromptCtx);
