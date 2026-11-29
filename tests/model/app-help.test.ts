@@ -16,7 +16,7 @@ describe("appHelpBlock (Using the EdgeCoder app)", () => {
       expect(help).toMatch(/Chat [|/] Code switch/);
       expect(help).toContain("Bits");
       expect(help).toContain("cSats");
-      expect(help).toContain("mainnet");
+      expect(help).toContain("test network");
       expect(help).toContain("Use my nearby devices over Bluetooth when offline");
       expect(help).toContain(`Docs: ${EDGECODER_DOCS_URL}`);
       expect(help).toContain("Questions about EdgeCoder itself: answer from this; if unsure say so and point to the docs; don't invent settings, files or models.");

@@ -120,6 +120,8 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
     let projects: [CodeProject]
     let sessions: [CodeSessionSummary]
     let updatedAtMs: Double?
+    /// The hosted cloud machine (portal `hosting: "cloud"`) rather than one of your computers.
+    let isCloud: Bool
 
     var id: String { agentId }
 
@@ -143,9 +145,10 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
 
     func project(_ id: String) -> CodeProject? { projects.first { $0.projectId == id } }
 
-    enum CodingKeys: String, CodingKey { case agentId, name, online, controls, projects, sessions, updatedAtMs }
+    enum CodingKeys: String, CodingKey { case agentId, name, online, controls, projects, sessions, updatedAtMs, hosting }
 
-    init(agentId: String, name: String, online: Bool, controls: CodeControls, projects: [CodeProject] = [], sessions: [CodeSessionSummary] = [], updatedAtMs: Double? = nil) {
+    init(agentId: String, name: String, online: Bool, controls: CodeControls, projects: [CodeProject] = [], sessions: [CodeSessionSummary] = [], updatedAtMs: Double? = nil, isCloud: Bool = false) {
+        self.isCloud = isCloud
         self.agentId = agentId
         self.name = name
         self.online = online
@@ -165,6 +168,7 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
         projects = c.lenientList(.projects)
         sessions = c.lenientList(.sessions)
         updatedAtMs = c.lenient(.updatedAtMs)
+        isCloud = (c.lenient(.hosting, "") as String) == "cloud"
     }
 }
 

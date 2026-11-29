@@ -339,7 +339,7 @@ struct WalletView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Fund with Bitcoin").font(.headline).foregroundColor(Theme.textPrimary)
-                pill(network.isTest ? "\(network.short) · test sats" : "On-chain · mainnet")
+                pill(network.isTest ? "\(network.short) · test sats" : "On-chain")
             }
             fundMethodPicker
             Text("Send bitcoin from any wallet to your deposit address. Your cSats arrive once the payment is confirmed on the blockchain.")
@@ -424,7 +424,7 @@ struct WalletView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Scan to pay").font(.headline).foregroundColor(Theme.textPrimary)
-                    pill(NetworkInfo(invoice.network).isTest ? "\(NetworkInfo(invoice.network).short) · test sats" : "Lightning · mainnet")
+                    pill(NetworkInfo(invoice.network).isTest ? "\(NetworkInfo(invoice.network).short) · test sats" : "Lightning")
                 }
                 Text("Pay \(WalletFormat.sats(Double(invoice.amountSats))) sats\(WalletFormat.usd(Double(invoice.amountSats), overview?.btcUsd).map { " (\($0))" } ?? ""). You get \(WalletFormat.num(invoice.cSats, digits: 3)) cSats\(invoice.feeSats > 0 ? " after the \(WalletFormat.sats(Double(invoice.feeSats))) sat purchase fee." : "; there is no purchase fee.")")
                     .font(.footnote).foregroundColor(Theme.textSecondary)

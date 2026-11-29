@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { registerCodeRoutes } from "../../src/portal/routes/code.js";
+import { codeMachineView, registerCodeRoutes } from "../../src/portal/routes/code.js";
 
 /*
  * Code from your phone, portal side: the account comes from the session only, only the user's
@@ -133,6 +133,7 @@ describe("portal code API", () => {
     // The connected coordinator's snapshot wins over a stale one elsewhere.
     expect(machines[0]).toEqual({
       agentId: "mac-1",
+      hosting: "machine",
       name: "MAW-MB-02",
       online: true,
       controls: "on",
@@ -145,7 +146,7 @@ describe("portal code API", () => {
       updatedAtMs: NOW,
     });
     // Unknown to every coordinator: offline, off, empty.
-    expect(machines[1]).toEqual({ agentId: "mac-2", name: "mac-2", online: false, controls: "off", projects: [], sessions: [], updatedAtMs: 0 });
+    expect(machines[1]).toEqual({ agentId: "mac-2", name: "mac-2", online: false, controls: "off", hosting: "machine", projects: [], sessions: [], updatedAtMs: 0 });
     expect(machines[2]).toMatchObject({ name: "Viewer", online: true, controls: "view" });
     // Connected with no snapshot (relay off on the Mac).
     expect(machines[3]).toMatchObject({ agentId: "mac-4", online: true, controls: "off", projects: [], sessions: [] });
@@ -158,7 +159,7 @@ describe("portal code API", () => {
 
   it("another user sees none of my machines", async () => {
     const res = await app.inject({ url: "/portal/api/code/machines", headers: as("u2") });
-    expect(res.json().machines).toEqual([{ agentId: "other-1", name: "other-1", online: false, controls: "off", projects: [], sessions: [], updatedAtMs: 0 }]);
+    expect(res.json().machines).toEqual([{ agentId: "other-1", name: "other-1", online: false, controls: "off", hosting: "machine", projects: [], sessions: [], updatedAtMs: 0 }]);
     expect(seen.every((s) => s.body.accountId === "acct-u2")).toBe(true);
   });
 
@@ -308,5 +309,14 @@ describe("portal code API", () => {
     expect((await app.inject({ url: "/portal/api/code/commands/cmd-pending1", headers: as("u1") })).json()).toEqual({ status: "pending" });
     expect((await app.inject({ url: "/portal/api/code/commands/cmd-refused1", headers: as("u1") })).json()).toEqual({ status: "failed", error: "view_only", message: "no" });
     expect((await app.inject({ url: "/portal/api/code/commands/bad!", headers: as("u1") })).statusCode).toBe(400);
+  });
+});
+
+describe("codeMachineView hosting", () => {
+  const snap = (extra: Record<string, unknown> = {}) => ({ connected: true, reportedAtMs: 1, snapshot: { v: 1, machineName: "Box", controls: "on", account: "acct-u1", generatedAtMs: 1, projects: [], sessions: [], ...extra } as any });
+  it("is a computer unless the snapshot or agent id says cloud", () => {
+    expect(codeMachineView("mac-1", { agentId: "mac-1", ...snap() }).hosting).toBe("machine");
+    expect(codeMachineView("fly-1", { agentId: "fly-1", ...snap({ hosting: "cloud" }) }).hosting).toBe("cloud");
+    expect(codeMachineView("cloud", undefined).hosting).toBe("cloud");
   });
 });

@@ -293,7 +293,7 @@ enum EdgeCoderAppHelp {
         - Web: Auto (under the message box) searches when a question needs fresh info; its menu turns it off per chat.
         - Chat | Code switch at the top. Code drives coding sessions on your computers.
         - Tabs: Chat, Bits (your bots), Wallet (cSats balance; 1 cSat = 1 sat), Machines (your computers), Network (live map).
-        - Top badge: "mainnet" = real sats; others = test sats.
+        - cSats are real sats. A yellow badge appears only on a test network (test sats, no value).
         - Settings (top-left menu, at the bottom): Chat (web default), Hosting (only while charging), Local Model, Bluetooth ("Use my nearby devices over Bluetooth when offline").
         Docs: https://docs.edgecoder.io
         Questions about EdgeCoder itself: answer from this; if unsure say so and point to the docs; don't invent settings, files or models. Don't web-search them (results for "EdgeCoder" are other projects).

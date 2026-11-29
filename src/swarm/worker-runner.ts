@@ -1038,6 +1038,7 @@ const codeRelay: CodeRelayAgent | null = LOCAL_FORWARD_PORT > 0 && codeRelayMode
       agentId: AGENT_ID,
       mode: codeRelayModeHere,
       machineName: hostname().replace(/\.local$/i, ""),
+      cloud: process.env.EDGECODER_HOSTING === "cloud",
       account: () => codeRelayAccount,
       provider: httpCodeProviderClient({
         baseUrl: `http://127.0.0.1:${W.IDE_PROVIDER_PORT ?? 4304}`,

@@ -22,6 +22,8 @@ struct ChatTabView: View {
     @State private var chatCommand: ChatCommand?
     @State private var activeChatId: String?
     @State private var showSettings = false
+    /// The narrow layout opens on the list of chats once per launch.
+    @State private var openedListOnLaunch = false
     @AccessibilityFocusState private var menuButtonFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -54,8 +56,6 @@ struct ChatTabView: View {
             drawerContent
         }
         .background(Theme.bgBase)
-        // iPhone: the overlay drawer and its backdrop run to the bottom of the screen.
-        .toolbar(drawer.isOpen ? .hidden : .visible, for: .tabBar)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: drawer.isOpen)
         .onAppear {
             #if DEBUG
@@ -77,6 +77,16 @@ struct ChatTabView: View {
                 }
             }
             #endif
+        }
+        .task {
+            // Narrow screens start on the list of chats (the tab icons stay visible); wide ones
+            // already show it as a sidebar.
+            guard !openedListOnLaunch else { return }
+            openedListOnLaunch = true
+            #if DEBUG
+            if ChatFixture.isEnabled || CodeFixture.isEnabled || ProcessInfo.processInfo.arguments.contains("-drawerHidden") { return }
+            #endif
+            if !drawer.isPersistent { drawer.open() }
         }
         .onChange(of: activeChatId) { _, id in chatSource.selectedId = id }
         .onChange(of: codePath) { _, path in
@@ -163,7 +173,7 @@ struct ChatTabView: View {
                 source: codeSource,
                 onSelect: { id in
                     if let r = CodeDrawerSource.parse(id) {
-                        codePath = [.machine(r.agentId), .session(agentId: r.agentId, sessionId: r.sessionId)]
+                        codePath = [.session(agentId: r.agentId, sessionId: r.sessionId)]
                     }
                     drawer.didSelect()
                 },

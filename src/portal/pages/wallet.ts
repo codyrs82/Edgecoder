@@ -465,6 +465,7 @@ export const WALLET_HELPERS_SCRIPT = `
       b.classList.remove("main", "test");
       if (info.tone) b.classList.add(info.tone);
       document.getElementById("netBadgeText").textContent = info.label;
+      b.hidden = !info.test;
       return info;
     }
 `;
@@ -598,7 +599,7 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
       const ttlMin = Math.round(Number(r.json.expiresInSeconds || 0) / 60);
       $("invoiceTtl").textContent = ttlMin >= 1 ? ttlMin + (ttlMin === 1 ? " minute" : " minutes") : "a few minutes";
       const net = networkInfo(r.json.network);
-      $("invoiceNet").textContent = net.test ? net.short + " · test sats" : "Lightning · mainnet";
+      $("invoiceNet").textContent = net.test ? net.short + " · test sats" : "Lightning";
       $("invoiceNet").className = "wl-pill" + (net.test ? "" : " ok");
       $("invoiceSummary").textContent = "Pay " + fmtSats(r.json.amountSats) + " sats" + (fmtUsd(r.json.amountSats, btc()) ? " (" + fmtUsd(r.json.amountSats, btc()) + ")" : "") + ". You get " + fmtNum(r.json.cSats, 3) + " cSats" + (r.json.feeSats > 0 ? " after the " + fmtSats(r.json.feeSats) + " sat purchase fee." : "; there is no purchase fee.");
       $("invoiceText").textContent = r.json.invoice;
