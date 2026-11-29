@@ -222,6 +222,8 @@
       },
       onRemoteTurn: (turn) => {
         if (turn) {
+          // A turn started elsewhere (the phone, the web): read it from its start too.
+          if (!remoteTurn) follower.replyStarted();
           remoteTurn = isStreaming = true;
           streamingContent = turn.text;
           streamingToolEvents = turn.toolEvents;
@@ -393,8 +395,9 @@
     addMessage(conversation, "user", text);
     if (!titled) conversation.title = text.slice(0, 60) + (text.length > 60 ? "..." : "");
     conversation = conversation;
-    // Your own message: show it, and follow the reply.
+    // Your own message: show it, then the reply from its start (followed only while that shows).
     follower.reset();
+    follower.replyStarted();
 
     isStreaming = true;
     streamingContent = "";

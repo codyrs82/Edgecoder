@@ -317,8 +317,9 @@
     conversation.selectedModel = get(computeChoice);
     if (projectRoot) conversation.projectRoot = projectRoot;
     conversation = conversation; // trigger reactivity
-    // Your own message: show it, and follow the reply.
+    // Your own message: show it, then the reply from its start (followed only while that shows).
     follower.reset();
+    follower.replyStarted();
 
     isStreaming = true;
     streamingContent = "";

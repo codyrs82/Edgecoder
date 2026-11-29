@@ -4,6 +4,8 @@
   import ChatMessage from "../components/ChatMessage.svelte";
   import ChatInput from "../components/ChatInput.svelte";
   import IconButton from "../components/sleek/IconButton.svelte";
+  import JumpToLatest from "../components/JumpToLatest.svelte";
+  import { createFollower, type FollowState } from "../lib/follow-bottom";
   import QuoteSelection from "../components/QuoteSelection.svelte";
   import BotAvatar from "../components/BotAvatar.svelte";
   import BotFolderSetup from "../components/BotFolderSetup.svelte";
@@ -204,6 +206,12 @@
   let scrollEl: HTMLDivElement | undefined = $state();
   let botInput: ChatInput | undefined = $state();
   let lastCount = 0;
+  // Read at your own pace (follow-bottom.ts): a reply to your message shows from its start and is
+  // followed only while that start stays in view; Jump to latest goes to the end.
+  let follow = $state<FollowState>({ atBottom: true, unseen: false });
+  const follower = createFollower((s) => (follow = s));
+  /** You just sent a message: the next load that shows it anchors the reply to it. */
+  let replyPending = false;
 
   const busy = $derived(bot.status === "running" || bot.status === "needs_approval");
   const pendingIds = $derived(bot.pending.map((p) => p.callId));
@@ -222,8 +230,13 @@
       if (count !== lastCount) {
         const first = lastCount === 0;
         lastCount = count;
-        const atBottom = !scrollEl || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 120;
-        if (first || atBottom) queueMicrotask(() => scrollEl?.scrollTo({ top: scrollEl.scrollHeight }));
+        if (first || replyPending) {
+          follower.reset();
+          if (replyPending && !first) {
+            replyPending = false;
+            follower.replyStarted();
+          }
+        } else follower.contentChanged();
       }
     } catch (err) {
       error = botErrorText(err);
@@ -305,7 +318,10 @@
   const toggleTrigger = (id: string | undefined) =>
     act(() => updateBot(bot.id, { triggers: (bot.triggers ?? []).map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t)) }));
   const retryRepo = () => act(() => syncBotRepository(bot.id));
-  const send = (text: string, attachments?: AttachmentPayload[]) => act(() => sendBotMessage(bot.id, text, attachments));
+  const send = (text: string, attachments?: AttachmentPayload[]) => {
+    replyPending = true;
+    return act(() => sendBotMessage(bot.id, text, attachments));
+  };
   const approve = (callId: string, approved: boolean, always = false, forRun = false, session = false) =>
     act(() => (always ? approveBotCall(bot.id, callId, approved, true) : forRun ? approveBotCall(bot.id, callId, approved, false, true) : session ? approveBotCall(bot.id, callId, approved, false, false, true) : approveBotCall(bot.id, callId, approved)));
   // Its ask to use your frontier key (bot-frontier.ts on the server), and what that key spent today.
@@ -455,7 +471,7 @@
   {#if view === "chat"}
     <Tabs.Content value="chat">
     {#snippet child({ props })}
-    <div {...props} class="messages" bind:this={scrollEl}>
+    <div {...props} class="messages" bind:this={scrollEl} use:follower.action>
       {#if !loaded}
         <div class="empty"><p>Loading…</p></div>
       {:else if messages.length === 0}
@@ -565,6 +581,7 @@
         <PlanApproval onApprove={(m) => void approvePlan(m)} onRevise={() => botInput?.focus()} />
       {/if}
       <QuoteSelection scope={scrollEl} onQuote={(b) => void botInput?.insertQuote(b)} />
+      <JumpToLatest visible={!follow.atBottom && messages.length > 0} unseen={follow.unseen} onJump={follower.jump} />
     </div>
     {/snippet}
     </Tabs.Content>
