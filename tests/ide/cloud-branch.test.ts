@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { runRemoteBotCommand } from "../../src/apps/ide/bot-remote.js";
 import { BotManager, registerBotRoutes } from "../../src/apps/ide/bots.js";
 import { checkoutState, cloudBranchWebUrl, dirtyMessage, githubRepoForBit, pendingFromRelease, pullCloudBranch, uncommittedPaths, type CloudPullResult } from "../../src/apps/ide/cloud-branch.js";
@@ -26,7 +26,23 @@ afterEach(async () => {
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_NOSYSTEM: "1", HOME: tmpdir() };
+// Windows runners convert line endings (core.autocrlf), which made a checked-out file look modified.
+// Off for every git call here, including the ones pullCloudBranch makes with process.env.
+const NO_AUTOCRLF = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "false" };
+const savedEnv: Record<string, string | undefined> = {};
+beforeAll(() => {
+  for (const [k, v] of Object.entries(NO_AUTOCRLF)) {
+    savedEnv[k] = process.env[k];
+    process.env[k] = v;
+  }
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+const gitEnv = { ...process.env, ...NO_AUTOCRLF, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_NOSYSTEM: "1", HOME: tmpdir() };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 /** A bare "origin" with main and an edgecoder/cloud/fix branch, and a clean clone of main. */
