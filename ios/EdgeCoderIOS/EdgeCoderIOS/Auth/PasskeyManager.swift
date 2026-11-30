@@ -53,6 +53,9 @@ final class PasskeyManager: NSObject {
         guard pending == nil else { throw PasskeyError.alreadyInProgress }
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: config.relyingPartyId)
         let request = provider.createCredentialRegistrationRequest(challenge: challenge, name: name, userID: userID)
+        // Ask for the PRF extension at creation: some providers (Dashlane, for one) only give a PRF
+        // output later for passkeys made with it, and end-to-end chat recovery needs that output.
+        if #available(iOS 18.0, *) { request.prf = .checkForSupport }
         PasskeyLog.logger.debug("passkey sheet: registration for rpId \(self.config.relyingPartyId, privacy: .public)")
         return try await withCheckedThrowingContinuation { continuation in
             pending = .registration(continuation)
