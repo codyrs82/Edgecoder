@@ -18,6 +18,11 @@ hidden, the switch moves to the title bar.
   Monaco editor (the engine behind VS Code), a file explorer and a chat panel. Sessions started from
   `edgecoder code`, the iPhone app or the website show here too, with a remote-computer icon.
 
+In Code, **New chat** starts without a project: pick one from the folder chip above the chat (a
+recent project, **No project** for a new scratch folder in your projects folder, **Open folder…**
+or **Clone from GitHub…**). The **+** next to a project starts a chat in that project. The chip
+can be changed until the first message; after that the chat stays in its project.
+
 Deleting a chat removes it for good, here and on your account, even the one that is open. If a
 delete fails, the chat stays and an error says so.
 

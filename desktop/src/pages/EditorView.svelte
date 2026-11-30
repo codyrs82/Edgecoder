@@ -29,13 +29,15 @@
     onPickProject?: (root: string) => void;
     onNewProject?: () => void;
     onClone?: () => void;
+    /** No project: a fresh scratch folder. */
+    onScratch?: () => void;
     onConnectGitHub?: () => void;
     /** The coding chat showing changed. */
     onConversationChange?: (id: string) => void;
     /** Told when the view has nothing to edit (no files and editor showing): the chat then takes the room. */
     onBareChange?: (bare: boolean) => void;
   }
-  let { projectRoot = null, onOpenProject, onProjectOpened, onPickProject, onNewProject, onClone, onConnectGitHub, onConversationChange, onBareChange }: Props = $props();
+  let { projectRoot = null, onOpenProject, onProjectOpened, onPickProject, onNewProject, onClone, onScratch, onConnectGitHub, onConversationChange, onBareChange }: Props = $props();
 
   /** Prefix for buffers that are not (yet) a project file, e.g. code opened from chat. */
   const UNTITLED = "untitled:";
@@ -641,8 +643,9 @@
     treeRefresh++;
   }
 
-  /** The coding chat: a new one in the open project, a saved one, or a note in the current one. */
-  export const newChat = () => editorChatPanel?.newChat();
+  /** The coding chat: a new one (in the open project, or choosing its project), a saved one, or a note in the current one. */
+  export const newChat = (choose = false) => editorChatPanel?.newChat(choose);
+  export const projectChosen = (root: string) => editorChatPanel?.projectChosen(root);
   export const openChat = (id: string) => editorChatPanel?.openChat(id);
   export const addNote = (text: string) => editorChatPanel?.addNote(text);
 
@@ -921,6 +924,7 @@
         {onNewProject}
         onOpenFolder={onOpenProject}
         {onClone}
+        {onScratch}
         {onConnectGitHub}
         onReviewChanges={reviewChanges}
         {workspaceOpen}

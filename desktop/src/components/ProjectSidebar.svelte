@@ -197,7 +197,7 @@
 <div class="project-sidebar">
   {@render top?.()}
   <nav class="side-nav" aria-label="Code">
-    <button class="nav-row primary" type="button" onclick={() => onNewChat(null)} disabled={!currentProject} title={currentProject ? `New chat in ${grouped.projects.find((p) => p.root === currentProject)?.name ?? "this project"}` : "Open or create a project first"}>
+    <button class="nav-row primary" type="button" onclick={() => onNewChat(null)} title="A new coding chat: choose its project">
       <SquarePen size={16} /> New chat
     </button>
     <button class="nav-row" type="button" onclick={onNewProject}><FolderPlus size={16} /> New project</button>
