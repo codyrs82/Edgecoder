@@ -139,6 +139,7 @@ export const portalConfigSchema = z.object({
   // Cloud failover (src/portal/cloud-failover/service.ts, docs/cloud-workspaces.md): desktop bits continue in the cloud while their Mac is away.
   CLOUD_FAILOVER_ENABLED: envEnum(["on", "off"]).default("off"),
   CLOUD_FAILOVER_GRACE_MINUTES: envInt(10, { min: 1, max: 1_440 }),
+  CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES: envInt(2, { min: 1, max: 1_440 }),
   // #39: read by chatCapacityOptionsFromEnv (src/portal/chat-capacity.ts); declared here so a bad value stops startup.
   PORTAL_CHAT_CAPACITY_TIMEOUT_MS: envInt(2_000, { min: 100, max: 30_000 }),
   PORTAL_CHAT_CAPACITY_TTL_MS: envInt(15_000, { min: 0, max: 600_000 }),

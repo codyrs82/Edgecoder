@@ -309,7 +309,7 @@ describe("new bots from the web (create, #409)", () => {
     // It shows on the web with its status, and the Mac says it can take new bots.
     await until(async () => (await list("acct-owner", [mine.peerId])).json().machines[0].snapshot.bots.some((b: any) => b.id === botId));
     const snap = (await list("acct-owner", [mine.peerId])).json().machines[0].snapshot;
-    expect(snap.features).toEqual(["create", "cloud_handback"]);
+    expect(snap.features).toEqual(["create", "cloud_handback", "cloud_branch"]);
     expect(snap.bots.find((b: any) => b.id === botId)).toMatchObject({ status: "needs_folder", folderName: "", setup: { autoRequested: true } });
     // The web can't give it a folder either.
     expect((await command(mine.peerId, "acct-owner", botId, "update_settings", { projectRoot: suggested })).statusCode).toBe(400);

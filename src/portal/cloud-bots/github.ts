@@ -141,7 +141,7 @@ export class GithubTools {
   private readonly base: string;
   private defaultBranch: string | null = null;
   /** PRs and comments made this run (for the run's summary). */
-  readonly made: Array<{ url: string; number?: number; title?: string }> = [];
+  readonly made: Array<{ url: string; number?: number; title?: string; branch?: string }> = [];
 
   /** New branches start with this (a desktop bit's failover shadow: "edgecoder/cloud/", docs/cloud-workspaces.md). */
   private readonly branchPrefix: string;
@@ -274,7 +274,7 @@ export class GithubTools {
     const body = `${String(a.body ?? "").slice(0, 20_000)}\n\n_Opened by an EdgeCoder cloud bit._`.trim();
     const pr = await this.http("POST", `${this.base}/pulls`, { title, head: branch, base, body });
     if (pr.status !== 201) throw new Error(failure(pr, "open the pull request"));
-    this.made.push({ url: String(pr.json?.html_url ?? ""), number: Number(pr.json?.number) || undefined, title });
+    this.made.push({ url: String(pr.json?.html_url ?? ""), number: Number(pr.json?.number) || undefined, title, branch });
     return `Opened PR #${pr.json?.number}: ${pr.json?.html_url} (${branch} -> ${base}, ${edits.length} file${edits.length === 1 ? "" : "s"})`;
   }
 }

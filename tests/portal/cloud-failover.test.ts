@@ -4,6 +4,7 @@ import { BotSecrets } from "../../src/portal/cloud-bots/secrets.js";
 import {
   BLOCK_TEXT,
   acquireLease,
+  effectiveGraceMs,
   emptyAccountState,
   failoverBlock,
   failoverDue,
@@ -54,6 +55,20 @@ describe("status words", () => {
     expect(runnerStatus({ ...base, block: "server_off" }).text).toBe("Waiting for MAW-MB-02: open EdgeCoder on it to continue");
   });
 
+  it("a message from the web or the phone shortens the countdown to the message grace period", () => {
+    const msg = { ...base, nowMs: T0 + 30_000, pendingMessage: true, messageGraceMs: 2 * MIN };
+    expect(runnerStatus(msg)).toMatchObject({ state: "grace", text: "Waiting for MAW-MB-02 — continues in the cloud in 2 min", failoverAtMs: T0 + 2 * MIN });
+    expect(runnerStatus({ ...msg, nowMs: T0 + 90_000 }).text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 1 min");
+    // Past the message grace (the sweep takes it): the cloud is on duty.
+    expect(runnerStatus({ ...msg, nowMs: T0 + 3 * MIN })).toMatchObject({ state: "cloud", text: "Running in the cloud" });
+    // Without a message, the same moment still counts down the scheduled grace period.
+    expect(runnerStatus({ ...msg, nowMs: T0 + 3 * MIN, pendingMessage: false }).text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 7 min");
+    // Default 2 min; never longer than the scheduled grace.
+    expect(effectiveGraceMs({ graceMs: 10 * MIN, pendingMessage: true })).toBe(2 * MIN);
+    expect(effectiveGraceMs({ graceMs: MIN, messageGraceMs: 5 * MIN, pendingMessage: true })).toBe(MIN);
+    expect(effectiveGraceMs({ graceMs: 10 * MIN, messageGraceMs: 2 * MIN })).toBe(10 * MIN);
+  });
+
   it("Code sessions wait for their Mac until Phase 2", () => {
     expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: false, lastHeardMs: T0, nowMs: T0 })).toMatchObject({ state: "waiting", text: "Waiting for MAW-MB-02: open EdgeCoder on it to continue", reason: "code_later" });
     expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: true, lastHeardMs: T0, nowMs: T0 }).state).toBe("machine");
@@ -95,7 +110,14 @@ describe("the trigger", () => {
     expect(failoverDue({ ...i, pendingMessage: true })).toBe(true);
     expect(failoverDue({ ...i, nextDueMs: T0 + 5 * MIN })).toBe(true);
     expect(failoverDue({ ...i, nextDueMs: T0 + 20 * MIN })).toBe(false);
-    expect(failoverDue({ ...i, nowMs: T0 + 9 * MIN, pendingMessage: true })).toBe(false); // still in the grace period
+    expect(failoverDue({ ...i, nowMs: T0 + 9 * MIN, nextDueMs: T0 + 5 * MIN })).toBe(false); // scheduled: still in the grace period
+  });
+  it("a message waits only the message grace period (default 2 min); scheduled work the full one", () => {
+    expect(failoverDue({ ...i, nowMs: T0 + MIN, pendingMessage: true })).toBe(false);
+    expect(failoverDue({ ...i, nowMs: T0 + 2 * MIN, pendingMessage: true })).toBe(true);
+    expect(failoverDue({ ...i, nowMs: T0 + 3 * MIN, pendingMessage: true, messageGraceMs: 5 * MIN })).toBe(false);
+    expect(failoverDue({ ...i, nowMs: T0 + 3 * MIN, nextDueMs: T0 + MIN })).toBe(false);
+    expect(failoverDue({ ...i, nowMs: T0 + 3 * MIN, nextDueMs: T0 + MIN, pendingMessage: true })).toBe(true);
   });
   it("the next due time after the cloud ran one", () => {
     expect(nextDueAfter({ kind: "schedule", dueMs: T0, nowMs: T0 + MIN, everyMs: 30 * MIN })).toBe(T0 + 30 * MIN);
@@ -133,7 +155,9 @@ describe("the lease", () => {
 
   it("CLOUD_FAILOVER_ENABLED is off unless set", () => {
     expect(failoverConfigFromEnv({}).enabled).toBe(false);
-    expect(failoverConfigFromEnv({ CLOUD_FAILOVER_ENABLED: "on", CLOUD_FAILOVER_GRACE_MINUTES: "5" })).toEqual({ enabled: true, graceMs: 5 * MIN });
+    expect(failoverConfigFromEnv({ CLOUD_FAILOVER_ENABLED: "on", CLOUD_FAILOVER_GRACE_MINUTES: "5" })).toEqual({ enabled: true, graceMs: 5 * MIN, messageGraceMs: 2 * MIN });
+    expect(failoverConfigFromEnv({ CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES: "3" })).toMatchObject({ graceMs: 10 * MIN, messageGraceMs: 3 * MIN });
+    expect(failoverConfigFromEnv({ CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES: "0" }).messageGraceMs).toBe(2 * MIN);
   });
 });
 
@@ -190,7 +214,7 @@ function bot(over: Partial<RemoteBotSummary> = {}): RemoteBotSummary {
   };
 }
 
-function setup(opts: { enabled?: boolean; token?: string | null; features?: string[]; bot?: Partial<RemoteBotSummary> } = {}) {
+function setup(opts: { enabled?: boolean; token?: string | null; features?: string[]; bot?: Partial<RemoteBotSummary>; reject?: (body: any) => boolean } = {}) {
   let now = T0 + MIN;
   const rows = new MemoryRows();
   const store = new MemoryCloudBotStore();
@@ -201,7 +225,7 @@ function setup(opts: { enabled?: boolean; token?: string | null; features?: stri
   const world: { machines: MachineBots[] } = { machines: [{ machine, bots: [bot(opts.bot)], features: opts.features ?? ["create", "cloud_handback"] }] };
   const make = () => {
     const f = new CloudFailover({
-      config: { enabled: opts.enabled ?? true, graceMs: 10 * MIN },
+      config: { enabled: opts.enabled ?? true, graceMs: 10 * MIN, messageGraceMs: 2 * MIN },
       rows,
       githubToken: async () => (opts.token === undefined ? "gho_secret" : opts.token),
       cloudStore: store,
@@ -213,6 +237,7 @@ function setup(opts: { enabled?: boolean; token?: string | null; features?: stri
       machinesFor: async () => structuredClone(world.machines),
       sendCommand: async (agentId, body) => {
         sent.push({ agentId, body: structuredClone(body) });
+        if (opts.reject?.(body)) return { status: 400, body: { error: "invalid_command" } };
         return { status: 200, body: { commandId: `cmd-${sent.length}` } };
       },
     });
@@ -254,6 +279,38 @@ describe("failover, end to end", () => {
     expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")).toMatchObject({ state: "cloud", text: "Running in the cloud" });
     const d = await t.f.detail(t.userId, t.machine, bot());
     expect(d.bot.tail.map((m) => m.content)).toEqual(["Fix the flaky test", "On it.", "Is CI green?", expect.stringContaining("Continuing in the cloud")]);
+  });
+
+  it("a message from the web fails over after the message grace period, with the countdown saying so", async () => {
+    const t = setup({ bot: { nextRun: { kind: "schedule", atMs: T0 + 5 * MIN } } });
+    t.setNow(T0 + 30_000);
+    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 10 min");
+    await t.f.message(t.userId, t.machine, bot(), "Is CI green?");
+    expect(t.store.runs).toHaveLength(0);
+    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 2 min");
+    t.setNow(T0 + 2 * MIN);
+    await t.f.sweep();
+    expect(t.store.runs).toEqual([expect.objectContaining({ botId: t.shadowId, trigger: "message" })]);
+    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.state).toBe("cloud");
+  });
+
+  it("a message sent once the message grace is over runs at once", async () => {
+    const t = setup();
+    await t.f.statuses(t.userId, t.world.machines);
+    t.setNow(T0 + 3 * MIN);
+    await t.f.message(t.userId, t.machine, bot(), "hello");
+    expect(t.store.runs).toEqual([expect.objectContaining({ trigger: "message" })]);
+  });
+
+  it("a scheduled run still waits the full grace period", async () => {
+    const t = setup({ bot: { nextRun: { kind: "schedule", atMs: T0 + MIN } } });
+    await t.f.statuses(t.userId, t.world.machines);
+    t.setNow(T0 + 5 * MIN);
+    await t.f.sweep();
+    expect(t.store.runs).toHaveLength(0);
+    t.setNow(T0 + 10 * MIN);
+    await t.f.sweep();
+    expect(t.store.runs).toEqual([expect.objectContaining({ trigger: "schedule" })]);
   });
 
   it("a due scheduled run fails over past the grace period, and the next one is moved on", async () => {
@@ -319,6 +376,32 @@ describe("failover, end to end", () => {
     expect(release.args.messages.map((m: any) => m.content)).toEqual(["Is CI green?", expect.stringContaining("Continuing in the cloud"), "CI is green."]);
     expect(parseAccountState(t.rows.rows.get(FAILOVER_KEY_PREFIX + t.userId)!.state).leases).toEqual({});
     expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.state).toBe("machine");
+  });
+
+  it("the release names the edgecoder/cloud/* branch the cloud pushed (Macs with cloud_branch only)", async () => {
+    const run = async (features: string[], reject?: (body: any) => boolean) => {
+      const t = setup({ features, reject });
+      await t.f.statuses(t.userId, t.world.machines);
+      t.setNow(T0 + 3 * MIN);
+      await t.f.message(t.userId, t.machine, bot(), "Fix it");
+      t.store.runs[0].status = "done";
+      await t.store.addMessage({
+        botId: t.shadowId, userId: t.userId, role: "assistant", content: "Opened PR #7.", runId: t.store.runs[0].id, createdAtMs: T0 + 4 * MIN,
+        meta: { pullRequests: [{ url: "https://github.com/acme/app/issues/3#c", number: 3, title: "comment" }, { url: "https://github.com/acme/app/pull/7", number: 7, title: "Fix it", branch: "edgecoder/cloud/fix-it" }] },
+      });
+      t.world.machines[0].machine.online = true;
+      t.setNow(T0 + 5 * MIN);
+      await t.f.sweep();
+      return t;
+    };
+    const withBranch = await run(["create", "cloud_handback", "cloud_branch"]);
+    expect(withBranch.sent.at(-1)!.body.args).toMatchObject({ state: "release", branches: [{ branch: "edgecoder/cloud/fix-it", url: "https://github.com/acme/app/pull/7", number: 7, title: "Fix it" }] });
+    const older = await run(["create", "cloud_handback"]);
+    expect(older.sent.at(-1)!.body.args.branches).toBeUndefined();
+    // A coordinator that doesn't know "branches" yet: handed back without them, and the lease ends.
+    const oldCoordinator = await run(["create", "cloud_handback", "cloud_branch"], (body) => !!body.args?.branches);
+    expect(oldCoordinator.sent.map((s) => !!s.body.args.branches)).toEqual([true, false]);
+    expect(parseAccountState(oldCoordinator.rows.rows.get(FAILOVER_KEY_PREFIX + oldCoordinator.userId)!.state).leases).toEqual({});
   });
 
   it("an older Mac app (no cloud_handback): the cloud run is cancelled and the lease ends without a command", async () => {
