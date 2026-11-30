@@ -10,6 +10,8 @@
 //    agent. The agent exposes no "job running now" flag, so a job counts as active when the local
 //    coordinator has queued tasks (/health/runtime coordinator.queued > 0) or the account recorded
 //    a task within the last 30 s (/v1/ide/compute account.recent[].atMs).
+//  - Reading: a chat turn (streaming or approval) ended under READING_GRACE_MS ago and the window
+//    has focus. The reply was just written; whoever is reading it shouldn't be yanked away.
 //
 // The decision itself is restartDecision(), a pure function; AutoRestart wires it to timers.
 
@@ -20,8 +22,17 @@ export const LATER_MS = 60 * 60 * 1000;
 export const STUCK_BUSY_MS = 24 * 60 * 60 * 1000;
 export const NETWORK_JOB_GRACE_MS = 30_000;
 export const POLL_MS = 15_000;
+/** After a chat turn ends, a focused window counts as busy this long (the reply is being read). */
+export const READING_GRACE_MS = 2 * 60_000;
 
-export type BusyReason = "streaming" | "approval" | "unsaved" | "session" | "network-job" | "install" | "model-pull";
+export type BusyReason =
+  | "streaming" | "approval" | "unsaved" | "session" | "network-job" | "install" | "model-pull"
+  /** A chat's helper agents (tentacles) are still working or wait on a merge. */
+  | "helpers"
+  /** Text typed in a composer and not sent yet (it isn't saved anywhere). */
+  | "draft"
+  /** A turn ended under READING_GRACE_MS ago and the window has focus. */
+  | "reading";
 
 type Store = Pick<Storage, "getItem">;
 export function autoRestartEnabled(store: Store | null = safeStorage()): boolean {
@@ -36,12 +47,24 @@ function safeStorage(): Storage | null {
 
 // ---- In-window busy registry -------------------------------------------------------------
 const busy = new Map<string, BusyReason>();
-export function setBusy(key: string, reason: BusyReason | null | false): void {
+/** When the last chat turn (a "streaming" or "approval" entry) ended; 0 for never. */
+let turnEndedAtMs = 0;
+const TURN_REASONS: ReadonlySet<BusyReason> = new Set(["streaming", "approval"]);
+export function setBusy(key: string, reason: BusyReason | null | false, nowMs = Date.now()): void {
+  const was = busy.get(key);
+  if (was && TURN_REASONS.has(was) && reason !== was) turnEndedAtMs = nowMs;
   if (reason) busy.set(key, reason);
   else busy.delete(key);
 }
-export function clearBusy(key: string): void { busy.delete(key); }
+export function clearBusy(key: string, nowMs = Date.now()): void { setBusy(key, null, nowMs); }
 export function busyReasons(): BusyReason[] { return [...new Set(busy.values())]; }
+/** When the last chat turn ended (ms), or 0. */
+export function lastTurnEndedAt(): number { return turnEndedAtMs; }
+
+/** The reader rule: a turn ended under READING_GRACE_MS ago and the window has focus. */
+export function readingBusy(turnEndedMs: number, focused: boolean, nowMs: number): boolean {
+  return focused && turnEndedMs > 0 && nowMs - turnEndedMs < READING_GRACE_MS;
+}
 
 // ---- Network-job heuristic -------------------------------------------------------------
 /**
@@ -92,6 +115,9 @@ export interface RestartInputs {
   nowMs: number;
   postponedUntilMs: number;
   readySinceMs: number;
+  /** When the last chat turn ended (0: none yet) and whether the window has focus (the reader rule). */
+  turnEndedAtMs?: number;
+  focused?: boolean;
 }
 export type RestartDecision =
   /** Nothing to do (no update, or updates are off). */
@@ -105,10 +131,11 @@ export function restartDecision(i: RestartInputs): RestartDecision {
   if (!i.autoUpdate || !i.ready) return { action: "none" };
   if (!i.autoRestart) return { action: "manual" };
   if (i.nowMs < i.postponedUntilMs) return { action: "wait", reasons: [] };
-  if (i.busy.length > 0) {
+  const busy = readingBusy(i.turnEndedAtMs ?? 0, i.focused ?? false, i.nowMs) && !i.busy.includes("reading") ? [...i.busy, "reading" as const] : i.busy;
+  if (busy.length > 0) {
     // Never force it: past a day the prompt stays on the persistent "Restart to update" row.
     if (i.nowMs - i.readySinceMs > STUCK_BUSY_MS) return { action: "manual" };
-    return { action: "wait", reasons: i.busy };
+    return { action: "wait", reasons: busy };
   }
   return { action: "countdown" };
 }
@@ -127,6 +154,14 @@ export interface AutoRestartDeps {
   readyVersion: () => string | null;
   /** Everything busy right now (registry plus probes). Probes that fail count as idle. */
   checkBusy: () => Promise<BusyReason[]>;
+  /**
+   * In-window work right now, without the probes (checked every second of the countdown: a turn
+   * started, or text typed, during it stops the countdown at once). Defaults to none.
+   */
+  busyNow?: () => BusyReason[];
+  /** When the last chat turn ended and whether the window has focus (the reader rule). */
+  turnEndedAt?: () => number;
+  focused?: () => boolean;
   restart: (version: string) => Promise<void>;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -164,6 +199,15 @@ export class AutoRestart {
     this.view = v;
     for (const fn of this.listeners) fn(v);
   }
+  private reader(): { turnEndedAtMs: number; focused: boolean } {
+    return { turnEndedAtMs: this.deps.turnEndedAt?.() ?? 0, focused: this.deps.focused?.() ?? false };
+  }
+  /** Work that started during the countdown (in-window signals and the reader rule; no probes). */
+  private busyDuringCountdown(): boolean {
+    if ((this.deps.busyNow?.() ?? []).length > 0) return true;
+    const r = this.reader();
+    return readingBusy(r.turnEndedAtMs, r.focused, this.now());
+  }
   private schedule(fn: () => void, ms: number) {
     if (this.timer != null) this.clearTimer(this.timer);
     this.timer = this.setTimer(() => { this.timer = null; fn(); }, ms);
@@ -189,7 +233,7 @@ export class AutoRestart {
     if (this.stopped || this.busyElsewhere()) return;
     const d = restartDecision({
       autoUpdate: this.deps.autoUpdate(), autoRestart: this.deps.autoRestart(), ready: version != null,
-      busy, nowMs: this.now(), postponedUntilMs: this.postponedUntilMs, readySinceMs: this.readySinceMs,
+      busy, nowMs: this.now(), postponedUntilMs: this.postponedUntilMs, readySinceMs: this.readySinceMs, ...this.reader(),
     });
     if (d.action === "none" || (d.action === "manual" && busy.length === 0)) {
       this.emit({ phase: "off" });
@@ -207,6 +251,12 @@ export class AutoRestart {
     let left = COUNTDOWN_S;
     this.emit({ phase: "countdown", version, secondsLeft: left });
     const step = () => {
+      // Work began meanwhile: no restart now; the next evaluation shows what it waits for.
+      if (this.busyDuringCountdown()) {
+        this.emit({ phase: "off" });
+        void this.evaluate();
+        return;
+      }
       left -= 1;
       if (left > 0) {
         this.emit({ phase: "countdown", version, secondsLeft: left });
@@ -224,7 +274,7 @@ export class AutoRestart {
     if (this.stopped || this.view.phase !== "countdown") return;
     const d = restartDecision({
       autoUpdate: this.deps.autoUpdate(), autoRestart: this.deps.autoRestart(), ready: this.deps.readyVersion() != null,
-      busy, nowMs: this.now(), postponedUntilMs: this.postponedUntilMs, readySinceMs: this.readySinceMs,
+      busy, nowMs: this.now(), postponedUntilMs: this.postponedUntilMs, readySinceMs: this.readySinceMs, ...this.reader(),
     });
     if (d.action === "countdown") return this.restartNow(version);
     this.emit({ phase: "off" });

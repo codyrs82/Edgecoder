@@ -30,7 +30,7 @@
   import HelpersPicker from "./HelpersPicker.svelte";
   import TentacleTree from "./TentacleTree.svelte";
   import { effectiveHelpers, type ChatHelpers } from "../lib/helpers";
-  import { applyTentacleEvent, emptyTentacles, type TentacleState } from "../lib/tentacles";
+  import { applyTentacleEvent, emptyTentacles, isActive as helperActive, type TentacleState } from "../lib/tentacles";
   import { tentacleCancel, tentacleMerge, type SessionEvent } from "../lib/api";
   import { followSession, getSession, sessionApprove, sessionCancel, syncCodeChat } from "../lib/api";
   import { backfillCodeChats, CodeChatMirror, mergeEntries } from "../lib/code-chat-mirror";
@@ -46,6 +46,8 @@
     isDeletedConversation,
   } from "../lib/chat-store";
   import type { Conversation, ReplyUsage, ToolEvent } from "../lib/types";
+  import InterruptedReply from "./InterruptedReply.svelte";
+  import { CONTINUE_MESSAGE, createAutosaver, interruptedReply, settleInterrupted, snapshotWithPartial, urgentEvent, type Autosaver } from "../lib/turn-autosave";
 
   interface FileContext {
     path: string;
@@ -164,6 +166,36 @@
     chatsChanged();
   }
 
+  // Saves while a reply streams (turn-autosave.ts): the reply so far is kept as an in-progress
+  // message, so an update restart or crash mid-turn loses a couple of seconds at most.
+  let turnMessageId = "";
+  let turnStartedAt = 0;
+  let autosave: Autosaver | null = null;
+  function startAutosave() {
+    turnMessageId = crypto.randomUUID();
+    turnStartedAt = Date.now();
+    const chatId = conversation.id;
+    const msgId = turnMessageId;
+    autosave = createAutosaver(
+      () => (conversation.id === chatId && turnMessageId === msgId
+        ? snapshotWithPartial(conversation, { id: msgId, startedAt: turnStartedAt, text: streamingContent, toolEvents: streamingToolEvents, turnId: streamingTurnId, changedFiles: streamingChanged, usage: streamingUsage })
+        : null),
+      async (c) => {
+        if (isDeletedConversation(c.id)) return;
+        await saveConversation(c);
+        localStorage.setItem("edgecoder-last-editor-id", c.id);
+        if (c.projectRoot) setLastChatFor(c.projectRoot, c.id);
+      },
+    );
+    // Your message is saved before anything streams; the sidebar shows the chat at once.
+    void autosave.flush().then(() => chatsChanged());
+  }
+  async function stopAutosave() {
+    const a = autosave;
+    autosave = null;
+    await a?.stop();
+  }
+
   // The open project changed: the chat follows it. An empty chat moves to the new project; one
   // with messages stays with its own and the project's last chat (or a new one) opens instead.
   let seenRoot: string | null | undefined = undefined;
@@ -199,6 +231,11 @@
   }
   let streamingContent = $state("");
   let isStreaming = $state(false);
+  /** The reply that was cut off mid-turn when this chat was last open (none while one streams). */
+  const interrupted = $derived(isStreaming ? null : interruptedReply(conversation));
+  function continueInterrupted() {
+    void sendMessage(CONTINUE_MESSAGE);
+  }
 
   // The chat's mirror on the provider (code-chat-mirror.ts): your phone reads and continues it, and
   // a turn it starts shows here like this app's own (Stop and approvals go to the mirror).
@@ -256,6 +293,12 @@
   $effect(() => {
     setRestartBusy(restartKey, isStreaming && "streaming");
     return () => clearRestartBusy(restartKey);
+  });
+  // Helpers may still work (or wait on a merge) after the lead's turn ended: a restart would drop them.
+  $effect(() => {
+    const working = helperTree.items.some((t) => helperActive(t) || t.merge?.state === "awaiting_approval");
+    setRestartBusy(`${restartKey}:helpers`, working && "helpers");
+    return () => clearRestartBusy(`${restartKey}:helpers`);
   });
   let streamProgress: StreamProgress | undefined = $state(undefined);
   let abortController: AbortController | null = $state(null);
@@ -392,6 +435,8 @@
     if (!conversation.projectRoot) conversation.projectRoot = projectRoot;
 
     const titled = conversation.title !== "New chat";
+    // A reply cut off earlier keeps what it had, marked interrupted.
+    settleInterrupted(conversation);
     addMessage(conversation, "user", text);
     if (!titled) conversation.title = text.slice(0, 60) + (text.length > 60 ? "..." : "");
     conversation = conversation;
@@ -405,6 +450,7 @@
     abortController = new AbortController();
     const sentMode: EngineMode = mode;
     if (!conversation.permissionMode) conversation.permissionMode = sentMode;
+    startAutosave();
 
     try {
       if (usePortalChat) {
@@ -415,6 +461,7 @@
           inlineText,
           (chunk) => {
             streamingContent += chunk;
+            autosave?.touch();
             scrollToBottom();
           },
           abortController.signal,
@@ -459,7 +506,10 @@
             if (turn.compactedTokens) streamingCompacted = turn.compactedTokens;
             if (turn.costNotes && turn.costNotes !== streamingCostNotes) streamingCostNotes = turn.costNotes;
             if (filesChanged) onFilesChanged?.();
-            if (event.type !== "status" && event.type !== "done") scrollToBottom();
+            if (event.type !== "status" && event.type !== "done") {
+              autosave?.touch(urgentEvent(event.type));
+              scrollToBottom();
+            }
           },
           abortController.signal,
           get(computeChoice),
@@ -473,12 +523,14 @@
           conversation.id,
         );
       }
+      await stopAutosave();
       finishTurn(streamingContent, !usePortalChat && sentMode === "plan");
       await persist();
       await refreshConversationList();
       // The reply as this app has it, then anything your phone sent meanwhile.
       if (!usePortalChat) void mirror.sync(conversation).then(() => mirror.refresh());
     } catch (err) {
+      await stopAutosave();
       if ((err as Error).name === "AbortError") {
         // Stopped: keep what arrived so far.
         if (streamingContent || streamingToolEvents.length > 0) {
@@ -486,10 +538,13 @@
           await persist();
         }
       } else {
-        addMessage(conversation, "assistant", `Error: ${(err as Error).message}`);
+        // In place of the reply saved so far (same id), so it isn't left "in progress".
+        addMessage(conversation, "assistant", `Error: ${(err as Error).message}`).id = turnMessageId || crypto.randomUUID();
         conversation = conversation;
+        if (conversation.messages.length > 0) await persist();
       }
     } finally {
+      turnMessageId = "";
       streamingContent = "";
       streamingToolEvents = [];
       isStreaming = false;
@@ -499,7 +554,9 @@
   }
 
   function finishTurn(content: string, plan = false) {
-    addMessage(conversation, "assistant", content);
+    const msg = addMessage(conversation, "assistant", content);
+    // The reply keeps the id it was autosaved under: the saved in-progress copy is replaced.
+    if (turnMessageId) msg.id = turnMessageId;
     const last = conversation.messages[conversation.messages.length - 1];
     if (last && plan && content.trim()) last.plan = true;
     // The mirror already has this turn's reply (by its turn id).
@@ -539,6 +596,7 @@
     if (remoteTurn && mirror.sessionId) void sessionApprove(mirror.sessionId, id, approved, always, forRun, session).catch(() => {});
     else void ideSendToolApproval(id, approved, always, undefined, forRun, session);
     streamingToolEvents = markApproval(streamingToolEvents, id, approved);
+    autosave?.touch(true);
   }
 
   /**
@@ -711,6 +769,9 @@
           />
           {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
         {/each}
+        {#if interrupted}
+          <InterruptedReply onContinue={continueInterrupted} disabled={!projectRoot} />
+        {/if}
         {#if isStreaming && (streamingContent || streamingToolEvents.length > 0)}
           <ChatMessage
             role="assistant"
