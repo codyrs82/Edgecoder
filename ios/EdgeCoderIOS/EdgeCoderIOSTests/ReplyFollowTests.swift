@@ -1,7 +1,7 @@
 import XCTest
 
-/// The transcript follows a streaming reply only while you're at the bottom and its start still
-/// fits on screen; scrolling up stops it for that reply; "Jump to latest" follows again.
+/// The transcript follows a streaming reply while you're at the bottom, however long it gets;
+/// scrolling up stops it; scrolling back to the bottom or "Jump to latest" follows again.
 final class ReplyFollowTests: XCTestCase {
     func testIdleNeverScrolls() {
         var f = ReplyFollow()
@@ -17,16 +17,28 @@ final class ReplyFollowTests: XCTestCase {
         XCTAssertEqual(f.mode, .following)
     }
 
-    func testStopsOnceTheStartWouldScrollAway() {
+    func testKeepsFollowingALongReplyWhileAtTheBottom() {
         var f = ReplyFollow()
         f.replyStarted()
-        XCTAssertFalse(f.replyGrew(replyHeight: 481, visibleHeight: 600, reserved: 120))
-        XCTAssertEqual(f.mode, .stopped)
-        // Stays stopped even if a later measurement is small again.
-        XCTAssertFalse(f.replyGrew(replyHeight: 10, visibleHeight: 600, reserved: 120))
-        // And the end of the reply doesn't jump to the bottom either.
-        XCTAssertFalse(f.replyEnded())
+        XCTAssertTrue(f.replyGrew(replyHeight: 481, visibleHeight: 600, reserved: 120))
+        XCTAssertTrue(f.replyGrew(replyHeight: 5000, visibleHeight: 600, reserved: 120))
+        XCTAssertEqual(f.mode, .following)
+        XCTAssertTrue(f.replyEnded())
         XCTAssertEqual(f.mode, .idle)
+    }
+
+    func testScrollingBackToTheBottomFollowsAgain() {
+        var f = ReplyFollow()
+        f.replyStarted()
+        f.userScrolledUp()
+        XCTAssertFalse(f.replyGrew(replyHeight: 900, visibleHeight: 600))
+        f.userReachedBottom()
+        XCTAssertEqual(f.mode, .live)
+        XCTAssertTrue(f.replyGrew(replyHeight: 1200, visibleHeight: 600))
+        // Reaching the bottom with no reply arriving changes nothing.
+        var idle = ReplyFollow()
+        idle.userReachedBottom()
+        XCTAssertEqual(idle.mode, .idle)
     }
 
     func testScrollingUpStopsFollowingForThatReply() {
@@ -44,6 +56,7 @@ final class ReplyFollowTests: XCTestCase {
     func testJumpToLatestFollowsEvenALongReply() {
         var f = ReplyFollow()
         f.replyStarted()
+        f.userScrolledUp()
         XCTAssertFalse(f.replyGrew(replyHeight: 2000, visibleHeight: 600))
         f.jumpedToLatest(replyArriving: true)
         XCTAssertEqual(f.mode, .live)
