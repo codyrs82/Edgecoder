@@ -26,6 +26,7 @@ import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import { CODE_COMMAND_BODY_LIMIT, CODE_CONTROL_ACTIONS, codeControlRequestSchema, type CodeSnapshot } from "../../common/code-relay.js";
 import { CLOUD_AGENT_ID } from "../cloud-bots/types.js";
+import { sessionRunnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -53,6 +54,8 @@ export interface CodeMachineView {
   /** Where the sessions run: the hosted cloud machine, or one of the owner's computers. */
   hosting: "cloud" | "machine";
   updatedAtMs: number;
+  /** The sessions' status line (docs/cloud-workspaces.md): never "offline". */
+  runner: RunnerStatus;
 }
 
 const MAX_COORDINATORS = 8;
@@ -72,7 +75,7 @@ const str = (v: unknown, max: number): string => (typeof v === "string" ? v.slic
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
 
 /** One machine as the phone sees it (a machine with no snapshot: controls "off", empty lists). */
-export function codeMachineView(agentId: string, m: CoordinatorCodeMachine | undefined): CodeMachineView {
+export function codeMachineView(agentId: string, m: CoordinatorCodeMachine | undefined, nowMs = Date.now()): CodeMachineView {
   const s = m?.snapshot && typeof m.snapshot === "object" ? m.snapshot : null;
   const projects = (Array.isArray(s?.projects) ? s!.projects : [])
     .filter((p) => p && typeof p.projectId === "string")
@@ -93,15 +96,19 @@ export function codeMachineView(agentId: string, m: CoordinatorCodeMachine | und
         ...(typeof x.mode === "string" && SESSION_MODES.has(x.mode) ? { mode: x.mode } : {}),
       };
     });
+  const name = str(s?.machineName, 80) || agentId;
+  const online = !!m?.connected;
+  const updatedAtMs = num(m?.reportedAtMs ?? s?.generatedAtMs ?? m?.lastSeenMs ?? 0);
   return {
     agentId,
-    name: str(s?.machineName, 80) || agentId,
-    online: !!m?.connected,
+    name,
+    online,
     controls: s ? (s.controls === "on" ? "on" : "view") : "off",
     hosting: agentId === CLOUD_AGENT_ID || s?.hosting === "cloud" ? "cloud" : "machine",
     projects,
     sessions,
-    updatedAtMs: num(m?.reportedAtMs ?? s?.generatedAtMs ?? m?.lastSeenMs ?? 0),
+    updatedAtMs,
+    runner: sessionRunnerStatus({ machineName: name, online, lastHeardMs: updatedAtMs || null, nowMs }),
   };
 }
 

@@ -33,6 +33,8 @@ import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import { CLOUD_AGENT_ID, CLOUD_MACHINE, normalizeCompute } from "../cloud-bots/types.js";
 import type { CloudBotService } from "./cloud-bots.js";
+import type { CloudFailover } from "../cloud-failover/service.js";
+import { leaseKey, runnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import { BOT_CONTROL_ACTIONS, botControlRequestSchema, botIdSchema, botRequestIdSchema, remoteBotCreateSchema, webBotId, type BotsSnapshot, type RemoteBotCreate, type RemoteBotSummary } from "../../common/bot-relay.js";
 
 /** A new bot from the web that no machine has made yet (stored per account: PendingBotStore). */
@@ -80,6 +82,15 @@ export interface BotRoutesDeps {
   now?: () => number;
   /** Cloud bots (null: not available here, e.g. no portal database). */
   cloud?: CloudBotService | null;
+  /** Cloud failover for desktop bits (docs/cloud-workspaces.md; null: statuses only). */
+  failover?: CloudFailover | null;
+  /** How often the failover sweep runs (0: never; default 30 s; only with CLOUD_FAILOVER_ENABLED). */
+  failoverSweepMs?: number;
+}
+
+/** A desktop bit's status without the failover service (it never says "offline"). */
+export function plainRunnerStatus(machine: MachineInfo, nowMs = Date.now()): RunnerStatus {
+  return runnerStatus({ machineName: machine.machineName, online: machine.online, lastHeardMs: machine.reportedAtMs, nowMs, graceMs: 0, block: "server_off", cloudLease: false });
 }
 
 /**
@@ -146,7 +157,7 @@ export interface MachineInfo {
 }
 
 /** One entry per machine from every coordinator's answer: a connected one wins, else the latest report. */
-export function mergeMachines(answers: CoordinatorBotMachine[][], nowMs = Date.now()): Array<{ machine: MachineInfo; bots: RemoteBotSummary[] }> {
+export function mergeMachines(answers: CoordinatorBotMachine[][], nowMs = Date.now()): Array<{ machine: MachineInfo; bots: RemoteBotSummary[]; features: string[] }> {
   const merged = new Map<string, CoordinatorBotMachine>();
   for (const m of answers.flat()) {
     if (typeof m?.agentId !== "string") continue;
@@ -168,6 +179,7 @@ export function mergeMachines(answers: CoordinatorBotMachine[][], nowMs = Date.n
           canCreate: online && s.controls === "on" && Array.isArray(s.features) && s.features.includes("create"),
         },
         bots: s.bots,
+        features: Array.isArray(s.features) ? s.features.filter((f): f is string => typeof f === "string") : [],
       };
     });
 }
@@ -334,6 +346,45 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     app.addHook("onClose", async () => clearInterval(timer));
   }
 
+  // ---- Cloud failover (docs/cloud-workspaces.md): the sweep takes over, renews and hands back ----
+  const failover = deps.failover ?? null;
+  if (failover) {
+    failover.attach({ machinesFor: (userId) => machinesFor(userId), sendCommand });
+    if (failover.enabled && (deps.failoverSweepMs ?? 30_000) > 0) {
+      const stop = failover.start(deps.failoverSweepMs ?? 30_000);
+      app.addHook("onClose", async () => stop());
+    }
+  }
+  /** `runner` for each desktop bit: where it runs and what its status says (never "offline"). */
+  async function runnersFor(userId: string, machines: Array<{ machine: MachineInfo; bots: RemoteBotSummary[]; features: string[] }>): Promise<Map<string, RunnerStatus>> {
+    if (failover) {
+      const got = await failover.statuses(userId, machines).catch(() => null);
+      if (got) return got;
+    }
+    const out = new Map<string, RunnerStatus>();
+    for (const m of machines) for (const b of m.bots) out.set(leaseKey(m.machine.agentId, b.id), plainRunnerStatus(m.machine, now()));
+    return out;
+  }
+
+  // The account's failover switch: GET { serverEnabled, enabled, github, graceMinutes }; PUT { enabled }.
+  app.get("/portal/api/cloud-failover", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const user = await deps.getCurrentUser(req as never);
+    if (!user) return reply.code(401).send({ error: "not_authenticated" });
+    reply.header("cache-control", "no-store");
+    if (!failover) return reply.send({ serverEnabled: false, enabled: false, github: false });
+    const a = await failover.settings(user.userId);
+    return reply.code(a.status).send(a.body);
+  });
+  app.put("/portal/api/cloud-failover", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const user = await deps.getCurrentUser(req as never);
+    if (!user) return reply.code(401).send({ error: "not_authenticated" });
+    if (!failover) return reply.code(503).send({ error: "cloud_failover_unavailable" });
+    const body = z.object({ enabled: z.boolean() }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: "invalid_request" });
+    const a = await failover.saveSettings(user.userId, body.data.enabled);
+    return reply.code(a.status).send(a.body);
+  });
+
   /** "Runs on": every enrolled machine, with whether it can take a new bot now. */
   async function targetsFor(userId: string, machines: Array<{ machine: MachineInfo }>) {
     const seenIds = new Set(machines.map((m) => m.machine.agentId));
@@ -385,13 +436,18 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     const user = await deps.getCurrentUser(req as never);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const [machines, cloudBots] = await Promise.all([machinesFor(user.userId), cloud ? cloud.list(user.userId).catch(() => []) : Promise.resolve([])]);
-    const pending = await reconcile(user.userId, machines).catch(() => [] as PendingBot[]);
+    const [pending, runners] = await Promise.all([reconcile(user.userId, machines).catch(() => [] as PendingBot[]), runnersFor(user.userId, machines)]);
     reply.header("cache-control", "no-store");
     return reply.send({
       machines: machines.map((m) => m.machine),
       bots: [
         ...cloudBots.map(({ tail, instructions: _i, ...b }) => ({ ...b, ...lastPreview(tail) })),
-        ...machines.flatMap((m) => m.bots.map(({ tail, instructions: _i, ...b }) => ({ ...b, ...lastPreview(tail), runtime: "desktop", machine: m.machine }))),
+        ...machines.flatMap((m) =>
+          m.bots.map(({ tail, instructions: _i, ...b }) => {
+            const runner = runners.get(leaseKey(m.machine.agentId, b.id));
+            return { ...b, ...lastPreview(tail), runtime: "desktop", machine: m.machine, ...(runner ? { runner } : {}) };
+          }),
+        ),
       ],
       pending: pending.map((p) => pendingView(p, machines.map((m) => m.machine))),
       // Cloud first: there is always somewhere to make a bot, with or without a machine.
@@ -459,7 +515,9 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     // Someone else's machine, or no such bot: the same answer.
     if (!m || !bot) return reply.code(404).send({ error: "no_such_bot" });
     reply.header("cache-control", "no-store");
-    return reply.send({ bot, machine: m.machine });
+    // While the cloud carries on for an away Mac, its messages follow the Mac's last ones.
+    const got = failover ? await failover.detail(user.userId, m.machine, bot).catch(() => null) : null;
+    return reply.send({ bot: got?.bot ?? bot, machine: m.machine, runner: got?.runner ?? plainRunnerStatus(m.machine, now()) });
   });
 
   app.post("/portal/api/bots/:agentId/:botId/commands", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -469,11 +527,21 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     if (!p.success) return reply.code(400).send({ error: "invalid_bot" });
     const body = z.object({ action: z.enum(BOT_CONTROL_ACTIONS), args: z.record(z.string(), z.unknown()).optional() }).safeParse(req.body ?? {});
     // New bots go through /portal/api/bots/new (kept until a machine made them).
-    if (!body.success || body.data.action === "create") return reply.code(400).send({ error: "invalid_command" });
+    // cloud_handback comes only from the failover sweep (it writes into the bit's conversation).
+    if (!body.success || body.data.action === "create" || body.data.action === "cloud_handback") return reply.code(400).send({ error: "invalid_command" });
     const parsed = botControlRequestSchema.safeParse({ action: body.data.action, args: body.data.args ?? {} });
     if (!parsed.success) return reply.code(400).send({ error: "invalid_command", detail: parsed.error.issues[0]?.message });
     // First check here (enrolled to this user); the coordinator checks the verified ownership row again.
     if (!(await agentNodes(user.userId)).includes(p.data.agentId)) return reply.code(403).send({ error: "not_your_machine" });
+    // The Mac is away: a message goes to the cloud when this bit can continue there.
+    if (failover?.enabled && parsed.data.action === "message") {
+      const m = (await machinesFor(user.userId)).find((x) => x.machine.agentId === p.data.agentId);
+      const bot = m?.bots.find((b) => b.id === p.data.botId);
+      if (m && bot && !m.machine.online) {
+        const a = await failover.message(user.userId, m.machine, bot, parsed.data.args.content).catch(() => null);
+        if (a) return reply.code(a.status).send(a.body);
+      }
+    }
     const accountId = `acct-${user.userId}`;
     const r = await sendCommand(p.data.agentId, { accountId, botId: p.data.botId, ...parsed.data });
     if (r.status !== 200) return reply.code(r.status).send({ error: r.body?.error ?? "command_failed", message: r.body?.message });

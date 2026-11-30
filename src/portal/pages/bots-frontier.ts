@@ -11,7 +11,7 @@ export const BOT_FRONTIER_PAGE_JS = `
       // Its ask to use the owner's frontier key: this run, every run today, or no (only the owner's account can answer).
       var fchoices = canControl()
         ? '<button type="button" class="primary sm" data-frontier="run" data-call="' + escapeHtml(p.callId) + '">Approve this run</button><button type="button" class="sm" data-frontier="day" data-call="' + escapeHtml(p.callId) + '">Approve for today</button><button type="button" class="sm danger" data-frontier="decline" data-call="' + escapeHtml(p.callId) + '">Decline</button>'
-        : '<span class="on-mac">Answer on your machine' + (online() ? "" : " (it's offline)") + "</span>";
+        : '<span class="on-mac">Answer on your machine' + (online() ? "" : " when it's back") + "</span>";
       var fq = p.detail || "Use your frontier key for this run?";
       return '<div class="ask-card" role="group" aria-label="' + escapeHtml(b.name + " asks: " + fq) + '"><div class="ask-q">' + escapeHtml(b.name + " asks: " + fq) + '</div><div class="muted u-fs-12">Your own key, billed to you by the provider. No answer in 30 minutes: it carries on without it.</div><div class="ask-choices">' + fchoices + "</div></div>";
     }

@@ -144,9 +144,21 @@ describe("portal code API", () => {
         { sessionId: NEWER, projectId: PROJECT, title: "Idle one", status: "idle", updatedAtMs: 7, pendingApprovals: 0, startedFrom: "mac", mode: "full" },
       ],
       updatedAtMs: NOW,
+      runner: { state: "machine", text: "On MAW-MB-02", lastHeardMs: NOW, canMessage: false },
     });
-    // Unknown to every coordinator: offline, off, empty.
-    expect(machines[1]).toEqual({ agentId: "mac-2", name: "mac-2", online: false, controls: "off", hosting: "machine", projects: [], sessions: [], updatedAtMs: 0 });
+    // Unknown to every coordinator: not connected, off, empty; the status waits for it (never "offline").
+    expect(machines[1]).toEqual({
+      agentId: "mac-2",
+      name: "mac-2",
+      online: false,
+      controls: "off",
+      hosting: "machine",
+      projects: [],
+      sessions: [],
+      updatedAtMs: 0,
+      runner: { state: "waiting", text: "Waiting for mac-2: open EdgeCoder on it to continue", lastHeardMs: null, reason: "code_later", canMessage: false },
+    });
+    expect(JSON.stringify(machines)).not.toMatch(/offline/i);
     expect(machines[2]).toMatchObject({ name: "Viewer", online: true, controls: "view" });
     // Connected with no snapshot (relay off on the Mac).
     expect(machines[3]).toMatchObject({ agentId: "mac-4", online: true, controls: "off", projects: [], sessions: [] });
@@ -159,7 +171,7 @@ describe("portal code API", () => {
 
   it("another user sees none of my machines", async () => {
     const res = await app.inject({ url: "/portal/api/code/machines", headers: as("u2") });
-    expect(res.json().machines).toEqual([{ agentId: "other-1", name: "other-1", online: false, controls: "off", hosting: "machine", projects: [], sessions: [], updatedAtMs: 0 }]);
+    expect(res.json().machines).toEqual([{ agentId: "other-1", name: "other-1", online: false, controls: "off", hosting: "machine", projects: [], sessions: [], updatedAtMs: 0, runner: expect.objectContaining({ state: "waiting" }) }]);
     expect(seen.every((s) => s.body.accountId === "acct-u2")).toBe(true);
   });
 

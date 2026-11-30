@@ -77,7 +77,7 @@ export const CODE_SESSION_JS = String.raw`
       var choices;
       var forSession = p.approvable && p.allowSession && newerMac();
       var note = !p.approvable ? p.message || "Approve it on the Mac." : forSession ? "Allow covers this call only. Allow for this session also runs " + p.allowSession + " without asking until the session ends." : "Allows this call only. Always-allow rules are set on the Mac.";
-      if (!canDrive()) choices = '<span class="on-mac">Answer on your Mac' + (cs.machine && cs.machine.online ? "" : " (it's offline)") + "</span>";
+      if (!canDrive()) choices = '<span class="on-mac">Answer on your Mac' + (cs.machine && cs.machine.online ? "" : " when it's back") + "</span>";
       else choices = (p.approvable ? '<button type="button" class="primary sm" data-approve="' + escapeHtml(p.callId) + '">Allow</button>' : "") +
         (forSession ? '<button type="button" class="sm" data-allow-session="' + escapeHtml(p.callId) + '" title="' + escapeHtml("Also runs " + p.allowSession + " without asking until this session ends") + '">Allow for this session</button>' : "") +
         '<button type="button" class="sm danger" data-deny="' + escapeHtml(p.callId) + '">Deny</button>' +
@@ -109,7 +109,7 @@ export const CODE_SESSION_JS = String.raw`
       var project = s ? s.projectName : cs.machine && cs.summary ? ((cs.machine.projects.find(function(p) { return p.projectId === cs.summary.projectId; }) || {}).name || "") : "";
       // The mode is always shown here, whether or not this page can change it.
       var curMode = s ? s.mode : cs.summary && cs.summary.mode;
-      var bits = [cs.machine ? cs.machine.name + (cs.machine.online ? "" : " (offline)") : "", project + (s && s.branch ? " · " + s.branch : ""), s ? s.model : "", curMode ? "Mode: " + codeModeLabel(curMode) : "", s && s.cSats ? Number(s.cSats).toLocaleString() + " cSats so far" : ""].filter(Boolean);
+      var bits = [cs.machine ? (cs.machine.online ? cs.machine.name : "Waiting for " + cs.machine.name) : "", project + (s && s.branch ? " · " + s.branch : ""), s ? s.model : "", curMode ? "Mode: " + codeModeLabel(curMode) : "", s && s.cSats ? Number(s.cSats).toLocaleString() + " cSats so far" : ""].filter(Boolean);
       document.getElementById("csMeta").textContent = bits.join(" · ");
       var allowed = document.getElementById("csAllowed");
       var labels = s && s.allowances ? s.allowances : [];

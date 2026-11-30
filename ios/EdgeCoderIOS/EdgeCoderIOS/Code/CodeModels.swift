@@ -122,8 +122,13 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
     let updatedAtMs: Double?
     /// The hosted cloud machine (portal `hosting: "cloud"`) rather than one of your computers.
     let isCloud: Bool
+    /// The portal's status line for its sessions (`runner.text`, docs/cloud-workspaces.md): never "offline".
+    let runnerText: String?
 
     var id: String { agentId }
+
+    /// What a session row says while this computer is away.
+    var awayText: String { runnerText ?? "Waiting for \(name)" }
 
     /// What the machine list says under its name.
     enum Availability: Equatable {
@@ -145,10 +150,12 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
 
     func project(_ id: String) -> CodeProject? { projects.first { $0.projectId == id } }
 
-    enum CodingKeys: String, CodingKey { case agentId, name, online, controls, projects, sessions, updatedAtMs, hosting }
+    enum CodingKeys: String, CodingKey { case agentId, name, online, controls, projects, sessions, updatedAtMs, hosting, runner }
+    private struct Runner: Decodable { let text: String? }
 
-    init(agentId: String, name: String, online: Bool, controls: CodeControls, projects: [CodeProject] = [], sessions: [CodeSessionSummary] = [], updatedAtMs: Double? = nil, isCloud: Bool = false) {
+    init(agentId: String, name: String, online: Bool, controls: CodeControls, projects: [CodeProject] = [], sessions: [CodeSessionSummary] = [], updatedAtMs: Double? = nil, isCloud: Bool = false, runnerText: String? = nil) {
         self.isCloud = isCloud
+        self.runnerText = runnerText
         self.agentId = agentId
         self.name = name
         self.online = online
@@ -169,6 +176,7 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
         sessions = c.lenientList(.sessions)
         updatedAtMs = c.lenient(.updatedAtMs)
         isCloud = (c.lenient(.hosting, "") as String) == "cloud"
+        runnerText = (try? c.decodeIfPresent(Runner.self, forKey: .runner))?.text.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -741,7 +749,7 @@ enum CodeError: Error, Equatable, LocalizedError {
         case .notYourMachine:
             return "That computer belongs to another account."
         case .offline:
-            return "That computer is offline. Open the EdgeCoder desktop app on it and try again."
+            return "Waiting for that computer: open the EdgeCoder desktop app on it and try again."
         case .relayOff:
             return "Code from your phone looks off on this computer, or it just reconnected. Try again in a minute, or turn on 'Code from your phone' in the EdgeCoder desktop app."
         case .viewOnly:
@@ -792,7 +800,7 @@ enum CodeMachineCopy {
         case .ready: return "Online"
         case .viewOnly: return "View only"
         case .off: return "Off"
-        case .offline: return "Offline"
+        case .offline: return "Waiting for it"
         }
     }
 

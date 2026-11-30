@@ -151,6 +151,8 @@ export interface RemoteBotSummary {
   /** Made on the web and waiting for the Mac to set its folder (status "needs_folder"). */
   setup?: { autoRequested: boolean };
   repository?: string;
+  /** The home folder's GitHub origin as owner/repo (never the URL: it may hold a token); cloud failover uses it. */
+  remote?: string;
   repo?: { state: string; message: string };
   schedule: string;
   heartbeatMinutes: number | null;
@@ -182,7 +184,7 @@ export interface RemoteBotSummary {
 }
 
 /** What this Mac's app can do from the web beyond the original commands ("create": new bots from the web). */
-export const BOT_RELAY_FEATURES = ["create"] as const;
+export const BOT_RELAY_FEATURES = ["create", "cloud_handback"] as const;
 
 export interface BotsSnapshot {
   v: 1;
@@ -327,7 +329,7 @@ export function fitSnapshot(s: BotsSnapshot, maxBytes = MAX_SNAPSHOT_BYTES): Bot
 
 // ---- Commands ----
 
-export const BOT_CONTROL_ACTIONS = ["message", "pause", "resume", "check_now", "stop", "update_settings", "approve", "messages", "history", "memory", "create", "approve_frontier", "decline_frontier"] as const;
+export const BOT_CONTROL_ACTIONS = ["message", "pause", "resume", "check_now", "stop", "update_settings", "approve", "messages", "history", "memory", "create", "approve_frontier", "decline_frontier", "cloud_handback"] as const;
 export type BotControlAction = (typeof BOT_CONTROL_ACTIONS)[number];
 /** Actions that only read (their own, larger rate limit; allowed in view-only mode). */
 export const BOT_READ_ACTIONS: ReadonlySet<BotControlAction> = new Set(["messages", "history", "memory"]);
@@ -435,6 +437,20 @@ export function webBotId(requestedBy: string, requestId: string): string {
 }
 
 const none = z.object({}).strict().default({});
+/** One cloud failover handback (see botControlRequestSchema). */
+export const cloudHandbackArgsSchema = z
+  .object({
+    state: z.enum(["hold", "release"]),
+    epoch: z.number().int().positive(),
+    untilMs: z.number().int().nonnegative().optional(),
+    messages: z
+      .array(z.object({ id: z.string().min(1).max(100), role: z.enum(["user", "assistant", "event"]), content: z.string().max(4_000), atMs: z.number().int().nonnegative() }).strict())
+      .max(30)
+      .default([])
+  })
+  .strict();
+export type CloudHandbackArgs = z.infer<typeof cloudHandbackArgsSchema>;
+
 export const botControlRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("message"), args: z.object({ content: z.string().trim().min(1).max(20_000) }).strict() }),
   z.object({ action: z.literal("pause"), args: none }),
@@ -453,7 +469,10 @@ export const botControlRequestSchema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("history"), args: none }),
   z.object({ action: z.literal("memory"), args: none }),
-  z.object({ action: z.literal("create"), args: remoteBotCreateSchema })
+  z.object({ action: z.literal("create"), args: remoteBotCreateSchema }),
+  // Cloud failover (docs/cloud-workspaces.md), sent only by the portal's failover sweep: "hold" the
+  // bit's own runs while a cloud run ends, then "release" with what the cloud said meanwhile.
+  z.object({ action: z.literal("cloud_handback"), args: cloudHandbackArgsSchema })
 ]);
 export type BotControlRequest = z.infer<typeof botControlRequestSchema>;
 

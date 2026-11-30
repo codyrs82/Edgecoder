@@ -62,7 +62,7 @@ import { toolchainFailureHint } from "./toolchain.js";
 import { COMPUTE_POLICIES, FALLBACK_NOTE, NETWORK_CLASSES, isNetworkClass, type NetworkClass, routeLabel, routeModelId, routeSummary, type ComputePolicy, type PlanOptions, type Route } from "../../inference-api/auto-route.js";
 import type { ChatBackend } from "../../inference-api/types.js";
 import { isFrontierModelId } from "../../inference-api/frontier-models.js";
-import { servedFromWhere } from "../../common/bot-relay.js";
+import { servedFromWhere, type CloudHandbackArgs } from "../../common/bot-relay.js";
 import { FRONTIER_ASK_TIMEOUT_MS, FRONTIER_ASK_TOOL, frontierAskQuestion, type BotFrontierHooks, type FrontierAnswer, type FrontierAsk, type FrontierChoice } from "./bot-frontier.js";
 import { frontierLeadName } from "./frontier-access.js";
 import { webSystemNote, webGrounding, isWebTool, webToolSchemas, type WebToolSession } from "../../web-tool/tools.js";
@@ -267,6 +267,8 @@ export interface BotConfig {
   repository?: string;
   /** Where the repository is checked out (under the projects folder), once cloned. */
   repoPath?: string;
+  /** The last cloud failover whose messages it took back (cloud_handback "release"; a resend is ignored). */
+  cloudEpoch?: number;
   /** GitHub triggers (need a GitHub repository). */
   triggers: BotGitHubTrigger[];
   /** At most this many trigger-started runs an hour. */
@@ -521,8 +523,8 @@ export interface BotView extends BotConfig {
   /** All runs on record. */
   runCount: number;
   nextRun?: BotNextRun;
-  /** Why it isn't starting runs on its own now, when that's a limit: today's runs or budget. */
-  held?: "run_cap" | "budget";
+  /** Why it isn't starting runs on its own now: today's runs or budget, or the cloud is finishing a run for it. */
+  held?: "run_cap" | "budget" | "cloud";
   /** Paused because it kept hitting the same problem (see BotAutoState.stuck). */
   stuck?: { atMs: number; problem: string; runs: number };
   /** Estimated USD spent on the owner's frontier key today (local date). */
@@ -929,6 +931,8 @@ export class BotManager {
   private queued = new Map<string, number>();
   /** GitHub events waiting for the bot's current run to end. */
   private queuedEvents = new Map<string, TriggerEvent[]>();
+  /** botId → until when its own runs wait for a cloud run to end (cloud_handback "hold"; memory only, bounded). */
+  private cloudHolds = new Map<string, number>();
   /** botId → triggerId → what it has seen (persisted). */
   private cursors: Record<string, Record<string, TriggerCursor>> = {};
   private repoState = new Map<string, { state: "cloning" | "ready" | "error"; message: string }>();
@@ -1202,10 +1206,11 @@ export class BotManager {
   }
 
   /** Why the bot can't start a run on its own now (null: it can). */
-  private autoHold(bot: BotConfig, now = this.now()): "paused" | "busy" | "budget" | "run_cap" | "csats" | "needs_folder" | null {
+  private autoHold(bot: BotConfig, now = this.now()): "paused" | "busy" | "cloud" | "budget" | "run_cap" | "csats" | "needs_folder" | null {
     if (bot.setup) return "needs_folder";
     if (!bot.enabled) return "paused";
     if (this.active.has(bot.id)) return "busy";
+    if (this.cloudHeld(bot.id, now)) return "cloud";
     if (this.overBudget(bot)) return "budget";
     if (bot.auto?.outOfCSats) {
       // A new day resets the budget: worth one more try.
@@ -1245,7 +1250,7 @@ export class BotManager {
       // Starting work, or continuing the last run.
       if (auto.due && auto.due.atMs <= now) {
         const hold = this.autoHold(bot, now);
-        if (hold === "busy") continue; // after this run
+        if (hold === "busy" || hold === "cloud") continue; // after this run (or the cloud's)
         const due = auto.due;
         delete auto.due;
         changed = true;
@@ -1338,7 +1343,7 @@ export class BotManager {
    * check-in. Quiet check-ins back off (30 min, 1 h, 2 h … 8 h); after the longest wait it runs
    * anyway. Returns what happened.
    */
-  async checkIn(id: string, now = this.now()): Promise<"started" | "quiet" | "paused" | "busy" | "budget" | "run_cap" | "csats" | "gone" | "needs_folder"> {
+  async checkIn(id: string, now = this.now()): Promise<"started" | "quiet" | "paused" | "busy" | "cloud" | "budget" | "run_cap" | "csats" | "gone" | "needs_folder"> {
     const bot = this.bots.find((b) => b.id === id);
     if (!bot) return "gone";
     const hold = this.autoHold(bot, now);
@@ -1449,6 +1454,52 @@ export class BotManager {
     return (this.runs.get(id) ?? []).filter((r) => r.trigger === "github" && r.startedAtMs > now - 60 * MINUTE).length;
   }
 
+  private cloudHeld(id: string, now = this.now()): boolean {
+    const until = this.cloudHolds.get(id);
+    if (until === undefined) return false;
+    if (until > now) return true;
+    this.cloudHolds.delete(id);
+    return false;
+  }
+
+  /**
+   * Cloud failover (docs/cloud-workspaces.md), from the portal's sweep when this Mac is back:
+   * "hold" keeps the bit's own runs (schedule, check-ins, follow-ups, GitHub triggers) waiting while
+   * the cloud's run ends (at most 15 minutes; messages typed here still run); "release" adds what the
+   * cloud said meanwhile to the conversation, once per failover, and lets the bit go on.
+   */
+  cloudHandback(id: string, args: CloudHandbackArgs, now = this.now()): { held?: boolean; imported?: number } {
+    const bot = this.find(id);
+    if (args.state === "hold") {
+      this.cloudHolds.set(id, Math.min(args.untilMs ?? now + 5 * MINUTE, now + 15 * MINUTE));
+      return { held: true };
+    }
+    this.cloudHolds.delete(id);
+    let imported = 0;
+    if ((bot.cloudEpoch ?? 0) < args.epoch) {
+      const conv = this.conversation(id);
+      const have = new Set(conv.map((m) => m.id));
+      const incoming = args.messages.filter((m) => !have.has(`cloud-${m.id}`) && m.content.trim());
+      if (incoming.length) {
+        conv.push({ id: randomUUID(), role: "event", content: "Continued in the cloud while this Mac was away", atMs: Math.min(now, incoming[0].atMs) });
+        for (const m of incoming) conv.push({ id: `cloud-${m.id}`, role: m.role, content: m.content, atMs: m.atMs });
+        imported = incoming.length;
+        if (conv.length > MAX_MESSAGES) conv.splice(0, conv.length - MAX_MESSAGES);
+        this.saveConversation(id, true);
+      }
+      bot.cloudEpoch = args.epoch;
+      this.save();
+    }
+    // GitHub events that waited for the hand-back.
+    if (!this.active.has(id) && (this.queuedEvents.get(id)?.length ?? 0) > 0) {
+      const [first, ...rest] = this.queuedEvents.get(id)!;
+      if (rest.length) this.queuedEvents.set(id, rest);
+      else this.queuedEvents.delete(id);
+      if (bot.enabled && !this.overBudget(bot)) this.runNow(id, "github", first);
+    }
+    return { imported };
+  }
+
   private note(id: string, text: string): void {
     this.conversation(id).push({ id: randomUUID(), role: "event", content: text, atMs: this.now() });
     this.saveConversation(id, true);
@@ -1463,6 +1514,13 @@ export class BotManager {
     if (!bot || !bot.enabled) return "paused";
     if (!bot.triggers.some((t) => t.id === ev.triggerId && t.enabled)) return "off";
     const queue = this.queuedEvents.get(id) ?? [];
+    // The cloud is finishing a run for this bit (cloud failover): after it hands back.
+    if (this.cloudHeld(id, now)) {
+      if (queue.length >= MAX_QUEUED_EVENTS) return "busy";
+      queue.push(ev);
+      this.queuedEvents.set(id, queue);
+      return "queued";
+    }
     if (this.triggerRunsLastHour(id, now) + queue.length >= bot.maxTriggerRunsPerHour) {
       this.note(id, `Skipped ${ev.source}: at most ${bot.maxTriggerRunsPerHour} trigger runs an hour`);
       this.deps.log?.("bot_trigger_rate_limited", { id, source: ev.source });
@@ -1955,7 +2013,7 @@ export class BotManager {
       runsToday: this.autoRunsToday(bot.id, now),
       runCount: runs.length,
       ...(nextRun ? { nextRun } : {}),
-      ...(hold === "budget" || hold === "run_cap" ? { held: hold } : {}),
+      ...(hold === "budget" || hold === "run_cap" || hold === "cloud" ? { held: hold } : {}),
       ...(bot.auto?.stuck && !bot.enabled ? { stuck: { ...bot.auto.stuck } } : {}),
       ...(bot.setup ? { setup: { ...bot.setup } } : {}),
       ...(this.deps.frontierSpentToday && (bot.frontierLead || bot.ownerAccount) ? { frontierSpentTodayUsd: Number((this.deps.frontierSpentToday(bot.id) || 0).toFixed(4)) } : {}),

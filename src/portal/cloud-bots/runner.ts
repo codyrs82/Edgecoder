@@ -104,8 +104,11 @@ export function modelHistory(items: Array<{ role: string; content: string }>): A
 }
 
 export function cloudSystemPrompt(bot: CloudBot, tools: { web: boolean; github: string | null }): string {
+  const fo = bot.config.failover;
   const lines = [
-    `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}: an EdgeCoder cloud bot. You run on EdgeCoder's servers. There is no shell, no local files and no folder: work only through the tools you are given.`,
+    fo
+      ? `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}: an EdgeCoder bit that normally runs on ${fo.machineName}, in its folder. ${fo.machineName} is away, so you are continuing its work in the cloud on EdgeCoder's servers until it's back. There is no shell, no local files and no folder here: work only through the tools you are given. You can't see changes on ${fo.machineName} that aren't pushed to GitHub; say so when it matters. Earlier turns in this conversation happened on ${fo.machineName}.`
+      : `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}: an EdgeCoder cloud bot. You run on EdgeCoder's servers. There is no shell, no local files and no folder: work only through the tools you are given.`,
     bot.instructions.trim() ? `Your owner's instructions:\n${bot.instructions.trim()}` : "",
     tools.github
       ? `GitHub: you work on ${tools.github} only, through the github_* tools. Changes go in a pull request from a new branch (github_open_pull_request); you can't push to the default branch, merge, or change .github/.`
@@ -312,7 +315,7 @@ export class CloudBotRunner {
       }
       if (bot.config.github && bot.hasGithubToken && this.d.secrets.enabled) {
         const token = this.d.secrets.decrypt(await this.d.store.getGithubTokenSealed(bot.id), bot.id);
-        if (token) gh = new GithubTools((this.d.github ?? githubHttp)(token), bot.config.github.repo);
+        if (token) gh = new GithubTools((this.d.github ?? githubHttp)(token), bot.config.github.repo, bot.config.failover ? { branchPrefix: "edgecoder/cloud/" } : {});
       }
       const opened = await this.d.inference.open({ userId: bot.userId, compute: bot.compute, signal: ac.signal, maxCSats: () => Math.max(0, budgetLeft()) });
       if ("error" in opened) throw new StopRun("failed", opened.error);

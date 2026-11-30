@@ -30,6 +30,8 @@ const logger = moduleLogger("portal-account-admin");
  */
 /** portal_onboarding rows keyed by this prefix + user id hold the account's new bots waiting for a Mac (routes/bots.ts). */
 export const PENDING_BOTS_KEY_PREFIX = "bots-pending:";
+/** portal_onboarding rows keyed by this prefix + user id hold the account's cloud failover switch and leases (cloud-failover/service.ts). */
+export const CLOUD_FAILOVER_KEY_PREFIX = "cloudfailover:";
 
 export type DeleteStep =
   | { table: string; column: string; by: "userId" | "email"; /** Keyed rows: the column holds `<keyPrefix><userId>`. */ keyPrefix?: string }
@@ -66,6 +68,7 @@ export const USER_DELETE_PLAN: readonly DeleteStep[] = [
   // Account security (2FA secret, pending payout destination, lock): src/portal/account-security.ts.
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: "acctsec:" },
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: PENDING_BOTS_KEY_PREFIX },
+  { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: CLOUD_FAILOVER_KEY_PREFIX },
   { table: "portal_withdraw_challenges", column: "user_id", by: "userId" },
   { table: "portal_payout_destination_challenges", column: "user_id", by: "userId" },
   { table: "portal_payout_destinations", column: "user_id", by: "userId" },

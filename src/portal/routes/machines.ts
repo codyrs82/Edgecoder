@@ -31,6 +31,8 @@ export interface MachineRoutesDeps {
   store: { listNodesByOwner(userId: string): Promise<Array<{ nodeId: string; nodeKind: string; active?: boolean; lastSeenMs?: number }>> } | null | undefined;
   /** Cloud bots on the bots API (routes/cloud-bots.ts). */
   cloud?: import("./cloud-bots.js").CloudBotService | null;
+  /** Cloud failover for desktop bits (cloud-failover/service.ts, docs/cloud-workspaces.md). */
+  failover?: import("../cloud-failover/service.js").CloudFailover | null;
   /** The newest agent release version (agent-release.ts), or null when unknown. */
   latestAgentVersion?: () => string | null;
 }

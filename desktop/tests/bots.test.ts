@@ -135,6 +135,8 @@ describe("bots helpers", () => {
     expect(autoStatus(bot({ nextRun: { kind: "follow_up", atMs: now + 2 * 60_000 } }), now).text).toBe("Continuing in 2 min");
     expect(autoStatus(bot({ nextRun: { kind: "start", atMs: now } }), now)).toEqual({ text: "Starting…", tone: "accent" });
     expect(autoStatus(bot({ held: "run_cap", maxRunsPerDay: 48 }), now)).toEqual({ text: "Daily limit of 48 runs reached · resumes tomorrow", tone: "warn" });
+    // The cloud is finishing a run it did while this Mac was away (docs/cloud-workspaces.md).
+    expect(autoStatus(bot({ held: "cloud" }), now)).toEqual({ text: "Finishing a run in the cloud", tone: "accent" });
     expect(autoStatus(bot({ status: "over_budget" }), now).text).toBe("Budget spent · resumes tomorrow");
     expect(autoStatus(bot(), now).text).toBe("Waiting for a message");
     // A failure is the banner's to tell: the header just says what's next.

@@ -43,6 +43,19 @@ export interface CloudBotConfig {
   schedule: CloudSchedule | null;
   github: { repo: string; triggers: CloudTrigger[] } | null;
   limits: CloudBotLimits;
+  /**
+   * A shadow for a desktop bit while its Mac is away (cloud failover, docs/cloud-workspaces.md):
+   * hidden from the cloud bit list, run only under the failover lease.
+   */
+  failover?: CloudFailoverLink;
+}
+
+export interface CloudFailoverLink {
+  agentId: string;
+  botId: string;
+  machineName: string;
+  /** The Mac's messages up to this time are already copied in (as context). */
+  seededThroughMs?: number;
 }
 
 export interface CloudBot {

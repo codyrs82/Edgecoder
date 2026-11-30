@@ -124,6 +124,13 @@ GitHub triggers poll every `CLOUD_BOTS_GITHUB_POLL_MS` (3 minutes):
 The first poll only records what's there. Events are deduplicated by id (the last 300 are kept in
 `github_state`). At most 5 events go into one run.
 
+## Failover shadows
+
+A desktop bit whose Mac is away continues as a hidden cloud bit (`config.failover`), run by the same
+worker under a lease ([cloud-workspaces.md](cloud-workspaces.md)). Shadows aren't listed, can't be
+opened or commanded through `/portal/api/bots/cloud/…` (404), don't count towards
+`CLOUD_BOTS_MAX_PER_ACCOUNT`, and open pull requests on `edgecoder/cloud/…` branches.
+
 ## Storage
 
 These are new portal tables. The owner must approve them before merge.

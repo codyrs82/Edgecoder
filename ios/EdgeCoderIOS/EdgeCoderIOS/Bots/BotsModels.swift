@@ -15,6 +15,19 @@ struct BotMachine: Decodable, Equatable, Identifiable {
     var canControl: Bool { online && controls == "on" }
 }
 
+/// Where a desktop bit runs and its status line, from the portal (docs/cloud-workspaces.md): on its
+/// machine, "Running in the cloud", or "Waiting for <Mac> …". Never "offline". Absent on an older portal.
+struct BotRunner: Decodable, Equatable {
+    /// "machine", "cloud", "grace" or "waiting".
+    let state: String
+    let text: String
+    let lastHeardMs: Double?
+    /// Messages go to the cloud while its Mac is away.
+    let canMessage: Bool?
+
+    var isAway: Bool { state != "machine" }
+}
+
 struct BotRun: Decodable, Equatable {
     let id: String?
     let trigger: String?
@@ -110,12 +123,14 @@ struct BotSummary: Decodable, Equatable, Identifiable {
     let agentId: String?
     /// A cloud bot's own settings (on its detail read).
     let cloud: CloudBotSettings?
+    /// A desktop bit's status line (on the list read).
+    let runner: BotRunner?
 
     enum CodingKeys: String, CodingKey {
         case botId = "id"
         case name, role, color, avatarShape, status, activity, enabled, folderName, schedule, runsToday, maxRunsPerDay
         case budgetCSatsPerDay, spentTodayCSats, held, lastRun, pending, queuedMessages, tail, machine
-        case runtime, agentId, cloud
+        case runtime, agentId, cloud, runner
     }
 
     /// The asset catalog image for its Bits avatar (Assets.xcassets/Bits), or nil for a classic shape.
@@ -424,6 +439,8 @@ struct BotDetailResponse: Decodable {
     let bot: BotSummary
     /// Absent for a cloud bot.
     let machine: BotMachine?
+    /// A desktop bit's status line; absent for a cloud bot or on an older portal.
+    let runner: BotRunner?
 }
 
 /// GET …/commands/:commandId: the command's state, read loosely (desktop relay or cloud).

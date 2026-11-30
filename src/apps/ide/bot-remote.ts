@@ -23,7 +23,8 @@
  * (approve_frontier / decline_frontier: the account must be the bot's owner).
  */
 
-import { basename } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
@@ -76,7 +77,37 @@ function remoteMessage(m: BotMessage, pendingIds: ReadonlySet<string>, chars: nu
   return capMessage({ id: m.id, role: m.role, content: m.content ?? "", atMs: m.atMs, ...(m.runId ? { runId: m.runId } : {}), ...(steps.length ? { steps } : {}), ...(served ? { served } : {}) }, chars);
 }
 
+const remoteCache = new Map<string, { atMs: number; value: string | null }>();
+
+/**
+ * The folder's GitHub origin as owner/repo, read from its git config (cached 5 minutes), or null.
+ * Only owner/repo leaves this Mac: a remote URL can carry a token.
+ */
+export function folderGithubRemote(folder: string | undefined, now = Date.now()): string | null {
+  if (!folder) return null;
+  const hit = remoteCache.get(folder);
+  if (hit && now - hit.atMs < 5 * 60_000) return hit.value;
+  let value: string | null = null;
+  try {
+    value = githubRemoteFromConfig(readFileSync(join(folder, ".git", "config"), "utf8"));
+  } catch {
+    value = null;
+  }
+  remoteCache.set(folder, { atMs: now, value });
+  if (remoteCache.size > 200) remoteCache.delete(remoteCache.keys().next().value!);
+  return value;
+}
+
+/** owner/repo of the "origin" remote in a git config file's text, when it's on github.com. */
+export function githubRemoteFromConfig(text: string): string | null {
+  const section = /\[remote "origin"\]([\s\S]*?)(?:\n\s*\[|$)/.exec(text)?.[1] ?? "";
+  const url = /^\s*url\s*=\s*(\S+)\s*$/m.exec(section)?.[1] ?? "";
+  const m = /github\.com[:/]([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/i.exec(url);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
 export function remoteSummary(b: BotView, messages: BotMessage[]): RemoteBotSummary {
+  const remote = b.repository ? null : folderGithubRemote(b.projectRoot);
   const pendingIds = new Set(b.pending.map((p) => p.callId));
   return {
     id: b.id,
@@ -91,6 +122,7 @@ export function remoteSummary(b: BotView, messages: BotMessage[]): RemoteBotSumm
     folderName: b.projectRoot ? basename(b.projectRoot) || b.projectRoot.slice(-60) : "",
     ...(b.setup ? { setup: { autoRequested: b.setup.requestedMode === "auto" } } : {}),
     ...(b.repository ? { repository: b.repository } : {}),
+    ...(remote ? { remote } : {}),
     ...(b.repo ? { repo: { state: b.repo.state, message: b.repo.message.slice(0, 300) } } : {}),
     schedule: b.schedule,
     heartbeatMinutes: b.heartbeatMinutes,
@@ -203,6 +235,10 @@ export function runRemoteBotCommand(bots: BotManager, botId: string, request: Bo
       }
       case "memory":
         return { status: "done", data: { memory: bots.memory(botId).slice(0, 8_000) } };
+      case "cloud_handback":
+        // From the portal's failover sweep (docs/cloud-workspaces.md): hold this bit's own runs, or
+        // take its work back with what the cloud said meanwhile.
+        return { status: "done", data: bots.cloudHandback(botId, request.args) };
     }
     return { status: "refused", error: "invalid_request" };
   } catch (err) {

@@ -14,7 +14,7 @@
 export const CODE_COMMON_JS = String.raw`
     var CODE_WORDS = {
       not_authenticated: "Your session ended. Sign in again.",
-      agent_not_connected: "Your Mac is offline. Open the EdgeCoder app on it to continue.",
+      agent_not_connected: "Waiting for your Mac: open the EdgeCoder app on it to continue.",
       coordinator_unreachable: "Couldn't reach the network just now. Try again in a moment.",
       relay_off: "Code from your phone is off on this Mac. Turn it on in the EdgeCoder app: Settings, Code from your phone, On.",
       view_only: "This Mac shares its sessions as View only. To reply from here, set Code from your phone to On in the EdgeCoder app's Settings.",
@@ -91,8 +91,9 @@ export const CODE_COMMON_JS = String.raw`
     /* Why a machine can't be read or driven from here, in plain words (null: it can). */
     function codeMachineNote(m, inSession) {
       if (!m) return "This Mac isn't one of yours, or it was removed from your account.";
-      if (!m.online && m.controls === "off") return m.name + " is offline, or Code from your phone is off on it. On the Mac, open the EdgeCoder app, then Settings, Code from your phone, and choose On.";
-      if (!m.online) return m.name + " is offline (last heard from " + codeAgo(m.updatedAtMs) + "). Open the EdgeCoder app on it to continue" + (inSession ? " this session." : "; what's below is from its last report.");
+      // Never "offline": the session waits for its Mac (docs/cloud-workspaces.md; Code in the cloud comes in Phase 2).
+      if (!m.online && m.controls === "off") return "Waiting for " + m.name + ": open the EdgeCoder app on it, then Settings, Code from your phone, and choose On.";
+      if (!m.online) return "Waiting for " + m.name + " (last heard " + codeAgo(m.updatedAtMs) + "). Open the EdgeCoder app on it to continue" + (inSession ? " this session." : "; what's below is from its last report.");
       if (m.controls === "off") return "Code from your phone is off on " + m.name + ". On the Mac, open the EdgeCoder app, then Settings, Code from your phone, and choose On.";
       if (m.controls === "view") return m.name + " shares its sessions as View only. To read and reply here, set Code from your phone to On in the EdgeCoder app's Settings.";
       return null;

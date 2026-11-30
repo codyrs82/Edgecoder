@@ -31,6 +31,19 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
         default: return { text: "Idle", tone: "muted" };
       }
     }
+    /* Where a bit runs, from the server's runner (docs/cloud-workspaces.md): null while it's on its
+       machine as usual (or a cloud bit); else "Running in the cloud" / "Waiting for <Mac> …". Never "offline". */
+    function botRunnerText(b) {
+      if (!b || b.runtime === "cloud") return null;
+      var r = b.runner;
+      if (r && r.state !== "machine") return r.text;
+      if (r || (b.machine && b.machine.online)) return null;
+      return "Waiting for " + ((b.machine && b.machine.machineName) || "its machine");
+    }
+    function botLastHeard(b) {
+      var ms = (b.runner && b.runner.lastHeardMs) || (b.machine && b.machine.reportedAtMs);
+      return ms ? "last heard " + botRelative(ms) : "";
+    }
     function botRelative(ms, now) {
       now = now || Date.now();
       var diff = ms - now, min = Math.round(Math.abs(diff) / 60000);
@@ -64,6 +77,7 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
       if (b.status === "needs_folder") return { text: "Needs folder · set it up in the EdgeCoder app on " + ((b.machine && b.machine.machineName) || "your machine"), tone: "warn" };
       if (!b.enabled) return { text: "Paused", tone: "muted" };
       if (b.status === "waiting_network") return { text: "Waiting for the network · retrying automatically", tone: "muted" };
+      if (b.held === "cloud") return { text: "Finishing a run in the cloud", tone: "accent" };
       if (b.status === "over_budget" || b.held === "budget") return { text: "Budget spent · resumes tomorrow", tone: "warn" };
       if (b.held === "run_cap") return { text: "Daily limit of " + (b.maxRunsPerDay || 48) + " runs reached · resumes tomorrow", tone: "warn" };
       var failed = b.status === "error" ? "Last run failed · " : "", tone = b.status === "error" ? "err" : "muted", n = b.nextRun;

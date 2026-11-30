@@ -133,11 +133,13 @@ describe("the Code page's browser helpers", () => {
     expect(note({ ...base, controls: "off" })).toContain("Code from your phone is off on MAW-MB-02");
     expect(note({ ...base, controls: "off" })).toContain("Settings, Code from your phone, and choose On");
     expect(note({ ...base, controls: "view" })).toContain("View only");
-    expect(note({ ...base, online: false })).toContain("is offline");
-    expect(note({ ...base, online: false, controls: "off" })).toContain("offline, or Code from your phone is off");
+    // Never "offline": the session waits for its Mac (docs/cloud-workspaces.md).
+    expect(note({ ...base, online: false })).toContain("Waiting for MAW-MB-02 (last heard");
+    expect(note({ ...base, online: false, controls: "off" })).toContain("Waiting for MAW-MB-02: open the EdgeCoder app on it, then Settings, Code from your phone");
+    expect(note({ ...base, online: false })).not.toMatch(/offline/i);
     expect(note(null)).toContain("isn't one of yours");
     expect(vm.runInContext(`codeErrorText(codeErr("relay_off"))`, ctx)).toContain("Code from your phone is off");
-    expect(vm.runInContext(`codeErrorText(codeErr("agent_not_connected"))`, ctx)).toContain("offline");
+    expect(vm.runInContext(`codeErrorText(codeErr("agent_not_connected"))`, ctx)).toContain("Waiting for your Mac");
   });
 });
 

@@ -105,7 +105,10 @@ count towards the 20-bit limit.
 - **Results**: replies go to the shadow's conversation; the bit's page on the web and iPhone shows
   the Mac's last messages followed by the cloud's. PRs go on `edgecoder/cloud/<branch>`.
 - **What it can't do**: no shell, no files, no unpushed local changes. The system prompt says so,
-  and the first cloud reply of each failover says the Mac's local changes aren't visible.
+  and the event that starts each failover says the Mac's changes that aren't on GitHub aren't
+  visible.
+- **Limits**: 20 messages a minute per account (each portal machine), the shadow's cSat budgets,
+  and the cloud bit worker's per-account concurrency.
 
 ## Phase 2: cloud workspaces for Code sessions (design)
 
