@@ -116,7 +116,12 @@ export class WorkspaceManager {
         name: id.replace(/_/g, "-"),
         region: this.d.config.region,
         image: this.d.config.image,
-        env: { WORKSPACE_ID: id, WORKSPACE_TOKEN_SHA256: createHash("sha256").update(secret).digest("hex") },
+        env: {
+          WORKSPACE_ID: id,
+          WORKSPACE_TOKEN_SHA256: createHash("sha256").update(secret).digest("hex"),
+          // Phase 2b: the sandboxed shell, and the package registries in the egress proxy.
+          ...(this.d.config.shell ? { WORKSPACE_SHELL: "on", WORKSPACE_EGRESS_PACKAGES: "on" } : {}),
+        },
         // Ids only: no account email, repository or file names in Fly's records.
         metadata: { edgecoder_workspace: id },
       });

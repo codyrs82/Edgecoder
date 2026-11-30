@@ -13,6 +13,7 @@
 
 import { createEgressProxy, allowedHosts } from "./egress-proxy.js";
 import { createExecutor } from "./executor.js";
+import { bubblewrapShell } from "./shell.js";
 
 const env = process.env;
 const mode = process.argv[2];
@@ -34,7 +35,8 @@ if (mode === "proxy") {
     workspaceId: env.WORKSPACE_ID,
     git: { proxy },
     owner,
-    shell: null,
+    // Phase 2b: the sandboxed shell, when the portal made the machine with it (WORKSPACE_SHELL=on).
+    shell: owner && on(env.WORKSPACE_SHELL) ? bubblewrapShell({ root, owner, proxy, packages: on(env.WORKSPACE_EGRESS_PACKAGES) }) : null,
   });
   server.listen(Number(env.WORKSPACE_PORT) || 8080, "0.0.0.0");
 } else {

@@ -64,6 +64,8 @@ export interface CodeFailoverDeps {
   account: (userId: string) => Promise<{ verified: boolean; funded: boolean }>;
   inference: CloudInference;
   caps: { sessionCSatsPerDay: number; accountCSatsPerDay: number; maxPerAccount: number; maxTotal: number };
+  /** Phase 2b: turns get run_shell (the workspace runs it sandboxed). */
+  shell?: boolean;
   now?: () => number;
   log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
 }
@@ -480,6 +482,7 @@ export class CodeFailover {
         approve,
         check,
         signal: ac.signal,
+        shell: !!this.d.shell,
       });
       // Commit and push what the turn changed (the push helper takes only edgecoder/cloud/*).
       let commits = 0;

@@ -17,6 +17,7 @@ import { backendChat, runAgentLoop, type ChatMessage, type ToolSchema } from "..
 import type { IdeStreamEvent, ToolName } from "../../apps/ide/tool-types.js";
 import { toolSteps, type RemoteToolStep } from "../../common/bot-relay.js";
 import type { ChatBackend } from "../../inference-api/types.js";
+import { shellNetwork } from "../../workspace/packages.js";
 import { editPolicy, FULL_ACCESS_NOTE, type SessionMode } from "./logic.js";
 
 export const CLOUD_FILE_TOOLS = ["read_file", "list_files", "search_files", "write_file", "edit_file", "git_status", "git_diff"] as const;
@@ -114,7 +115,8 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
     try {
       await t.check(name.replace(/_/g, " "));
       if (!offered.has(name)) out = { error: `${name} isn't available here${t.mode === "plan" ? " in Plan mode" : ""}.` };
-      else if ((WRITE_TOOLS.has(name) || name === SHELL_TOOL) && policy === "ask" && !(await t.approve({ callId: id, tool: name, detail: detailOf(name, args) }))) out = { error: "The owner denied this change." };
+      // File changes ask in Manual; shell commands ask in Manual and Accept edits (as on the Mac), and run in Auto.
+      else if (((WRITE_TOOLS.has(name) && policy === "ask") || (name === SHELL_TOOL && t.mode !== "auto")) && !(await t.approve({ callId: id, tool: name, detail: detailOf(name, args) }))) out = { error: "The owner denied this." };
       else out = { result: await callTool(t.workspace, name as CloudFileTool | typeof SHELL_TOOL, args) };
       if (!out.error && (WRITE_TOOLS.has(name) || name === SHELL_TOOL)) changed = true;
     } catch (err) {
@@ -186,7 +188,8 @@ async function callTool(ws: WorkspaceCaller, tool: CloudFileTool | typeof SHELL_
       return clip(r.diff) || "No changes.";
     }
     case SHELL_TOOL: {
-      const r = await ws.call<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }>("/v1/shell", { command: a.command, timeoutMs: a.timeoutMs });
+      const command = typeof a.command === "string" ? a.command : "";
+      const r = await ws.call<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }>("/v1/shell", { command, timeoutMs: a.timeoutMs, network: shellNetwork(command) });
       return `exit ${r.exitCode}${r.timedOut ? " (timed out)" : ""}\n${clip(r.stdout, 30_000)}${r.stderr ? `\n[stderr]\n${clip(r.stderr, 10_000)}` : ""}`;
     }
   }
