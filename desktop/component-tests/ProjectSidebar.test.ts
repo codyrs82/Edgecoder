@@ -15,7 +15,10 @@ vi.mock("../src/lib/api", () => ({
   portalWebUrl: (p = "") => p,
   ideProjectsExist: vi.fn(async (roots: string[]) => Object.fromEntries(roots.map((r) => [r, !fsState.missing.has(r)]))),
   ideRerootSessions: vi.fn(async () => []),
+  sessionRename: vi.fn(async () => ({})),
+  sessionDelete: vi.fn(async () => ({ ok: true })),
 }));
+import { sessionDelete, sessionRename } from "../src/lib/api";
 import { missingProjects } from "../src/lib/missing-projects";
 
 import ProjectSidebar from "../src/components/ProjectSidebar.svelte";
@@ -102,13 +105,13 @@ describe("ProjectSidebar", () => {
       onSelectSession,
     }));
     const website = await screen.findByRole("list", { name: "Live sessions in website" });
-    const row = within(website).getByRole("button", { name: /Fix the build/ });
+    const row = within(website).getByRole("button", { name: /^Fix the build/ });
     expect(row.getAttribute("aria-current")).toBe("true");
     expect(within(row).getByLabelText("live")).toBeTruthy();
     // Its folder shows as a project, with the session listed (not live: no badge).
     const other = await screen.findByRole("list", { name: "Live sessions in Edgecoder" });
     expect(within(other).queryByLabelText("live")).toBeNull();
-    await fireEvent.click(within(other).getByRole("button", { name: /Terminal only/ }));
+    await fireEvent.click(within(other).getByRole("button", { name: /^Terminal only/ }));
     expect(onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ id: "s2", projectRoot: "/Users/me/EdgeCoder/Edgecoder" }));
   });
 
@@ -117,9 +120,37 @@ describe("ProjectSidebar", () => {
       messages: 4, running: false, live: true, controller: null, clients: [{ clientId: "desk", kind: "desktop" as const }], pending: 0 };
     render(ProjectSidebar, props({ liveSessions: [sess] }));
     const list = await screen.findByRole("list", { name: "Live sessions in website" });
-    const row = within(list).getByRole("button", { name: /Idle but open/ });
+    const row = within(list).getByRole("button", { name: /^Idle but open/ });
     expect(within(row).queryByLabelText("live")).toBeNull();
     expect(within(row).getByText("3h")).toBeTruthy();
+  });
+});
+
+describe("ProjectSidebar: session row menu", () => {
+  const sess = (id: string, title: string) => ({ id, title, projectRoot: "/Users/me/EdgeCoder/website", branch: "main", model: "auto", origin: "terminal" as const, published: true, updatedAt: NOW - 60_000,
+    messages: 1, running: false, live: false, controller: null, clients: [], pending: 0 });
+
+  it("renames a session", async () => {
+    render(ProjectSidebar, props({ liveSessions: [sess("s4", "add on eline")] }));
+    await fireEvent.click(await screen.findByRole("button", { name: "More options for add on eline" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: /Rename/ }));
+    const input = screen.getByRole("textbox", { name: "Rename session" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "Add one-line comment" } });
+    await fireEvent.blur(input);
+    await waitFor(() => expect(sessionRename).toHaveBeenCalledWith("s4", "Add one-line comment"));
+    expect(await screen.findByRole("button", { name: /^Add one-line comment/ })).toBeTruthy();
+  });
+
+  it("deletes a session after a confirm, and tells the app", async () => {
+    const onSessionDeleted = vi.fn();
+    render(ProjectSidebar, props({ liveSessions: [sess("s5", "New session")], onSessionDeleted }));
+    await fireEvent.click(await screen.findByRole("button", { name: "More options for New session" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: /Delete/ }));
+    expect(sessionDelete).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("menuitem", { name: /Confirm delete/ }));
+    await waitFor(() => expect(sessionDelete).toHaveBeenCalledWith("s5"));
+    expect(onSessionDeleted).toHaveBeenCalledWith("s5");
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^New session/ })).toBeNull());
   });
 });
 
