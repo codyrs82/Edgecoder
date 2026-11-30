@@ -1,0 +1,236 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+/**
+ * The portal's side of cloud workspaces (docs/cloud-workspaces.md, Phase 2): one Fly Machine per
+ * workspace (one account, one Code session), made only by the Code failover (never through an API a
+ * client can call), suspended after 10 minutes without a tool call, destroyed after 24 hours idle or
+ * when the Mac takes the session back. The branch is the state.
+ *
+ * Each workspace has its own bearer secret: 32 random bytes, sealed in the portal database with
+ * PORTAL_BOT_SECRETS_KEY (bound to the workspace id); the machine gets only its SHA-256. Calls go to
+ * the executor through Fly's proxy (https://<app>.fly.dev, `fly-force-instance-id`), which starts a
+ * suspended machine on the first request.
+ *
+ * Caps: CLOUD_WORKSPACES_MAX_PER_ACCOUNT live workspaces per account (2), CLOUD_WORKSPACES_MAX_TOTAL
+ * across the service. Running time is metered and priced at CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE;
+ * with the session's model spend it counts towards the daily caps (logic.ts codeBlock).
+ */
+
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { BotSecrets } from "../cloud-bots/secrets.js";
+import type { FetchLike, FlyMachines } from "./fly.js";
+import { idleAction, utcDay, workspaceCostCSats, type WorkspaceConfig } from "./logic.js";
+import type { WorkspaceRow, WorkspaceStore } from "./store.js";
+
+export interface WorkspaceManagerDeps {
+  config: WorkspaceConfig;
+  store: WorkspaceStore;
+  /** null when FLY_WORKSPACES_TOKEN is unset: nothing is created. */
+  fly: Pick<FlyMachines, "create" | "waitFor" | "start" | "suspend" | "destroy" | "get"> | null;
+  secrets: BotSecrets;
+  /** Calls to the executor (tests: a fake). */
+  fetch?: FetchLike;
+  /** Where the executor is reached (default https://<app>.fly.dev). */
+  executorBase?: string;
+  now?: () => number;
+  log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
+}
+
+export type OpenResult = { ok: true; workspace: WorkspaceRow; created: boolean } | { ok: false; reason: "off" | "account_full" | "service_full" | "failed"; message: string };
+
+export class ExecutorError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+const binding = (id: string) => `workspace:${id}`;
+
+export class WorkspaceManager {
+  private readonly now: () => number;
+  private readonly fetch: FetchLike;
+  private sweeping = false;
+
+  constructor(private readonly d: WorkspaceManagerDeps) {
+    this.now = d.now ?? Date.now;
+    this.fetch = d.fetch ?? ((url, init) => fetch(url, init) as never);
+  }
+
+  /** Workspaces can be made: the flag is on, Fly is set up and secrets can be sealed. */
+  get available(): boolean {
+    return this.d.config.enabled && !!this.d.fly && this.d.secrets.enabled;
+  }
+
+  get store(): WorkspaceStore {
+    return this.d.store;
+  }
+
+  private get base(): string {
+    return (this.d.executorBase ?? `https://${this.d.config.app}.fly.dev`).replace(/\/$/, "");
+  }
+
+  async counts(userId: string): Promise<{ account: number; total: number }> {
+    const [account, total] = await Promise.all([this.d.store.countLive(userId), this.d.store.countLive()]);
+    return { account, total };
+  }
+
+  /** Today's spend (workspace time and model calls) of the session and of the account. */
+  async spentToday(userId: string, sessionKey: string): Promise<{ session: number; account: number }> {
+    const day = utcDay(this.now());
+    const [session, account] = await Promise.all([this.d.store.spentToday(userId, day, sessionKey), this.d.store.spentToday(userId, day)]);
+    return { session, account };
+  }
+
+  /**
+   * The session's workspace, made (and its repository cloned) if it has none. The caller holds the
+   * session's lease. `token` is the account's GitHub connection, used for the clone only.
+   */
+  async open(input: { userId: string; sessionKey: string; repo: string; branch: string | null; workBranch: string; leaseEpoch: number; token: string }): Promise<OpenResult> {
+    if (!this.available) return { ok: false, reason: "off", message: "Cloud workspaces aren't set up on this server." };
+    const existing = await this.d.store.liveForSession(input.userId, input.sessionKey);
+    if (existing) {
+      await this.d.store.update(existing.id, { leaseEpoch: input.leaseEpoch });
+      return { ok: true, workspace: { ...existing, leaseEpoch: input.leaseEpoch }, created: false };
+    }
+    const { account, total } = await this.counts(input.userId);
+    if (account >= this.d.config.maxPerAccount) return { ok: false, reason: "account_full", message: "Your other sessions are using the cloud." };
+    if (total >= this.d.config.maxTotal) return { ok: false, reason: "service_full", message: "The cloud is full right now." };
+
+    const id = `ws_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+    const secret = randomBytes(32).toString("base64url");
+    const nowMs = this.now();
+    const row: WorkspaceRow = {
+      id, userId: input.userId, sessionKey: input.sessionKey, machineId: null, state: "creating",
+      secretSealed: this.d.secrets.encrypt(secret, binding(id)), leaseEpoch: input.leaseEpoch, repo: input.repo, branch: input.branch,
+      workBranch: input.workBranch, createdAtMs: nowMs, lastUsedAtMs: nowMs, runningSinceMs: null, runningMs: 0, costCSats: 0,
+      dayStartMs: utcDay(nowMs), dayCSats: 0, endedAtMs: null,
+    };
+    // Another portal machine may have made it meanwhile (the unique index on live sessions).
+    if (!(await this.d.store.insert(row))) {
+      const raced = await this.d.store.liveForSession(input.userId, input.sessionKey);
+      return raced ? { ok: true, workspace: raced, created: false } : { ok: false, reason: "failed", message: "Couldn't record the workspace." };
+    }
+    try {
+      const m = await this.d.fly!.create({
+        name: id.replace(/_/g, "-"),
+        region: this.d.config.region,
+        image: this.d.config.image,
+        env: { WORKSPACE_ID: id, WORKSPACE_TOKEN_SHA256: createHash("sha256").update(secret).digest("hex") },
+        // Ids only: no account email, repository or file names in Fly's records.
+        metadata: { edgecoder_workspace: id },
+      });
+      await this.d.store.update(id, { machineId: m.id });
+      await this.d.fly!.waitFor(m.id, "started", 60);
+      const started = this.now();
+      await this.d.store.update(id, { state: "running", runningSinceMs: started, lastUsedAtMs: started });
+      const ready = { ...row, machineId: m.id, state: "running" as const, runningSinceMs: started, lastUsedAtMs: started };
+      await this.call(ready, "/v1/clone", { repo: input.repo, branch: input.branch, workBranch: input.workBranch, token: input.token }, 300_000);
+      this.d.log?.info({ workspace: id, machine: m.id }, "cloud_workspace_created");
+      return { ok: true, workspace: ready, created: true };
+    } catch (err) {
+      this.d.log?.warn({ workspace: id, err: (err as Error).message.slice(0, 200) }, "cloud_workspace_create_failed");
+      await this.destroy(id).catch(() => undefined);
+      return { ok: false, reason: "failed", message: "The cloud workspace couldn't start." };
+    }
+  }
+
+  /** One executor call (starting a suspended workspace first). Throws ExecutorError on an error answer. */
+  async call<T = Record<string, unknown>>(ws: WorkspaceRow, route: string, body: Record<string, unknown>, timeoutMs = 120_000): Promise<T> {
+    if (!ws.machineId || ws.state === "destroyed") throw new ExecutorError(410, "gone", "The workspace is gone.");
+    const secret = this.d.secrets.decrypt(ws.secretSealed, binding(ws.id));
+    if (!secret) throw new ExecutorError(500, "secret", "The workspace's secret doesn't open.");
+    const nowMs = this.now();
+    if (ws.state === "suspended") {
+      // Fly's proxy would start it too; starting it here meters the time from now.
+      await this.d.fly?.start(ws.machineId).catch(() => undefined);
+      await this.d.fly?.waitFor(ws.machineId, "started", 60).catch(() => undefined);
+      ws.state = "running";
+      ws.runningSinceMs = this.now();
+      await this.d.store.update(ws.id, { state: "running", runningSinceMs: ws.runningSinceMs });
+    }
+    ws.lastUsedAtMs = nowMs;
+    await this.d.store.update(ws.id, { lastUsedAtMs: nowMs });
+    const res = await this.fetch(`${this.base}${route}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "fly-force-instance-id": ws.machineId },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const out = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.status !== 200) throw new ExecutorError(res.status, String(out.error ?? "failed"), String(out.message ?? `workspace answered ${res.status}`).slice(0, 300));
+    return out as T;
+  }
+
+  /** Running time since it was last metered, priced, added to the row (and today's spend). */
+  private async meter(ws: WorkspaceRow, untilMs: number, extraCSats = 0): Promise<WorkspaceRow> {
+    const fresh = (await this.d.store.get(ws.id)) ?? ws;
+    const ranMs = fresh.state === "running" && fresh.runningSinceMs ? Math.max(0, untilMs - fresh.runningSinceMs) : 0;
+    const add = workspaceCostCSats(ranMs, this.d.config.cSatsPerVcpuMinute) + Math.max(0, extraCSats);
+    const day = utcDay(untilMs);
+    const patch = {
+      runningMs: fresh.runningMs + ranMs,
+      runningSinceMs: fresh.state === "running" ? untilMs : fresh.runningSinceMs,
+      costCSats: Math.round((fresh.costCSats + add) * 1000) / 1000,
+      dayStartMs: day,
+      dayCSats: Math.round(((fresh.dayStartMs === day ? fresh.dayCSats : 0) + add) * 1000) / 1000,
+    };
+    await this.d.store.update(ws.id, patch);
+    return { ...fresh, ...patch };
+  }
+
+  /** Model spend for a turn, counted with the workspace's time towards the daily caps. */
+  async addModelCost(workspaceId: string, cSats: number): Promise<void> {
+    const ws = await this.d.store.get(workspaceId);
+    if (ws && cSats > 0) await this.meter(ws, this.now(), cSats);
+  }
+
+  async suspend(id: string): Promise<void> {
+    const ws = await this.d.store.get(id);
+    if (!ws || ws.state !== "running") return;
+    const nowMs = this.now();
+    await this.meter(ws, nowMs);
+    if (ws.machineId) await this.d.fly?.suspend(ws.machineId);
+    await this.d.store.update(id, { state: "suspended", runningSinceMs: null });
+    this.d.log?.info({ workspace: id }, "cloud_workspace_suspended");
+  }
+
+  /** Destroy the machine (the row stays for its cost). Safe to repeat. */
+  async destroy(id: string): Promise<void> {
+    const ws = await this.d.store.get(id);
+    if (!ws || ws.state === "destroyed") return;
+    const nowMs = this.now();
+    await this.meter(ws, nowMs);
+    if (ws.machineId) await this.d.fly?.destroy(ws.machineId);
+    await this.d.store.update(id, { state: "destroyed", runningSinceMs: null, endedAtMs: nowMs, secretSealed: null });
+    this.d.log?.info({ workspace: id }, "cloud_workspace_destroyed");
+  }
+
+  /** The Mac took the session back: its workspace goes. */
+  async destroyForSession(userId: string, sessionKey: string): Promise<void> {
+    const ws = await this.d.store.liveForSession(userId, sessionKey);
+    if (ws) await this.destroy(ws.id);
+  }
+
+  /** Meter running workspaces, suspend idle ones (10 min), destroy long-idle ones (24 h). */
+  async sweep(busy: (ws: WorkspaceRow) => boolean = () => false): Promise<void> {
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      const nowMs = this.now();
+      for (const ws of await this.d.store.listLive(500)) {
+        const action = idleAction({ state: ws.state, lastUsedAtMs: ws.lastUsedAtMs, nowMs, busy: busy(ws) });
+        try {
+          if (action === "destroy") await this.destroy(ws.id);
+          else if (action === "suspend") await this.suspend(ws.id);
+          else if (ws.state === "running") await this.meter(ws, nowMs);
+          else if (ws.state === "creating" && nowMs - ws.createdAtMs > 10 * 60_000) await this.destroy(ws.id);
+        } catch (err) {
+          this.d.log?.warn({ workspace: ws.id, err: (err as Error).message.slice(0, 200) }, "cloud_workspace_sweep_failed");
+        }
+      }
+    } finally {
+      this.sweeping = false;
+    }
+  }
+}

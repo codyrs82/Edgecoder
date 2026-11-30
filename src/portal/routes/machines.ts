@@ -33,6 +33,8 @@ export interface MachineRoutesDeps {
   cloud?: import("./cloud-bots.js").CloudBotService | null;
   /** Cloud failover for desktop bits (cloud-failover/service.ts, docs/cloud-workspaces.md). */
   failover?: import("../cloud-failover/service.js").CloudFailover | null;
+  /** Code sessions in a cloud workspace while their Mac is away (cloud-workspaces/code-failover.ts). */
+  codeFailover?: import("../cloud-workspaces/code-failover.js").CodeFailover | null;
   /** The newest agent release version (agent-release.ts), or null when unknown. */
   latestAgentVersion?: () => string | null;
 }

@@ -66,6 +66,8 @@ export class CodeRelayAgent {
   private readonly replay = new CommandReplayGuard();
   private lastHash = "";
   private lastSentMs = 0;
+  /** The coordinator refused the newer project fields once: send the older shape. */
+  private legacyProjects = false;
   private timer: NodeJS.Timeout | undefined;
   private polling: Promise<void> | null = null;
   private readonly recent = { change: [] as number[], read: [] as number[], create: [] as number[] };
@@ -126,11 +128,26 @@ export class CodeRelayAgent {
       const hash = createHash("sha256").update(text).digest("hex");
       const now = this.now();
       if (!force && hash === this.lastHash && now - this.lastSentMs < CODE_HEARTBEAT_MS) return;
+      // A coordinator from before cloud workspaces refuses projects with remote/ahead/dirty: send the
+      // older shape to it from then on (until this agent restarts).
+      const legacy = (s: CodeSnapshot): CodeSnapshot => ({ ...s, projects: s.projects.map(({ projectId, name, parent, branch }) => ({ projectId, name, parent, ...(branch ? { branch } : {}) })) });
+      const extended = out.projects.some((p) => p.remote !== undefined || p.ahead !== undefined || p.dirty !== undefined);
       try {
-        await this.deps.report({ snapshot: out });
+        await this.deps.report({ snapshot: this.legacyProjects ? legacy(out) : out });
         this.lastHash = hash;
         this.lastSentMs = now;
       } catch (e) {
+        if (extended && !this.legacyProjects) {
+          this.legacyProjects = true;
+          try {
+            await this.deps.report({ snapshot: legacy(out) });
+            this.lastHash = hash;
+            this.lastSentMs = now;
+            return;
+          } catch {
+            /* reported below */
+          }
+        }
         this.log(`code report failed: ${String(e).slice(0, 160)}`);
       }
     })().finally(() => {

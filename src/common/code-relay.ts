@@ -59,7 +59,15 @@ export interface CodeProject {
   name: string;
   parent: string;
   branch?: string;
+  /** The folder's GitHub origin as owner/repo (only github.com; never a URL with credentials). */
+  remote?: string;
+  /** Commits on the branch that aren't on its upstream, and whether there are uncommitted changes (cloud workspaces). */
+  ahead?: number;
+  dirty?: boolean;
 }
+
+/** owner/repo, as `CodeProject.remote` carries it. */
+export const CODE_PROJECT_REMOTE_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 
 /** One visible session's summary (src/apps/ide/code-remote.ts RemoteSessionSummary). */
 export interface CodeSessionSummary {

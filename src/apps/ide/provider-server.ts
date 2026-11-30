@@ -54,7 +54,8 @@ import { AUTO_MODEL_ID, AUTO_POLICIES, autoPolicyFromEnv, isUnpinnedModel, route
 import { ChatBackendError, type ChatBackend } from "../../inference-api/types.js";
 import { ATTACHMENT_BODY_LIMIT, attachmentsSchema, withAttachments } from "./attachments.js";
 import { checkProject } from "./diagnostics.js";
-import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted } from "./workspace-trust.js";
+import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted, trustedProjectRoots } from "./workspace-trust.js";
+import { cachedFolderGitInfo, cloudBranchWebUrl, githubRepoForBit, pullCloudBranch } from "./cloud-branch.js";
 import { registerCodeRemoteRoutes } from "./code-remote.js";
 import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./desktop-chats.js";
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
@@ -2241,7 +2242,20 @@ registerSandboxRoutes(app);
 registerDesktopChatRoutes(app, sessions);
 registerTentacleRoutes(app, sessions, tentacles, { isChat: (id) => chatHelpers.has(id) && !sessions.peek(id) });
 // Coding sessions driven from the phone, this Mac's side (code-remote.ts): trusted folders only, no paths out.
-registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch });
+registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
+
+// Cloud workspaces hand-back (docs/cloud-workspaces.md, Phase 2), from the desktop only: Pull the
+// edgecoder/cloud/* branch a Code session's cloud turns pushed into its folder (a trusted project),
+// only on a clean checkout. Never on its own.
+app.post("/v1/ide/code/cloud-branch/pull", async (req, reply) => {
+  const b = z.object({ projectRoot: z.string().min(1).max(4_096), branch: z.string().min(1).max(255) }).strict().safeParse(req.body ?? {});
+  if (!b.success) return reply.code(400).send({ error: "bad_request" });
+  const root = trustedProjectRoots().find((r) => r === b.data.projectRoot);
+  if (!root) return reply.code(403).send({ error: "not_trusted", message: "That folder isn't one of your Code projects." });
+  const r = await pullCloudBranch(root, b.data.branch);
+  const repo = githubRepoForBit(undefined, root);
+  return reply.send({ ...r, url: cloudBranchWebUrl({ branch: b.data.branch }, repo) });
+});
 
 // Settings → Active work, Tasks and Logs (activity-routes.ts).
 registerActivityRoutes(app, {

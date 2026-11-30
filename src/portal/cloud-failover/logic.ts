@@ -187,6 +187,45 @@ export interface FailoverAccountState {
   /** The last epoch handed out (each new lease is one more). */
   epoch: number;
   leases: Record<string, Lease>;
+  /** Code sessions in the cloud (Phase 2), by their synced conversation id (cloud-workspaces/code-failover.ts). */
+  code?: Record<string, CodeLease>;
+  /** Messages from the web or the phone waiting for a Code session's grace period, by conversation id. */
+  codeQueue?: Record<string, CodeQueued>;
+}
+
+/** A Code session's cloud lease (Phase 2): one runner at a time, as for bits. */
+export interface CodeLease {
+  holder: "cloud";
+  epoch: number;
+  sinceMs: number;
+  untilMs: number;
+  agentId: string;
+  sessionId: string;
+  machineName: string;
+  repo: string;
+  /** The branch the Mac last reported (null: the default branch), and the cloud's own. */
+  branch: string | null;
+  workBranch: string;
+  /** The session's mode on the Mac (Full access runs as Auto). */
+  mode: string;
+  turns: number;
+  commits: number;
+  /** A message is waiting (the newest one's time). */
+  pendingAtMs: number | null;
+  /** The first cloud message ("Continuing from …") is in the conversation. */
+  noted?: boolean;
+  /** A turn running on some portal machine (renewed while it works). */
+  turn?: { id: string; startedAtMs: number; untilMs: number; activity?: string } | null;
+  /** The Mac is back (or the owner pressed Stop): the running turn stops at its next step. */
+  cancel?: boolean;
+  /** A file change waiting for the owner (Manual mode). */
+  approval?: { callId: string; tool: string; detail: string; askedAtMs: number; answer?: boolean } | null;
+}
+
+export interface CodeQueued {
+  agentId: string;
+  sessionId: string;
+  atMs: number;
 }
 
 export function emptyAccountState(): FailoverAccountState {
@@ -202,7 +241,26 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
       if (l && typeof l === "object" && (l as Lease).holder === "cloud" && Number.isFinite((l as Lease).epoch) && typeof (l as Lease).shadowBotId === "string") leases[k] = l as Lease;
     }
   }
-  return { v: 1, enabled: s.enabled !== false, epoch: Number.isFinite(s.epoch) ? Number(s.epoch) : 0, leases };
+  const code: Record<string, CodeLease> = {};
+  if (s.code && typeof s.code === "object") {
+    for (const [k, l] of Object.entries(s.code)) {
+      if (l && typeof l === "object" && l.holder === "cloud" && Number.isFinite(l.epoch) && typeof l.agentId === "string" && typeof l.sessionId === "string" && typeof l.workBranch === "string") code[k] = l;
+    }
+  }
+  const codeQueue: Record<string, CodeQueued> = {};
+  if (s.codeQueue && typeof s.codeQueue === "object") {
+    for (const [k, q] of Object.entries(s.codeQueue)) {
+      if (q && typeof q === "object" && typeof q.agentId === "string" && typeof q.sessionId === "string" && Number.isFinite(q.atMs)) codeQueue[k] = q;
+    }
+  }
+  return {
+    v: 1,
+    enabled: s.enabled !== false,
+    epoch: Number.isFinite(s.epoch) ? Number(s.epoch) : 0,
+    leases,
+    ...(Object.keys(code).length ? { code } : {}),
+    ...(Object.keys(codeQueue).length ? { codeQueue } : {}),
+  };
 }
 
 export const leaseKey = (agentId: string, botId: string) => `${agentId}/${botId}`;
