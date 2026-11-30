@@ -28,6 +28,8 @@ RUN apt-get update \
   && groupadd --gid 2000 ws && useradd --uid 2000 --gid ws --create-home --home-dir /home/ws --shell /bin/bash ws
 WORKDIR /app
 COPY --from=build /app/dist/workspace ./dist/workspace
+# Phase 2b: the shell uses the Mac's Auto sandbox profile (bwrapArgs), the same file (Node builtins only).
+COPY --from=build /app/dist/apps/ide/sandbox.js ./dist/apps/ide/sandbox.js
 RUN printf '{"type":"module"}\n' > /app/package.json
 COPY docker/workspace/nftables.conf /etc/workspace/nftables.conf
 COPY docker/workspace/entrypoint.sh /usr/local/bin/workspace-entrypoint

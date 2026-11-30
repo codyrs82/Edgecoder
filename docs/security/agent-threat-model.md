@@ -349,6 +349,15 @@ servers ([docs/cloud-workspaces.md](../cloud-workspaces.md), Phase 2; off unless
   that runs with repository secrets). File tools also refuse `.github/` writes, never touch `.git/`
   (hooks there would run as root on commit; git runs with `core.hooksPath=/dev/null` anyway) and
   refuse paths that leave the checkout, symlinks included.
+- **The shell (Phase 2b, `CLOUD_WORKSPACES_SHELL`).** Commands run as the unprivileged `ws` user
+  (`setpriv --no-new-privs`, no capabilities) inside bubblewrap with the Mac's Auto profile:
+  read-only `/`, the checkout and a temp folder writable, `.git` and `.github` read-only, new PID
+  namespace (the executor and its token aren't visible), no network. Only a plain package install
+  shares the network, and then only towards the egress proxy (registries and GitHub); nftables
+  drops everything else `ws` sends, DNS included. The executor decides that again itself, so the
+  portal's flag can't be forged into network access for other commands. Residual risk: a package's
+  install script runs with the registries reachable, so it can fetch more packages but reach no
+  other host.
 - **Who gets one.** Only the failover creates a workspace (no API starts one), for accounts with a
   verified email and at least `CLOUD_WORKSPACES_MIN_BALANCE_CSATS`; 2 per account and
   `CLOUD_WORKSPACES_MAX_TOTAL` across the service; 100 cSats per session and 500 per account a day.

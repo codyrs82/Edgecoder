@@ -97,6 +97,7 @@ export function createCloudWorkspaces(deps: {
     },
     inference: deps.inference,
     caps: { sessionCSatsPerDay: config.sessionCSatsPerDay, accountCSatsPerDay: config.accountCSatsPerDay, maxPerAccount: config.maxPerAccount, maxTotal: config.maxTotal },
+    shell: config.shell,
     log,
   });
   return { manager, codeFailover };
