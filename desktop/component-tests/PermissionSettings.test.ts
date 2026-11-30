@@ -25,9 +25,9 @@ describe("Settings → default permission mode", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toMatch(/runs commands, edits, installs and pushes without asking/);
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(defaultMode()).toBe("auto-edits");
+    expect(defaultMode()).toBe("auto");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByRole("combobox", { name: "Default permission mode" }).textContent).toContain("Accept edits");
+    expect(screen.getByRole("combobox", { name: "Default permission mode" }).textContent).toContain("Auto");
 
     await choose("Full access");
     await fireEvent.click(await screen.findByRole("button", { name: "Make it the default" }));

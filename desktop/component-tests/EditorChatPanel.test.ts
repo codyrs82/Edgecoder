@@ -109,9 +109,9 @@ describe("EditorChatPanel and projects", () => {
     expect(within(pill).getByRole("button", { name: "Add files" })).toBeTruthy();
     expect(within(pill).getByRole("button", { name: "Send message" })).toBeTruthy();
     const controls = screen.getByTestId("composer-controls");
-    // New chats start in Settings' default (Accept edits).
-    expect(within(controls).getByRole("button", { name: "Accept edits" }).getAttribute("aria-haspopup")).toBe("listbox");
-    expect(within(controls).getByRole("button", { name: /Auto/ }).getAttribute("title")).toMatch(/^Choose the model/);
+    // New chats start in Settings' default (Auto).
+    expect(within(controls).getByRole("button", { name: "Auto" }).getAttribute("aria-haspopup")).toBe("listbox");
+    expect(within(controls).getByRole("button", { name: /^Auto\b.+/ }).getAttribute("title")).toMatch(/^Choose the model/);
     expect(within(pill).queryByRole("checkbox")).toBeNull();
   });
 
@@ -147,7 +147,7 @@ describe("EditorChatPanel and projects", () => {
       onEvent({ type: "text", content: "Plan:\n1. Add footer.html\n2. Link it" });
     });
     render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site" });
-    await fireEvent.click(await screen.findByRole("button", { name: "Accept edits" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Auto" }));
     await fireEvent.keyDown(screen.getByRole("listbox"), { key: "4" });
     expect(screen.getByRole("button", { name: "Plan" })).toBeTruthy();
     const box = screen.getByRole("textbox");

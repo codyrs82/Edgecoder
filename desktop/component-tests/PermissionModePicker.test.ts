@@ -72,8 +72,8 @@ describe("mode persistence and mapping", () => {
     expect(uiMode("nonsense")).toBe("manual");
   });
 
-  it("keeps the default for new chats (Settings → General), Accept edits until changed", () => {
-    expect(defaultMode()).toBe("auto-edits");
+  it("keeps the default for new chats (Settings → General), Auto until changed", () => {
+    expect(defaultMode()).toBe("auto");
     setDefaultMode("plan");
     expect(defaultMode()).toBe("plan");
   });
