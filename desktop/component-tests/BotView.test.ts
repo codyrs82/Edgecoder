@@ -111,6 +111,14 @@ describe("BotView header", () => {
     expect(document.querySelector(".status-line")?.textContent).toBe("Every 30 minutes");
   });
 
+  it("back from the cloud with a branch: asks to pull it on the bit; without one, no ask", () => {
+    setup(harry({ status: "idle", lastRun: undefined, cloudBranch: { branch: "edgecoder/cloud/fix", epoch: 1, atMs: 1 } }));
+    expect(within(screen.getByTestId("cloud-branch-ask")).getByText("Continued in the cloud: pull its branch?")).toBeTruthy();
+    cleanup();
+    setup(harry({ status: "idle", lastRun: undefined }));
+    expect(screen.queryByTestId("cloud-branch-ask")).toBeNull();
+  });
+
   it("shows when it next works on its own", () => {
     setup(harry({ status: "idle", lastRun: undefined, schedule: "", nextRun: { kind: "heartbeat", atMs: Date.now() + 12 * 60_000 } }));
     const st = screen.getByTestId("bot-auto-status");

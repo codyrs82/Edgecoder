@@ -2252,6 +2252,40 @@ export const botHistory = (id: string) => fsCall<{ runs: BotRun[] }>("GET", botP
 export const setupBotFolder = (id: string, body: { choice: "default"; allowAuto?: boolean } | { choice: "path"; path: string; allowAuto?: boolean }) =>
   fsCall<{ bot: Bot }>("POST", botPath(id, "/folder"), body).then((r) => r.bot);
 export const syncBotRepository = (id: string) => fsCall<{ bot: Bot }>("POST", botPath(id, "/repository/sync"), {}).then((r) => r.bot);
+/** What Pull on "Continued in the cloud: pull its branch?" did (src/apps/ide/cloud-branch.ts). */
+export type CloudBranchPull =
+  | { ok: true; branch: string; message: string; url?: string | null; bot: Bot }
+  | { ok: false; reason: "not_git" | "dirty" | "fetch_failed" | "checkout_failed"; message: string; dirty?: string[]; url?: string | null; bot: Bot };
+/** Pull the cloud's branch into the bit's folder (only on a clean checkout). */
+export const pullBotCloudBranch = (id: string) => fsCall<CloudBranchPull>("POST", botPath(id, "/cloud-branch/pull"), {});
+/** "Not now": forget the ask (the branch stays on GitHub). */
+export const dismissBotCloudBranch = (id: string) => fsCall<{ bot: Bot }>("POST", botPath(id, "/cloud-branch/dismiss"), {}).then((r) => r.bot);
+
+/** The account's cloud failover switch (portal GET/PUT /portal/api/cloud-failover; docs/cloud-workspaces.md). */
+export interface CloudFailoverSettings {
+  serverEnabled: boolean;
+  enabled: boolean;
+  github?: boolean;
+  graceMinutes?: number;
+  messageGraceMinutes?: number;
+}
+export async function getCloudFailover(): Promise<CloudFailoverSettings> {
+  const res = await fetch(`${portalBase()}/portal/api/cloud-failover`, { headers: { ...authHeaders() }, credentials: "include", signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`cloud failover: ${res.status}`);
+  return (await res.json()) as CloudFailoverSettings;
+}
+export async function setCloudFailover(enabled: boolean): Promise<CloudFailoverSettings> {
+  const res = await fetch(`${portalBase()}/portal/api/cloud-failover`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    credentials: "include",
+    body: JSON.stringify({ enabled }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = (await res.json().catch(() => ({}))) as CloudFailoverSettings & { message?: string; error?: string };
+  if (!res.ok) throw new Error(body.message || body.error || `cloud failover: ${res.status}`);
+  return body;
+}
 /** `session`: "Allow for this run" (approves it and later calls of its kind until the run ends). */
 export const approveBotCall = (id: string, callId: string, approved: boolean, always = false, forRun = false, session = false) =>
   fsCall<{ ok: boolean; bot: Bot }>("POST", botPath(id, "/approve"), { callId, approved, ...(always ? { always: true } : {}), ...(forRun ? { forRun: true } : {}), ...(approved && session ? { session: true } : {}) });

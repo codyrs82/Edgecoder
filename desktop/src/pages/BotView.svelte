@@ -9,6 +9,7 @@
   import QuoteSelection from "../components/QuoteSelection.svelte";
   import BotAvatar from "../components/BotAvatar.svelte";
   import BotFolderSetup from "../components/BotFolderSetup.svelte";
+  import CloudBranchAsk from "../components/CloudBranchAsk.svelte";
   import ToolArgs from "../components/ToolArgs.svelte";
   import ServiceNotice from "../components/ServiceNotice.svelte";
   import { connectivity } from "../lib/connectivity";
@@ -450,6 +451,11 @@
   {#if bot.setup}
     <!-- Made on the web: nothing runs until a folder is chosen here (#409). -->
     <BotFolderSetup {bot} onDone={() => void refreshBots()} />
+  {/if}
+
+  {#if bot.cloudBranch}
+    <!-- Continued in the cloud while this Mac was away: pull its branch? (docs/cloud-workspaces.md) -->
+    <CloudBranchAsk {bot} onChange={() => void refreshBots()} />
   {/if}
 
   {#if view === "chat" && notice}
