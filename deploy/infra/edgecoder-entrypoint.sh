@@ -4,7 +4,7 @@
 # mounted read-only at /lnd. The coordinator wants it hex-encoded in LND_MACAROON_HEX
 # (src/economy/lightning.ts), so: wait for lnd's TLS cert and macaroon to exist (they appear
 # once the wallet is created by scripts/infra-bootstrap.sh), hex-encode, export, exec.
-# Runs as user `node` in node:22-bookworm-slim: POSIX sh, coreutils `od`, no xxd.
+# Runs as user `node` in node:26-bookworm-slim: POSIX sh, coreutils `od`, no xxd.
 set -eu
 
 macaroon="${LND_MACAROON_PATH:-/lnd/data/chain/bitcoin/${LND_NETWORK:-signet}/admin.macaroon}"

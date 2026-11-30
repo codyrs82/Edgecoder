@@ -31,7 +31,7 @@ updates:
     labels: [dependencies, github-actions]
     groups:
       actions: { patterns: ["*"] }
-  # #84: base images are pinned by digest; this entry keeps the pins moving so Node 22 and
+  # #84: base images are pinned by digest; this entry keeps the pins moving so Node 26 and
   # Debian security patches reach rebuilds. One entry with `directories:` and one group means
   # every image bump across all five folders lands in a single PR, and
   # tests/repo/docker-digests.test.ts fails if the node digest ever differs between Dockerfiles.
@@ -46,3 +46,8 @@ updates:
     labels: [dependencies, docker]
     groups:
       base-images: { patterns: ["*"] }
+    # A Node major moves .nvmrc, engines, CI and native modules with it (see the Node 26 PR, which
+    # replaced #568), so it is done by hand; digests and minors within node:26 still come through.
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
