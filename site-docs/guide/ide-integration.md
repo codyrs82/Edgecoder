@@ -18,8 +18,31 @@ hidden, the switch moves to the title bar.
   Monaco editor (the engine behind VS Code), a file explorer and a chat panel. Sessions started from
   `edgecoder code`, the iPhone app or the website show here too, with a remote-computer icon.
 
-Chats are kept in IndexedDB, so they survive restarts. Deleting a chat removes it for good, even
-the one that is open. If a delete fails, the chat stays and an error says so.
+Deleting a chat removes it for good, here and on your account, even the one that is open. If a
+delete fails, the chat stays and an error says so.
+
+### Where chats are kept
+
+- **On this computer** (IndexedDB). A reply is saved while it streams: your message at once, the
+  reply so far at most every 2 seconds and at every tool call or approval. If the app closes
+  mid-reply (a crash, a quit, an update restart), the chat reopens with the reply so far marked
+  **Interrupted** and a **Continue** button that asks the model to carry on.
+- **On your account**, while you're signed in. Chat and Code conversations are written through to
+  the portal about 2 seconds after each change, including a reply that is still streaming. Changes
+  made offline wait in a queue and are sent when the portal is reachable again. On launch, and
+  when you open a chat, the app pulls anything newer, so edgecoder.io, a reinstall or another Mac
+  sees the same history. Each message is matched by its id; when two copies differ, the one
+  written last wins.
+- What is synced: the messages, their tool calls and results (each tool event is cut to 16 KB, so
+  long command output is shortened), the chat's title, project folder and permission mode. File
+  contents only go where they are already part of a message. Content is encrypted at rest on the
+  portal, like web chat.
+- A chat belongs to the account that was signed in when it was first saved; it never syncs to
+  another account. Nothing syncs while signed out. Chats synced from the app are never included
+  in **Share my chats to help improve EdgeCoder**.
+- Updates don't restart the app while a reply streams, waits for your approval, or has helpers
+  working, while you have unsent text in a message box, or for 2 minutes after a reply finishes
+  while the window is in front.
 
 With **Code from your phone** on (Settings), each Code view chat can also be read and continued
 from the iPhone app and from **Code** on edgecoder.io. See [iOS app: Code](/guide/ios-app#code).
@@ -70,7 +93,7 @@ Beyond Chat and Editor, the desktop app includes:
 
 ### Storage
 
-- **IndexedDB** for conversation persistence
+- **IndexedDB** for conversation persistence, synced with your account (see "Where chats are kept")
 - **localStorage** for user settings and UI state
 
 ### Launching the desktop app

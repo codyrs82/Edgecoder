@@ -20,7 +20,7 @@ vi.mock("idb", () => ({
 const api = vi.hoisted(() => ({ forgetCodeChat: vi.fn(async () => ({ removed: true })) }));
 vi.mock("../src/lib/api", () => api);
 
-import { deleteConversation, isDeletedConversation, listConversations, loadConversation, renameConversation, saveConversation } from "../src/lib/chat-store";
+import { deleteConversation, isDeletedConversation, listConversations, loadConversation, renameConversation, saveConversation, setChatStoreListener, writeSyncedConversation } from "../src/lib/chat-store";
 
 let seq = 0;
 const chat = (title: string): Conversation => ({ id: `c${++seq}`, title, messages: [{ id: `m${seq}`, role: "user", content: title, timestamp: 1 }], createdAt: 1, updatedAt: seq, source: "editor" });
@@ -72,5 +72,27 @@ describe("chat-store delete", () => {
     expect(api.forgetCodeChat).not.toHaveBeenCalled();
     await saveConversation({ ...open, title: "Stays, edited" });
     expect((await loadConversation(open.id))?.title).toBe("Stays, edited");
+  });
+});
+
+describe("chat-store and the account sync (chat-cloud.ts)", () => {
+  it("tells the sync about saves and deletes; a delete that came from the sync isn't sent back", async () => {
+    const saved: string[] = [];
+    const deleted: string[] = [];
+    setChatStoreListener({ saved: (c) => saved.push(c.title), deleted: (id) => deleted.push(id) });
+    try {
+      const a = chat("Synced");
+      const b = chat("Deleted elsewhere");
+      await saveConversation(a);
+      await saveConversation(b);
+      await writeSyncedConversation({ ...a, title: "Pulled" });
+      expect(saved).toEqual(["Synced", "Deleted elsewhere"]);
+      expect((await loadConversation(a.id))?.title).toBe("Pulled");
+      await deleteConversation(a.id);
+      await deleteConversation(b.id, { fromSync: true });
+      expect(deleted).toEqual([a.id]);
+    } finally {
+      setChatStoreListener(null);
+    }
   });
 });

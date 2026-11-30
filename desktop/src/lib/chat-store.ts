@@ -1,13 +1,16 @@
 import { openDB, type IDBPDatabase } from "idb";
 import type { ChatMessage, Conversation } from "./types";
+import type { SyncRecord } from "./chat-sync";
 
 // ---------------------------------------------------------------------------
 // IndexedDB persistence
 // ---------------------------------------------------------------------------
 
 const DB_NAME = "edgecoder-chat";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "conversations";
+/** Per chat: what the account sync last pushed and whose account it is (chat-sync.ts SyncRecord). */
+const SYNC_STORE = "cloud-sync";
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -18,10 +21,43 @@ function getDb() {
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME, { keyPath: "id" });
         }
+        if (!db.objectStoreNames.contains(SYNC_STORE)) {
+          db.createObjectStore(SYNC_STORE, { keyPath: "id" });
+        }
       },
     });
   }
   return dbPromise;
+}
+
+/** Told about every save and delete (the account sync, chat-cloud.ts, pushes them). */
+export interface ChatStoreListener {
+  saved(c: Conversation): void;
+  deleted(id: string): void;
+}
+let listener: ChatStoreListener | null = null;
+export function setChatStoreListener(l: ChatStoreListener | null): void {
+  listener = l;
+}
+
+export async function getSyncRecord(id: string): Promise<SyncRecord | undefined> {
+  const db = await getDb();
+  return db.get(SYNC_STORE, id);
+}
+export async function putSyncRecord(r: SyncRecord): Promise<void> {
+  const db = await getDb();
+  await db.put(SYNC_STORE, JSON.parse(JSON.stringify(r)));
+}
+export async function deleteSyncRecord(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete(SYNC_STORE, id);
+}
+
+/** A copy from the account sync: saved without being pushed back. */
+export async function writeSyncedConversation(convo: Conversation): Promise<void> {
+  const db = await getDb();
+  if (deletedIds.has(convo.id)) return;
+  await db.put(STORE_NAME, JSON.parse(JSON.stringify(convo)));
 }
 
 /**
@@ -42,6 +78,7 @@ export async function saveConversation(convo: Conversation): Promise<void> {
   // Strip Svelte 5 reactive proxies — IndexedDB's structured clone can't handle them
   const plain = JSON.parse(JSON.stringify(convo));
   await db.put(STORE_NAME, plain);
+  listener?.saved(plain);
 }
 
 export async function loadConversation(id: string): Promise<Conversation | undefined> {
@@ -55,7 +92,11 @@ export async function listConversations(): Promise<Conversation[]> {
   return all.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function deleteConversation(id: string): Promise<void> {
+/**
+ * Delete a chat here and on your account. `fromSync`: it was deleted on another device (the
+ * account sync found it gone), so only this copy goes.
+ */
+export async function deleteConversation(id: string, opts: { fromSync?: boolean } = {}): Promise<void> {
   // Marked first, so a save already on its way (an open chat's autosave) can't recreate it.
   deletedIds.add(id);
   let convo: Conversation | undefined;
@@ -70,6 +111,8 @@ export async function deleteConversation(id: string): Promise<void> {
   }
   // A Code view chat's mirror for your phone (code-chat-mirror.ts) goes with it.
   if (convo?.source === "editor") void import("./api").then((api) => api.forgetCodeChat(id)).catch(() => {});
+  // And its copy on your account (chat-cloud.ts).
+  if (!opts.fromSync) listener?.deleted(id);
 }
 
 export async function renameConversation(id: string, newTitle: string): Promise<void> {

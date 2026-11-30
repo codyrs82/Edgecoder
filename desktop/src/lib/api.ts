@@ -613,6 +613,40 @@ export async function portalDeleteConversation(
   if (!res.ok) throw new Error(`Delete conversation failed: ${res.status}`);
 }
 
+// Chat sync with your account (chat-cloud.ts, site-docs/guide/ide-integration.md, "Where chats are kept"). Failures throw an error with
+// the HTTP status (0: no answer), so the sync can tell offline from deleted or refused.
+async function portalSyncCall<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (!loadSessionToken()) throw Object.assign(new Error("signed out"), { status: 401 });
+  let res: Response;
+  try {
+    res = await fetch(`${portalBase()}${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders() },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      credentials: "include",
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw Object.assign(new Error("portal unreachable"), { status: 0 });
+  }
+  if (!res.ok) {
+    const code = await res.json().then((b: { error?: string }) => b.error).catch(() => undefined);
+    throw Object.assign(new Error(`${method} ${path}: ${res.status}${code ? ` ${code}` : ""}`), { status: res.status, code });
+  }
+  return (await res.json()) as T;
+}
+const syncPath = (id: string) => `/portal/api/conversations/${encodeURIComponent(id)}`;
+export const portalSyncPush = (id: string, body: unknown) =>
+  portalSyncCall<{ applied: string[]; skipped: string[]; updatedAtMs: number }>("PUT", `${syncPath(id)}/sync`, body);
+export const portalSyncIndex = () =>
+  portalSyncCall<{ conversations: Array<{ conversationId: string; title: string; source: "chat" | "editor" | null; createdAtMs: number; updatedAtMs: number }>; complete: boolean }>("GET", "/portal/api/conversations/index");
+export const portalSyncPull = (id: string, after?: { createdAtMs: number; messageId: string }) =>
+  portalSyncCall<import("./chat-cloud").PulledPage>(
+    "GET",
+    `${syncPath(id)}/sync${after ? `?afterMs=${after.createdAtMs}&afterId=${encodeURIComponent(after.messageId)}` : ""}`,
+  );
+export const portalSyncRemove = (id: string) => portalSyncCall<{ ok: boolean }>("DELETE", syncPath(id)).then(() => undefined);
+
 /**
  * Stream chat through the portal server.
  *
