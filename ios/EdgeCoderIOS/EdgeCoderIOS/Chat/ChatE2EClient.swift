@@ -2,14 +2,16 @@ import CryptoKit
 import Foundation
 import Security
 
-// End-to-end encrypted chats on the iPhone (docs/chat-e2e.md): the minimum to read them and to
-// recover with a passkey. A port of the desktop's ChatE2E (desktop/src/lib/chat-e2e.ts) without
-// turning E2E on or off, rotating keys or encrypting pushes; those stay on the desktop.
+// End-to-end encrypted chats on the iPhone (docs/chat-e2e.md): a port of the desktop's ChatE2E
+// (desktop/src/lib/chat-e2e.ts), the same steps in the same order.
 //   - this iPhone's device key; registers it, shows its safety code, accepts a key only for the
 //     commitment that code was shown for (approval from another device);
 //   - the recovery code; approving other devices (matching codes);
-//   - passkey recovery (iOS 18+, WebAuthn PRF): wrap the keys this iPhone holds under a passkey,
-//     and open them again with that passkey on a new iPhone, which then approves itself.
+//   - turning E2E on (the account key and its recovery code), off (with a key holder's proof),
+//     and rotating (removing a device: a new key endorsed by the current one);
+//   - sealing what the sync pushes (ChatSyncSealer) and opening what it pulls;
+//   - passkey recovery (iOS 18+, WebAuthn PRF): wrap the keys this iPhone holds under one of the
+//     account's passkeys, and open them again with that passkey on a new iPhone, which then approves itself.
 // Hidden unless ChatE2EFeature.isAvailable (off by default, like the desktop's switch).
 
 enum ChatE2EFeature {
@@ -78,14 +80,51 @@ struct ChatE2EPasskeyRecord: Decodable, Equatable {
     let wraps: [Wrap]
 }
 
+/// POST /me/chat-e2e/keys: a new current key, its wraps and certificates, and (replacing the old) recovery wraps.
+struct ChatE2ENewKey: Encodable, Equatable {
+    struct Wrap: Encodable, Equatable { let deviceId: String; let wrapped: ChatE2EDeviceWrap }
+    struct Cert: Encodable, Equatable { let deviceId: String; let cert: String }
+    struct Recovery: Encodable, Equatable { let keyId: String; let wrapped: ChatE2EEnvelope }
+    let keyId: String
+    let commit: String
+    var endorsedBy: String?
+    var endorsement: String?
+    let wraps: [Wrap]
+    let certs: [Cert]
+    let recovery: [Recovery]
+}
+
 protocol ChatE2EAPI {
     func status(deviceId: String) async throws -> ChatE2EStatus
     func registerDevice(deviceId: String, publicKey: String, label: String) async throws
+    func putKey(_ k: ChatE2ENewKey) async throws
     func approve(deviceId: String, wraps: [(keyId: String, wrapped: ChatE2EDeviceWrap)], cert: String, certKeyId: String) async throws
+    func setEnabled(_ on: Bool, offProof: String?) async throws
     func recovery() async throws -> [(keyId: String, wrapped: ChatE2EEnvelope)]
+    func revokeDevice(deviceId: String) async throws
     func passkeys() async throws -> [ChatE2EPasskeyRecord]
+    /// The signed-in account's own passkey credential ids (base64url): the only ones offered for recovery.
+    func accountPasskeyIds() async throws -> [String]
     func putPasskey(credentialId: String, wraps: [(keyId: String, wrapped: ChatE2EPasskeyWrap)]) async throws
     func removePasskey(credentialId: String) async throws
+}
+
+/// How the sync pushes now (desktop pushMode): plain (E2E off), locked (on, but this iPhone can't
+/// encrypt yet: nothing is sent), or sealed under the current key.
+enum ChatE2EPushMode: Equatable {
+    case plain
+    case locked
+    case sealed(kid: String)
+}
+
+/// What ConversationSync needs to push end-to-end encrypted chats (ChatE2EClient; tests stand in).
+@MainActor
+protocol ChatSyncSealer: AnyObject {
+    func pushMode(userId: String) async -> ChatE2EPushMode
+    func sealMessage(conversationId: String, _ m: SyncMessage) throws -> SyncMessage
+    func sealTitle(conversationId: String, _ title: String) throws -> ChatE2EEnvelope
+    /// A push was refused (409 e2e_required: turned on from another device): read the account's state again.
+    func refreshAfterRefusal() async
 }
 
 /// What this iPhone keeps per account: its device key and the chat keys it trusts (kid → commit).
@@ -119,6 +158,7 @@ enum ChatE2EPhase: Equatable {
 
 enum ChatE2EClientError: Error, Equatable {
     case notLoaded, notReady, cannotApprove, noPasskeyRecovery, passkeyNotSetUp, passkeyCoversOlderKeysOnly
+    case needsApproval, cannotRevokeSelf, noAccountPasskey
 }
 
 @MainActor
@@ -135,6 +175,8 @@ final class ChatE2EClient: ObservableObject {
     private var state: ChatE2ELocalState?
     private var device: ChatE2EDeviceKey?
     private var keys: [String: ChatE2EKey] = [:]
+    /// Called after this iPhone's E2E state changed here (on, off, approved, rotated): the sync pushes what waits.
+    var onChange: (() -> Void)?
 
     init(api: ChatE2EAPI, store: ChatE2ELocalStore, label: String = "EdgeCoder iPhone", useSecureEnclave: Bool = SecureEnclave.isAvailable) {
         self.api = api
@@ -290,10 +332,108 @@ final class ChatE2EClient: ObservableObject {
 
     /// Approve a waiting device (only after the owner saw the same code on both): every key this iPhone holds.
     func approve(deviceId: String) async throws {
+        defer { onChange?() }
         guard let cur = current, let d = status?.devices.first(where: { $0.deviceId == deviceId && $0.status == "pending" }) else { throw ChatE2EClientError.cannotApprove }
         let wraps = try keys.values.map { (keyId: $0.kid, wrapped: try ChatE2ECrypto.wrapForDevice($0, deviceId: d.deviceId, devicePublicKey: d.publicKey)) }
         try await api.approve(deviceId: deviceId, wraps: wraps, cert: ChatE2ECrypto.certifyDevice(cur, deviceId: d.deviceId, publicKey: d.publicKey), certKeyId: cur.kid)
         try await refresh()
+    }
+
+    // MARK: turning it on and off, rotating (desktop enable / disable / rotate)
+
+    /// Turn E2E on for the account. The first time this makes the account's chat key and returns
+    /// the recovery code to show once (never stored anywhere readable). Turned on again after an
+    /// "off": a rotation, so the old off proof can't be replayed. Otherwise: the setting only.
+    @discardableResult
+    func enable() async throws -> String? {
+        let (s, d) = try need()
+        let v = try await refresh()
+        if let cur = v.currentKeyId, keys[cur] == nil { throw ChatE2EClientError.needsApproval }
+        var recoveryCode: String?
+        if v.currentKeyId != nil, !v.chatE2E, v.offProof != nil {
+            recoveryCode = try await rotate()
+        } else if v.currentKeyId == nil {
+            let key = try ChatE2EKey.generate()
+            let code = ChatE2ECrypto.generateRecoveryCode()
+            try await api.registerDevice(deviceId: s.deviceId, publicKey: d.publicKey, label: label)
+            try await api.putKey(ChatE2ENewKey(
+                keyId: key.kid, commit: key.commit,
+                wraps: [.init(deviceId: s.deviceId, wrapped: try ChatE2ECrypto.wrapForDevice(key, deviceId: s.deviceId, devicePublicKey: d.publicKey))],
+                certs: [.init(deviceId: s.deviceId, cert: ChatE2ECrypto.certifyDevice(key, deviceId: s.deviceId, publicKey: d.publicKey))],
+                recovery: [.init(keyId: key.kid, wrapped: try ChatE2ECrypto.wrapForRecovery(key, code: code, userId: s.userId))]
+            ))
+            trust(key)
+            recoveryCode = code
+        }
+        try await api.setEnabled(true, offProof: nil)
+        try await refresh()
+        onChange?()
+        return recoveryCode
+    }
+
+    /// Turn the setting off with a key holder's proof: chats go up again sealed only at rest.
+    func disable() async throws {
+        try await refresh()
+        try await api.setEnabled(false, offProof: current.map(ChatE2ECrypto.offProof))
+        try await refresh()
+        onChange?()
+    }
+
+    /// A new current key (after a lost device): endorsed by the current one, wrapped only for
+    /// active devices whose certificate verifies, and a new recovery code covering every key. Old
+    /// messages stay under their old keys. Passkeys keep only the keys they had ("Update passkey
+    /// recovery" asks the passkey again), so a lost device's passkey doesn't silently get the new key.
+    @discardableResult
+    func rotate(revoke: String? = nil) async throws -> String {
+        let (s0, _) = try need()
+        guard let cur = current, status != nil else { throw ChatE2EClientError.notReady }
+        if let revoke {
+            if revoke == s0.deviceId { throw ChatE2EClientError.cannotRevokeSelf }
+            try await api.revokeDevice(deviceId: revoke)
+            try await refresh()
+        }
+        let (s, d) = try need()
+        let next = try ChatE2EKey.generate()
+        var wraps: [ChatE2ENewKey.Wrap] = []
+        var certs: [ChatE2ENewKey.Cert] = []
+        for dev in status?.devices ?? [] where dev.status == "active" && dev.deviceId != revoke {
+            if dev.deviceId != s.deviceId {
+                guard let byId = dev.certKeyId, let by = keys[byId], let cert = dev.cert,
+                      ChatE2ECrypto.verifyDeviceCert(by, deviceId: dev.deviceId, publicKey: dev.publicKey, cert: cert) else { continue }
+            }
+            wraps.append(.init(deviceId: dev.deviceId, wrapped: try ChatE2ECrypto.wrapForDevice(next, deviceId: dev.deviceId, devicePublicKey: dev.publicKey)))
+            certs.append(.init(deviceId: dev.deviceId, cert: ChatE2ECrypto.certifyDevice(next, deviceId: dev.deviceId, publicKey: dev.publicKey)))
+        }
+        if !wraps.contains(where: { $0.deviceId == s.deviceId }) {
+            wraps.append(.init(deviceId: s.deviceId, wrapped: try ChatE2ECrypto.wrapForDevice(next, deviceId: s.deviceId, devicePublicKey: d.publicKey)))
+            certs.append(.init(deviceId: s.deviceId, cert: ChatE2ECrypto.certifyDevice(next, deviceId: s.deviceId, publicKey: d.publicKey)))
+        }
+        let code = ChatE2ECrypto.generateRecoveryCode()
+        let all = keys.values.sorted { $0.kid < $1.kid } + [next]
+        let recovery = try all.map { ChatE2ENewKey.Recovery(keyId: $0.kid, wrapped: try ChatE2ECrypto.wrapForRecovery($0, code: code, userId: s.userId)) }
+        try await api.putKey(ChatE2ENewKey(
+            keyId: next.kid, commit: next.commit, endorsedBy: cur.kid,
+            endorsement: ChatE2ECrypto.endorseKey(by: cur, nextKid: next.kid, nextCommit: next.commit),
+            wraps: wraps, certs: certs, recovery: recovery
+        ))
+        trust(next)
+        try await refresh()
+        onChange?()
+        return code
+    }
+
+    /// A key this iPhone made: trusted (and its commitment pinned) right away.
+    private func trust(_ key: ChatE2EKey) {
+        guard var s = state else { return }
+        keys[key.kid] = key
+        s.trusted[key.kid] = key.commit
+        state = s
+        store.save(s)
+    }
+
+    /// The account's devices that aren't removed, for Settings (this one marked).
+    var activeDevices: [(deviceId: String, label: String, me: Bool)] {
+        (status?.devices ?? []).filter { $0.status == "active" }.map { ($0.deviceId, $0.label, $0.deviceId == state?.deviceId) }
     }
 
     // MARK: recovery (code or passkey): open keys, trust them, approve this iPhone
@@ -306,6 +446,7 @@ final class ChatE2EClient: ObservableObject {
         }
         guard !opened.isEmpty else { throw ChatE2EError.badRecoveryCode }
         try await adoptAndApproveSelf(opened)
+        onChange?()
     }
 
     /// Keys opened by something only the owner has (AES-GCM authenticates: the portal can't forge
@@ -335,6 +476,10 @@ final class ChatE2EClient: ObservableObject {
         guard let v = status else { return [] }
         return (v.passkeys ?? []).map { ($0.credentialId, v.currentKeyId.map($0.keyIds.contains) ?? false) }
     }
+
+    /// How a recovery passkey is named in Settings, here and on the desktop: "Passkey" and the
+    /// start of its credential id (the portal stores no name for it).
+    static func passkeyLabel(_ credentialId: String) -> String { "Passkey \(credentialId.prefix(6))" }
 
     /// Set up (or update) passkey recovery: every key this iPhone holds, wrapped under the PRF
     /// output the passkey gave for `salt`. Needs this iPhone to hold the current key.
@@ -369,6 +514,15 @@ final class ChatE2EClient: ObservableObject {
         }
         guard !opened.isEmpty else { throw ChatE2EError.badPasskey }
         try await adoptAndApproveSelf(opened)
+        onChange?()
+    }
+
+    /// The account's own passkeys (credential ids) to offer when setting up recovery: another
+    /// account's passkey saved on this iPhone isn't one of them (the portal refuses it too).
+    func accountPasskeyIds() async throws -> [Data] {
+        let ids = try await api.accountPasskeyIds().compactMap { try? ChatE2ECrypto.fromB64u($0) }.filter { !$0.isEmpty }
+        guard !ids.isEmpty else { throw ChatE2EClientError.noAccountPasskey }
+        return ids
     }
 
     func removePasskey(credentialId: String) async throws {
@@ -415,6 +569,40 @@ final class ChatE2EClient: ObservableObject {
     }
 }
 
+// MARK: - Sealing what the sync pushes (desktop ChatSyncCrypto)
+
+extension ChatE2EClient: ChatSyncSealer {
+    /// Off is believed only with a key holder's proof: the portal alone can't make an iPhone that
+    /// holds the key send plaintext again. Not readable (offline, not loaded): locked, never plain.
+    func pushMode(userId: String) async -> ChatE2EPushMode {
+        if state?.userId != userId { try? load(userId: userId) }
+        guard state != nil else { return .locked }
+        if status == nil { _ = try? await refresh() }
+        guard let v = status else { return .locked }
+        let cur = current
+        if !v.chatE2E {
+            if let cur, !(v.offProof.map { ChatE2ECrypto.verifyOffProof(cur, $0) } ?? false) { return .sealed(kid: cur.kid) }
+            return .plain
+        }
+        return cur.map { .sealed(kid: $0.kid) } ?? .locked
+    }
+
+    func sealMessage(conversationId: String, _ m: SyncMessage) throws -> SyncMessage {
+        guard let cur = current else { throw ChatE2EClientError.notReady }
+        let env = try ChatE2ECrypto.encryptMessage(cur, conversationId: conversationId, messageId: m.messageId, role: m.role, updatedAtMs: m.updatedAtMs, content: m.content, extra: m.extra)
+        var out = SyncMessage(messageId: m.messageId, role: m.role, content: "", createdAtMs: m.createdAtMs, updatedAtMs: m.updatedAtMs, inProgress: m.inProgress)
+        out.e2e = env
+        return out
+    }
+
+    func sealTitle(conversationId: String, _ title: String) throws -> ChatE2EEnvelope {
+        guard let cur = current else { throw ChatE2EClientError.notReady }
+        return try ChatE2ECrypto.encryptField(cur, conversationId: conversationId, field: "title", value: title)
+    }
+
+    func refreshAfterRefusal() async { _ = try? await refresh() }
+}
+
 // MARK: - Portal and keychain
 
 struct PortalChatE2EAPI: ChatE2EAPI {
@@ -448,6 +636,24 @@ struct PortalChatE2EAPI: ChatE2EAPI {
 
     func registerDevice(deviceId: String, publicKey: String, label: String) async throws {
         _ = try await call("/me/chat-e2e/devices", method: "POST", body: ["deviceId": deviceId, "publicKey": publicKey, "label": label])
+    }
+
+    func putKey(_ k: ChatE2ENewKey) async throws {
+        _ = try await call("/me/chat-e2e/keys", method: "POST", body: k)
+    }
+
+    func setEnabled(_ on: Bool, offProof: String?) async throws {
+        struct Body: Encodable { let chatE2E: Bool; var offProof: String? }
+        _ = try await call("/me/chat-e2e", method: "PUT", body: Body(chatE2E: on, offProof: offProof))
+    }
+
+    func revokeDevice(deviceId: String) async throws {
+        _ = try await call("/me/chat-e2e/devices/\(deviceId)", method: "DELETE")
+    }
+
+    func accountPasskeyIds() async throws -> [String] {
+        struct R: Decodable { let credentialIds: [String] }
+        return try JSONDecoder().decode(R.self, from: await call("/me/chat-e2e/account-passkeys")).credentialIds
     }
 
     func approve(deviceId: String, wraps: [(keyId: String, wrapped: ChatE2EDeviceWrap)], cert: String, certKeyId: String) async throws {

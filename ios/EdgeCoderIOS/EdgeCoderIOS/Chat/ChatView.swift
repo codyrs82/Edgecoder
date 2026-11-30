@@ -112,6 +112,16 @@ struct ChatView: View {
             if conversation.source == .editor {
                 codeChatNote
             } else {
+                if conversationSync.e2eLocked && ConversationSyncLogic.syncable(conversation) {
+                    // End-to-end encryption is on and this iPhone can't encrypt yet: nothing goes up.
+                    Text(ConversationSync.e2eLockedNote)
+                        .font(.caption)
+                        .foregroundColor(Theme.textMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                        .accessibilityIdentifier("e2eLockedNote")
+                }
                 inputBar
             }
         }
@@ -406,17 +416,22 @@ struct ChatView: View {
         let web = webOn
         var doneWeb: PortalWebUsage?
         var webOff: (reason: String, message: String)?
+        // End-to-end encryption on (docs/chat-e2e.md): the portal can't run a synced chat it can't
+        // read, so the turn goes to a web chat (kept by the portal, encrypted only at rest, not synced).
+        let e2eOn = await conversationSync.sealsPushes()
+        var e2eWebChat = false
         do {
             let convId: String
-            if let id = conversation.portalConversationId {
+            if let id = conversation.portalConversationId, !(e2eOn && id == conversation.id) {
                 convId = id
-            } else if let id = await conversationSync.ensureRemote(conversation, pendingMessageId: conversation.messages.last(where: { $0.role == .user })?.id) {
+            } else if !e2eOn, let id = await conversationSync.ensureRemote(conversation, pendingMessageId: conversation.messages.last(where: { $0.role == .user })?.id) {
                 // Synced: the portal runs the chat under its own id, so every device sees the turn.
                 convId = id
                 conversation.portalConversationId = id
             } else {
                 convId = try await PortalChatClient.shared.createConversation(title: String(text.prefix(60)))
                 conversation.portalConversationId = convId
+                e2eWebChat = e2eOn
             }
             let compute = ModelChoice.compute(for: conversation.selectedModel)
             let routeLabel: String
@@ -489,6 +504,10 @@ struct ChatView: View {
                 if !sources.isEmpty { conversation.messages[last].webSources = sources }
                 let line = doneWeb.footerLine
                 if !line.isEmpty { conversation.messages[last].webFooter = line }
+            }
+            if e2eWebChat, !(conversation.webNotedReasons ?? []).contains(ConversationSync.e2eWebChatReason) {
+                conversation.messages[last].webNote = ConversationSync.e2eWebChatNote
+                conversation.webNotedReasons = (conversation.webNotedReasons ?? []) + [ConversationSync.e2eWebChatReason]
             }
             // No cSats (or the hour's searches used): noted once per chat, quietly, under the reply.
             if web, let webOff, let note = WebSearchPreference.offNote(reason: webOff.reason, message: webOff.message),

@@ -103,6 +103,8 @@ struct SyncPushBody: Encodable, Equatable {
     var title: String?
     var createdAtMs: Int64?
     let messages: [SyncMessage]
+    /// The title, end-to-end encrypted (docs/chat-e2e.md): sent instead of `title`, never with it.
+    var e2eTitle: ChatE2EEnvelope? = nil
 }
 
 /// A message as the portal stores it.
@@ -114,7 +116,8 @@ struct SyncMessage: Codable, Equatable {
     let updatedAtMs: Int64
     var inProgress: Bool?
     var extra: SyncExtra?
-    /// End-to-end encrypted content and extra (docs/chat-e2e.md), read only: this app never pushes one.
+    /// End-to-end encrypted content and extra (docs/chat-e2e.md). Pushed with content "" and no
+    /// extra (ChatE2EClient.sealMessage); the portal refuses an envelope beside plaintext.
     var e2e: ChatE2EEnvelope?
 
     enum CodingKeys: String, CodingKey { case messageId, role, content, createdAtMs, updatedAtMs, inProgress, extra, e2e }
@@ -150,7 +153,11 @@ struct SyncMessage: Codable, Equatable {
         try c.encode(createdAtMs, forKey: .createdAtMs)
         try c.encode(updatedAtMs, forKey: .updatedAtMs)
         if inProgress == true { try c.encode(true, forKey: .inProgress) }
-        if let extra, !extra.isEmptyForPush { try c.encode(extra, forKey: .extra) }
+        if let e2e {
+            try c.encode(e2e, forKey: .e2e)
+        } else if let extra, !extra.isEmptyForPush {
+            try c.encode(extra, forKey: .extra)
+        }
     }
 }
 
@@ -338,6 +345,10 @@ struct ConversationSyncRecord: Codable, Equatable {
     var fetchedUpdatedAtMs: Int64?
     /// The portal refused more messages (its per-chat limit): no more pushes.
     var full: Bool?
+    /// Last pushed end-to-end encrypted (docs/chat-e2e.md). A change of mode sends everything again.
+    var e2e: Bool?
+    /// Messages still plain on the portal while E2E is on (pulled so): sent again, sealed.
+    var reseal: Set<String>?
 
     init(conversationId: String, userId: String) {
         self.conversationId = conversationId

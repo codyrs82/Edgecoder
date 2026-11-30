@@ -16,10 +16,14 @@ final class ChatE2EClientTests: XCTestCase {
         var deviceWraps: [String: [String: ChatE2EDeviceWrap]] = [:] // deviceId → kid → wrap
         var recoveryWraps: [(keyId: String, wrapped: ChatE2EEnvelope)] = []
         var passkeyWraps: [String: [(keyId: String, wrapped: ChatE2EPasskeyWrap)]] = [:] // cid → wraps
+        var offProof: String?
+        /// The account's sign-in passkeys (GET /me/chat-e2e/account-passkeys).
+        var accountPasskeys: [String] = []
+        var putKeys: [ChatE2ENewKey] = []
 
         func status(deviceId: String) async throws -> ChatE2EStatus {
             ChatE2EStatus(
-                chatE2E: chatE2E, currentKeyId: currentKeyId, offProof: nil, keys: keys, devices: devices,
+                chatE2E: chatE2E, currentKeyId: currentKeyId, offProof: currentKeyId == nil ? nil : offProof, keys: keys, devices: devices,
                 wraps: (deviceWraps[deviceId] ?? [:]).map { .init(keyId: $0.key, wrapped: $0.value) },
                 passkeys: passkeyWraps.map { .init(credentialId: $0.key, keyIds: $0.value.map(\.keyId).sorted(), createdAtMs: 1) }
             )
@@ -35,6 +39,33 @@ final class ChatE2EClientTests: XCTestCase {
             devices[i] = .init(deviceId: d.deviceId, publicKey: d.publicKey, label: d.label, status: "active", cert: cert, certKeyId: certKeyId, createdAtMs: 1)
         }
         func recovery() async throws -> [(keyId: String, wrapped: ChatE2EEnvelope)] { recoveryWraps }
+        /// As src/portal/chat-e2e.ts putKey: a rotation must name the current key as its endorser.
+        func putKey(_ k: ChatE2ENewKey) async throws {
+            if let cur = currentKeyId, k.endorsedBy != cur { throw SyncHTTPError(status: 409) }
+            putKeys.append(k)
+            keys.append(.init(keyId: k.keyId, commit: k.commit, endorsedBy: k.endorsedBy, endorsement: k.endorsement, createdAtMs: Int64(keys.count + 1)))
+            for w in k.wraps { deviceWraps[w.deviceId, default: [:]][k.keyId] = w.wrapped }
+            for c in k.certs {
+                guard let i = devices.firstIndex(where: { $0.deviceId == c.deviceId }) else { continue }
+                let d = devices[i]
+                devices[i] = .init(deviceId: d.deviceId, publicKey: d.publicKey, label: d.label, status: "active", cert: c.cert, certKeyId: k.keyId, createdAtMs: d.createdAtMs)
+            }
+            recoveryWraps = k.recovery.map { ($0.keyId, $0.wrapped) }
+            currentKeyId = k.keyId
+            offProof = nil
+        }
+        func setEnabled(_ on: Bool, offProof proof: String?) async throws {
+            if on && currentKeyId == nil { throw SyncHTTPError(status: 409) }
+            chatE2E = on
+            offProof = on ? nil : proof
+        }
+        func revokeDevice(deviceId: String) async throws {
+            guard let i = devices.firstIndex(where: { $0.deviceId == deviceId }) else { throw SyncHTTPError(status: 404) }
+            let d = devices[i]
+            devices[i] = .init(deviceId: d.deviceId, publicKey: d.publicKey, label: d.label, status: "revoked", cert: nil, certKeyId: nil, createdAtMs: d.createdAtMs)
+            deviceWraps[deviceId] = nil
+        }
+        func accountPasskeyIds() async throws -> [String] { accountPasskeys }
         func passkeys() async throws -> [ChatE2EPasskeyRecord] {
             passkeyWraps.map { cid, ws in ChatE2EPasskeyRecord(credentialId: cid, salt: ws[0].wrapped.s, createdAtMs: 1, wraps: ws.map { .init(keyId: $0.keyId, wrapped: $0.wrapped) }) }
         }
@@ -268,15 +299,25 @@ final class ChatE2EClientTests: XCTestCase {
         XCTAssertEqual(second.conversation.title, "Real title")
     }
 
-    func testSyncPayloadsCarryEnvelopesButPushesNeverDo() throws {
+    func testSyncPayloadsCarryEnvelopesAndASealedPushCarriesNoPlaintext() throws {
         let json = #"{"conversation":{"conversationId":"c1","title":"Encrypted chat","source":"chat","createdAtMs":1,"updatedAtMs":2,"meta":null,"e2eTitle":{"v":1,"kid":"k_abcdefghijkl","n":"AAAAAAAAAAAAAAAA","c":"QQQQ"},"e2eMeta":null},"messages":[{"messageId":"m1","role":"user","content":"x","createdAtMs":1,"updatedAtMs":2,"e2e":{"v":1,"kid":"k_abcdefghijkl","t":2,"n":"AAAAAAAAAAAAAAAA","c":"QQQQ"}},{"messageId":"m2","role":"user","content":"y","createdAtMs":1,"e2e":{"weird":true}}],"next":null}"#
         let page = try JSONDecoder().decode(SyncPullResponse.self, from: Data(json.utf8))
         XCTAssertEqual(page.conversation.e2eTitle?.kid, "k_abcdefghijkl")
         XCTAssertNil(page.conversation.e2eMeta)
         XCTAssertEqual(page.messages[0].e2e?.t, 2)
         XCTAssertNil(page.messages[1].e2e) // an unknown shape never fails the page
-        let pushed = String(data: try JSONEncoder().encode(page.messages[0]), encoding: .utf8)!
-        XCTAssertFalse(pushed.contains("e2e"))
+        // Opened on pull (ChatE2EClient.open), a message has no envelope; a plain one pushes as before.
+        let plain = SyncMessage(messageId: "m1", role: "user", content: "x", createdAtMs: 1, updatedAtMs: 2, extra: SyncExtra(notice: "n"))
+        let plainJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plain)) as! [String: Any]
+        XCTAssertNil(plainJSON["e2e"])
+        XCTAssertEqual((plainJSON["extra"] as? [String: Any])?["notice"] as? String, "n")
+        // Sealed: the envelope, content "", and no extra (the portal refuses an envelope beside plaintext).
+        var sealed = SyncMessage(messageId: "m1", role: "user", content: "", createdAtMs: 1, updatedAtMs: 2, extra: SyncExtra(notice: "n"))
+        sealed.e2e = page.messages[0].e2e
+        let sealedJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sealed)) as! [String: Any]
+        XCTAssertEqual(sealedJSON["content"] as? String, "")
+        XCTAssertNil(sealedJSON["extra"])
+        XCTAssertEqual((sealedJSON["e2e"] as? [String: Any])?["kid"] as? String, "k_abcdefghijkl")
     }
 }
 

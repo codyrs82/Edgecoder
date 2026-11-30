@@ -31,6 +31,9 @@ struct EdgeCoderIOSApp: App {
                 await ChatE2EClient.shared.ensureLoaded(userId: userId, kids: kids)
                 return ChatE2EClient.shared.open(conversationId: conversationId, head: head, messages: messages)
             }
+            // …and sealed on push; a phone without the current key sends nothing (sync.e2eLocked).
+            sync.e2eSealer = ChatE2EClient.shared
+            ChatE2EClient.shared.onChange = { [weak sync] in Task { await sync?.flush() } }
         }
         _conversationSync = StateObject(wrappedValue: sync)
         // Register background tasks for BLE mesh and inference

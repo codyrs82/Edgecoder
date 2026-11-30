@@ -17,6 +17,10 @@
   // Recovery passkeys are set up on the iPhone (iOS 18+); this app only shows them (docs/chat-e2e.md).
   let passkeys = $state(0);
   let passkeysStale = $state(false);
+  let passkeyList = $state<Array<{ credentialId: string; createdAtMs: number }>>([]);
+  // Removing a device: which recovery passkeys to remove with it (none by default; owner's choice).
+  let removing = $state<{ deviceId: string; label: string } | null>(null);
+  let removePasskeys = $state<string[]>([]);
 
   async function load() {
     const user = chatCloud.signedInAs;
@@ -30,6 +34,7 @@
       pending = phase === "ready" ? await chatE2E.pendingDevices() : [];
       devices = v.devices.filter((d) => d.status !== "revoked").map((d) => ({ deviceId: d.deviceId, label: d.label, status: d.status, me: d.deviceId === chatE2E.deviceId }));
       passkeys = v.passkeys?.length ?? 0;
+      passkeyList = (v.passkeys ?? []).map((p) => ({ credentialId: p.credentialId, createdAtMs: p.createdAtMs }));
       passkeysStale = !!v.currentKeyId && (v.passkeys ?? []).some((p) => !p.keyIds.includes(v.currentKeyId!));
     } catch {
       error = "Couldn't reach your account.";
@@ -58,10 +63,20 @@
   };
   const approve = (id: string) => run(() => chatE2E.approve(id));
   const recover = () => run(async () => { await chatE2E.recover(typedCode); typedCode = ""; });
-  const revoke = (id: string) => {
+  const revoke = (id: string, label: string) => {
     if (!confirm("Remove this device? A new key and recovery code are made.")) return;
-    void run(async () => { recoveryCode = (await chatE2E.rotate({ revoke: id })).recoveryCode; });
+    // With recovery passkeys: one more question, which of them the lost device could use.
+    if (passkeyList.length) { removing = { deviceId: id, label }; removePasskeys = []; return; }
+    void removeDevice(id, []);
   };
+  const removeDevice = (id: string, credentialIds: string[]) => run(async () => {
+    removing = null;
+    // Passkeys first: their wraps open older keys, and the lost device may hold the passkey.
+    for (const cid of credentialIds) await chatE2E.removePasskey(cid);
+    recoveryCode = (await chatE2E.rotate({ revoke: id })).recoveryCode;
+  });
+  const passkeyLabel = (cid: string) => `Passkey ${cid.slice(0, 6)}`;
+  const added = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 </script>
 
 <section class="sp-group" aria-labelledby="gen-e2e">
@@ -120,9 +135,22 @@
       {#each devices.filter((d) => d.status === "active") as d (d.deviceId)}
         <div class="sp-row">
           <div class="sp-text"><span class="sp-title">{d.label}{d.me ? " (this device)" : ""}</span></div>
-          <div class="sp-controls">{#if !d.me}<button disabled={busy} onclick={() => revoke(d.deviceId)}>Remove</button>{/if}</div>
+          <div class="sp-controls">{#if !d.me}<button disabled={busy} onclick={() => revoke(d.deviceId, d.label)}>Remove</button>{/if}</div>
         </div>
       {/each}
+      {#if removing}
+        <div class="sp-row stack" role="group" aria-labelledby="e2e-rm-pk" data-testid="e2e-remove-passkeys">
+          <span class="sp-title" id="e2e-rm-pk">Also remove recovery passkeys?</span>
+          <span class="sp-desc">Pick any {removing.label} could use.</span>
+          {#each passkeyList as p (p.credentialId)}
+            <label class="pk"><input type="checkbox" bind:group={removePasskeys} value={p.credentialId} /> {passkeyLabel(p.credentialId)} · added {added(p.createdAtMs)}</label>
+          {/each}
+          <div>
+            <button disabled={busy} onclick={() => removing && removeDevice(removing.deviceId, [...removePasskeys])}>Remove device</button>
+            <button disabled={busy} onclick={() => (removing = null)}>Cancel</button>
+          </div>
+        </div>
+      {/if}
       <div class="sp-row">
         <div class="sp-text">
           <span class="sp-title">Recovery passkeys</span>
@@ -139,4 +167,5 @@
 <style>
   .code { font-size: 1.05em; letter-spacing: 0.04em; user-select: all; }
   .grow { flex: 1; min-width: 0; }
+  .pk { display: flex; gap: 6px; align-items: center; }
 </style>

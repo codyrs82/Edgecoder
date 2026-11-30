@@ -48,6 +48,8 @@ export interface E2EApi {
   setEnabled(on: boolean, offProof?: string): Promise<void>;
   recovery(): Promise<Array<{ keyId: string; wrapped: Envelope }>>;
   revokeDevice(deviceId: string): Promise<void>;
+  /** Remove passkey recovery for one passkey (its wraps). Set up again only from the iPhone. */
+  removePasskey(credentialId: string): Promise<void>;
 }
 
 /** What this device keeps (per account): its key pair and the chat keys it trusts. */
@@ -327,6 +329,12 @@ export class ChatE2E implements ChatSyncCrypto {
     await this.deps.store.save(s);
     await this.refresh();
     return { recoveryCode };
+  }
+
+  /** Remove a recovery passkey (e.g. one a lost device could use): its wraps are deleted on the portal. */
+  async removePasskey(credentialId: string): Promise<void> {
+    await this.deps.api.removePasskey(credentialId);
+    await this.refresh();
   }
 
   private current(): ChatKey | undefined {
