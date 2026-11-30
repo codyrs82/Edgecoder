@@ -180,7 +180,9 @@ A session is a shared object owned by the provider (`src/apps/ide/sessions.ts`).
 
 Sessions are saved as one JSON file each in `~/.edgecoder/sessions` (`EDGECODER_SESSIONS_DIR`),
 mode 0600. A running turn and its approvals live in memory. If the provider restarts, the turn
-ends, and checkpoints from before the restart can no longer be undone with `/undo` (use git).
+ends. Each turn's checkpoint is also kept in `~/.edgecoder/checkpoints` (`EDGECODER_CHECKPOINTS_DIR`,
+mode 0600: the last 200 turns, up to 8 MB and 14 days each), so `/undo` and the app's review / undo
+still work after a restart. Past those limits, use git.
 
 Clients read a snapshot (`GET /v1/ide/sessions/:id`), then follow the session's numbered events
 over Server-Sent Events (`GET /v1/ide/sessions/:id/events?since=N`). A client that reconnects

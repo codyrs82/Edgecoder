@@ -18,6 +18,7 @@
   import { Copy, Check } from "@lucide/svelte";
   import { FAILURE_LINE, failureDetail, failureKind, splitModelError } from "../lib/failures";
   import { neededCSatsIn, requestBuy, suggestedTopUpSats } from "../lib/buy-csats";
+  import { FRONTIER_KEYS_SECTION, modelUnavailable, requestSettings, unavailableLine } from "../lib/model-unavailable";
 
   interface Props {
     role: "user" | "assistant";
@@ -55,17 +56,25 @@
     onCostChoice?: (id: string, choice: "continue" | "switch" | "stop", suggest?: { id: string; name: string }) => void;
     /** While streaming: the reply's cost notes ("Skipped re-reading 3 unchanged files · ~90K tokens saved"). */
     costNotes?: string[];
+    /** The chat's chosen model (names a frontier model in "isn't available"). */
+    model?: string;
+    /** The chosen model can't run: switch to Auto and send the message again. */
+    onUseAuto?: () => void;
+    /** A frontier model with no key here (default: open Settings at the frontier keys). */
+    onAddKey?: () => void;
   }
   /** The footer's tooltip: each model call (machine, hardware, region, timings, cost). */
   function usageTitle(u: { cSats: number; where?: string; calls?: CallUsage[] }): string {
     return u.calls?.length ? `Where this reply ran:\n${servedBreakdown(u.calls)}` : "Where this reply ran and what it cost";
   }
 
-  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes }: Props = $props();
+  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onAddKey }: Props = $props();
 
   /** A failed reply: its text, and the error as one compact notice (with Buy cSats when it's money). */
   let failed = $derived(role === "assistant" && !streaming ? splitModelError(content) : { text: content, error: undefined });
   let failure = $derived(failed.error ? failureKind(failed.error) : null);
+  /** The chosen model can't run here (no key, no machine serves it): its own card with the fixes. */
+  let unavailable = $derived(failed.error ? modelUnavailable(failed.error, model) : null);
   function buy() {
     requestBuy({ amountSats: suggestedTopUpSats({ stepCSats: neededCSatsIn(failed.error) }), returnTo: "the chat" });
   }
@@ -162,7 +171,13 @@
       {#if failed.text.trim() || !failed.error}
         <div data-quotable><MarkdownRenderer source={failed.text} {onOpenInEditor} /></div>
       {/if}
-      {#if failed.error && failure}
+      {#if failed.error && unavailable}
+        <div class="reply-failure" role="note" data-testid="model-unavailable" title={failed.error}>
+          <span class="rf-text"><span class="rf-title">{unavailableLine(unavailable)}</span></span>
+          {#if onUseAuto}<button type="button" class="rf-buy" onclick={onUseAuto}>Use Auto</button>{/if}
+          {#if unavailable.frontier}<button type="button" class="rf-buy" onclick={() => (onAddKey ? onAddKey() : requestSettings(FRONTIER_KEYS_SECTION))}>Add key</button>{/if}
+        </div>
+      {:else if failed.error && failure}
         <!-- One compact notice instead of a raw error bubble; money problems lead to Buy cSats. -->
         <div class="reply-failure" role="note" data-testid="reply-failure" title={failed.error}>
           <span class="rf-text"><span class="rf-title">{FAILURE_LINE[failure]}</span>{#if failure === "csats" || failure === "class" || failure === "other"}{" "}<span class="rf-detail">· {failureDetail(failed.error)}</span>{/if}</span>

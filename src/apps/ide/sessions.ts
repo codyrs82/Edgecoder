@@ -1085,6 +1085,22 @@ export class SessionHub {
     return this.send(id, PLAN_APPROVED, client);
   }
 
+  /**
+   * A project folder moved (the desktop's Locate… on a missing folder): its sessions follow it.
+   * A session with a turn running keeps its folder. Returns the ids moved.
+   */
+  reroot(from: string, to: string): string[] {
+    const moved: string[] = [];
+    for (const s of this.sessions.values()) {
+      if (s.projectRoot !== from || this.live.get(s.id)?.running) continue;
+      s.projectRoot = to;
+      s.branch = this.env.branch?.(to) ?? null;
+      this.save(s);
+      moved.push(s.id);
+    }
+    return moved;
+  }
+
   publish(id: string, published: boolean, client: ClientRef): void {
     const s = this.need(id);
     this.requireControl(id, client);
@@ -1103,7 +1119,7 @@ export class SessionHub {
       : [...s.transcript].reverse().find((t) => (t.role === "assistant" || t.role === "note") && t.changedFiles?.length && !t.undone);
     if (!entry?.turnId) throw new SessionError("nothing_to_undo", "No changes to undo in this session.");
     const reverted = this.env.checkpoints.revert(entry.turnId);
-    if (!reverted) throw new SessionError("checkpoint_gone", "That turn's checkpoint is gone (the provider restarted). Use git to undo it.");
+    if (!reverted) throw new SessionError("checkpoint_gone", "That turn's checkpoint is gone (older than 14 days, or too large to keep). Use git to undo it.");
     entry.undone = true;
     this.save(s);
     this.emit(id, { type: "undo", turnId: entry.turnId, reverted });

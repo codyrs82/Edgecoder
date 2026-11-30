@@ -592,6 +592,22 @@
     }
   }
 
+  /**
+   * The chosen model couldn't run (no key here, no machine serves it): switch this chat to Auto and
+   * send the last message again, in place of the failed reply.
+   */
+  function useAutoAndResend() {
+    if (isStreaming) return;
+    computeChoice.set("auto");
+    const msgs = conversation.messages;
+    const lastUser = msgs.findLastIndex((m) => m.role === "user");
+    if (lastUser < 0) return;
+    const text = msgs[lastUser].content;
+    conversation.messages = msgs.slice(0, lastUser);
+    conversation = conversation;
+    void sendMessage(text);
+  }
+
   function finishTurn(content: string, plan = false) {
     const msg = addMessage(conversation, "assistant", content);
     // Where this chat left off, for the project's other chats (and this one's next session; workstream.ts).
@@ -840,6 +856,8 @@
             {onOpenPath}
             {onPreview}
             onOpenInEditor={onApplyCode}
+            model={$computeChoice}
+            onUseAuto={msg === conversation.messages.at(-1) && !isStreaming ? useAutoAndResend : undefined}
           />
           {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
         {/each}

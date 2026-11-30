@@ -14,6 +14,14 @@ describe("toasts (#24)", () => {
     expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 
+  it("the same message shows once however often it's raised (no toast storm)", async () => {
+    render(Toaster);
+    for (let i = 0; i < 5; i++) notify("Couldn't open ~/gone: moved or deleted", "error");
+    notify("Something else failed", "error");
+    await screen.findByText("Something else failed");
+    expect(screen.getAllByText("Couldn't open ~/gone: moved or deleted")).toHaveLength(1);
+  });
+
   it("a toast with the same id replaces the earlier one", async () => {
     render(Toaster);
     notify("Settings saved", "success", "same");

@@ -76,6 +76,57 @@ export function forgetProject(root: string): RecentProject[] {
   return list;
 }
 
+const HIDDEN_KEY = "edgecoder-hidden-projects";
+const REMOTE_KEY = "edgecoder-project-remotes";
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "null");
+    return v ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeJson(key: string, v: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    // storage unavailable
+  }
+}
+
+/** Folders taken off the sidebar ("Remove from list"): a terminal session's folder stays hidden too. */
+export function hiddenProjects(): Set<string> {
+  const v = readJson<unknown>(HIDDEN_KEY, []);
+  return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+}
+export function hideProject(root: string): void {
+  writeJson(HIDDEN_KEY, [...hiddenProjects(), root].slice(-200));
+}
+export function unhideProject(root: string): void {
+  const h = hiddenProjects();
+  if (h.delete(root)) writeJson(HIDDEN_KEY, [...h]);
+}
+
+/** The git remote a project had when it was last open (so a missing folder can be cloned again). */
+export function rememberProjectRemote(root: string, remoteUrl: string): void {
+  const m = readJson<Record<string, string>>(REMOTE_KEY, {});
+  if (m[root] === remoteUrl) return;
+  m[root] = remoteUrl;
+  writeJson(REMOTE_KEY, m);
+}
+export function projectRemote(root: string): string | null {
+  const v = readJson<Record<string, unknown>>(REMOTE_KEY, {})[root];
+  return typeof v === "string" && v ? v : null;
+}
+/** A project moved: its remembered remote and last chat go with it. */
+export function moveProjectMeta(from: string, to: string): void {
+  const remote = projectRemote(from);
+  if (remote) rememberProjectRemote(to, remote);
+  const last = lastChatFor(from);
+  if (last) setLastChatFor(to, last);
+}
+
 /** The chat to reopen with a project. */
 export function lastChatFor(root: string): string | null {
   try {

@@ -8,6 +8,7 @@
  *
  *   GET  /v1/ide/sessions[?projectRoot=&published=1]   summaries
  *   POST /v1/ide/sessions                              create (the creator is in control)
+ *   POST /v1/ide/sessions/reroot  {from, to}           a project folder moved: its sessions follow it
  *   GET  /v1/ide/sessions/:id                          snapshot
  *   GET  /v1/ide/sessions/:id/events?since=N&clientId=&kind=&label=   SSE: replay after N, then live
  *   POST /v1/ide/sessions/:id/messages   {text}        start a turn, or queue it while one runs
@@ -90,6 +91,15 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
       const s = hub.create({ projectRoot: b.projectRoot, model: b.model, workerModel: b.workerModel, title: b.title, autoApprove: b.autoApprove, mode: b.mode, client: refOf(b) });
       if (b.published) hub.publish(s.id, true, refOf(b));
       return { ...hub.snapshot(s.id), trusted: isProjectTrusted(s.projectRoot) };
+    }));
+
+  // A project folder moved (Locate… in the desktop's sidebar): its sessions follow it.
+  app.post("/v1/ide/sessions/reroot", (req, reply) =>
+    handle(reply, () => {
+      const abs = z.string().min(1).max(4096).refine((p) => isAbsolute(p), "must be an absolute path");
+      const b = z.object({ from: abs, to: abs }).parse(req.body ?? {});
+      if (!existsSync(b.to) || !statSync(b.to).isDirectory()) throw new SessionError("invalid", `${b.to} isn't a folder.`);
+      return { moved: hub.reroot(b.from, b.to) };
     }));
 
   app.get("/v1/ide/sessions/:id", (req, reply) =>

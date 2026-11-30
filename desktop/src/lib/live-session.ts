@@ -59,7 +59,15 @@ export interface LiveView {
   deleted: boolean;
 }
 
-const FROM: Record<string, string> = { terminal: "the terminal", desktop: "the EdgeCoder app", api: "a script", remote: "your phone" };
+/**
+ * "Live" in the sidebar: a turn is running now. A session isn't live because a client (this app,
+ * a terminal left open) is attached, nor when its folder is missing; an idle one shows its age.
+ */
+export function sessionIsLive(x: { running?: boolean }, folderMissing = false): boolean {
+  return !folderMissing && x.running === true;
+}
+
+const FROM: Record<string, string> ={ terminal: "the terminal", desktop: "the EdgeCoder app", api: "a script", remote: "your phone" };
 /** The short name of a client shown in the session header ("Phone" for the iPhone app). */
 export function clientLabel(c: { kind: string; label?: string }): string {
   return c.kind === "remote" ? "Phone" : c.label ?? c.kind;

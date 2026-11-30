@@ -25,11 +25,11 @@
       changes = await ideTurnChanges(turnId);
       error = null;
     } catch (e) {
-      // The IDE server keeps the last 50 turns in memory; older ones (or ones from before a
-      // restart) can no longer be reviewed.
+      // The IDE server keeps turns on disk (checkpoints.ts: 200 turns, 14 days, 8 MB each); past
+      // that, or from before checkpoints were kept on disk, they can no longer be reviewed.
       changes = null;
       error = e instanceof FsError && e.code === "unknown_turn"
-        ? "These changes can no longer be reviewed or undone (the agent restarted since)."
+        ? "These changes can no longer be reviewed or undone here (their saved copy is gone). Use git to undo them."
         : (e as Error).message;
     }
   }
