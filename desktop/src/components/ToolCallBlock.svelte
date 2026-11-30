@@ -1,6 +1,7 @@
 <script lang="ts">
   import ToolArgs from "./ToolArgs.svelte";
   import { editDiff, failureReason, stepLabel, type StepStatus } from "../lib/tool-steps";
+  import type { ShellOutput } from "../lib/tool-groups";
 
   interface Props {
     id: string;
@@ -31,6 +32,8 @@
     sessionScope?: "session" | "run";
     /** Ran without asking because of an earlier "Allow for this session": what was allowed. */
     sessionAllowed?: string;
+    /** A command's output (its shell_output event): shown, like any result, only when the row is opened. */
+    shell?: ShellOutput;
   }
   let {
     id,
@@ -52,6 +55,7 @@
     onSession,
     sessionScope = "session",
     sessionAllowed,
+    shell,
   }: Props = $props();
 
   let scopeWord = $derived(sessionScope === "run" ? "run" : "session");
@@ -101,7 +105,9 @@
   });
 
   /** "Read" + "index.html": the step in plain words (the tool's own name is the tooltip). */
-  let label = $derived(stepLabel(tool, args, status !== "executing" && !(status === "pending" && requiresApproval), status === "failed"));
+  let label = $derived(stepLabel(tool, args, status !== "executing" && !(status === "pending" && requiresApproval), status === "failed" && !shell));
+  /** A command that ran but exited non-zero: "exit 1" in its header. */
+  let exitNote = $derived(shell && shell.exitCode !== undefined && shell.exitCode !== 0 ? `exit ${shell.exitCode}` : "");
   /** The lines an edit changes, shown instead of its raw arguments. */
   let diff = $derived(editDiff(tool, args));
 
@@ -165,6 +171,11 @@
       {/if}
       {#if status === "failed" && error}
         <span class="fail-reason" title={error}>{failureReason(error)}</span>
+      {:else if exitNote}
+        <span class="fail-reason">{exitNote}</span>
+      {/if}
+      {#if shell?.sandboxed}
+        <span class="session-allowed" title="Ran in the sandbox: it could write only inside the project and had no network">sandboxed</span>
       {/if}
       {#if sessionAllowed && !asking}
         <span class="session-allowed" title="Allowed: {sessionAllowed}" data-testid="session-allowed">Allowed for this {scopeWord}</span>
@@ -172,6 +183,9 @@
     </span>
     <span class="chevron" class:open={expanded} aria-hidden="true">&#9656;</span>
   </button>
+  {#if shell?.sandboxDenied}
+    <div class="sandbox-denied" role="note">Blocked by the sandbox: {shell.sandboxDenied}. Approve the next step to run it outside the sandbox.</div>
+  {/if}
 
   {#if asking}
     <!-- Everything the user is about to approve, always open: full command, full arguments,
@@ -225,6 +239,9 @@
       {#if error}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <pre class="output error-output" tabindex="0" aria-label="Tool error">{error}</pre>
+      {:else if shell && (shell.stdout || shell.stderr)}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="output shell-output" tabindex="0" role="group" aria-label="Command output">{#if shell.stdout}<pre class="stdout">{shell.stdout}</pre>{/if}{#if shell.stderr}<pre class="stderr">{shell.stderr}</pre>{/if}</div>
       {:else if truncatedResult}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <pre class="output" tabindex="0" aria-label="Tool result">{truncatedResult}</pre>
@@ -478,6 +495,21 @@
     max-height: 300px;
     overflow-y: auto;
     margin: 0;
+  }
+
+  .shell-output pre {
+    margin: 0;
+    font: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .shell-output .stderr {
+    color: var(--yellow);
+  }
+  .sandbox-denied {
+    padding: 0 6px 4px 26px;
+    font-size: 12px;
+    color: var(--text-muted);
   }
 
   .error-output {

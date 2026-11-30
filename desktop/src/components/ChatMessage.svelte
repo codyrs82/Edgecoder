@@ -3,8 +3,6 @@
   import StreamingIndicator from "./StreamingIndicator.svelte";
   import ToolCallBlock from "./ToolCallBlock.svelte";
   import CostCheckCard from "./CostCheckCard.svelte";
-  import { COST_CHECK_TOOL } from "../lib/cost-check";
-  import ShellBlock from "./ShellBlock.svelte";
   import DiffBlock from "./DiffBlock.svelte";
   import PlanBlock from "./PlanBlock.svelte";
   import ChangesCard from "./ChangesCard.svelte";
@@ -16,7 +14,7 @@
   import { servedBreakdown, servedLine, type CallUsage } from "../lib/served";
   import type { ToolEvent } from "../lib/types";
   import ActivityLine from "./sleek/ActivityLine.svelte";
-  import { summarizeSteps, toolStepStatus } from "../lib/tool-steps";
+  import { toolItems, type ToolStep } from "../lib/tool-groups";
   import { Copy, Check } from "@lucide/svelte";
   import { FAILURE_LINE, failureDetail, failureKind, splitModelError } from "../lib/failures";
   import { neededCSatsIn, requestBuy, suggestedTopUpSats } from "../lib/buy-csats";
@@ -72,17 +70,11 @@
     requestBuy({ amountSats: suggestedTopUpSats({ stepCSats: neededCSatsIn(failed.error) }), returnTo: "the chat" });
   }
 
-  /** A finished turn's steps start folded into their summary line. */
-  let stepsOpen = $state(false);
-  /** The folded line's icon: all commands, all web, all file work, or a mix. */
-  function activityKind(events: ToolEvent[]): "commands" | "web" | "files" | "steps" {
-    const tools = events.filter((e) => e.type === "tool_call" && e.tool !== COST_CHECK_TOOL).map((e) => e.tool ?? "");
-    const shell = events.some((e) => e.type === "shell_output");
-    if (tools.every((t) => t === "run_shell")) return "commands";
-    if (!shell && tools.every((t) => /^web_/.test(t))) return "web";
-    if (!shell && tools.every((t) => /(read|write|edit)_file|list_directory|search_files|search_codebase/.test(t))) return "files";
-    return "steps";
-  }
+  /** The reply's tool rows: finished calls grouped, the rest on their own (tool-groups.ts). */
+  let items = $derived(toolItems(toolEvents));
+  /** Groups the user opened (each starts folded), by group key. */
+  let openGroups = $state<Record<string, boolean>>({});
+  const uid = `tools-${Math.random().toString(36).slice(2, 8)}`;
   let copied = $state(false);
   function copyReply() {
     void navigator.clipboard?.writeText(content).then(() => {
@@ -92,77 +84,79 @@
   }
 </script>
 
+{#snippet stepRow(step: ToolStep)}
+  {@const evt = step.call}
+  <ToolCallBlock
+    id={evt.id ?? ""}
+    tool={evt.tool ?? "unknown"}
+    args={evt.args ?? {}}
+    requiresApproval={evt.requires_approval ?? false}
+    result={evt.result}
+    error={evt.error}
+    status={step.status}
+    shell={step.shell}
+    onApprove={(id) => onToolApproval?.(id, true)}
+    onReject={(id) => onToolApproval?.(id, false)}
+    allowRule={evt.allow_rule}
+    allowRules={evt.allow_rules}
+    onAlways={onToolAlways}
+    webGuard={evt.web_guard === true}
+    runsEdited={evt.runs_edited}
+    onForRun={onToolForRun}
+    allowSession={evt.allow_session}
+    sessionAllowed={evt.session_allowed}
+    onSession={onToolSession}
+  />
+{/snippet}
+
 <div class="message {role}">
   {#if role === "user"}
     <div class="bubble user-bubble" data-quotable>{content}</div>
   {:else}
     <div class="bubble assistant-bubble">
-      {#if toolEvents && toolEvents.length > 0}
-        {@const stepCount = toolEvents.filter((e) => (e.type === "tool_call" && e.tool !== COST_CHECK_TOOL) || e.type === "shell_output").length}
-        {#if !streaming && stepCount >= 2}
-          <!-- A finished turn's steps fold into one muted line ("Ran 2 commands, read 1 file · 5 steps ›"). -->
-          <ActivityLine text={summarizeSteps(toolEvents)} detail="{stepCount} steps" kind={activityKind(toolEvents)} expanded={stepsOpen} onToggle={() => (stepsOpen = !stepsOpen)} />
-        {/if}
-        {#if streaming || stepCount < 2 || stepsOpen}
-        <div class="tool-events" class:folded={!streaming && stepCount >= 2}>
-          {#each toolEvents as evt}
-              {#if evt.type === "tool_call" && evt.tool === COST_CHECK_TOOL}
-                <CostCheckCard
-                  id={evt.id ?? ""}
-                  args={evt.args ?? {}}
-                  pending={streaming && evt.approval_status === "pending" && !evt.result}
-                  result={evt.result}
-                  canSwitch={!!onCostChoice}
-                  onChoice={onCostChoice ?? ((id, choice) => onToolApproval?.(id, choice !== "stop"))}
-                />
-              {:else if evt.type === "tool_call"}
-                <ToolCallBlock
-                  id={evt.id ?? ""}
-                  tool={evt.tool ?? "unknown"}
-                  args={evt.args ?? {}}
-                  requiresApproval={evt.requires_approval ?? false}
-                  result={evt.result}
-                  error={evt.error}
-                  status={toolStepStatus(evt)}
-                  onApprove={(id) => onToolApproval?.(id, true)}
-                  onReject={(id) => onToolApproval?.(id, false)}
-                  allowRule={evt.allow_rule}
-                  allowRules={evt.allow_rules}
-                  onAlways={onToolAlways}
-                  webGuard={evt.web_guard === true}
-                  runsEdited={evt.runs_edited}
-                  onForRun={onToolForRun}
-                  allowSession={evt.allow_session}
-                  sessionAllowed={evt.session_allowed}
-                  onSession={onToolSession}
-                />
-              {:else if evt.type === "shell_output"}
-                <ShellBlock
-                  id={evt.id ?? ""}
-                  command={evt.command}
-                  stdout={evt.stdout}
-                  stderr={evt.stderr}
-                  exitCode={evt.exit_code}
-                  status="completed"
-                  sandboxed={evt.sandboxed === true}
-                  sandboxDenied={evt.sandbox_denied}
-                />
-              {:else if evt.type === "diff"}
-                <DiffBlock
-                  id={evt.id ?? ""}
-                  file={evt.file ?? "unknown"}
-                  hunks={evt.hunks ?? []}
-                  status="accepted"
-                />
-              {:else if evt.type === "plan"}
-                <PlanBlock
-                  steps={(evt.steps ?? []).map(s => ({ ...s, status: s.status as "pending" | "in_progress" | "completed" | "failed" }))}
-                  planStatus={(evt.plan_status ?? "proposed") as "proposed" | "approved" | "executing"}
-                />
-              {/if}
-            {/each}
+      {#if items.length > 0}
+        <!-- Like Claude Code's transcript: one compact row per call (output folded away), finished
+             calls in a row folded into one summary line, and approvals, failures, running calls,
+             plans and diffs left out on their own. -->
+        <div class="tool-events">
+          {#each items as item (item.key)}
+            {#if item.kind === "group"}
+              {@const open = !!openGroups[item.key]}
+              <div class="tool-group">
+                <ActivityLine text={item.summary} kind={item.icon} expanded={open} controls="{uid}-{item.key}" onToggle={() => (openGroups[item.key] = !open)} />
+                {#if open}
+                  <div class="tool-group-steps" id="{uid}-{item.key}">
+                    {#each item.steps as step (step.key)}{@render stepRow(step)}{/each}
+                  </div>
+                {/if}
+              </div>
+            {:else if item.kind === "step"}
+              {@render stepRow(item.step)}
+            {:else if item.event.type === "tool_call"}
+              {@const evt = item.event}
+              <CostCheckCard
+                id={evt.id ?? ""}
+                args={evt.args ?? {}}
+                pending={streaming && evt.approval_status === "pending" && !evt.result}
+                result={evt.result}
+                canSwitch={!!onCostChoice}
+                onChoice={onCostChoice ?? ((id, choice) => onToolApproval?.(id, choice !== "stop"))}
+              />
+            {:else if item.event.type === "diff"}
+              <DiffBlock
+                id={item.event.id ?? ""}
+                file={item.event.file ?? "unknown"}
+                hunks={item.event.hunks ?? []}
+                status="accepted"
+              />
+            {:else if item.event.type === "plan"}
+              <PlanBlock
+                steps={(item.event.steps ?? []).map(s => ({ ...s, status: s.status as "pending" | "in_progress" | "completed" | "failed" }))}
+                planStatus={(item.event.plan_status ?? "proposed") as "proposed" | "approved" | "executing"}
+              />
+            {/if}
+          {/each}
         </div>
-        {/if}
       {/if}
       <!-- data-quotable: selected text here can be added to the chat as a quote (QuoteSelection). -->
       {#if failed.text.trim() || !failed.error}
@@ -248,6 +242,17 @@
   }
   .tool-events {
     margin: 0 0 10px -6px;
+  }
+  /* A group's summary line sits in the list like a step row (same height and inset). */
+  .tool-group :global(.activity-line) {
+    margin: 0;
+    padding: 3px 6px;
+    border-radius: var(--radius-sm);
+  }
+  .tool-group-steps {
+    margin-left: 12px;
+    padding-left: 6px;
+    border-left: 1px solid var(--border);
   }
   .reply-footer {
     display: flex;
