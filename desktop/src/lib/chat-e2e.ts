@@ -92,12 +92,22 @@ export class ChatE2E implements ChatSyncCrypto {
   private state: E2ELocalState | null = null;
   private keys = new Map<string, ChatKey>();
   private view: E2EStatusView | null = null;
+  private unsavedCode: string | null = null;
 
   constructor(private deps: { api: E2EApi; store: E2ELocalStore; label: () => string; newDeviceKeyPair?: () => Promise<DeviceKeyPair> }) {}
 
   get status(): E2EStatusView | null { return this.view; }
   get deviceId(): string | null { return this.state?.deviceId ?? null; }
   get userId(): string | null { return this.state?.userId ?? null; }
+
+  /**
+   * A recovery code the owner hasn't confirmed saving. Set the moment the portal accepts the key
+   * with its recovery wraps (turning on, a rotation), before any later step that could fail, so a
+   * failure after that still shows the code. Cleared by recoveryCodeSaved() or signing out.
+   */
+  get pendingRecoveryCode(): string | null { return this.unsavedCode; }
+  /** The owner clicked "I saved it". */
+  recoveryCodeSaved(): void { this.unsavedCode = null; }
 
   get phase(): E2EPhase {
     const v = this.view;
@@ -110,6 +120,7 @@ export class ChatE2E implements ChatSyncCrypto {
     if (this.state?.userId === userId) return;
     this.keys.clear();
     this.view = null;
+    this.unsavedCode = null;
     this.state = (await this.deps.store.load(userId)) ?? (await this.newDevice(userId));
   }
 
@@ -118,6 +129,7 @@ export class ChatE2E implements ChatSyncCrypto {
     this.state = null;
     this.keys.clear();
     this.view = null;
+    this.unsavedCode = null;
   }
 
   private async newDevice(userId: string): Promise<E2ELocalState> {
@@ -193,7 +205,10 @@ export class ChatE2E implements ChatSyncCrypto {
 
   /**
    * Turn E2E on for the account. The first time, this makes the account's chat key and returns the
-   * recovery code to show once (it is never stored anywhere readable). Later: turns the setting on.
+   * recovery code to show once (it is never stored anywhere readable). On again after an "off": a
+   * rotation (a new code). Otherwise (the key already exists, made earlier here or on another
+   * device): the setting only, and recoveryCode null. The code is also in pendingRecoveryCode as
+   * soon as the portal has its wrap, so a failure in a later step doesn't lose it.
    */
   async enable(): Promise<{ recoveryCode: string | null }> {
     const s = this.need();
@@ -213,6 +228,7 @@ export class ChatE2E implements ChatSyncCrypto {
         certs: [{ deviceId: s.deviceId, cert: await certifyDevice(key, s.deviceId, s.device.publicKey) }],
         recovery: [{ keyId: key.kid, wrapped: await wrapForRecovery(key, recoveryCode, s.userId) }],
       });
+      this.unsavedCode = recoveryCode;
       s.trusted[key.kid] = key.commit;
       this.keys.set(key.kid, key);
       await this.deps.store.save(s);
@@ -293,9 +309,11 @@ export class ChatE2E implements ChatSyncCrypto {
   // ── lost devices and rotation ──
 
   /**
-   * A new current key (after a lost device): endorsed by the current one, wrapped only for active
-   * devices with a valid certificate, and a new recovery code covering every key. Old messages stay
-   * under their old keys (the lost device had them already).
+   * A new current key (after a lost device, or "Make a new recovery code" with no device removed):
+   * endorsed by the current one, wrapped only for active devices with a valid certificate, and a
+   * new recovery code covering every key this device holds (the portal deletes the old recovery
+   * wraps, so the old code stops working). Also in pendingRecoveryCode. Old messages stay under
+   * their old keys (the lost device had them already).
    */
   async rotate(opts: { revoke?: string } = {}): Promise<{ recoveryCode: string }> {
     const s = this.need();
@@ -324,6 +342,8 @@ export class ChatE2E implements ChatSyncCrypto {
     const recovery = [];
     for (const k of [...this.keys.values(), next]) recovery.push({ keyId: k.kid, wrapped: await wrapForRecovery(k, recoveryCode, s.userId) });
     await this.deps.api.putKey({ keyId: next.kid, commit: next.commit, endorsedBy: cur.kid, endorsement: await endorseKey(cur, next), wraps, certs, recovery });
+    // The portal replaced the recovery wraps: only this code opens them now. Shown even if a later step fails.
+    this.unsavedCode = recoveryCode;
     this.keys.set(next.kid, next);
     s.trusted[next.kid] = next.commit;
     await this.deps.store.save(s);

@@ -144,6 +144,68 @@ final class ChatE2EUploadTests: XCTestCase {
         }
     }
 
+    func testTheRecoveryCodeIsPublishedOnceThePortalHasItEvenIfTurningOnFailsAfter() async throws {
+        let portal = FakePortal()
+        portal.chatE2E = false
+        let p = try phone(portal)
+        try await p.refresh()
+        portal.failNextSetEnabled = true
+        do { _ = try await p.enable(); XCTFail("setEnabled failure swallowed") } catch { XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost) }
+        // The key and its recovery wrap are on the portal; the code that opens it is still shown.
+        XCTAssertEqual(portal.putKeys.count, 1)
+        XCTAssertFalse(portal.chatE2E)
+        let code = try XCTUnwrap(p.pendingRecoveryCode)
+        let k = try ChatE2ECrypto.unwrapWithRecovery(portal.recoveryWraps[0].wrapped, code: code, userId: user)
+        XCTAssertEqual(k.kid, portal.currentKeyId)
+
+        // Trying again turns the setting on with the same key: no new code, the unsaved one stays up.
+        let again = try await p.enable()
+        XCTAssertNil(again)
+        XCTAssertTrue(portal.chatE2E)
+        XCTAssertEqual(portal.putKeys.count, 1)
+        XCTAssertEqual(p.pendingRecoveryCode, code)
+        p.recoveryCodeSaved()
+        XCTAssertNil(p.pendingRecoveryCode)
+    }
+
+    func testMakingANewRecoveryCodeRotatesWithoutRemovingADeviceAndTheNewCodeOpensEveryKey() async throws {
+        let portal = FakePortal()
+        portal.chatE2E = false
+        let p = try phone(portal)
+        let first = try await p.enable()
+        let oldCode = try XCTUnwrap(first)
+        p.recoveryCodeSaved()
+        let k1 = try XCTUnwrap(portal.currentKeyId)
+        // An approved desktop keeps up.
+        let desktop = P256.KeyAgreement.PrivateKey()
+        let desktopPub = ChatE2ECrypto.b64u(desktop.publicKey.x963Representation)
+        try await portal.registerDevice(deviceId: "d_desktop00001", publicKey: desktopPub, label: "EdgeCoder desktop (Mac)")
+        try await p.refresh()
+        try await p.approve(deviceId: "d_desktop00001")
+
+        let code1 = try await p.rotate()
+        XCTAssertEqual(p.pendingRecoveryCode, code1)
+        let code2 = try await p.rotate()
+        XCTAssertEqual(p.pendingRecoveryCode, code2)
+        let k3 = try XCTUnwrap(portal.currentKeyId)
+        XCTAssertEqual(portal.keys.count, 3)
+        XCTAssertTrue(portal.devices.allSatisfy { $0.status == "active" })
+        XCTAssertNotNil(portal.deviceWraps["d_desktop00001"]?[k3])
+        // The last code opens every key; the older codes open nothing (the portal replaced the wraps).
+        XCTAssertEqual(Set(portal.recoveryWraps.map(\.keyId)), Set(portal.keys.map(\.keyId)))
+        for r in portal.recoveryWraps {
+            XCTAssertEqual(try ChatE2ECrypto.unwrapWithRecovery(r.wrapped, code: code2, userId: user).kid, r.keyId)
+            for stale in [oldCode, code1] { XCTAssertThrowsError(try ChatE2ECrypto.unwrapWithRecovery(r.wrapped, code: stale, userId: user)) }
+        }
+        // A new iPhone recovers with it and reads from the first key on.
+        let fresh = try phone(portal)
+        try await fresh.refresh()
+        try await fresh.recover(code: code2)
+        XCTAssertEqual(fresh.phase, .ready)
+        XCTAssertTrue(fresh.hasKey(k1))
+        XCTAssertTrue(portal.chatE2E)
+    }
+
     func testAnIPhoneWithoutTheKeyCanNeitherTurnOnNorRotate() async throws {
         let portal = FakePortal()
         portal.chatE2E = false

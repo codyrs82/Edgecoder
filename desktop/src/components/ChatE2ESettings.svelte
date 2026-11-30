@@ -9,6 +9,10 @@
   let on = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  // Information, not an error (e.g. turned on with a key that already existed).
+  let info = $state<string | null>(null);
+  // The client's pendingRecoveryCode: set as soon as the portal has it, so it stays up (until
+  // "I saved it") even when a later step of turning on fails.
   let recoveryCode = $state<string | null>(null);
   let myCode = $state<string | null>(null);
   let typedCode = $state("");
@@ -30,6 +34,7 @@
       const v = await chatE2E.refresh();
       on = v.chatE2E;
       phase = chatE2E.phase;
+      recoveryCode = chatE2E.pendingRecoveryCode;
       myCode = phase === "needs-approval" ? await chatE2E.mySafetyCode() : null;
       pending = phase === "ready" ? await chatE2E.pendingDevices() : [];
       devices = v.devices.filter((d) => d.status !== "revoked").map((d) => ({ deviceId: d.deviceId, label: d.label, status: d.status, me: d.deviceId === chatE2E.deviceId }));
@@ -45,6 +50,7 @@
   async function run(fn: () => Promise<void>) {
     busy = true;
     error = null;
+    info = null;
     try {
       await fn();
       await load();
@@ -52,11 +58,22 @@
     } catch (e) {
       error = e instanceof Error && /recovery/.test(e.message) ? "That recovery code didn't work." : "That didn't work. Try again.";
     } finally {
+      // Published before any step that could fail: shown with the error too.
+      recoveryCode = chatE2E.pendingRecoveryCode;
       busy = false;
     }
   }
 
-  const turnOn = () => run(async () => { recoveryCode = (await chatE2E.enable()).recoveryCode; });
+  const turnOn = () => run(async () => {
+    const { recoveryCode: made } = await chatE2E.enable();
+    // No new code: the account's key already existed (made earlier here or on another device).
+    if (!made && !chatE2E.pendingRecoveryCode) info = "Turned on with your existing key. Lost its recovery code? Make a new one below.";
+  });
+  const savedCode = () => { chatE2E.recoveryCodeSaved(); recoveryCode = null; };
+  const newCode = () => {
+    if (!confirm("Make a new recovery code? The old one stops working.")) return;
+    void run(async () => { await chatE2E.rotate(); });
+  };
   const turnOff = () => {
     if (!confirm("Turn off end-to-end encryption? Your chats are uploaded again, encrypted only at rest.")) return;
     void run(() => chatE2E.disable());
@@ -73,7 +90,7 @@
     removing = null;
     // Passkeys first: their wraps open older keys, and the lost device may hold the passkey.
     for (const cid of credentialIds) await chatE2E.removePasskey(cid);
-    recoveryCode = (await chatE2E.rotate({ revoke: id })).recoveryCode;
+    await chatE2E.rotate({ revoke: id });
   });
   const passkeyLabel = (cid: string) => `Passkey ${cid.slice(0, 6)}`;
   const added = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -99,13 +116,14 @@
     </div>
 
     {#if error}<div class="sp-row"><span class="sp-err" role="alert">{error}</span></div>{/if}
+    {#if info}<div class="sp-row"><span class="sp-desc" data-testid="e2e-info">{info}</span></div>{/if}
 
     {#if recoveryCode}
       <div class="sp-row stack">
         <span class="sp-title">Your recovery code</span>
         <span class="sp-desc">Write it down. It's shown once and opens your chats if you lose every device.</span>
         <code class="code" data-testid="e2e-recovery-code">{recoveryCode}</code>
-        <div><button onclick={() => (recoveryCode = null)}>I saved it</button></div>
+        <div><button onclick={savedCode}>I saved it</button></div>
       </div>
     {/if}
 
@@ -149,6 +167,12 @@
             <button disabled={busy} onclick={() => removing && removeDevice(removing.deviceId, [...removePasskeys])}>Remove device</button>
             <button disabled={busy} onclick={() => (removing = null)}>Cancel</button>
           </div>
+        </div>
+      {/if}
+      {#if on}
+        <div class="sp-row">
+          <div class="sp-text"><span class="sp-title">Recovery code</span></div>
+          <div class="sp-controls"><button disabled={busy} onclick={newCode}>Make a new recovery code</button></div>
         </div>
       {/if}
       <div class="sp-row">

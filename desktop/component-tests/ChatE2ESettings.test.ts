@@ -9,6 +9,7 @@ const e2e = vi.hoisted(() => {
     on: false, phase: "off" as string,
     passkeys: undefined as undefined | Array<{ credentialId: string; keyIds: string[]; createdAtMs: number }>,
     devices: [] as Array<{ deviceId: string; label: string; status: string }>,
+    pendingCode: null as string | null,
   };
   return {
     state,
@@ -19,9 +20,14 @@ const e2e = vi.hoisted(() => {
       deviceId: "d_me00000000",
       mySafetyCode: vi.fn(async () => "ABCD-EFGH-JKMN-PQRS"),
       pendingDevices: vi.fn(async () => []),
-      enable: vi.fn(async () => { state.on = true; state.phase = "ready"; return { recoveryCode: "1111-2222-3333-4444-5555-6666-7777-8888" }; }),
+      get pendingRecoveryCode() { return state.pendingCode; },
+      recoveryCodeSaved: vi.fn(() => { state.pendingCode = null; }),
+      enable: vi.fn(async (): Promise<{ recoveryCode: string | null }> => {
+        state.on = true; state.phase = "ready"; state.pendingCode = "1111-2222-3333-4444-5555-6666-7777-8888";
+        return { recoveryCode: state.pendingCode };
+      }),
       disable: vi.fn(), approve: vi.fn(), recover: vi.fn(),
-      rotate: vi.fn(async () => ({ recoveryCode: "9999-2222-3333-4444-5555-6666-7777-8888" })),
+      rotate: vi.fn(async (_opts?: { revoke?: string }) => { state.pendingCode = "9999-2222-3333-4444-5555-6666-7777-8888"; return { recoveryCode: state.pendingCode }; }),
       removePasskey: vi.fn(async () => {}),
     },
   };
@@ -43,6 +49,58 @@ describe("Settings → End-to-end encryption", () => {
     vi.clearAllMocks();
     e2e.state.devices = [];
     e2e.state.passkeys = undefined;
+    e2e.state.pendingCode = null;
+  });
+
+  it("the recovery code stays up with the error when turning on fails after the key was made", async () => {
+    e2e.state.on = false;
+    e2e.state.phase = "off";
+    e2e.chatE2E.enable.mockImplementationOnce(async () => {
+      e2e.state.pendingCode = "1111-2222-3333-4444-5555-6666-7777-8888"; // the portal has the key and its recovery wrap
+      throw new Error("network");
+    });
+    render(ChatE2ESettings);
+    await fireEvent.click(await screen.findByRole("switch", { name: "Encrypt synced chats end to end" }));
+    expect((await screen.findByTestId("e2e-recovery-code")).textContent).toBe("1111-2222-3333-4444-5555-6666-7777-8888");
+    expect(screen.getByRole("alert").textContent).toContain("That didn't work. Try again.");
+    await fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
+    expect(e2e.chatE2E.recoveryCodeSaved).toHaveBeenCalled();
+    expect(screen.queryByTestId("e2e-recovery-code")).toBeNull();
+  });
+
+  it("turning on with a key that already existed says so instead of showing nothing", async () => {
+    e2e.state.on = false;
+    e2e.state.phase = "ready";
+    e2e.chatE2E.enable.mockImplementationOnce(async () => { e2e.state.on = true; return { recoveryCode: null }; });
+    render(ChatE2ESettings);
+    await fireEvent.click(await screen.findByRole("switch", { name: "Encrypt synced chats end to end" }));
+    expect((await screen.findByTestId("e2e-info")).textContent).toContain("Turned on with your existing key. Lost its recovery code? Make a new one below.");
+    expect(screen.queryByTestId("e2e-recovery-code")).toBeNull();
+  });
+
+  it("Make a new recovery code: asks first, rotates without removing a device, shows the new code", async () => {
+    e2e.state.on = true;
+    e2e.state.phase = "ready";
+    e2e.state.devices = [ME, LOST];
+    const ask = vi.fn(() => false);
+    vi.stubGlobal("confirm", ask);
+    render(ChatE2ESettings);
+    const btn = await screen.findByRole("button", { name: "Make a new recovery code" });
+    await fireEvent.click(btn);
+    expect(ask).toHaveBeenCalledWith("Make a new recovery code? The old one stops working.");
+    expect(e2e.chatE2E.rotate).not.toHaveBeenCalled();
+    ask.mockReturnValue(true);
+    await fireEvent.click(btn);
+    await waitFor(() => expect(e2e.chatE2E.rotate).toHaveBeenCalledWith());
+    expect((await screen.findByTestId("e2e-recovery-code")).textContent).toBe("9999-2222-3333-4444-5555-6666-7777-8888");
+  });
+
+  it("no new recovery code while encryption is off", async () => {
+    e2e.state.on = false;
+    e2e.state.phase = "ready";
+    render(ChatE2ESettings);
+    await screen.findByRole("switch", { name: "Encrypt synced chats end to end" });
+    expect(screen.queryByRole("button", { name: "Make a new recovery code" })).toBeNull();
   });
 
   it("removing a lost device offers its recovery passkeys, none checked; only the picked ones are removed", async () => {

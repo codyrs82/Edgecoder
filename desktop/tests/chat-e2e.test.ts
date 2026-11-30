@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatCloud, type ChatCloudDeps, type PulledPage } from "../src/lib/chat-cloud";
 import { ChatE2E, type E2EApi, type E2ELocalState, type E2EStatusView } from "../src/lib/chat-e2e";
-import { chatKeyFromRaw, wrapForDevice, generateDeviceKeyPair, type DeviceWrap, type Envelope } from "../src/lib/chat-e2e-crypto";
+import { chatKeyFromRaw, wrapForDevice, generateDeviceKeyPair, unwrapWithRecovery, type DeviceWrap, type Envelope } from "../src/lib/chat-e2e-crypto";
 import type { SyncMessage, SyncRecord } from "../src/lib/chat-sync";
 import type { Conversation } from "../src/lib/types";
 
@@ -171,6 +171,60 @@ describe("devices and keys", () => {
     expect(c.hasKey(oldKid)).toBe(true); // and keeps reading old messages
     await b.refresh();
     expect(b.phase).toBe("needs-approval"); // the lost device starts over as a new, unapproved one
+  });
+
+  it("the recovery code is kept once the portal has it, even if turning the setting on fails after", async () => {
+    const p = e2ePortal();
+    const a = device(p.api, "Mac A");
+    await a.load(USER);
+    const setEnabled = p.api.setEnabled;
+    p.api.setEnabled = async () => { throw new Error("network"); };
+    await expect(a.enable()).rejects.toThrow("network");
+    expect(p.s.on).toBe(false);
+    const code = a.pendingRecoveryCode!;
+    expect(code).toMatch(/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
+    expect((await unwrapWithRecovery(p.s.recovery[0].wrapped, code, USER)).kid).toBe(p.s.current);
+    // Again: the setting only (the key exists), and the unsaved code stays until "I saved it".
+    p.api.setEnabled = setEnabled;
+    expect((await a.enable()).recoveryCode).toBeNull();
+    expect(p.s.on).toBe(true);
+    expect(p.s.keys).toHaveLength(1);
+    expect(a.pendingRecoveryCode).toBe(code);
+    a.recoveryCodeSaved();
+    expect(a.pendingRecoveryCode).toBeNull();
+  });
+
+  it("a new recovery code (a rotation with no device removed) opens every key; the old code stops working", async () => {
+    const p = e2ePortal();
+    const a = device(p.api, "Mac A");
+    await a.load(USER);
+    const { recoveryCode: oldCode } = await a.enable();
+    a.recoveryCodeSaved();
+    const b = device(p.api, "Mac B");
+    await b.load(USER);
+    await b.refresh();
+    await b.mySafetyCode();
+    await a.refresh();
+    for (const d of await a.pendingDevices()) await a.approve(d.deviceId);
+    const k1 = p.s.current!;
+
+    const { recoveryCode } = await a.rotate();
+    expect(a.pendingRecoveryCode).toBe(recoveryCode);
+    expect(p.s.current).not.toBe(k1);
+    expect(p.s.devices.every((d) => d.status === "active")).toBe(true);
+    expect(p.s.recovery.map((r) => r.keyId).sort()).toEqual(p.s.keys.map((k) => k.keyId).sort());
+    for (const r of p.s.recovery) {
+      expect((await unwrapWithRecovery(r.wrapped, recoveryCode, USER)).kid).toBe(r.keyId);
+      await expect(unwrapWithRecovery(r.wrapped, oldCode!, USER)).rejects.toThrow(/bad_recovery_code/);
+    }
+    await b.refresh();
+    expect(b.phase).toBe("ready"); // the other device follows the endorsed key
+    const c = device(p.api, "New Mac");
+    await c.load(USER);
+    await c.refresh();
+    await c.recover(recoveryCode);
+    expect(c.phase).toBe("ready");
+    expect(c.hasKey(k1)).toBe(true);
   });
 
   it("removing a lost device can also remove the recovery passkeys it could use", async () => {
