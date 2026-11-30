@@ -1,8 +1,8 @@
 # Cloud workspaces: bits and Code sessions keep going when the Mac is away
 
-Status: design for owner review. Phase 1 (bits, no shell) is built behind `CLOUD_FAILOVER_ENABLED`
-(off by default). Phase 2 (Code sessions with a sandboxed shell) is design only: it needs the
-infrastructure changes listed at the end.
+Status: Phase 1 (bits, no shell) is built behind `CLOUD_FAILOVER_ENABLED` (off by default).
+Phase 2a (Code sessions in a cloud workspace, file tools and git, no shell) is in progress behind
+`CLOUD_WORKSPACES_ENABLED` (off by default).
 
 ## The rule
 
