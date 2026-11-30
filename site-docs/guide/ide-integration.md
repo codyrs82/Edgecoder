@@ -34,7 +34,8 @@ delete fails, the chat stays and an error says so.
   sees the same history. Each message is matched by its id; when two copies differ, the one
   written last wins.
 - What is synced: the messages, their tool calls and results (each tool event is cut to 16 KB, so
-  long command output is shortened), the chat's title, project folder and permission mode. File
+  long command output is shortened), the chat's title, project folder, permission mode and
+  handoff note (below). File
   contents only go where they are already part of a message. Content is encrypted at rest on the
   portal, like web chat.
 - A chat belongs to the account that was signed in when it was first saved; it never syncs to
@@ -46,6 +47,28 @@ delete fails, the chat stays and an error says so.
 
 With **Code from your phone** on (Settings), each Code view chat can also be read and continued
 from the iPhone app and from **Code** on edgecoder.io. See [iOS app: Code](/guide/ios-app#code).
+
+### What a Code chat knows about other work
+
+Each Code turn starts with a short **workstream briefing** for the model (about 1.5 KB at most),
+so a new chat doesn't assume it is the only work in progress:
+
+- For a project on GitHub: its open pull requests (number, title, branch, draft, last update; up
+  to 15) and the latest commits on the default branch. These are read with the agent's GitHub
+  connection, or `gh` if you're signed in there, cached for a minute, given at most about
+  2 seconds, and left out when GitHub can't be reached.
+- The project's other Code chats and sessions: this Mac's, the ones synced from your other devices,
+  and sessions from your phone or a terminal. Each shows its title, when it was last active,
+  whether it is running now, and its **handoff note**: where it left off, the last paragraph of
+  its last reply (about 200 characters), saved at the end of every turn.
+
+The briefing is marked as context, not instructions: PR titles and other chats' notes are written
+by other people and agents, and the model treats them as data. `EDGECODER_BRIEFING=0` on the
+provider server turns it off.
+
+Shell commands the agent runs stop after 30 seconds unless it asks for longer (up to 10 minutes).
+A command stopped this way says so in its result, so the agent can retry with a longer timeout or
+run it in the background.
 
 ### Under the message box
 

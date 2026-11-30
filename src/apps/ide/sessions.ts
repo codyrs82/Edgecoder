@@ -32,6 +32,7 @@ import { redactApiKeys } from "../../common/redaction.js";
 import { parseFrontierModelId } from "../../inference-api/frontier-models.js";
 import { normalizeComputeClass } from "../../economy/compute-classes.js";
 import type { IdeStreamEvent, ToolName } from "./tool-types.js";
+import { handoffNote, type BriefingChat } from "./workstream-briefing.js";
 import { COST_ASK_TIMEOUT_MS, COST_CHECK_TOOL, ReplyCostMeter, makeCostCheck, replyAskCSats, replyAskUsd, type CostChoice } from "./cost-guard.js";
 
 /**
@@ -175,6 +176,11 @@ export interface SessionData {
    * and runs its turns over /v1/ide/chat; this copy lets the owner's phone read and continue it.
    */
   chatId?: string;
+  /**
+   * Where the session left off: its last reply's final paragraph, cut to ~200 characters
+   * (workstream-briefing.ts handoffNote). Other chats in the project see it in their briefing.
+   */
+  handoff?: { note: string; at: number };
 }
 
 /** A message of a desktop Code view chat, as the app syncs it (syncDesktopChat). */
@@ -764,6 +770,8 @@ export class SessionHub {
       ...(r.external ? { by: "desktop" as const } : {}),
     };
     s.transcript.push(entry);
+    const note = handoffNote(entry.content);
+    if (note) s.handoff = { note, at: entry.at };
     try {
       s.branch = this.env.branch?.(s.projectRoot) ?? s.branch;
     } catch {
@@ -1273,6 +1281,30 @@ export class SessionHub {
   // --- Tentacles hooks (tentacles.ts): extra session events and transcript notes ---
 
   /** A session's data (a copy), or null. */
+  /**
+   * This project's other sessions and mirrored Code view chats for the workstream briefing
+   * (workstream-briefing.ts): title, last activity, where each left off, and whether a turn runs.
+   */
+  briefingChats(projectRoot: string, exclude: { sessionId?: string; chatId?: string } = {}): Array<BriefingChat & { key: string }> {
+    const FROM: Partial<Record<ClientKind, string>> = { remote: "phone or web", terminal: "terminal", api: "API" };
+    return [...this.sessions.values()]
+      .filter((s) => s.projectRoot === projectRoot && s.id !== exclude.sessionId && (!exclude.chatId || s.chatId !== exclude.chatId))
+      .filter((s) => s.transcript.some((e) => e.role !== "note"))
+      .map((s) => {
+        const last = [...s.transcript].reverse().find((e) => e.role === "assistant");
+        const note = s.handoff?.note ?? handoffNote(last?.content);
+        const from = s.chatId ? undefined : FROM[s.origin];
+        return {
+          key: s.chatId ?? s.id,
+          title: s.title,
+          at: s.updatedAt,
+          ...(note ? { note } : {}),
+          ...(this.live.get(s.id)?.running ? { running: true } : {}),
+          ...(from ? { from } : {}),
+        };
+      });
+  }
+
   peek(id: string): SessionData | null {
     const s = this.sessions.get(id);
     return s ? plain(s) : null;

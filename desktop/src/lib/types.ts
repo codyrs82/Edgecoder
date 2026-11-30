@@ -205,6 +205,11 @@ export interface Conversation {
   summary?: { note: string; throughId: string; savedTokens: number; manual: boolean; at: number };
   /** Estimated prompt tokens of the chat's last model call (the context meter). */
   contextTokens?: number;
+  /**
+   * Code view: where the chat left off at the end of its last turn (workstream.ts): the reply's last
+   * paragraph, ~200 characters. Synced with the chat; other chats in the project see it.
+   */
+  handoff?: { note: string; at: number };
 }
 
 export interface ChatCompletionChunk {

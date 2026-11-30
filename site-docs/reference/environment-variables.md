@@ -279,6 +279,7 @@ The inference service checks these values at startup against `inferenceConfigSch
 | `IDE_ALLOWED_ORIGINS` | *(Tauri origins)* | Extra browser origins allowed; any other web `Origin` gets 403. |
 | `IDE_SHELL_ALLOW` | `npm,npx,node,python3,…` | Comma-separated binaries `run_shell` may run. |
 | `IDE_SHELL_AUTO_APPROVE` | unset | `1` skips the approval prompt for allowlisted shell commands (local opt-in). |
+| `EDGECODER_BRIEFING` | on | `0` leaves the workstream briefing (open PRs, latest commits, the project's other chats) out of Code turns. |
 
 ## iOS power telemetry (reported by iOS agents)
 

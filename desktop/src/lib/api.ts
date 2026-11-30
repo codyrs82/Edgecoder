@@ -1,6 +1,7 @@
 import { localAgentUsable, parseAgentStatus, shouldDropToken, statusFromTokenError, type LocalAgentStatus } from "./agent-status";
 import type { EngineMode } from "./permission-modes";
 import type { AttachmentPayload } from "./attachments";
+import type { OtherChat } from "./workstream";
 import type { WebStatus } from "./web-tool";
 import { fetchLocalService, serviceErrorText } from "./local-service";
 import { compactPaidTokensSetting } from "./compaction";
@@ -1548,6 +1549,16 @@ export async function setIdeChatTurnMode(turnId: string, mode: EngineMode): Prom
   });
 }
 
+/** The project's other Code chats with where each left off; none when the chat store can't be read. */
+async function codeChatsBesides(projectRoot: string, chatId: string | undefined): Promise<OtherChat[]> {
+  try {
+    const [{ listConversationsBySource }, { otherChatsFor }] = await Promise.all([import("./chat-store"), import("./workstream")]);
+    return otherChatsFor(await listConversationsBySource("editor"), projectRoot, chatId);
+  } catch {
+    return [];
+  }
+}
+
 export async function streamIdeChat(
   messages: Array<{ role: string; content: string }>,
   projectRoot: string,
@@ -1572,6 +1583,8 @@ export async function streamIdeChat(
   chatId?: string,
 ): Promise<void> {
   const base = ideBase();
+  // A Code turn's workstream briefing: the project's other chats here and on your account (workstream.ts).
+  const otherChats = origin === "code" ? await codeChatsBesides(projectRoot, chatId) : [];
   const res = await ideFetch(`${base}/v1/ide/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1593,6 +1606,7 @@ export async function streamIdeChat(
       replyAskCSats: replyAskCSatsSetting(),
       replyAskUsd: replyAskUsdSetting(),
       ...(chatId ? { chatId } : {}),
+      ...(otherChats.length ? { otherChats } : {}),
     }),
     signal,
   });

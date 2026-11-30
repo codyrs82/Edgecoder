@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { join, resolve, relative, dirname, isAbsolute, sep } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { realpathSync, lstatSync, readFileSync } from "node:fs";
-import type { ToolName } from "./tool-types.js";
+import { shellTimeoutMessage, shellTimeoutMs, type ToolName } from "./tool-types.js";
 import { SANDBOX_UNAVAILABLE, sandboxDenial, sandboxInvocation } from "./sandbox.js";
 import { cloudFetchMessage, displayPath, findPathVariant, isCloudFetchError, notFoundMessage } from "./path-hints.js";
 import { gitExecEnv, githubTokenCredentialEnv, hardenedGitArgs, hardenedGitEnv } from "./git-safe.js";
@@ -852,8 +852,8 @@ export class ToolExecutor {
     // Exactly the string the approval card showed; no coercion of arrays or objects.
     if (typeof args.command !== "string") return { error: "run_shell rejected: command must be a string" };
     const command = args.command;
-    const timeout =
-      typeof args.timeout === "number" ? args.timeout : 30_000;
+    // 30 s unless the model asks for more (at most 10 min; tool-types.ts).
+    const timeout = shellTimeoutMs(args.timeout);
 
     // #4: policy check before anything is spawned. A sandboxed run (Auto) counts as approved here:
     // the sandbox, not the allowlist, contains it (sandbox.ts).
@@ -925,6 +925,8 @@ export class ToolExecutor {
             stdout: stdout.trimEnd(),
             stderr: stderr.trimEnd(),
             exit_code: exitCode,
+            // Said outright: a killed command otherwise looks like any other failure (exit 137).
+            ...(killed ? { timed_out: true, note: shellTimeoutMessage(timeout) } : {}),
             ...(boxed ? { sandboxed: true, ...(denied ? { sandbox_denied: denied } : {}) } : {}),
           }),
         });

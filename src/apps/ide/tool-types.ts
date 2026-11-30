@@ -410,7 +410,10 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "run_shell",
     description:
-      "Execute a shell command in the workspace directory. Returns stdout, stderr, and exit code.",
+      "Execute a shell command in the workspace directory. Returns stdout, stderr, and exit code. " +
+      "It is stopped after 30 s unless you pass a longer `timeout` (up to 600000 ms, 10 min); a stopped command's result says it timed out. " +
+      "For a long wait or a polling loop, pass a larger timeout or start it in the background with its output sent to a file (`cmd > out.log 2>&1 &`) and check the file later. " +
+      "macOS has no `timeout` command: don't wrap commands in it.",
     parameters: {
       command: {
         type: "string",
@@ -420,7 +423,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       timeout: {
         type: "number",
         description:
-          "Optional timeout in milliseconds. Defaults to 30000 (30 s).",
+          "Optional timeout in milliseconds. Defaults to 30000 (30 s); at most 600000 (10 min).",
       },
     },
   },
@@ -580,3 +583,25 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     },
   },
 ] as const;
+
+/** run_shell's timeout when the model passes none, and the most it may ask for. */
+export const SHELL_DEFAULT_TIMEOUT_MS = 30_000;
+export const SHELL_MAX_TIMEOUT_MS = 600_000;
+
+/** The timeout run_shell uses for the model's `timeout` argument: the default when missing or bad, else 1 s .. 10 min. */
+export function shellTimeoutMs(arg: unknown): number {
+  if (typeof arg !== "number" || !Number.isFinite(arg) || arg <= 0) return SHELL_DEFAULT_TIMEOUT_MS;
+  return Math.min(SHELL_MAX_TIMEOUT_MS, Math.max(1_000, Math.round(arg)));
+}
+
+function seconds(ms: number): string {
+  return ms % 60_000 === 0 && ms >= 60_000 ? `${ms / 60_000} min` : `${Math.round(ms / 100) / 10} s`;
+}
+
+/** What run_shell's result says when the command was stopped at its timeout. */
+export function shellTimeoutMessage(timeoutMs: number): string {
+  const more = timeoutMs < SHELL_MAX_TIMEOUT_MS
+    ? `pass a larger timeout (up to ${SHELL_MAX_TIMEOUT_MS} ms, ${seconds(SHELL_MAX_TIMEOUT_MS)}) or run it in the background with its output sent to a file (cmd > out.log 2>&1 &)`
+    : `that is the longest allowed; run it in the background with its output sent to a file (cmd > out.log 2>&1 &) and check the file later`;
+  return `The command timed out after ${seconds(timeoutMs)} and was stopped (killed); ${more}. macOS has no \`timeout\` command.`;
+}

@@ -91,7 +91,7 @@ export function handoffNote(reply: string | undefined | null, max = HANDOFF_MAX_
 /** One line, control characters out, whitespace collapsed. */
 export function oneLine(s: string): string {
   // eslint-disable-next-line no-control-regex
-  return s.replace(/[\u0000-\u001f\u007f  ]+/g, " ").replace(/\s+/g, " ").trim();
+  return s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 export function clip(s: string, max: number): string {

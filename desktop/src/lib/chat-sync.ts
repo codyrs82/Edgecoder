@@ -133,6 +133,7 @@ export function chatMeta(c: Conversation): Record<string, unknown> | null {
   const meta: Record<string, unknown> = {};
   if (c.projectRoot) meta.projectRoot = c.projectRoot;
   if (c.permissionMode) meta.permissionMode = c.permissionMode;
+  if (c.handoff?.note) meta.handoff = { note: c.handoff.note, at: c.handoff.at };
   return Object.keys(meta).length ? meta : null;
 }
 
@@ -243,7 +244,16 @@ export function conversationFromServer(head: { conversationId: string; title: st
   };
   if (typeof head.meta?.projectRoot === "string") c.projectRoot = head.meta.projectRoot;
   if (typeof head.meta?.permissionMode === "string") c.permissionMode = head.meta.permissionMode as Conversation["permissionMode"];
+  const handoff = handoffFromMeta(head.meta);
+  if (handoff) c.handoff = handoff;
   return c;
+}
+
+/** The handoff note in a synced chat's meta (workstream.ts), if it's well formed. */
+export function handoffFromMeta(meta: Record<string, unknown> | null | undefined): Conversation["handoff"] | undefined {
+  const h = meta?.handoff as { note?: unknown; at?: unknown } | undefined;
+  if (typeof h?.note !== "string" || !h.note || typeof h.at !== "number" || !Number.isFinite(h.at)) return undefined;
+  return { note: h.note.slice(0, 400), at: h.at };
 }
 
 /** Retry after a failed push: 5 s, 15 s, 1 min, then every 5 min. */

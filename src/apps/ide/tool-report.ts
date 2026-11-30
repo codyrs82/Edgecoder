@@ -13,9 +13,11 @@ export function reportToolResult(d: Pick<ToolRunnerDeps, "sendEvent" | "shellHin
   let denied: string | null = null;
   if (tool === "run_shell" && result.result) {
     try {
-      const shell = JSON.parse(result.result) as { stdout: string; stderr: string; exit_code: number; sandboxed?: boolean; sandbox_denied?: string };
+      const shell = JSON.parse(result.result) as { stdout: string; stderr: string; exit_code: number; sandboxed?: boolean; sandbox_denied?: string; timed_out?: boolean; note?: string };
       denied = typeof shell.sandbox_denied === "string" ? shell.sandbox_denied : null;
-      d.sendEvent({ type: "shell_output", id: callId, stdout: shell.stdout, stderr: shell.stderr, exit_code: shell.exit_code, ...(shell.sandboxed ? { sandboxed: true as const } : {}), ...(denied ? { sandbox_denied: denied } : {}) });
+      // A command stopped at its timeout says so in what the app shows, too.
+      const stderr = shell.timed_out && shell.note ? [shell.stderr, shell.note].filter(Boolean).join("\n") : shell.stderr;
+      d.sendEvent({ type: "shell_output", id: callId, stdout: shell.stdout, stderr, exit_code: shell.exit_code, ...(shell.sandboxed ? { sandboxed: true as const } : {}), ...(denied ? { sandbox_denied: denied } : {}) });
       if (d.shellHint) {
         try {
           hint = d.shellHint(String(args.command ?? ""), `${shell.stdout ?? ""}\n${shell.stderr ?? ""}`);

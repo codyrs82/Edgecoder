@@ -25,6 +25,7 @@ import { ollamaTags } from "../../model/swap.js";
 import { PullTracker } from "../../model/pull-tracker.js";
 import { ToolExecutor, hasGitHubOrigin, preparePullRequestArgs } from "./tool-executor.js";
 import { MAX_EDITOR_FILE_BYTES, ProjectFs, ProjectFsError, findPaths, readProjectRules } from "./project-fs.js";
+import { RepoActivityCache, fetchRepoActivity, formatBriefing, mergeBriefingChats, type BriefingChat } from "./workstream-briefing.js";
 import { CheckpointStore, isTurnId } from "./checkpoints.js";
 import { cleanInlineEdit, inlineEditMessages } from "./inline-edit.js";
 import { backendChat, makeToolRunner, ollamaChat, runAgentLoop, toolSchemas, type ChatFn } from "./agent-loop.js";
@@ -1479,6 +1480,14 @@ const ideChatSchema = z.object({
   compactPaidTokens: z.number().int().min(1).max(10_000_000).optional(),
   /** The Code view chat this turn belongs to: its mirror session shows the turn live (desktop-chats.ts). */
   chatId: z.string().uuid().optional(),
+  /**
+   * The project's other Code chats in the app (this Mac's and the ones synced to your account), for
+   * the workstream briefing (workstream-briefing.ts): title, last activity, where each left off.
+   */
+  otherChats: z
+    .array(z.object({ id: z.string().min(1).max(100), title: z.string().max(200), at: z.number().finite().nonnegative(), note: z.string().max(400).optional() }))
+    .max(50)
+    .optional(),
   /** Settings → General → "Ask before a reply spends more than …" (cost-guard.ts): cSats on a network or cloud lead, USD on a frontier key. */
   replyAskCSats: z.number().min(0).max(10_000_000).optional(),
   replyAskUsd: z.number().min(0).max(100_000).optional(),
@@ -1610,6 +1619,21 @@ async function agentPromptContext(chatModel: string): Promise<SystemPromptContex
   return { activeModel: chatModel, activeModelParamSize, activeModelQuantization, installedModels, swarmModels: [], ollamaHealthy, queueDepth: 0, connectedAgents: 0 };
 }
 
+// The workstream briefing (workstream-briefing.ts): the repository's open PRs and latest commits
+// (cached a minute per project, ~2 s at most, nothing when offline) and the project's other chats.
+// EDGECODER_BRIEFING=0 turns it off; tests never ask GitHub (the GitHub tools' tests count calls).
+const repoActivity = new RepoActivityCache((root) => (process.env.VITEST ? Promise.resolve(null) : fetchRepoActivity(root, { creds: githubCreds })));
+async function workstreamBriefing(projectRoot: string, exclude: { sessionId?: string; chatId?: string }, appChats: Array<BriefingChat & { key: string }> = []): Promise<string> {
+  if (process.env.EDGECODER_BRIEFING === "0") return "";
+  try {
+    const repo = await repoActivity.get(projectRoot);
+    const chats = mergeBriefingChats([appChats.filter((c) => c.key !== exclude.chatId), sessions.briefingChats(projectRoot, exclude)]);
+    return formatBriefing({ repo, chats, now: Date.now() });
+  } catch {
+    return "";
+  }
+}
+
 app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply) => {
   const body = ideChatSchema.parse(req.body);
   const projectRoot = body.projectRoot ?? activeProjectRoot;
@@ -1637,6 +1661,8 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   const promptCtx: SystemPromptContext = { ...(await agentPromptContext(chatModel)), ...(body.origin ? { client: "desktop" as const } : {}) };
   const projectRules = readProjectRules(projectRoot);
   const nodeNote = toolchainNote(projectRoot);
+  // Code view turns: what else is in flight in this project (open PRs, other chats).
+  const briefing = body.origin === "chat" ? "" : await workstreamBriefing(projectRoot, { chatId: body.chatId }, (body.otherChats ?? []).map((c) => ({ key: c.id, title: c.title, at: c.at, ...(c.note ? { note: c.note } : {}) })));
   const messages = withAttachments(body.messages, body.attachments ?? [], chatModel);
 
   // The chat's mode, read at each call: the composer's picker can change it while the turn runs
@@ -1706,7 +1732,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   if (helperId) abort.signal.addEventListener("abort", () => void tentacles.cancelAll(helperId), { once: true });
   const baseTools = web ? [...projectTools, ...webToolSchemas()] : projectTools;
   const tools = helpersOn ? withTentacleTools(baseTools, true)! : baseTools;
-  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote() : ""].filter(Boolean).join("\n\n");
+  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote() : "", briefing].filter(Boolean).join("\n\n");
   const executeTool = (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean }) => executor.execute(tool, args, opts);
   reply.raw.on("close", () => tracked.end("cancelled"));
   // Compaction (context-budget.ts): the lead's real window, a cheap summary call, and for a paid
@@ -2175,7 +2201,9 @@ const sessions: SessionHub = new SessionHub({
     const rules = readProjectRules(s.projectRoot);
     // The project's Node version versus the shell's, and how to run under the right one (toolchain.ts).
     const node = toolchainNote(s.projectRoot);
-    return withTentacleGuidance((format) => [buildIdeAgentSystemPrompt(ctx, s.projectRoot, rules, format), node].filter(Boolean).join("\n\n"), tentacles.enabled(s.id), tentacles.unreported(s.id));
+    // What else is in flight in this project: open PRs, latest commits, other chats (workstream-briefing.ts).
+    const briefing = await workstreamBriefing(s.projectRoot, { sessionId: s.id, ...(s.chatId ? { chatId: s.chatId } : {}) });
+    return withTentacleGuidance((format) => [buildIdeAgentSystemPrompt(ctx, s.projectRoot, rules, format), node, briefing].filter(Boolean).join("\n\n"), tentacles.enabled(s.id), tentacles.unreported(s.id));
   },
   executor: (s) => {
     const index = codebaseIndexFor(s.projectRoot, ollamaHostForIndex());
