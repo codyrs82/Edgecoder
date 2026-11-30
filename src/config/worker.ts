@@ -225,6 +225,8 @@ export const workerConfigSchema = z.object({
   PEER_DIRECT_WORK_ITEMS: str(),
   PEER_OFFER_COOLDOWN_MS: envNumber(20_000, { min: 0 }),
   EDGECODER_BLE: envFlag({ off: ["0"] }),
+  // `cloud` marks a machine in a data center (shown with a cloud icon on code sessions)
+  EDGECODER_HOSTING: str(),
   BLE_TEST_ENABLED: envFlag({ on: ["true"] }),
 
   // ---- files and the local IDE provider the worker shares a token with (src/apps/ide/ide-auth.ts) ----
