@@ -134,53 +134,45 @@ describe("chat scroll", () => {
     finish();
   });
 
-  it("a reply is read from its start: following stops once the reader's message would leave the top; Jump to latest follows again", async () => {
+  it("a reply is followed to the bottom while you're there; scrolling up stops it; Jump to latest follows again", async () => {
     let chunk: (t: string) => void = () => undefined;
     let finish: () => void = () => undefined;
     api.streamIdeChat.mockImplementation(async (_m: unknown, _r: string, onEvent: (e: unknown) => void) => {
       chunk = (t) => onEvent({ type: "text", content: t });
       await new Promise<void>((r) => (finish = r));
     });
-    // jsdom has no layout: the newest message of yours sits at y 2010..2050 of the conversation.
-    const origRect = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = function (this: Element) {
-      if (this.matches?.(".message.user") && this.textContent?.includes("go on")) {
-        const top = 2010 - region().scrollTop;
-        return { top, bottom: top + 40, height: 40, left: 0, right: 0, width: 0, x: 0, y: top, toJSON() {} } as DOMRect;
-      }
-      return origRect.call(this);
-    };
-    try {
-      const { component } = await openLong();
-      await waitFor(() => expect(region().scrollTop).toBe(2000));
-      void (component as unknown as { sendMessage: (t: string) => Promise<void> }).sendMessage("go on");
-      await waitFor(() => expect(api.streamIdeChat).toHaveBeenCalled());
+    const { component } = await openLong();
+    await waitFor(() => expect(region().scrollTop).toBe(2000));
+    void (component as unknown as { sendMessage: (t: string) => Promise<void> }).sendMessage("go on");
+    await waitFor(() => expect(api.streamIdeChat).toHaveBeenCalled());
 
-      // The start still shows at the bottom: the live text is followed.
-      layout.scrollHeight = 2400;
-      chunk("First part. ");
-      await screen.findByText(/First part/);
-      await waitFor(() => expect(region().scrollTop).toBe(2400));
-      expect(jump()).toBeNull();
+    // At the bottom: every chunk is followed, however long the reply grows.
+    layout.scrollHeight = 2400;
+    chunk("First part. ");
+    await screen.findByText(/First part/);
+    await waitFor(() => expect(region().scrollTop).toBe(2400));
+    layout.scrollHeight = 3000;
+    chunk("Second part.");
+    await screen.findByText(/Second part/);
+    await waitFor(() => expect(region().scrollTop).toBe(3000));
+    expect(jump()).toBeNull();
 
-      // Following further would push your message off the top: it stops, and Jump to latest shows.
-      layout.scrollHeight = 3000;
-      chunk("Second part.");
-      await screen.findByText(/Second part/);
-      await waitFor(() => expect(jump()).toBeTruthy());
-      expect(region().scrollTop).toBe(2400);
+    // Scrolled up to read: new text leaves the view alone, and Jump to latest shows.
+    await scrollTo(1000);
+    layout.scrollHeight = 3400;
+    chunk(" Third part.");
+    await screen.findByText(/Third part/);
+    await waitFor(() => expect(jump()).toBeTruthy());
+    expect(region().scrollTop).toBe(1000);
 
-      // Jump to latest: to the end, and the reply is followed from there.
-      await fireEvent.click(jump()!);
-      await waitFor(() => expect(jump()).toBeNull());
-      layout.scrollHeight = 3400;
-      chunk(" Third part.");
-      await screen.findByText(/Third part/);
-      await waitFor(() => expect(region().scrollTop).toBe(3400));
-      finish();
-    } finally {
-      Element.prototype.getBoundingClientRect = origRect;
-    }
+    // Jump to latest: to the end, and the reply is followed from there.
+    await fireEvent.click(jump()!);
+    await waitFor(() => expect(jump()).toBeNull());
+    layout.scrollHeight = 3800;
+    chunk(" Fourth part.");
+    await screen.findByText(/Fourth part/);
+    await waitFor(() => expect(region().scrollTop).toBe(3800));
+    finish();
   });
 
   it("scrolling back down near the bottom (within 80 px) hides the button", async () => {
