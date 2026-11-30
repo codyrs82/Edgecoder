@@ -147,7 +147,7 @@ docker build --platform linux/amd64 -f deploy/gpu-agent/Dockerfile.inference \
 docker push <registry>/edgecoder-agent-inference:<git-sha>
 ```
 
-The image: pinned `node:22-bookworm-slim` digest, Ollama 0.40.12 checked against its SHA-256
+The image: pinned `node:26-bookworm-slim` digest, Ollama 0.40.12 checked against its SHA-256
 (the same pin as `deploy/docker/Dockerfile.agent`), runs as the non-root `node` user, sets
 `SANDBOX_MODE=none`, `AGENT_INFERENCE_ONLY=1`, `LOCAL_MODEL_PROVIDER=ollama-local`, and stores
 models and the agent's identity under `/data` (a volume). Ollama's linux-amd64 archive carries

@@ -16,7 +16,7 @@ describe("Docker images (#9)", () => {
     expect(df).toMatch(/npm prune --omit=dev/);
     expect(df).not.toMatch(/COPY\s+tests/);
     expect(runtime).not.toMatch(/\b(g\+\+|make|python3)\b/);
-    expect(df).toMatch(/FROM node:22-bookworm-slim@sha256:[0-9a-f]{64}/);
+    expect(df).toMatch(/FROM node:26-bookworm-slim@sha256:[0-9a-f]{64}/);
   });
 
   it("server image has no Ollama or BLE", () => {

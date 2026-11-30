@@ -19,7 +19,9 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version-file: .nvmrc
+          # These packages ship node_modules for the user's own Node (22.12+), so build the native
+          # modules for the floor, like NODE_VERSION in agent-release.yml; .nvmrc (26) would not load on 22.
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -46,7 +48,9 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version-file: .nvmrc
+          # These packages ship node_modules for the user's own Node (22.12+), so build the native
+          # modules for the floor, like NODE_VERSION in agent-release.yml; .nvmrc (26) would not load on 22.
+          node-version: 22
           cache: npm
 
       - name: Install dpkg tools
@@ -76,7 +80,9 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version-file: .nvmrc
+          # These packages ship node_modules for the user's own Node (22.12+), so build the native
+          # modules for the floor, like NODE_VERSION in agent-release.yml; .nvmrc (26) would not load on 22.
+          node-version: 22
           cache: npm
 
       - name: Install wixl for cross-compiling .msi on Linux

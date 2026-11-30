@@ -300,7 +300,7 @@ Environment for seed-node:
 
 ### Building the Docker Images
 
-There are two multi-stage images (#9), both based on `node:22-bookworm-slim` (pinned by digest). Both run as the non-root `node` user (uid 1000), contain production dependencies only, and ship no `tests/` or compilers.
+There are two multi-stage images (#9), both based on `node:26-bookworm-slim` (pinned by digest). Both run as the non-root `node` user (uid 1000), contain production dependencies only, and ship no `tests/` or compilers.
 
 | Image | Used by | Contents |
 |---|---|---|

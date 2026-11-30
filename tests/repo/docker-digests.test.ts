@@ -50,8 +50,8 @@ describe("Docker base image pins (#84)", () => {
     expect(pg.size).toBe(1);
   });
 
-  it("uses one node:22-bookworm-slim digest everywhere", () => {
-    const node = new Set(froms.filter((f) => f.image.startsWith("node:22-bookworm-slim@")).map((f) => f.image));
+  it("uses one node:26-bookworm-slim digest everywhere", () => {
+    const node = new Set(froms.filter((f) => f.image.startsWith("node:26-bookworm-slim@")).map((f) => f.image));
     expect(node.size).toBe(1);
   });
 
