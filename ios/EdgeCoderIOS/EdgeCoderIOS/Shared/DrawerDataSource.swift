@@ -10,6 +10,13 @@ struct DrawerRow: Identifiable, Equatable {
     var icon: String? = nil
 }
 
+/// A quick link at the top of the drawer to one of the app's main areas (Code, Bits, Wallet, ...).
+struct DrawerNavItem: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let systemImage: String
+}
+
 /// A titled group of rows ("Today", "Yesterday", ...).
 struct DrawerSection: Identifiable, Equatable {
     let id: String
@@ -40,10 +47,10 @@ protocol DrawerDataSource: ObservableObject {
     func delete(id: String)
 }
 
-/// Groups dated items into the drawer's recency sections: Today, Yesterday, Previous 7 Days,
-/// Previous 30 Days, Older. Items keep their order inside a section; empty sections are left out.
+/// Groups dated items into the drawer's recency sections: Today, Yesterday, Earlier. Items keep
+/// their order inside a section; empty sections are left out.
 enum DrawerRecency {
-    static let order = ["Today", "Yesterday", "Previous 7 Days", "Previous 30 Days", "Older"]
+    static let order = ["Today", "Yesterday", "Earlier"]
 
     static func bucket(for date: Date, now: Date, calendar: Calendar) -> String {
         let startOfToday = calendar.startOfDay(for: now)
@@ -52,16 +59,14 @@ enum DrawerRecency {
         switch days {
         case ..<1: return "Today"
         case 1: return "Yesterday"
-        case 2..<7: return "Previous 7 Days"
-        case 7..<30: return "Previous 30 Days"
-        default: return "Older"
+        default: return "Earlier"
         }
     }
 
     static func sections(_ rows: [DrawerRow], now: Date = Date(), calendar: Calendar = .current) -> [DrawerSection] {
         var grouped: [String: [DrawerRow]] = [:]
         for row in rows {
-            let key = row.date.map { bucket(for: $0, now: now, calendar: calendar) } ?? "Older"
+            let key = row.date.map { bucket(for: $0, now: now, calendar: calendar) } ?? "Earlier"
             grouped[key, default: []].append(row)
         }
         return order.compactMap { key in
