@@ -50,7 +50,7 @@ export const SAFE_GIT_CONFIG = [
   "-c", "push.followTags=false",
   "-c", "commit.gpgSign=false",
   "-c", "user.name=EdgeCoder Cloud",
-  "-c", "user.email=cloud@edgecoder.io",
+  "-c", "user.email=edgecoder-cloud@users.noreply.github.com",
 ];
 
 /** A credential helper that answers with the token from the git child's environment (no file). */

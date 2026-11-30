@@ -1,0 +1,232 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { BotSecrets } from "../../src/portal/cloud-bots/secrets.js";
+import { FlyMachines, type FetchLike } from "../../src/portal/cloud-workspaces/fly.js";
+import {
+  CODE_BLOCK_TEXT, cloudMode, codeBlock, continuingText, editPolicy, handbackText, idleAction, workBranchFor, workspaceConfigFromEnv, workspaceCostCSats,
+  WORKSPACE_IDLE_DESTROY_MS, WORKSPACE_IDLE_SUSPEND_MS, type CodeBlockInput,
+} from "../../src/portal/cloud-workspaces/logic.js";
+import { WorkspaceManager } from "../../src/portal/cloud-workspaces/manager.js";
+import { MemoryWorkspaceStore } from "../../src/portal/cloud-workspaces/store.js";
+
+const KEY = Buffer.alloc(32, 7);
+const MIN = 60_000;
+
+/** A fake Fly Machines API and executor: records every call. */
+function fakeFly() {
+  const calls: Array<{ method: string; url: string; body?: any; headers: Record<string, string> }> = [];
+  const machines = new Map<string, { state: string; env: Record<string, string> }>();
+  let n = 0;
+  const fetch: FetchLike = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method: init.method, url, body, headers: init.headers });
+    const reply = (status: number, json: unknown) => ({ status, json: async () => json, text: async () => JSON.stringify(json) });
+    const m = /\/apps\/([^/]+)\/machines(?:\/([^/?]+))?(?:\/(\w+))?/.exec(url);
+    if (m) {
+      if (init.headers.authorization !== "Bearer fly-token") return reply(401, { error: "unauthorized" });
+      const [, , id, action] = m;
+      if (init.method === "POST" && !id) {
+        const mid = `m${++n}`;
+        machines.set(mid, { state: "started", env: body.config.env });
+        return reply(200, { id: mid, state: "created" });
+      }
+      const mach = id ? machines.get(id) : undefined;
+      if (!mach) return reply(404, { error: "not found" });
+      if (action === "wait") return reply(200, { ok: true });
+      if (action === "suspend") return (mach.state = "suspended"), reply(200, {});
+      if (action === "start") return (mach.state = "started"), reply(200, {});
+      if (init.method === "DELETE") return machines.delete(id!), reply(200, {});
+      return reply(200, { id, state: mach.state });
+    }
+    // The executor, through Fly's proxy.
+    const instance = init.headers["fly-force-instance-id"];
+    const mach = machines.get(instance);
+    if (!mach) return reply(502, { error: "no instance" });
+    const auth = init.headers.authorization ?? "";
+    if (createHash("sha256").update(auth.replace(/^Bearer /, "")).digest("hex") !== mach.env.WORKSPACE_TOKEN_SHA256) return reply(401, { error: "unauthorized" });
+    if (url.endsWith("/v1/clone")) return reply(200, { head: "abc", branch: body.workBranch });
+    if (url.endsWith("/v1/read")) return reply(200, { content: "hello" });
+    return reply(404, { error: "not_found" });
+  };
+  return { fetch, calls, machines };
+}
+
+function setup(over: Partial<ReturnType<typeof workspaceConfigFromEnv>> = {}) {
+  let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const fly = fakeFly();
+  const config = { ...workspaceConfigFromEnv({ CLOUD_WORKSPACES_ENABLED: "on", FLY_WORKSPACES_TOKEN: "fly-token" }), ...over };
+  const store = new MemoryWorkspaceStore();
+  const manager = new WorkspaceManager({
+    config,
+    store,
+    fly: new FlyMachines({ app: config.app, token: "fly-token", fetch: fly.fetch }),
+    secrets: new BotSecrets(KEY),
+    fetch: fly.fetch,
+    now: () => clock,
+  });
+  const open = (sessionKey = "conv-aaaaaaaa", userId = "u1") =>
+    manager.open({ userId, sessionKey, repo: "acme/site", branch: "main", workBranch: workBranchFor(sessionKey), leaseEpoch: 1, token: "gho_secret" });
+  return { manager, store, fly, config, open, tick: (ms: number) => (clock += ms), now: () => clock };
+}
+
+describe("workspace manager (Fly Machines API mocked)", () => {
+  it("creates one machine per session, gives it only the secret's hash, and clones", async () => {
+    const t = setup();
+    const r = await t.open();
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.workspace.state).toBe("running");
+    const create = t.fly.calls.find((c) => c.method === "POST" && c.url.endsWith("/apps/edgecoder-workspaces/machines"))!;
+    expect(create.url.startsWith("https://api.machines.dev/v1/apps/edgecoder-workspaces/machines")).toBe(true);
+    expect(create.body.config.guest).toEqual({ cpu_kind: "shared", cpus: 2, memory_mb: 2048 });
+    expect(create.body.config.services[0].ports[0]).toEqual({ port: 443, handlers: ["tls", "http"] });
+    expect(Object.keys(create.body.config.env).sort()).toEqual(["WORKSPACE_ID", "WORKSPACE_TOKEN_SHA256"]);
+    // No account email, repository or token in Fly's records.
+    expect(JSON.stringify(create.body)).not.toMatch(/acme|gho_secret|u1/);
+    const clone = t.fly.calls.find((c) => c.url.endsWith("/v1/clone"))!;
+    expect(clone.url).toBe("https://edgecoder-workspaces.fly.dev/v1/clone");
+    expect(clone.body).toMatchObject({ repo: "acme/site", branch: "main", workBranch: "edgecoder/cloud/conv-aaaaaaa", token: "gho_secret" });
+    // The secret is sealed at rest.
+    const row = (await t.store.get(r.workspace.id))!;
+    expect(row.secretSealed).toMatch(/^v1\./);
+    // The same session gets the same workspace back.
+    const again = await t.open();
+    expect(again.ok && again.workspace.id).toBe(r.workspace.id);
+    expect(t.fly.calls.filter((c) => c.method === "POST" && c.url.endsWith("/machines")).length).toBe(1);
+  });
+
+  it("caps workspaces per account and across the service", async () => {
+    const t = setup({ maxPerAccount: 2, maxTotal: 3 });
+    expect((await t.open("conv-1aaaaaaa")).ok).toBe(true);
+    expect((await t.open("conv-2aaaaaaa")).ok).toBe(true);
+    const third = await t.open("conv-3aaaaaaa");
+    expect(third).toMatchObject({ ok: false, reason: "account_full" });
+    expect((await t.open("conv-4aaaaaaa", "u2")).ok).toBe(true);
+    expect(await t.open("conv-5aaaaaaa", "u3")).toMatchObject({ ok: false, reason: "service_full" });
+  });
+
+  it("is off without the flag, the Fly token or the secrets key", async () => {
+    const off = new WorkspaceManager({ config: workspaceConfigFromEnv({}), store: new MemoryWorkspaceStore(), fly: null, secrets: new BotSecrets(KEY) });
+    expect(off.available).toBe(false);
+    expect(await off.open({ userId: "u", sessionKey: "k", repo: "a/b", branch: null, workBranch: "edgecoder/cloud/k", leaseEpoch: 1, token: "t" })).toMatchObject({ ok: false, reason: "off" });
+    const noKey = new WorkspaceManager({ config: workspaceConfigFromEnv({ CLOUD_WORKSPACES_ENABLED: "on" }), store: new MemoryWorkspaceStore(), fly: new FlyMachines({ app: "x", token: "t", fetch: fakeFly().fetch }), secrets: new BotSecrets(null) });
+    expect(noKey.available).toBe(false);
+  });
+
+  it("calls the executor with the bearer secret pinned to its machine", async () => {
+    const t = setup();
+    const r = await t.open();
+    if (!r.ok) throw new Error("open failed");
+    expect(await t.manager.call(r.workspace, "/v1/read", { path: "README.md" })).toEqual({ content: "hello" });
+    const read = t.fly.calls.find((c) => c.url.endsWith("/v1/read"))!;
+    expect(read.headers["fly-force-instance-id"]).toBe(r.workspace.machineId);
+  });
+
+  it("suspends after 10 idle minutes, starts again on the next call, destroys after 24 idle hours", async () => {
+    const t = setup();
+    const r = await t.open();
+    if (!r.ok) throw new Error("open failed");
+    t.tick(WORKSPACE_IDLE_SUSPEND_MS - 1);
+    await t.manager.sweep();
+    expect((await t.store.get(r.workspace.id))!.state).toBe("running");
+    t.tick(1);
+    await t.manager.sweep();
+    expect((await t.store.get(r.workspace.id))!.state).toBe("suspended");
+    expect(t.fly.machines.get(r.workspace.machineId!)!.state).toBe("suspended");
+    // Busy (a turn waiting on an approval) isn't suspended.
+    const row = (await t.store.get(r.workspace.id))!;
+    await t.manager.call(row, "/v1/read", { path: "README.md" });
+    expect((await t.store.get(r.workspace.id))!.state).toBe("running");
+    t.tick(WORKSPACE_IDLE_SUSPEND_MS + 1);
+    await t.manager.sweep(() => true);
+    expect((await t.store.get(r.workspace.id))!.state).toBe("running");
+    t.tick(WORKSPACE_IDLE_DESTROY_MS);
+    await t.manager.sweep(() => true);
+    expect((await t.store.get(r.workspace.id))!.state).toBe("destroyed");
+    expect(t.fly.machines.has(r.workspace.machineId!)).toBe(false);
+  });
+
+  it("meters running time at the vCPU-minute rate and counts it towards today's spend", async () => {
+    const t = setup({ cSatsPerVcpuMinute: 0.2 });
+    const r = await t.open();
+    if (!r.ok) throw new Error("open failed");
+    t.tick(5 * MIN);
+    await t.manager.sweep();
+    // 5 min × 2 vCPUs × 0.2 = 2 cSats.
+    expect((await t.store.get(r.workspace.id))!.costCSats).toBeCloseTo(2, 3);
+    await t.manager.addModelCost(r.workspace.id, 3.5);
+    expect(await t.manager.spentToday("u1", "conv-aaaaaaaa")).toEqual({ session: 5.5, account: 5.5 });
+  });
+
+  it("destroys the session's workspace on hand-back (the branch is the state)", async () => {
+    const t = setup();
+    const r = await t.open();
+    if (!r.ok) throw new Error("open failed");
+    await t.manager.destroyForSession("u1", "conv-aaaaaaaa");
+    const row = (await t.store.get(r.workspace.id))!;
+    expect(row.state).toBe("destroyed");
+    expect(row.secretSealed).toBeNull();
+    expect(await t.manager.counts("u1")).toEqual({ account: 0, total: 0 });
+  });
+
+  it("cleans up a machine whose clone failed", async () => {
+    const t = setup();
+    const fetch = t.fly.fetch;
+    const failing: FetchLike = async (url, init) => (url.endsWith("/v1/clone") ? { status: 502, json: async () => ({ error: "clone_failed", message: "no access" }), text: async () => "" } : fetch(url, init));
+    const m = new WorkspaceManager({ config: t.config, store: t.store, fly: new FlyMachines({ app: t.config.app, token: "fly-token", fetch }), secrets: new BotSecrets(KEY), fetch: failing, now: t.now });
+    const r = await m.open({ userId: "u1", sessionKey: "conv-bbbbbbbb", repo: "acme/site", branch: null, workBranch: "edgecoder/cloud/x", leaseEpoch: 1, token: "t" });
+    expect(r).toMatchObject({ ok: false, reason: "failed" });
+    expect(t.fly.machines.size).toBe(0);
+    expect(await t.store.countLive("u1")).toBe(0);
+  });
+});
+
+describe("cloud workspaces: rules", () => {
+  const ok: CodeBlockInput = {
+    failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: "acme/site", synced: true, e2e: false,
+    hasGithubConnection: true, secretsEnabled: true, verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0,
+    hasWorkspace: false, config: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
+  };
+
+  it("blocks in order, with the doc's words", () => {
+    expect(codeBlock(ok)).toBeNull();
+    expect(codeBlock({ ...ok, workspacesEnabled: false })).toBe("workspaces_off");
+    expect(codeBlock({ ...ok, repo: null })).toBe("no_github");
+    expect(codeBlock({ ...ok, e2e: true })).toBe("e2e");
+    expect(codeBlock({ ...ok, verified: false })).toBe("unverified");
+    expect(codeBlock({ ...ok, funded: false })).toBe("unfunded");
+    expect(codeBlock({ ...ok, sessionSpentToday: 100 })).toBe("budget");
+    expect(codeBlock({ ...ok, accountSpentToday: 500 })).toBe("budget");
+    expect(codeBlock({ ...ok, accountActive: 2 })).toBe("account_full");
+    expect(codeBlock({ ...ok, accountActive: 2, hasWorkspace: true })).toBeNull();
+    expect(codeBlock({ ...ok, totalActive: 20 })).toBe("service_full");
+    expect(CODE_BLOCK_TEXT.budget).toBe("today's cloud budget is spent");
+  });
+
+  it("runs Full access as Auto, and Plan makes no changes", () => {
+    expect(cloudMode("full")).toBe("auto");
+    expect(cloudMode("auto-edits")).toBe("auto-edits");
+    expect(cloudMode(undefined)).toBe("ask");
+    expect(editPolicy("plan")).toBe("refuse");
+    expect(editPolicy("ask")).toBe("ask");
+    expect(editPolicy("auto")).toBe("allow");
+  });
+
+  it("says what didn't follow from the Mac, and what the hand-back brought", () => {
+    expect(continuingText({ machineName: "MAW-MB-02", branch: "feature-x", ahead: 2, dirty: true })).toBe(
+      "Continuing in the cloud while MAW-MB-02 is away, from origin/feature-x. MAW-MB-02 had 2 commits and uncommitted changes that aren't on GitHub, so they aren't here.",
+    );
+    expect(continuingText({ machineName: "M", branch: null, mode: "full" })).toContain("Full access runs as Auto in the cloud");
+    expect(handbackText({ turns: 3, commits: 1, branch: "edgecoder/cloud/abc123" })).toBe("Continued in the cloud: 3 turns, 1 commit on edgecoder/cloud/abc123");
+  });
+
+  it("prices and idles as documented", () => {
+    expect(workspaceCostCSats(60 * MIN, 0.2)).toBe(24);
+    expect(workspaceCostCSats(-1, 0.2)).toBe(0);
+    expect(idleAction({ state: "running", lastUsedAtMs: 0, nowMs: 10 * MIN })).toBe("suspend");
+    expect(idleAction({ state: "suspended", lastUsedAtMs: 0, nowMs: 10 * MIN })).toBeNull();
+    expect(idleAction({ state: "suspended", lastUsedAtMs: 0, nowMs: 24 * 60 * MIN })).toBe("destroy");
+    const c = workspaceConfigFromEnv({});
+    expect(c).toMatchObject({ enabled: false, maxTotal: 20, maxPerAccount: 2, sessionCSatsPerDay: 100, accountCSatsPerDay: 500, cSatsPerVcpuMinute: 0.2 });
+  });
+});

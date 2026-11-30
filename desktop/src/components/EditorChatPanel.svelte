@@ -38,7 +38,9 @@
   import { backfillCodeChats, CodeChatMirror, mergeEntries } from "../lib/code-chat-mirror";
   import PlanApproval from "./PlanApproval.svelte";
   import { chatMode, modeOption, PLAN_APPROVED_MESSAGE, type EngineMode } from "../lib/permission-modes";
-  import { fsFind } from "../lib/api";
+  import { fsFind, portalCodeLease } from "../lib/api";
+  import CodeCloudAsk from "./CodeCloudAsk.svelte";
+  import { awayTracker, dismissHandback, dismissedEpoch, latestHandback, leaseBeforeTurn, type CloudHandback } from "../lib/code-cloud";
   import {
     createConversation,
     addMessage,
@@ -397,8 +399,22 @@
     return () => window.removeEventListener(CHAT_PULLED_EVENT, onChatPulled);
   });
 
+  // Cloud workspaces (code-cloud.ts): the hand-back offered above the composer, and the away check before a turn.
+  let leaseGating = false;
+  let cloudProblem = $state<string | null>(null);
+  let gateHandback = $state<CloudHandback | null>(null);
+  let cloudDismissed = $state<number | null>(null);
+  const cloudHandback = $derived.by(() => {
+    const dismissed = cloudDismissed ?? dismissedEpoch(conversation.id);
+    const fromChat = latestHandback(conversation.messages, dismissed);
+    if (fromChat) return fromChat;
+    return gateHandback && gateHandback.epoch !== dismissed ? gateHandback : null;
+  });
+  const awayTimer = setInterval(() => awayTracker.tick(typeof navigator === "undefined" || navigator.onLine !== false), 30_000);
+
   // Save current conversation when component unmounts (tab switch)
   onDestroy(() => {
+    clearInterval(awayTimer);
     mirror.detach();
     if (pullPollTimer) clearInterval(pullPollTimer);
     if (conversation.messages.length > 0) void persist();
@@ -472,6 +488,24 @@
     const root = chatRoot;
     if (!root) return;
     if (!conversation.projectRoot) conversation.projectRoot = root;
+    // Back after being away: this chat may have continued in the cloud. Take its lease first, so the
+    // cloud and this Mac never run it at once (code-cloud.ts; a portal that can't be reached never blocks).
+    if (!usePortalChat) {
+      if (leaseGating) return;
+      leaseGating = true;
+      cloudProblem = null;
+      try {
+        const gate = await leaseBeforeTurn(conversation.id, awayTracker, portalCodeLease);
+        if (!gate.ok) {
+          cloudProblem = gate.message;
+          return;
+        }
+        if (gate.handback) gateHandback = gate.handback;
+      } finally {
+        leaseGating = false;
+      }
+      if (isStreaming) return;
+    }
 
     const titled = conversation.title !== "New chat";
     // A reply cut off earlier keeps what it had, marked interrupted.
@@ -904,6 +938,10 @@
   {/if}
 
   <div class="panel-input">
+    {#if cloudHandback && chatRoot}
+      <CodeCloudAsk handback={cloudHandback} projectRoot={chatRoot} onDone={() => { dismissHandback(conversation.id, cloudHandback?.epoch); cloudDismissed = cloudHandback?.epoch ?? null; gateHandback = null; }} />
+    {/if}
+    {#if cloudProblem}<div class="cloud-problem" role="alert">{cloudProblem}</div>{/if}
     {#if !chatRoot}
       {#if conversation.messages.length > 0}
         <NoProjectPrompt compact onPick={(r) => onPickProject?.(r)} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} />
@@ -1096,6 +1134,11 @@
     --prose-size: var(--fs-base);
   }
 
+  .cloud-problem {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--danger);
+  }
   .panel-input {
     padding: 4px 12px 12px;
     flex-shrink: 0;

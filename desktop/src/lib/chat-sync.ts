@@ -89,15 +89,21 @@ export function boundToolEvent(e: ToolEvent, max = TOOL_EVENT_MAX_CHARS): ToolEv
 
 /** The message as sent: text and tool events bounded; the rest of what the app shows in `extra`. */
 export function toSyncMessage(m: ChatMessage, updatedAtMs: number): SyncMessage {
-  const extra: Record<string, unknown> = {};
-  if (m.toolEvents?.length) extra.toolEvents = m.toolEvents.map((e) => boundToolEvent(e));
-  if (m.turnId) extra.turnId = m.turnId;
-  if (m.changedFiles?.length) extra.changedFiles = m.changedFiles.slice(0, 500);
-  if (m.usage) extra.usage = m.usage;
-  if (m.web) extra.web = m.web;
-  if (m.notice) extra.notice = m.notice;
-  if (m.plan) extra.plan = true;
-  if (m.networkTaskId) extra.networkTaskId = m.networkTaskId;
+  // A message from the portal with keys this app doesn't use (a cloud turn's `ranIn`, `steps`):
+  // kept as they came, in their order, so pushing it back changes nothing.
+  const extra: Record<string, unknown> = m.syncExtra ? { ...m.syncExtra } : {};
+  const set = (k: string, v: unknown) => {
+    if (v === undefined) delete extra[k];
+    else extra[k] = v;
+  };
+  set("toolEvents", m.toolEvents?.length ? m.toolEvents.map((e) => boundToolEvent(e)) : undefined);
+  set("turnId", m.turnId || undefined);
+  set("changedFiles", m.changedFiles?.length ? m.changedFiles.slice(0, 500) : undefined);
+  set("usage", m.usage || undefined);
+  set("web", m.web || undefined);
+  set("notice", m.notice || undefined);
+  set("plan", m.plan ? true : undefined);
+  set("networkTaskId", m.networkTaskId || undefined);
   return {
     messageId: m.id,
     role: m.role,
@@ -121,9 +127,13 @@ export function fromSyncMessage(s: SyncMessage): ChatMessage {
   if (typeof x.notice === "string") m.notice = x.notice;
   if (x.plan === true) m.plan = true;
   if (typeof x.networkTaskId === "string") m.networkTaskId = x.networkTaskId;
+  if (Object.keys(x).some((k) => !KNOWN_EXTRA.has(k))) m.syncExtra = { ...x };
   if (s.inProgress) m.inProgress = true;
   return m;
 }
+
+/** The `extra` keys this app reads into a ChatMessage; any other key is kept in `syncExtra`. */
+const KNOWN_EXTRA = new Set(["toolEvents", "turnId", "changedFiles", "usage", "web", "notice", "plan", "networkTaskId"]);
 
 /** A short fingerprint of what the portal would hold for the message (not its times). */
 export function fingerprint(s: Pick<SyncMessage, "role" | "content" | "inProgress" | "extra">): string {

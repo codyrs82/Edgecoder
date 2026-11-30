@@ -410,7 +410,7 @@ export class CodeFailover {
       if (!lease.noted) {
         const projectId = m.sessions.find((x) => sessionKeyOf(x) === key)?.projectId;
         const project = m.projects.find((p) => p.projectId === projectId);
-        await this.say(userId, key, "system", continuingText({ machineName: lease.machineName, branch: lease.branch, ahead: project?.ahead, dirty: project?.dirty, mode: lease.mode }), { notice: "cloud_continuing", workBranch: lease.workBranch });
+        await this.say(userId, key, "system", continuingText({ machineName: lease.machineName, branch: lease.branch, ahead: project?.ahead, dirty: project?.dirty, mode: lease.mode }), { cloudNotice: "continuing", workBranch: lease.workBranch });
         await this.patchLease(userId, key, epoch, { noted: true });
       }
       const spentBefore = await mgr.spentToday(userId, key);
@@ -518,7 +518,7 @@ export class CodeFailover {
     const summary = { turns: lease.turns, commits: lease.commits, branch: lease.workBranch };
     if (lease.turns > 0) {
       await this.say(userId, key, "system", handbackText(summary), {
-        notice: "cloud_handback",
+        cloudNotice: "handback",
         cloudHandback: { epoch: lease.epoch, turns: lease.turns, commits: lease.commits, branch: lease.workBranch, repo: lease.repo, ...(m ? { machine: m.name } : {}) },
       }).catch(() => undefined);
     }

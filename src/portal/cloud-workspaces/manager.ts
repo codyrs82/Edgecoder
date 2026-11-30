@@ -59,7 +59,7 @@ export class WorkspaceManager {
 
   /** Workspaces can be made: the flag is on, Fly is set up and secrets can be sealed. */
   get available(): boolean {
-    return this.d.config.enabled && !!this.d.fly && this.d.secrets.enabled;
+    return this.d.config.enabled && !!this.d.fly && this.d.secrets.enabled && !!(this.d.executorBase ?? this.d.config.executorUrl);
   }
 
   get store(): WorkspaceStore {
@@ -67,7 +67,7 @@ export class WorkspaceManager {
   }
 
   private get base(): string {
-    return (this.d.executorBase ?? `https://${this.d.config.app}.fly.dev`).replace(/\/$/, "");
+    return (this.d.executorBase ?? this.d.config.executorUrl).replace(/\/$/, "");
   }
 
   async counts(userId: string): Promise<{ account: number; total: number }> {

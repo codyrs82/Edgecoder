@@ -166,6 +166,12 @@ export interface ChatMessage {
    * opened again: the app closed mid-reply (it shows "Interrupted" with Continue).
    */
   inProgress?: boolean;
+  /**
+   * The portal's `extra` for a message it holds with keys this app doesn't read (a Code turn that
+   * ran in the cloud: `ranIn: "cloud"`, `steps`, `cloudNotice`, `cloudHandback`). Kept so a push
+   * sends it back unchanged.
+   */
+  syncExtra?: Record<string, unknown>;
 }
 
 export interface ReplyUsage {

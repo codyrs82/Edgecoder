@@ -146,6 +146,8 @@ export const portalConfigSchema = z.object({
   /** A Fly deploy token for the workspaces app only (fly tokens create deploy -a edgecoder-workspaces). */
   FLY_WORKSPACES_TOKEN: optStr,
   CLOUD_WORKSPACES_IMAGE: z.string().default("registry.fly.io/edgecoder-workspaces:latest"),
+  /** Where the portal reaches the executors (default https://<CLOUD_WORKSPACES_APP>.fly.dev, Fly's proxy). */
+  CLOUD_WORKSPACES_EXECUTOR_URL: optStr,
   CLOUD_WORKSPACES_REGION: z.string().regex(/^[a-z]{3}$/, { message: "must be a Fly region code" }).default("ord"),
   CLOUD_WORKSPACES_MAX_TOTAL: envInt(20, { min: 0, max: 10_000 }),
   CLOUD_WORKSPACES_MAX_PER_ACCOUNT: envInt(2, { min: 1, max: 20 }),

@@ -226,6 +226,18 @@ Reputation, abandonment and replica exclusion are keyed on the agent's reward ac
 | `CLOUD_FAILOVER_ENABLED` | off | `on`: desktop bits whose machine is away continue in the cloud ([cloud workspaces](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md)). Off, their status still never says "offline". |
 | `CLOUD_FAILOVER_GRACE_MINUTES` | `10` | How long a machine may be away before its bits' scheduled work continues in the cloud (1 to 1440). |
 | `CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES` | `2` | How long a machine may be away before a message sent to one of its bits from the web or iPhone is answered in the cloud (1 to 1440; never longer than `CLOUD_FAILOVER_GRACE_MINUTES`). |
+| `CLOUD_WORKSPACES_ENABLED` | off | `on` (with `CLOUD_FAILOVER_ENABLED=on`, `FLY_WORKSPACES_TOKEN` and `PORTAL_BOT_SECRETS_KEY`): a Code session whose Mac is away continues in a cloud workspace, one Fly Machine per session ([cloud workspaces](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md), Phase 2). Off, Code sessions say "Waiting for <Mac>: open EdgeCoder on it to continue". |
+| `CLOUD_WORKSPACES_APP` | `edgecoder-workspaces` | The Fly app the workspace machines are created in (made with `fly apps create edgecoder-workspaces --network workspaces`). |
+| `FLY_WORKSPACES_TOKEN` | _(secret)_ | A Fly deploy token for the workspaces app only (`fly tokens create deploy -a edgecoder-workspaces`), used to create, suspend and destroy workspace machines. Set with `fly secrets set`; unset: no workspace is ever created. |
+| `CLOUD_WORKSPACES_EXECUTOR_URL` | `https://edgecoder-workspaces.fly.dev` | Where the portal reaches the workspace executors, through Fly's proxy (each call is pinned to its machine with `fly-force-instance-id`). Default `https://<CLOUD_WORKSPACES_APP>.fly.dev`; it must be an https origin. |
+| `CLOUD_WORKSPACES_IMAGE` | `registry.fly.io/edgecoder-workspaces:latest` | The workspace image (built by `.github/workflows/deploy-workspaces.yml`). |
+| `CLOUD_WORKSPACES_REGION` | `ord` | The Fly region new workspaces start in. |
+| `CLOUD_WORKSPACES_MAX_TOTAL` | `20` | Live workspaces across the service; at the cap the status says "the cloud is full right now". |
+| `CLOUD_WORKSPACES_MAX_PER_ACCOUNT` | `2` | Live workspaces one account may have at once. |
+| `CLOUD_WORKSPACES_SESSION_CSATS_PER_DAY` | `100` | cSats one Code session may spend in the cloud per UTC day (model calls and workspace time). |
+| `CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY` | `500` | cSats one account's Code sessions may spend in the cloud per UTC day. |
+| `CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE` | `0.2` | Workspace time price per vCPU-minute of running machine. Fly's shared-cpu-2x with 2 GB is about $11.39 a month, $0.00013 per vCPU-minute, which is 0.13 cSats at 1 cSat = 1 sat and $100k/BTC; 0.2 adds about 50% for the rootfs, the proxy and idle minutes before a suspend. A running workspace (2 vCPUs) costs 0.4 cSats a minute, 24 an hour; suspended time is free. |
+| `CLOUD_WORKSPACES_MIN_BALANCE_CSATS` | `100` | The least cSats balance an account needs before its sessions continue in the cloud (with a verified email). |
 | `OAUTH_STATE_SECRET` | _(32+ random chars)_ | HMAC key for the browser-bound OAuth state cookie (`__Host-oauth_state`, #88). **Required in production** (at least 32 characters; the portal refuses to start without it). Set the same value on every instance. Outside production, unset means a random key per process. |
 
 ## Bluetooth Local (BLE proxy — Mac IDE mode)
@@ -931,6 +943,9 @@ These are not service configuration, so no schema lists them and the docs test s
 | `BT_PROXY_PORT` | BLE proxy launch scripts | Port the Swift `edgecoder-ble-proxy` companion listens on (default `11435`). |
 | `BT_PROXY_HOST` | BLE proxy launch scripts | Host for the BLE proxy HTTP API (default `127.0.0.1`). |
 | `NODE_BIN` | macOS/Linux daemon scripts | Node.js binary to use when auto-detection fails. |
+| `WORKSPACE_ID`, `WORKSPACE_TOKEN_SHA256` | cloud workspace image (src/workspace/main.ts) | Set by the portal when it creates a workspace machine: the workspace id (for logs) and the SHA-256 of its bearer secret (the machine never gets the secret). |
+| `WORKSPACE_ROOT`, `WORKSPACE_PORT`, `WORKSPACE_EGRESS_PROXY_PORT` | cloud workspace image | The checkout (default `/workspace/repo`), the executor's port (8080) and the egress proxy's port on 127.0.0.1 (3128). |
+| `WORKSPACE_SHELL_UID`, `WORKSPACE_SHELL_GID`, `WORKSPACE_SHELL`, `WORKSPACE_EGRESS_PACKAGES` | cloud workspace image (docker/workspace/entrypoint.sh) | The unprivileged `ws` user that owns the checkout; `on` turns on the sandboxed shell and the package registries in the egress proxy (Phase 2b). |
 
 ## Observability (#14)
 

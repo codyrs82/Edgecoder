@@ -21,6 +21,8 @@ export const CLOUD_BRANCH_PREFIX = "edgecoder/cloud/";
 export interface WorkspaceConfig {
   enabled: boolean;
   app: string;
+  /** Where the executors are reached through Fly's proxy (CLOUD_WORKSPACES_EXECUTOR_URL, default https://<app>.fly.dev). */
+  executorUrl: string;
   /** FLY_WORKSPACES_TOKEN set (never the token itself here). */
   hasToken: boolean;
   image: string;
@@ -40,9 +42,13 @@ function int(value: string | undefined, d: number, min: number, max: number): nu
 
 export function workspaceConfigFromEnv(env: Record<string, string | undefined> = process.env): WorkspaceConfig {
   const rate = Number(env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE);
+  const app = /^[a-z0-9-]{1,63}$/.test(env.CLOUD_WORKSPACES_APP ?? "") ? env.CLOUD_WORKSPACES_APP! : "edgecoder-workspaces";
+  const executorUrl = String(env.CLOUD_WORKSPACES_EXECUTOR_URL ?? `https://${app}.fly.dev`).trim();
   return {
     enabled: /^(on|true|1|yes)$/i.test(String(env.CLOUD_WORKSPACES_ENABLED ?? "").trim()),
-    app: /^[a-z0-9-]{1,63}$/.test(env.CLOUD_WORKSPACES_APP ?? "") ? env.CLOUD_WORKSPACES_APP! : "edgecoder-workspaces",
+    app,
+    // Malformed: no executor URL, so no workspace is made (WorkspaceManager.available).
+    executorUrl: /^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/?$/.test(executorUrl) ? executorUrl.replace(/\/$/, "") : "",
     hasToken: !!env.FLY_WORKSPACES_TOKEN?.trim(),
     image: env.CLOUD_WORKSPACES_IMAGE?.trim() || "registry.fly.io/edgecoder-workspaces:latest",
     region: /^[a-z]{3}$/.test(env.CLOUD_WORKSPACES_REGION ?? "") ? env.CLOUD_WORKSPACES_REGION! : "ord",
