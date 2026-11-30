@@ -125,6 +125,10 @@ targets:
       - path: EdgeCoderIOS/Shared/DrawerDataSource.swift
       - path: EdgeCoderIOS/Chat/ChatDrawerSource.swift
       - path: EdgeCoderIOS/Chat/ConversationStore.swift
+      # Chat sync with your account: payloads, merge rules, the engine the drawer source uses.
+      - path: EdgeCoderIOS/Chat/ConversationSyncModels.swift
+      - path: EdgeCoderIOS/Chat/ConversationSyncLogic.swift
+      - path: EdgeCoderIOS/Chat/ConversationSync.swift
       - path: EdgeCoderIOS/Chat/WorkspaceMode.swift
       # PR5 Code mode: portal/Mac answers, errors, diffs, the drawer's Code list.
       - path: EdgeCoderIOS/Code/CodeModels.swift

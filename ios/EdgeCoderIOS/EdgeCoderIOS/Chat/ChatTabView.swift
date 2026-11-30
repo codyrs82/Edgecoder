@@ -29,10 +29,10 @@ struct ChatTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.selectAppTab) private var selectAppTab
 
-    init(conversationStore: ConversationStore) {
+    init(conversationStore: ConversationStore, conversationSync: ConversationSync) {
         _chatSource = StateObject(wrappedValue: DrawerFixture.isEnabled
             ? ChatDrawerSource(conversations: Just(DrawerFixture.conversations).eraseToAnyPublisher())
-            : ChatDrawerSource(store: conversationStore))
+            : ChatDrawerSource(store: conversationStore, sync: conversationSync))
         let codeStore = CodeStore()
         _codeStore = StateObject(wrappedValue: codeStore)
         _codeSource = StateObject(wrappedValue: CodeDrawerSource(store: codeStore))
