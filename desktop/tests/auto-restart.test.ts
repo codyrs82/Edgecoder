@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AutoRestart, COUNTDOWN_S, LATER_MS, POLL_MS, STUCK_BUSY_MS, AUTO_RESTART_KEY, autoRestartEnabled,
   networkJobBusy, restartWithDrain, restartDecision, sessionsBusy, takeUpdatedTo, rememberUpdatingTo, setBusy, busyReasons, type BusyReason,
+  READING_GRACE_MS, readingBusy, lastTurnEndedAt, clearBusy,
 } from "../src/lib/auto-restart";
 
 const base = { autoUpdate: true, autoRestart: true, ready: true, busy: [] as BusyReason[], nowMs: 1_000, postponedUntilMs: 0, readySinceMs: 0 };
@@ -166,5 +167,75 @@ describe("restartWithDrain (BHV006: no network job left abandoned by an update r
     const restart = restartWithDrain(async (resume) => { calls.push(resume); }, async () => { throw new Error("install failed"); });
     await expect(restart("1")).rejects.toThrow("install failed");
     expect(calls).toEqual([false, true]);
+  });
+});
+
+describe("chat turns and the reader (an update restart must not lose or interrupt a chat)", () => {
+  it.each<BusyReason>(["helpers", "draft", "reading"])("waits while %s", (r) => {
+    expect(restartDecision({ ...base, busy: [r] })).toEqual({ action: "wait", reasons: [r] });
+  });
+
+  it("a turn that ended under 2 minutes ago counts as busy while the window has focus", () => {
+    const t = 1_000_000;
+    expect(restartDecision({ ...base, nowMs: t, turnEndedAtMs: t - 30_000, focused: true })).toEqual({ action: "wait", reasons: ["reading"] });
+    expect(restartDecision({ ...base, nowMs: t, turnEndedAtMs: t - READING_GRACE_MS + 1, focused: true }).action).toBe("wait");
+    // Not focused (the owner is elsewhere), or long enough ago: the update may go ahead.
+    expect(restartDecision({ ...base, nowMs: t, turnEndedAtMs: t - 30_000, focused: false }).action).toBe("countdown");
+    expect(restartDecision({ ...base, nowMs: t, turnEndedAtMs: t - READING_GRACE_MS, focused: true }).action).toBe("countdown");
+    // No turn yet.
+    expect(restartDecision({ ...base, nowMs: t, turnEndedAtMs: 0, focused: true }).action).toBe("countdown");
+    expect(readingBusy(0, true, t)).toBe(false);
+  });
+
+  it("the registry records when a turn (streaming or approval) ends", () => {
+    setBusy("turn-a", "streaming", 5_000);
+    setBusy("turn-a", "streaming", 6_000);
+    expect(lastTurnEndedAt()).not.toBe(6_000);
+    setBusy("turn-a", false, 7_000);
+    expect(lastTurnEndedAt()).toBe(7_000);
+    setBusy("approval-a", "approval", 8_000);
+    clearBusy("approval-a", 9_000);
+    expect(lastTurnEndedAt()).toBe(9_000);
+    // Other work ending is not a turn.
+    setBusy("draft-a", "draft", 10_000);
+    clearBusy("draft-a", 11_000);
+    expect(lastTurnEndedAt()).toBe(9_000);
+  });
+});
+
+describe("AutoRestart and chat turns", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("a turn or a draft that starts during the countdown stops it at once", async () => {
+    const live: BusyReason[] = [];
+    const restart = vi.fn(async () => {});
+    const ar = new AutoRestart({
+      autoUpdate: () => true, autoRestart: () => true, readyVersion: () => "1.4.90",
+      checkBusy: async () => [...live], busyNow: () => [...live], restart,
+    });
+    await ar.evaluate();
+    expect(ar.state.phase).toBe("countdown");
+    await vi.advanceTimersByTimeAsync(10_000);
+    live.push("draft");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ar.state).toMatchObject({ phase: "waiting", reasons: ["draft"] });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it("waits while the reply that just finished is being read, then counts down", async () => {
+    let t = 10_000_000;
+    const restart = vi.fn(async () => {});
+    const ar = new AutoRestart({
+      autoUpdate: () => true, autoRestart: () => true, readyVersion: () => "1.4.90",
+      checkBusy: async () => [], restart, now: () => t,
+      turnEndedAt: () => 10_000_000 - 1_000, focused: () => true,
+    });
+    await ar.evaluate();
+    expect(ar.state).toMatchObject({ phase: "waiting", reasons: ["reading"] });
+    t += READING_GRACE_MS;
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(ar.state.phase).toBe("countdown");
   });
 });

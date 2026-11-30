@@ -44,6 +44,8 @@
     listConversationsBySource,
   } from "../lib/chat-store";
   import type { Conversation, ReplyUsage, ToolEvent } from "../lib/types";
+  import InterruptedReply from "../components/InterruptedReply.svelte";
+  import { CONTINUE_MESSAGE, createAutosaver, interruptedReply, settleInterrupted, snapshotWithPartial, urgentEvent, type Autosaver } from "../lib/turn-autosave";
   import { NEEDS_CSATS_NOTE, chatWebMode, webAutoStore, webOffered, webUsageOf, type WebStatus, type WebUsage } from "../lib/web-tool";
 
   interface Props {
@@ -295,6 +297,41 @@
   function handleToolApproval(id: string, approved: boolean, always = false, forRun = false, session = false) {
     ideSendToolApproval(id, approved, always, undefined, forRun, session);
     streamingToolEvents = markApproval(streamingToolEvents, id, approved);
+    autosave?.touch(true);
+  }
+
+  // Saves while a reply streams (turn-autosave.ts): the reply so far is kept as an in-progress
+  // message, so an update restart or crash mid-turn loses a couple of seconds at most.
+  let turnMessageId = "";
+  let turnStartedAt = 0;
+  let autosave: Autosaver | null = null;
+  function startAutosave() {
+    turnMessageId = crypto.randomUUID();
+    turnStartedAt = Date.now();
+    const chatId = conversation.id;
+    const msgId = turnMessageId;
+    autosave = createAutosaver(
+      () => (conversation.id === chatId && turnMessageId === msgId
+        ? snapshotWithPartial(conversation, { id: msgId, startedAt: turnStartedAt, text: streamingContent, toolEvents: streamingToolEvents, turnId: streamingTurnId, changedFiles: streamingChanged, usage: streamingUsage })
+        : null),
+      async (c) => {
+        await saveConversation(c);
+        localStorage.setItem("edgecoder-last-chat-id", c.id);
+      },
+    );
+    void autosave.flush();
+  }
+  async function stopAutosave() {
+    const a = autosave;
+    autosave = null;
+    await a?.stop();
+  }
+  /** The reply that was cut off mid-turn when this chat was last open (none while one streams). */
+  const interrupted = $derived(isStreaming ? null : interruptedReply(conversation));
+  /** The reply just added: it keeps the id it was autosaved under (the in-progress copy is replaced). */
+  function keepTurnId() {
+    const last = conversation.messages.at(-1);
+    if (last && turnMessageId) last.id = turnMessageId;
   }
 
   /** A cost check's answer (CostCheckCard): Keep going, Switch (the picker moves to the cheaper model too) or Stop. */
@@ -315,6 +352,8 @@
       return;
     }
 
+    // A reply cut off earlier keeps what it had, marked interrupted.
+    settleInterrupted(conversation);
     addMessage(conversation, "user", text);
     // Where this chat ran last (the sidebar's laptop / server / cloud icon).
     conversation.selectedModel = get(computeChoice);
@@ -329,6 +368,7 @@
     streamProgress = undefined;
     meshWarning = null;
     abortController = new AbortController();
+    startAutosave();
     // Sent while the local service starts or restarts: wait for it (the notice above says so), up
     // to a minute, instead of failing with "couldn't reach".
     if (!usePortalChat && get(serviceStatus).phase !== "ready" && get(serviceStatus).phase !== "failed") {
@@ -375,7 +415,10 @@
           if (next.compactedTokens) streamingCompacted = next.compactedTokens;
           if (next.costNotes && next.costNotes !== streamingCostNotes) streamingCostNotes = next.costNotes;
           if (next.changedFiles && next.changedFiles !== streamingChanged) streamingChanged = next.changedFiles;
-          if (event.type !== "status" && event.type !== "done") scrollToBottom();
+          if (event.type !== "status" && event.type !== "done") {
+            autosave?.touch(urgentEvent(event.type));
+            scrollToBottom();
+          }
         };
         if (projectRoot) {
           const attached = await expandMentions(text);
@@ -415,6 +458,7 @@
           (chunk) => {
             streamingContent += chunk;
             streamingActivity = undefined;
+            autosave?.touch();
             scrollToBottom();
           },
           abortController.signal,
@@ -437,7 +481,9 @@
         await streamLocalChat(inlineText);
       }
 
+      await stopAutosave();
       addMessage(conversation, "assistant", streamingContent);
+      keepTurnId();
       attachTurn();
       if (planned && streamingContent.trim()) conversation.messages[conversation.messages.length - 1].plan = true;
       conversation = conversation;
@@ -458,19 +504,25 @@
         ).catch(() => {});
       }
     } catch (err) {
+      await stopAutosave();
       if ((err as Error).name === "AbortError") {
         // Stopped: keep what arrived so far.
         if (streamingContent || streamingToolEvents.length > 0) {
           addMessage(conversation, "assistant", `${streamingContent}\n\n_(stopped)_`);
+          keepTurnId();
           attachTurn();
           conversation = conversation;
           await saveConversation(conversation);
         }
       } else {
+        // In place of the reply saved so far (same id), so it isn't left "in progress".
         addMessage(conversation, "assistant", `Error: ${(err as Error).message}`);
+        keepTurnId();
         conversation = conversation;
+        await saveConversation(conversation);
       }
     } finally {
+      turnMessageId = "";
       // Set from the stream's callbacks, so TypeScript can't see it change here.
       const used = streamingWeb as WebUsage | undefined;
       if (streamingWebOff || (used && (used.searches > 0 || used.pages > 0))) onWebStale?.();
@@ -492,6 +544,7 @@
       apiMessages,
       (chunk) => {
         streamingContent += chunk;
+        autosave?.touch();
         scrollToBottom();
       },
       abortController?.signal,
@@ -635,9 +688,12 @@
   {:else}
     <div class="messages">
       {#each conversation.messages as msg (msg.id)}
-        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={handleToolApproval} />
+        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={msg.inProgress ? undefined : handleToolApproval} />
         {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
       {/each}
+      {#if interrupted}
+        <InterruptedReply onContinue={() => void sendMessage(CONTINUE_MESSAGE)} />
+      {/if}
       {#if isStreaming && (streamingContent || streamingToolEvents.length > 0 || streamingActivity)}
         <ChatMessage role="assistant" content={streamingContent} streaming={true} {streamProgress} toolEvents={streamingToolEvents} activity={streamingActivity} {onOpenInEditor} onToolApproval={handleToolApproval} onToolAlways={(id) => handleToolApproval(id, true, true)} onToolForRun={(id) => handleToolApproval(id, true, false, true)} onToolSession={(id) => handleToolApproval(id, true, false, false, true)} onCostChoice={handleCostChoice} costNotes={streamingCostNotes} />
       {/if}

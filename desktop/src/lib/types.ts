@@ -161,6 +161,11 @@ export interface ChatMessage {
   web?: import("./web-tool").WebUsage;
   /** A quiet note under the reply ("Web search needs cSats"). */
   notice?: string;
+  /**
+   * Saved while the reply was still streaming (turn-autosave.ts). Still set when the chat is
+   * opened again: the app closed mid-reply (it shows "Interrupted" with Continue).
+   */
+  inProgress?: boolean;
 }
 
 export interface ReplyUsage {

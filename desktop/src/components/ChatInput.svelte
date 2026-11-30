@@ -6,6 +6,7 @@
   import { insertQuoteText } from "../lib/quote-selection";
   import { balanceState, requestBuy, suggestedTopUpSats } from "../lib/buy-csats";
   import ComposerPill from "./sleek/ComposerPill.svelte";
+  import { setBusy as setRestartBusy, clearBusy as clearRestartBusy } from "../lib/auto-restart";
 
   interface Props {
     /** `attachments`: files attached in the box (only when `attach` is set). */
@@ -73,6 +74,12 @@
   }
 
   let text = $state("");
+  // Typed or queued and not sent: it isn't saved anywhere, so an update waits (auto-restart.ts).
+  const restartKey = `composer:${Math.random().toString(36).slice(2)}`;
+  $effect(() => {
+    setRestartBusy(restartKey, (text.trim().length > 0 || localQueue.length > 0) && "draft");
+    return () => clearRestartBusy(restartKey);
+  });
   let textareaEl: HTMLTextAreaElement | undefined = $state(undefined);
 
   // @-mention picker: the "@query" token ending at the caret, and its matches.

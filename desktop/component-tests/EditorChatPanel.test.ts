@@ -315,3 +315,64 @@ describe("EditorChatPanel on your phone (code-chat-mirror.ts)", () => {
     expect(screen.getAllByText("Lets build a website.")).toHaveLength(1);
   });
 });
+
+describe("EditorChatPanel saves while a reply streams (turn-autosave.ts)", () => {
+  beforeEach(() => {
+    // No phone mirror (the tests above set one up).
+    api.syncCodeChat.mockImplementation(async () => { throw new Error("no provider"); });
+    api.getSession.mockReset();
+    api.followSession.mockImplementation(async () => {});
+  });
+
+  it("saves your message at once and the reply so far (with its tool calls) mid-turn; the end replaces it", async () => {
+    let finish!: () => void;
+    api.streamIdeChat.mockImplementation(async (_msgs: unknown, _root: string, onEvent: (e: unknown) => void) => {
+      onEvent({ type: "text", content: "Checking the build" });
+      onEvent({ type: "tool_call", id: "c1", tool: "run_command", args: { command: "npm test" } });
+      await new Promise<void>((r) => (finish = r));
+      onEvent({ type: "text", content: ". All green." });
+    });
+    render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site" });
+    const box = await screen.findByRole("textbox");
+    await fireEvent.input(box, { target: { value: "Run the tests" } });
+    await fireEvent.keyDown(box, { key: "Enter" });
+    // Mid-turn: the message and the reply so far are on disk, marked in progress.
+    await vi.waitFor(() => expect(db.saved.at(-1)?.messages.at(-1)).toMatchObject({ role: "assistant", inProgress: true, content: "Checking the build" }));
+    const mid = db.saved.at(-1)!;
+    expect(mid.messages[0]).toMatchObject({ role: "user", content: "Run the tests" });
+    expect(mid.messages.at(-1)!.toolEvents?.[0]).toMatchObject({ type: "tool_call", tool: "run_command" });
+    finish();
+    await vi.waitFor(() => expect(db.saved.at(-1)?.messages.at(-1)).toMatchObject({ content: "Checking the build. All green." }));
+    const end = db.saved.at(-1)!;
+    expect(end.messages).toHaveLength(2);
+    expect(end.messages[1].inProgress).toBeUndefined();
+    expect(end.messages[1].id).toBe(mid.messages[1].id);
+  });
+
+  it("a chat reopened after the app closed mid-reply shows Interrupted, and Continue sends a continue message", async () => {
+    db.convs.set("cut", {
+      id: "cut", title: "Refactor", createdAt: 0, updatedAt: 0, source: "editor", projectRoot: "/Users/me/EdgeCoder/site",
+      messages: [
+        { id: "u1", role: "user", content: "Refactor the router", timestamp: 0 },
+        { id: "a1", role: "assistant", content: "Splitting routes.ts into", timestamp: 1, inProgress: true },
+      ],
+    });
+    localStorage.setItem("edgecoder-last-editor-id", "cut");
+    api.streamIdeChat.mockImplementation(async (_msgs: unknown, _root: string, onEvent: (e: unknown) => void) => {
+      onEvent({ type: "text", content: "Picking up: done." });
+    });
+    render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site" });
+    expect(await screen.findByText("Splitting routes.ts into")).toBeTruthy();
+    expect(screen.getByText("Interrupted")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await vi.waitFor(() => expect(api.streamIdeChat).toHaveBeenCalledTimes(1));
+    const sent = api.streamIdeChat.mock.calls[0][0] as Array<{ role: string; content: string }>;
+    // The model gets what it had written, then the ask to continue.
+    expect(sent.at(-2)).toMatchObject({ role: "assistant", content: "Splitting routes.ts into" });
+    expect(sent.at(-1)!.content).toMatch(/^Continue where you left off/);
+    await vi.waitFor(() => expect(db.saved.at(-1)?.messages.at(-1)).toMatchObject({ content: "Picking up: done." }));
+    expect(db.saved.at(-1)!.messages[1]).toMatchObject({ id: "a1", notice: expect.stringMatching(/^Interrupted/) });
+    expect(db.saved.at(-1)!.messages[1].inProgress).toBeUndefined();
+    expect(screen.queryByText("Interrupted")).toBeNull();
+  });
+});
