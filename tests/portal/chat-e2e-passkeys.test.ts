@@ -71,6 +71,29 @@ describe("/me/chat-e2e/passkeys routes", () => {
     expect(chatE2E.removePasskey).toHaveBeenCalledWith("u1", CID);
   });
 
+  it("lists the account's own sign-in passkeys, and sets up recovery only for one of them", async () => {
+    const chatE2E = { putPasskey: vi.fn(async () => ({ ok: true as const })) };
+    const listPasskeysByUserId = vi.fn(async (u: string) => (u === "u1" ? [{ credentialId: CID }] : [{ credentialId: CID2 }]));
+    const a = Fastify();
+    registerChatE2ERoutes(a, { store: { chatE2E, listPasskeysByUserId } as never, getCurrentUser: async () => ({ userId: "u1" }) });
+    const list = await a.inject({ method: "GET", url: "/me/chat-e2e/account-passkeys" });
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual({ credentialIds: [CID] });
+    expect(listPasskeysByUserId).toHaveBeenCalledWith("u1");
+    // Another account's passkey (on the same phone): refused, nothing stored.
+    const other = await a.inject({ method: "PUT", url: `/me/chat-e2e/passkeys/${CID2}`, payload: { wraps: [{ keyId: KID, wrapped: pw({ cid: CID2 }) }] } });
+    expect(other.statusCode).toBe(409);
+    expect(other.json()).toEqual({ error: "not_account_passkey" });
+    expect(chatE2E.putPasskey).not.toHaveBeenCalled();
+    expect((await a.inject({ method: "PUT", url: `/me/chat-e2e/passkeys/${CID}`, payload: { wraps: [{ keyId: KID, wrapped: pw() }] } })).statusCode).toBe(200);
+    expect(chatE2E.putPasskey).toHaveBeenCalledTimes(1);
+  });
+
+  it("account-passkeys is signed in only", async () => {
+    const { a } = app({ userId: null });
+    expect((await a.inject({ method: "GET", url: "/me/chat-e2e/account-passkeys" })).statusCode).toBe(401);
+  });
+
   it("store refusals map to status codes", async () => {
     const { a, chatE2E } = app();
     const put = () => a.inject({ method: "PUT", url: `/me/chat-e2e/passkeys/${CID}`, payload: { wraps: [{ keyId: KID, wrapped: pw() }] } });

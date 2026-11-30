@@ -17,12 +17,19 @@ import { approveBody, E2E_ID, PASSKEY_CREDENTIAL_ID, putKeyBody, putPasskeyBody,
  *   DELETE /me/chat-e2e/devices/:id          -> revoke a device
  *   GET    /me/chat-e2e/recovery             -> the recovery-code wraps
  *   GET    /me/chat-e2e/passkeys             -> recovery passkeys (credential id, PRF salt, wraps)
- *   PUT    /me/chat-e2e/passkeys/:credentialId -> set up or update one passkey's wraps (iOS 18+)
+ *   GET    /me/chat-e2e/account-passkeys     -> the account's sign-in passkey credential ids (the
+ *                                               iPhone offers only these when setting up recovery)
+ *   PUT    /me/chat-e2e/passkeys/:credentialId -> set up or update one passkey's wraps (iOS 18+);
+ *                                               only for one of the account's own passkeys
  *   DELETE /me/chat-e2e/passkeys/:credentialId -> remove passkey recovery for that passkey
  */
 export function registerChatE2ERoutes(
   app: FastifyInstance,
-  { store, getCurrentUser }: { store: { chatE2E: ChatE2EStore } | null; getCurrentUser: (req: any) => Promise<{ userId: string } | null> },
+  { store, getCurrentUser }: {
+    /** listPasskeysByUserId: the account's sign-in passkeys (PortalStore); absent in tests that don't need it. */
+    store: { chatE2E: ChatE2EStore; listPasskeysByUserId?: (userId: string) => Promise<Array<{ credentialId: string }>> } | null;
+    getCurrentUser: (req: any) => Promise<{ userId: string } | null>;
+  },
 ): void {
   const auth = async (req: unknown, reply: any): Promise<{ userId: string; s: ChatE2EStore } | null> => {
     if (!store) { reply.code(503).send({ error: "portal_database_not_configured" }); return null; }
@@ -30,6 +37,9 @@ export function registerChatE2ERoutes(
     if (!user) { reply.code(401).send({ error: "not_authenticated" }); return null; }
     return { userId: user.userId, s: store.chatE2E };
   };
+  /** The account's own passkey credential ids (base64url, as registered); null when the store can't tell. */
+  const accountPasskeys = async (userId: string): Promise<string[] | null> =>
+    store?.listPasskeysByUserId ? (await store.listPasskeysByUserId(userId)).map((p) => p.credentialId.replace(/=+$/, "")) : null;
   const fail = (reply: any, error: string) =>
     reply.code(error === "unknown_device" ? 404 : error === "too_many_devices" || error === "too_many_keys" || error === "too_many_passkeys" ? 413 : error === "bad_passkey_wrap" ? 400 : 409).send({ error });
 
@@ -104,6 +114,14 @@ export function registerChatE2ERoutes(
     return reply.send({ passkeys: await a.s.passkeys(a.userId) });
   });
 
+  // Passkey recovery is set up only with the signed-in account's own passkeys (owner choice): the
+  // iPhone passes these as allowCredentials, so another account's passkey on the same phone isn't offered.
+  app.get("/me/chat-e2e/account-passkeys", async (req, reply) => {
+    const a = await auth(req, reply);
+    if (!a) return reply;
+    return reply.send({ credentialIds: (await accountPasskeys(a.userId)) ?? [] });
+  });
+
   app.put("/me/chat-e2e/passkeys/:credentialId", async (req, reply) => {
     const a = await auth(req, reply);
     if (!a) return reply;
@@ -111,6 +129,8 @@ export function registerChatE2ERoutes(
     if (!PASSKEY_CREDENTIAL_ID.test(credentialId)) return reply.code(400).send({ error: "invalid_credential_id" });
     const b = putPasskeyBody.safeParse(req.body);
     if (!b.success) return reply.code(400).send({ error: "invalid_body" });
+    const own = await accountPasskeys(a.userId);
+    if (own && !own.includes(credentialId)) return reply.code(409).send({ error: "not_account_passkey" });
     const r = await a.s.putPasskey(a.userId, credentialId, b.data);
     if (!r.ok) return fail(reply, r.error);
     return reply.send({ ok: true });
