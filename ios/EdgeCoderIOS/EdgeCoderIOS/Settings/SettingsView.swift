@@ -515,15 +515,6 @@ private struct BluetoothOfflineCard: View {
         pairStep = nil
     }
 
-    private func allowWithoutCode(_ p: BLEPeer, key: String) {
-        var next = consent
-        let name = (nameDraft[p.agentId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        next.devices.append(BLEOfflineDevice(agentId: p.agentId, name: name.isEmpty ? BLEOfflineConsent.defaultDeviceName(p.agentId) : name, sealKey: key))
-        save(next)
-        nameDraft[p.agentId] = nil
-        pairStep = nil
-    }
-
     private var nearby: [BLEPeer] {
         bleMesh.discoveredPeers.filter { p in !consent.devices.contains(where: { $0.agentId == p.agentId }) }
     }
@@ -675,17 +666,12 @@ private struct BluetoothOfflineCard: View {
                         .foregroundColor(Theme.textSecondary)
                 }
             case .noCode:
-                Text("Can't confirm this device's code (it needs a newer EdgeCoder version).")
+                Text("Update EdgeCoder on that device to allow it: devices must show matching codes.")
                     .font(.caption)
                     .foregroundColor(Theme.textMuted)
-                HStack(spacing: 16) {
-                    Button("Allow") { allowWithoutCode(p, key: key) }
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(Theme.accent)
-                    Button("Cancel") { pairStep = nil }
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(Theme.textSecondary)
-                }
+                Button("OK") { pairStep = nil }
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(Theme.textSecondary)
             case let .error(message):
                 Text(message).font(.caption).foregroundColor(Theme.textMuted)
                 Button("OK") { pairStep = nil }
