@@ -1,8 +1,9 @@
 # Cloud workspaces: bits and Code sessions keep going when the Mac is away
 
 Status: Phase 1 (bits, no shell) is built behind `CLOUD_FAILOVER_ENABLED` (off by default).
-Phase 2a (Code sessions in a cloud workspace, file tools and git, no shell) is built behind
-`CLOUD_WORKSPACES_ENABLED` (off by default).
+Phase 2a (Code sessions in a cloud workspace, file tools and git) is built behind
+`CLOUD_WORKSPACES_ENABLED` (off by default); Phase 2b (the sandboxed shell and package installs)
+behind `CLOUD_WORKSPACES_SHELL` on top of it (off by default).
 
 ## The rule
 
@@ -286,7 +287,21 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
 2. **Phase 2a** (built, #725): workspace infra, Code sessions in the cloud with file tools and git
    (no shell). Deploy order: coordinators before Mac apps that send `remote`/`ahead`/`dirty` (an
    older coordinator refuses them; the agent then falls back to the older project shape).
-3. **Phase 2b**: sandboxed shell and package installs.
+3. **Phase 2b** (built, behind `CLOUD_WORKSPACES_SHELL`): sandboxed shell and package installs.
+   - `run_shell` runs `setpriv` (the `ws` user, no new privileges, no capabilities), then bubblewrap
+     with the Mac's Auto profile (`bwrapArgs` in `src/apps/ide/sandbox.ts`, the same file copied into
+     the image): `/` read-only, the checkout and a fresh temp folder writable, `.git`, tooling files
+     and `.github` read-only, new PID and IPC namespaces, no network (`src/workspace/shell.ts`).
+   - A plain package install (`npm ci|install|i|add`, `pnpm`, `yarn`, `pip install`,
+     `python -m pip install`, `uv`, `cargo fetch|build|check|test|add`, with no shell operators;
+     `src/workspace/packages.ts`) shares the network and may write `node_modules`. Its package
+     managers go through the egress proxy, which then also allows registry.npmjs.org, pypi.org,
+     files.pythonhosted.org, crates.io, static.crates.io and index.crates.io. nftables still drops
+     anything else the `ws` user sends (no DNS, no port 443 of its own). The portal decides it, and
+     the executor checks it again.
+   - Shell commands ask in Manual and Accept edits (as on the Mac) and run in Auto (and Full access,
+     which is Auto here); Plan has no shell. A turn whose commands changed files is committed and
+     pushed like any other.
 4. **Phase 3**: bits use workspaces too (shell in the cloud), so a bit does the same work in both
    places.
 
