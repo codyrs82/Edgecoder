@@ -91,7 +91,7 @@ describe("Auto: commands that still ask", () => {
     ["npm run deploy", "script"],
     ["make deploy", "script"],
     ["git reset --hard HEAD~1", "destructive"],
-    ["git checkout -b other", "git"],
+    ["git checkout -- src/a.ts", "git"],
     ["echo $(whoami)", "syntax"],
     ["some-unknown-tool --flag", "unlisted"],
     ["chmod +x run.sh", "destructive"],
@@ -164,6 +164,41 @@ describe("mode → engine mapping (decideToolCall)", () => {
     expect(d(mode, "run_shell", test)).toBe(testA);
     expect(d(mode, "run_shell", { command: "npm install x" })).toBe(install);
     expect(d(mode, "git_push", {})).toBe(push);
+  });
+
+  it("git_branch: listing runs in every mode; a new branch runs in Accept edits and Auto; switching asks outside Auto", () => {
+    for (const m of ["ask", "auto-edits", "auto", "plan"] as PermissionMode[]) {
+      expect(d(m, "git_branch", {})).toBe("run");
+      expect(d(m, "git_branch", { name: "  " })).toBe("run");
+    }
+    expect(d("ask", "git_branch", { name: "feat/y", create: true })).toBe("ask");
+    expect(d("auto-edits", "git_branch", { name: "feat/y", create: true })).toBe("run");
+    expect(d("auto", "git_branch", { name: "feat/y", create: true })).toBe("run");
+    expect(d("auto-edits", "git_branch", { name: "main" })).toBe("ask");
+    expect(d("auto", "git_branch", { name: "main" })).toBe("run");
+    expect(d("plan", "git_branch", { name: "feat/y", create: true })).toBe("refuse");
+  });
+
+  it("Auto runs everyday local branch work; file restores, interactive rebases and stash drop still ask", () => {
+    for (const command of ["git checkout feat/x", "git checkout -b feat/y", "git switch main", "git switch -c feat/z", "git rebase origin/main", "git rebase --continue", "git merge origin/main", "git merge --ff-only feat/x", "git stash", "git stash -u", "git stash pop", "git stash apply",
+      "git checkout feat/portal-chat-rename-archive && git rebase origin/main; git status --short | head -20"]) {
+      expect(d("auto", "run_shell", { command }), command).toBe("run");
+    }
+    for (const command of ["git checkout -- src/a.ts", "git checkout .", "git rebase -i HEAD~3", "git rebase --exec 'make' main", "git rebase --onto a b c", "git stash drop", "git stash clear", "git merge -s ours x"]) {
+      expect(d("auto", "run_shell", { command }), command).toBe("ask");
+    }
+    expect(d("auto", "run_shell", { command: "git -c core.hooksPath=/tmp/x switch main" })).toBe("ask");
+    expect(d("auto-edits", "run_shell", { command: "git checkout feat/x" })).toBe("ask");
+  });
+
+  it("git stash list / show only read; other stash commands still ask", () => {
+    for (const m of ["ask", "auto-edits", "auto", "plan"] as PermissionMode[]) {
+      expect(d(m, "run_shell", { command: "git stash list" })).toBe("run");
+      expect(d(m, "run_shell", { command: "git stash show -p" })).toBe("run");
+    }
+    expect(d("auto-edits", "run_shell", { command: "git stash pop" })).toBe("ask");
+    expect(d("auto-edits", "run_shell", { command: "git stash" })).toBe("ask");
+    expect(d("auto-edits", "run_shell", { command: "ls -la; git stash list; git log --oneline -1 origin/main 2>/dev/null" })).toBe("run");
   });
 
   it("read-only commands run in every mode, plan included", () => {

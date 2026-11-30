@@ -19,6 +19,7 @@
     streamChat,
     streamPortalChat,
     streamIdeChat,
+    setIdeChatTurnMode,
     streamIdeWebChat,
     ideCompact,
     WebOffError,
@@ -118,6 +119,8 @@
   export function setMode(m: EngineMode) {
     conversation.permissionMode = m;
     conversation = conversation;
+    // A turn running now follows the new mode from its next call (and a waiting card it now allows clears).
+    if (streamingTurnId) void setIdeChatTurnMode(streamingTurnId, m);
     if (conversation.messages.length > 0) void saveConversation(conversation);
   }
   $effect(() => {

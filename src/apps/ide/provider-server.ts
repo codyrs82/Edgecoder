@@ -1417,6 +1417,35 @@ app.post("/v1/ide/tool-approval", async (req, reply) => {
   return reply.send({ ok: true, ...(rules.length ? { rule: rules[0], rules } : {}), ...(offer ? { session: offer.label } : {}) });
 });
 
+/** Chat turns running now (by turn id): the picker's mode change reaches them (POST /v1/ide/chat/mode). */
+const runningChatTurns = new Map<string, { setMode: (m: PermissionMode) => void; decide: (tool: ToolName, args: Record<string, unknown>) => Decision }>();
+
+const chatModeSchema = z.object({
+  turnId: z.string().min(1).max(100),
+  mode: z.enum(["ask", "auto-edits", "auto", "plan", "full"]),
+});
+
+/**
+ * The composer's mode picker changed while a turn runs: later calls in the turn follow the new mode,
+ * and an approval card waiting now is answered when the new mode would run that call (switching
+ * to Auto or Full access clears a "git stash list" card). Plan applies from the next message.
+ */
+app.post("/v1/ide/chat/mode", async (req, reply) => {
+  const body = chatModeSchema.parse(req.body);
+  const turn = runningChatTurns.get(body.turnId);
+  if (!turn) return reply.status(404).send({ error: "turn_not_running" });
+  turn.setMode(body.mode);
+  let resolved = 0;
+  for (const [id, entry] of pendingApprovals) {
+    if (entry.owner !== body.turnId || entry.webGuard || entry.choose || entry.tool === COST_CHECK_TOOL) continue;
+    if (turn.decide(entry.tool as ToolName, entry.args as Record<string, unknown>).action !== "run") continue;
+    entry.resolve(true);
+    pendingApprovals.delete(id);
+    resolved++;
+  }
+  return reply.send({ ok: true, mode: body.mode, resolved });
+});
+
 const ideChatSchema = z.object({
   messages: z
     .array(z.object({ role: z.string(), content: z.string() }))
@@ -1610,7 +1639,9 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   const nodeNote = toolchainNote(projectRoot);
   const messages = withAttachments(body.messages, body.attachments ?? [], chatModel);
 
-  const chatMode: PermissionMode = body.mode ?? (body.autoApprove === "edits" ? "auto-edits" : "ask");
+  // The chat's mode, read at each call: the composer's picker can change it while the turn runs
+  // (POST /v1/ide/chat/mode), and the next call follows it.
+  let chatMode: PermissionMode = body.mode ?? (body.autoApprove === "edits" ? "auto-edits" : "ask");
 
   // SSE setup
   writeSseHead(reply);
@@ -1648,6 +1679,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   }
 
   checkpoints.begin(turnId, projectRoot);
+  runningChatTurns.set(turnId, { setMode: (m) => (chatMode = m), decide: (tool, args) => decideFor(chatMode, projectRoot, tool, args, allowanceKey) });
   sendEvent({ type: "turn", id: turnId });
   // "Allow for this session" answers last as long as the Code view chat (a chat without an id: this turn).
   const allowanceKey = body.chatId ? `chat:${body.chatId}` : `turn:${turnId}`;
@@ -1740,6 +1772,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
       plan: chatMode === "plan",
     });
   } finally {
+    runningChatTurns.delete(turnId);
     mirror?.end();
     if (!body.chatId) sharedAllowances.clear(allowanceKey);
   }

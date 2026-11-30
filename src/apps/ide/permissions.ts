@@ -195,6 +195,7 @@ function readOnlyArgv(argv: string[]): boolean {
   if (!READ_ONLY_BINS.has(bin)) {
     if (bin !== "git") return false;
     const sub = args[0] ?? "";
+    if (sub === "stash") return ["list", "show"].includes(args[1] ?? "") && !args.some((a) => a === "--output" || a.startsWith("--output=") || a === "--ext-diff");
     if (!GIT_READ_ONLY.has(sub)) return false;
     if (args.some((a) => a === "--output" || a.startsWith("--output=") || a === "--ext-diff" || a.startsWith("--exec"))) return false;
     if (sub === "branch" && args.slice(1).some((a) => !["-a", "-r", "-v", "-vv", "--list", "--all", "--remotes", "--show-current", "--merged", "--no-merged", "--contains"].includes(a))) return false;
@@ -404,12 +405,11 @@ export class PermissionStore {
 }
 
 /**
- * The mode a new session starts in: auto-edits when edits are recoverable (a git repository with a
- * clean working tree, so the checkpoint and git both hold the original) or were approved "always"
- * for this project; otherwise ask.
+ * The mode a new session starts in: Auto (safe commands run, risky ones ask) in a git repository with
+ * a clean working tree, so the checkpoint and git both hold the original; Accept edits in a repository
+ * with uncommitted changes; outside a repository, Manual (Accept edits once edits were approved "always").
  */
 export function defaultMode(root: string, perms?: ProjectPermissions): PermissionMode {
-  if (perms?.edits) return "auto-edits";
   try {
     const out = execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=normal"], {
       encoding: "utf8",
@@ -417,8 +417,9 @@ export function defaultMode(root: string, perms?: ProjectPermissions): Permissio
       stdio: ["ignore", "pipe", "ignore"],
       env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", GIT_OPTIONAL_LOCKS: "0" },
     });
-    return out.trim() === "" ? "auto-edits" : "ask";
+    return out.trim() === "" ? "auto" : "auto-edits";
   } catch {
-    return "ask";
+    // Not a git repository: nothing but the per-turn checkpoint holds the originals.
+    return perms?.edits ? "auto-edits" : "ask";
   }
 }

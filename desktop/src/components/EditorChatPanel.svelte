@@ -21,7 +21,7 @@
   import ContextMeter from "./ContextMeter.svelte";
   import { createFollower, type FollowState } from "../lib/follow-bottom";
   import { applyCompaction, compactPaidTokensSetting, contextTokens, estimateTokens, historyForModel, isCompactCommand, isPaidChoice, PRE_SEND_SHARE } from "../lib/compaction";
-  import { streamPortalChat, streamIdeChat, ideCompact, ideSendToolApproval, agentGitHubToken, portalCreateConversation, getModelPullProgress, isRemoteMode, backendReady } from "../lib/api";
+  import { streamPortalChat, streamIdeChat, setIdeChatTurnMode, ideCompact, ideSendToolApproval, agentGitHubToken, portalCreateConversation, getModelPullProgress, isRemoteMode, backendReady } from "../lib/api";
   import type { StreamProgress, ModelPullProgress, IdeStreamEvent } from "../lib/api";
   import { applyAgentEvent, markApproval } from "../lib/agent-events";
   import { expandMentions, mentionSuggestions } from "../lib/mentions";
@@ -114,6 +114,8 @@
   function setMode(m: EngineMode) {
     conversation.permissionMode = m;
     conversation = conversation;
+    // A turn running now follows the new mode from its next call (and a waiting card it now allows clears).
+    if (streamingTurnId) void setIdeChatTurnMode(streamingTurnId, m);
     if (conversation.messages.length > 0) {
       void persist();
       void mirror.sync(conversation, { mode: m });

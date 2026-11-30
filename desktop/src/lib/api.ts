@@ -1507,6 +1507,13 @@ export function computeFields(id?: string): { model?: string; compute?: { target
   return { model: id };
 }
 
+/** The composer's picker changed a running turn's mode: later calls follow it, and a waiting approval the new mode runs is answered. */
+export async function setIdeChatTurnMode(turnId: string, mode: EngineMode): Promise<void> {
+  await withIdeRetry((h) => post(ideBase(), "/v1/ide/chat/mode", { turnId, mode }, h)).catch(() => {
+    // The turn already ended: the mode applies from the next message.
+  });
+}
+
 export async function streamIdeChat(
   messages: Array<{ role: string; content: string }>,
   projectRoot: string,

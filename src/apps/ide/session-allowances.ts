@@ -149,7 +149,7 @@ export function allowanceOffer(tool: ToolName, args: Record<string, unknown>, ct
     const rules = suggestToolRules(tool, args, { root: ctx.root });
     return rules.length ? { keys: rules.map((r) => `shell:${r}`), label: `${rules.map((r) => quoteRule(r)).join(", ")} commands` } : null;
   }
-  if (tool === "git_branch") return { keys: ["tool:git_branch"], label: "new local branches" };
+  if (tool === "git_branch") return args.create === true ? { keys: ["tool:git_branch"], label: "new local branches" } : { keys: ["tool:git_branch_switch"], label: "switching local branches" };
   if (WEB_TOOLS.has(tool)) return { keys: ["web"], label: "web searches and page reads" };
   return null;
 }
@@ -218,6 +218,7 @@ function quoteKey(k: string): string {
   if (k === "edits") return "edits inside the project";
   if (k === "web") return "web searches and page reads";
   if (k === "tool:git_branch") return "new local branches";
+  if (k === "tool:git_branch_switch") return "switching local branches";
   return k;
 }
 
