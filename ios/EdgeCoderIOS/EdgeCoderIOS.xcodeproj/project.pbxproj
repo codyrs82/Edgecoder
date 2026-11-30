@@ -104,6 +104,7 @@
 		A4248FD2324E321704E6515C /* PortalChatClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EE04C29E6C1D9B6FBF14683 /* PortalChatClient.swift */; };
 		A69559089EB93E913A667E3C /* SwiftLlama in Frameworks */ = {isa = PBXBuildFile; productRef = ABC117DD8331E0871A208404 /* SwiftLlama */; };
 		A6E3D7332353C705B3D4DFF3 /* ChatDrawerSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8E09829EC099549F10C4A6D /* ChatDrawerSource.swift */; };
+		A7995DAD791FBC260E5FF725 /* BetaBuild.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB67265F6E861441396E8C28 /* BetaBuild.swift */; };
 		A8B5C783AF5198DB3FB1B91C /* SleekUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EDF4C95B1561315B746DC1F /* SleekUI.swift */; };
 		A962771B9714B0544AA75A67 /* MessageBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1692E1BB28D7EB00FF6D8829 /* MessageBubble.swift */; };
 		AA145690549577ED9B597A8B /* MachinesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9580DF0E7DDEB1B61CF0A59F /* MachinesTests.swift */; };
@@ -258,6 +259,7 @@
 		F6AF428A5BAF919E6D2B895D /* NetworkBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkBadge.swift; sourceTree = "<group>"; };
 		F8E09829EC099549F10C4A6D /* ChatDrawerSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatDrawerSource.swift; sourceTree = "<group>"; };
 		FB3AD26514C723A4A5787814 /* BluetoothTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothTransport.swift; sourceTree = "<group>"; };
+		FB67265F6E861441396E8C28 /* BetaBuild.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetaBuild.swift; sourceTree = "<group>"; };
 		FBAD2DD828B61996C03AE971 /* SideDrawerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideDrawerTests.swift; sourceTree = "<group>"; };
 		FC921912AA2E33EB97BE002E /* SwarmChatProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwarmChatProtocolTests.swift; sourceTree = "<group>"; };
 		FCEC8E654C12FDCB6E59AE01 /* ConversationSyncModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSyncModels.swift; sourceTree = "<group>"; };
@@ -357,6 +359,7 @@
 			isa = PBXGroup;
 			children = (
 				C130AD45E99C70D1C8201AEE /* AppTabRail.swift */,
+				FB67265F6E861441396E8C28 /* BetaBuild.swift */,
 				661AA5D7C760EF091102D254 /* DrawerDataSource.swift */,
 				F6AF428A5BAF919E6D2B895D /* NetworkBadge.swift */,
 				D29E66F7BB2B2DD53363564C /* RootTabView.swift */,
@@ -702,6 +705,7 @@
 				C58B0AF7BA0CE7B7055A7C47 /* BLEConstants.swift in Sources */,
 				304BE5F46F48440A0BF91BF9 /* BLEMeshManager.swift in Sources */,
 				5EF5FED6550C7D897958BDDB /* BLEMeshRouter.swift in Sources */,
+				A7995DAD791FBC260E5FF725 /* BetaBuild.swift in Sources */,
 				97BC8F55EB908435C2E283CB /* BluetoothTransport.swift in Sources */,
 				30E39AA09D805BAEF9FBA665 /* BotsModels.swift in Sources */,
 				54FABEFDD2AF6B9E97B6AF1A /* BotsView.swift in Sources */,
@@ -882,7 +886,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 50;
+				CURRENT_PROJECT_VERSION = 51;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -901,7 +905,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.8;
+				MARKETING_VERSION = 1.0.9;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -947,7 +951,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 50;
+				CURRENT_PROJECT_VERSION = 51;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -960,7 +964,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.8;
+				MARKETING_VERSION = 1.0.9;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = EdgeCoder;
