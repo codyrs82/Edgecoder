@@ -2409,6 +2409,10 @@ export const sessionSettings = (id: string, patch: { model?: string; mode?: Engi
 /** Approve the session's plan (Plan mode) and carry it out in `mode`. */
 export const sessionApprovePlan = (id: string, mode: EngineMode = "auto-edits") => sessionPost<{ turnId: string | null }>(id, "plan", { mode });
 export const sessionCancel = (id: string) => sessionPost(id, "cancel");
+/** Rename a session (the sidebar's Rename). */
+export const sessionRename = (id: string, title: string) => sessionPost(id, "settings", { title });
+/** Delete a session: stops a running turn and removes its transcript from the IDE server. */
+export const sessionDelete = (id: string) => sessionPost<{ ok: boolean }>(id, "delete");
 export const sessionUndo = (id: string) => sessionPost<{ reverted: string[] }>(id, "undo");
 /** Summarize the session's older messages now (`/compact` in the terminal). */
 export const sessionCompact = (id: string) => sessionPost<{ compacted: boolean; savedTokens?: number }>(id, "compact");

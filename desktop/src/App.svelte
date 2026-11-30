@@ -821,6 +821,7 @@
             {liveSessions}
             activeSessionId={liveSessionId}
             onSelectSession={(x) => void openLiveSession(x)}
+            onSessionDeleted={(id) => { liveSessions = liveSessions.filter((x) => x.id !== id); if (liveSessionId === id) liveSessionId = null; }}
             onLocateProject={(root) => void locateProject(root)}
             onRemoveProject={(root) => void removeProjectFromList(root)}
             onCloneProject={cloneMissingProject}
