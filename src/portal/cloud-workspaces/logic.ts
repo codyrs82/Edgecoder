@@ -33,6 +33,8 @@ export interface WorkspaceConfig {
   accountCSatsPerDay: number;
   cSatsPerVcpuMinute: number;
   minBalanceCSats: number;
+  /** Phase 2b: workspaces get the sandboxed shell and package installs (CLOUD_WORKSPACES_SHELL). */
+  shell: boolean;
 }
 
 function int(value: string | undefined, d: number, min: number, max: number): number {
@@ -58,6 +60,7 @@ export function workspaceConfigFromEnv(env: Record<string, string | undefined> =
     accountCSatsPerDay: int(env.CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY, 500, 1, 10_000_000),
     cSatsPerVcpuMinute: env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE !== undefined && Number.isFinite(rate) && rate >= 0 && rate <= 1_000 ? rate : 0.2,
     minBalanceCSats: int(env.CLOUD_WORKSPACES_MIN_BALANCE_CSATS, 100, 0, 10_000_000),
+    shell: /^(on|true|1|yes)$/i.test(String(env.CLOUD_WORKSPACES_SHELL ?? "").trim()),
   };
 }
 

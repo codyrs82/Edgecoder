@@ -32,6 +32,7 @@ import { chownSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { cloneRepo, gitCommit, gitDiff, gitStatus, pushCloudBranch, validCloudBranch, type GitOptions } from "./git.js";
+import { shellNetwork } from "./packages.js";
 import { displayPath, PathRefused, resolveInside } from "./paths.js";
 
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -243,8 +244,9 @@ export function createExecutor(o: ExecutorOptions): Server {
       needRepo();
       const command = str(b.command, "command", 16_000);
       const timeoutMs = optInt(b.timeoutMs, 30_000, 1_000, 600_000);
-      const network = b.network === "packages" ? "packages" : "none";
-      return o.shell.run({ command, timeoutMs, network });
+      // Network only for a package install, whatever the request says (packages.ts).
+      const network = b.network === "packages" ? shellNetwork(command) : "none";
+      return { ...(await o.shell.run({ command, timeoutMs, network })), network };
     },
   };
 
