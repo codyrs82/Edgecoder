@@ -357,11 +357,11 @@ struct ReplyFollow: Equatable {
     enum Mode: Equatable {
         /// No reply arriving.
         case idle
-        /// A reply is arriving and fits on screen: keep its end in view.
+        /// A reply is arriving and you're at the bottom: keep its end in view, however long it gets.
         case following
         /// You jumped to the latest text: keep the bottom in view even when the reply is long.
         case live
-        /// You scrolled away, or the reply grew past the screen: leave the scroll where it is.
+        /// You scrolled up to read: leave the scroll where it is until you're back at the bottom.
         case stopped
     }
 
@@ -378,6 +378,11 @@ struct ReplyFollow: Equatable {
     /// You scrolled up while a reply was arriving.
     mutating func userScrolledUp() {
         if mode == .following || mode == .live { mode = .stopped }
+    }
+
+    /// You scrolled back down to the end by hand while a reply was arriving: follow it again.
+    mutating func userReachedBottom() {
+        if mode == .stopped { mode = .live }
     }
 
     /// "Jump to latest": the caller scrolls to the bottom; a reply still arriving is followed.
@@ -397,11 +402,8 @@ struct ReplyFollow: Equatable {
         case .live:
             return true
         case .following:
-            // Unknown sizes (not measured yet): don't move.
-            guard visibleHeight > 0 else { return false }
-            if replyHeight + reserved <= visibleHeight { return true }
-            mode = .stopped
-            return false
+            // Unknown sizes (not measured yet, iOS 17): don't move.
+            return visibleHeight > 0
         }
     }
 
@@ -454,6 +456,7 @@ private struct TranscriptScrollTracking: ViewModifier {
                 } action: { old, new in
                     if userScrolling && new.offset < old.offset - 1 { follow.userScrolledUp() }
                     let s = TranscriptScrollState(atBottom: new.distanceToEnd <= ReplyFollow.bottomSlack, visibleHeight: new.visibleHeight)
+                    if userScrolling && s.atBottom { follow.userReachedBottom() }
                     if s != state { state = s }
                 }
         } else {
