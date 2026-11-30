@@ -4,10 +4,10 @@
 // someone who scrolled up to read is left where they are, and the "Jump to latest" button shows
 // (with a dot when something new arrived meanwhile).
 //
-// A reply is read from its start: when one begins (replyStarted) the view keeps the reader's message
-// and the reply's first lines in view, and follows the live text only while that start stays on
-// screen. Once following would scroll the start off the top, it stops there for this reply (the
-// reader reads at their own pace); Jump to latest goes to the end and follows from then on.
+// A reply that begins (replyStarted) is followed like any new content: to the bottom while the reader
+// is there. Scrolling up stops it; scrolling back to the bottom (or Jump to latest) follows again.
+// (followStep's reply anchor, "stop once the reply's start would leave the top", is no longer used:
+// it stopped following a reader who was at the bottom.)
 
 /** Within this many pixels of the bottom counts as at the bottom. */
 export const NEAR_BOTTOM = 80;
@@ -215,8 +215,9 @@ export function createFollower(onChange: (s: FollowState) => void): Follower {
       toBottom(true);
       report();
     },
-    replyStarted(anchorSelector = ".message.user") {
-      anchorSel = anchorSelector;
+    replyStarted(_anchorSelector = ".message.user") {
+      // Follow the reply to the bottom while the reader is there (no anchor: see the note at the top).
+      anchorSel = null;
       schedule();
     },
   };
