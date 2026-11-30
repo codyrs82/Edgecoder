@@ -107,6 +107,8 @@ async function seedData(): Promise<void> {
     ollamaUrl: OLLAMA_URL,
   };
   writeFileSync(CONTEXT_FILE, JSON.stringify(context, null, 2));
+  // Compose reads it when (re)creating the agent, here and in later specs.
+  process.env.E2E_AGENT_REG_TOKEN = agentData.registrationToken;
   console.log("[e2e-setup] Wrote test-context.json.");
 }
 
@@ -147,6 +149,10 @@ export default async function globalSetup(): Promise<void> {
 
   // Seed test data
   await seedData();
+
+  // The agent started before it was enrolled, so it had no registration token. Restart it with the
+  // one setup just got (the coordinator's /register validates it with the portal).
+  run(`docker compose -f "${COMPOSE_FILE}" up -d --no-deps agent`, "Restarting the agent with its registration token");
 
   console.log("[e2e-setup] Setup complete. Ready to run tests.");
 }

@@ -92,6 +92,9 @@ services:
       - SKIP_OLLAMA=true
       - COORDINATOR_URL=http://coordinator:4301
       - AGENT_ID=e2e-agent-1
+      # Set by global setup after it enrolls the agent; the coordinator checks it with the portal.
+      - AGENT_REGISTRATION_TOKEN=${E2E_AGENT_REG_TOKEN:-}
+      - PORTAL_URL=http://portal:4310
       - AGENT_MODE=swarm-only
       - LOCAL_MODEL_PROVIDER=ollama-local
       - OLLAMA_HOST=http://ollama:11434

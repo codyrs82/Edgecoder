@@ -4,31 +4,21 @@ const COORDINATOR_URL = process.env.E2E_COORDINATOR_URL ?? "http://localhost:143
 const MESH_TOKEN = process.env.E2E_MESH_TOKEN ?? "e2e-mesh-token";
 
 test.describe("Agent Registration", () => {
-  test("agent container is running and connected to coordinator mesh", async () => {
-    // Check mesh peers - the agent connects via WebSocket to the coordinator
-    let agentFound = false;
-    const deadline = Date.now() + 30_000;
+  test("agent registers with the coordinator", async () => {
+    // Agents register over HTTP (POST /register, validated with the portal); since the agent
+    // threat-model change they no longer join the coordinator mesh as peers. /status counts them.
+    let agents = 0;
+    const deadline = Date.now() + 60_000;
 
     while (Date.now() < deadline) {
       try {
-        const res = await fetch(`${COORDINATOR_URL}/mesh/peers`, {
+        const res = await fetch(`${COORDINATOR_URL}/status`, {
           headers: { "x-mesh-token": MESH_TOKEN },
         });
         if (res.ok) {
-          const body = await res.json();
-          // Look for the agent peer in the peers list
-          const peers = body.peers ?? body;
-          if (Array.isArray(peers) && peers.some((p: any) =>
-            p.peerId === "e2e-agent-1" || p.id === "e2e-agent-1"
-          )) {
-            agentFound = true;
-            break;
-          }
-          // Also accept if there are multiple peers (coordinator + agent)
-          if (Array.isArray(peers) && peers.length >= 2) {
-            agentFound = true;
-            break;
-          }
+          const body = (await res.json()) as { agents?: number };
+          agents = body.agents ?? 0;
+          if (agents >= 1) break;
         }
       } catch {
         // coordinator not ready
@@ -36,6 +26,6 @@ test.describe("Agent Registration", () => {
       await new Promise((r) => setTimeout(r, 2_000));
     }
 
-    expect(agentFound).toBe(true);
+    expect(agents).toBeGreaterThanOrEqual(1);
   });
 });
