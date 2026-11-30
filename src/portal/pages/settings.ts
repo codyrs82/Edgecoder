@@ -450,6 +450,9 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + CLOUD_FAILOVER_SC
         options.challenge = b64urlToArrayBuffer(options.challenge);
         options.user.id = b64urlToArrayBuffer(options.user.id);
         options.excludeCredentials = (options.excludeCredentials || []).map((c) => ({ ...c, id: b64urlToArrayBuffer(c.id) }));
+        // Ask for PRF at creation: some passkey providers only give a PRF output later (end-to-end
+        // chat recovery on the iPhone) for passkeys made with it.
+        options.extensions = Object.assign({}, options.extensions || {}, { prf: {} });
         const credential = await navigator.credentials.create({ publicKey: options });
         const response = credential.response;
         await api("/auth/passkey/register/verify", {

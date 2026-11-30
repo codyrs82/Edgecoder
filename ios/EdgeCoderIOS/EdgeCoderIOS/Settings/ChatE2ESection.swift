@@ -20,6 +20,8 @@ struct ChatE2ESection: View {
     @State private var confirmOff = false
     @State private var confirmNewCode = false
     @State private var removing: (deviceId: String, label: String)?
+    /// The passkey picked gave no PRF output: offer to make a new one that asks for it.
+    @State private var offerNewPasskey = false
 
     private var on: Bool { e2e.status?.chatE2E == true }
 
@@ -126,6 +128,11 @@ struct ChatE2ESection: View {
         }
         Button(summaries.contains { !$0.coversCurrentKey } ? "Update passkey recovery" : "Set up passkey recovery") { setUpPasskey() }
             .disabled(busy)
+        if offerNewPasskey {
+            Button("Add a recovery passkey") { addPasskeyThenSetUp() }
+                .disabled(busy)
+                .accessibilityIdentifier("e2eAddRecoveryPasskey")
+        }
     }
 
     private func muted(_ s: String) -> some View {
@@ -181,8 +188,26 @@ struct ChatE2ESection: View {
             // Only this account's own passkeys are offered (another account's on this iPhone isn't).
             let allowed = try await e2e.accountPasskeyIds()
             let salt = ChatE2ECrypto.randomBytes(ChatE2ECrypto.prfBytes)
-            let out = try await PasskeyPRF.shared.evaluate(salt: salt, allowed: allowed)
-            try await e2e.setUpPasskey(credentialId: out.credentialID, prf: out.prf, salt: salt)
+            do {
+                let out = try await PasskeyPRF.shared.evaluate(salt: salt, allowed: allowed)
+                try await e2e.setUpPasskey(credentialId: out.credentialID, prf: out.prf, salt: salt)
+                offerNewPasskey = false
+            } catch PasskeyPRF.Failure.unsupported {
+                offerNewPasskey = true
+                throw PasskeyPRF.Failure.unsupported
+            }
+        }
+    }
+
+    /// Make a passkey that asks for PRF at creation (iCloud Keychain, or a provider such as Dashlane
+    /// that supports it for new passkeys), then set up recovery: pick the new passkey in the sheet.
+    private func addPasskeyThenSetUp() {
+        guard #available(iOS 18.0, *) else { return }
+        note = nil
+        run {
+            try await PasskeyManager.shared.enroll()
+            offerNewPasskey = false
+            info = "Passkey added. Tap Set up passkey recovery and pick the new one."
         }
     }
 
@@ -205,7 +230,7 @@ struct ChatE2ESection: View {
         default:
             if #available(iOS 18.0, *), let f = error as? PasskeyPRF.Failure {
                 switch f {
-                case .unsupported: return "This passkey can't do this. It needs a passkey saved in iCloud Keychain."
+                case .unsupported: return "That passkey can't unlock chats: it was made without the encryption option. Add a recovery passkey below, then pick it."
                 case .cancelled: return ""
                 default: break
                 }

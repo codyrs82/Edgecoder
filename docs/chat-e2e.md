@@ -176,6 +176,9 @@ Limits:
   can use that passkey (unlocked device plus Face ID / passcode) can open the chats it covers.
   A passkey from another provider works only if that provider supports PRF; one that doesn't is
   refused with a message. Whether a given passkey answers with PRF output is only known when asked.
+  Some providers (Dashlane, for one) give PRF output only for passkeys created with the extension
+  requested, so the iPhone and the web now ask for `prf` when making any passkey, and a refusal
+  offers **Add a recovery passkey** (make one, then pick it in **Set up passkey recovery**).
 - **Deleted passkey.** If the passkey is deleted (Passwords app, iCloud Keychain reset), its wraps
   can never be opened again; nothing else is lost. Remove its recovery entry in Settings (or leave it:
   it is useless to anyone). Recovery still works with the recovery code or another passkey.
