@@ -70,6 +70,16 @@ struct PasskeyCredentialDescriptor: Codable {
     let transports: [String]?
 }
 
+/// GET /nodes/discover-coordinator (portal; the agent's registration token): the platform
+/// coordinator for this device's region, or null when none is healthy.
+struct PortalCoordinatorResponse: Codable {
+    let coordinatorUrl: String?
+    let coordinatorNodeId: String?
+    let region: String?
+    let source: String?
+    let reason: String?
+}
+
 struct DiscoveryResponse: Codable {
     struct CoordinatorRecord: Codable, Hashable {
         let peerId: String

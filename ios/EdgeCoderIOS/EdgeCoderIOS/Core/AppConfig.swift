@@ -17,8 +17,8 @@ struct AppConfig {
     static let production = AppConfig(
         environment: .production,
         portalBaseURL: URL(string: "https://edgecoder.io")!,
-        controlPlaneBaseURL: URL(string: "https://edgecoder-seed.fly.dev")!,
-        coordinatorBootstrapURL: URL(string: "https://edgecoder-seed.fly.dev")!,
+        controlPlaneBaseURL: URL(string: "https://coordinator.edgecoder.io")!,
+        coordinatorBootstrapURL: URL(string: "https://coordinator.edgecoder.io")!,
         relyingPartyId: "edgecoder.io",
         passkeyOrigin: "https://edgecoder.io"
     )

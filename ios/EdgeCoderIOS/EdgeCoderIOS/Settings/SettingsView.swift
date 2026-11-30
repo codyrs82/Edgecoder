@@ -68,6 +68,9 @@ struct SettingsView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(sessionStore.user?.email ?? "Account")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .minimumScaleFactor(0.8)
                             .font(.subheadline.weight(.medium))
                             .foregroundColor(Theme.textPrimary)
                         HStack(spacing: 5) {
@@ -355,7 +358,7 @@ struct SettingsView: View {
             Button {
                 Task { await swarmRuntime.discoverCoordinators() }
             } label: {
-                Text("Discover Coordinators")
+                Text("Find my coordinator")
                     .font(.caption.weight(.medium))
                     .foregroundColor(Theme.accent)
             }
@@ -383,12 +386,28 @@ struct SettingsView: View {
                     value: swarmRuntime.registrationToken.isEmpty ? "Not enrolled" : "Enrolled"
                 )
                 Spacer()
+                if swarmRuntime.registrationToken.isEmpty && sessionStore.isAuthenticated {
+                    Button("Enroll") {
+                        Task { await swarmRuntime.ensureEnrollment(force: true) }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(Theme.accent)
+                }
                 Button("Reset ID") {
                     swarmRuntime.agentId = SwarmRuntimeController.defaultIosAgentId()
+                    swarmRuntime.registrationToken = ""
                     swarmRuntime.persistRuntimeSettings()
+                    if sessionStore.isAuthenticated {
+                        Task { await swarmRuntime.ensureEnrollment(force: true) }
+                    }
                 }
                 .font(.caption.weight(.medium))
                 .foregroundColor(Theme.accent)
+            }
+            if let why = swarmRuntime.enrollmentError, swarmRuntime.registrationToken.isEmpty {
+                Text(why)
+                    .font(.caption)
+                    .foregroundColor(Theme.textMuted)
             }
         }
     }

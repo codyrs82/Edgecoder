@@ -25,6 +25,8 @@ final class SwarmRuntimeController: ObservableObject {
     @Published var diagnosticsUploadEnabled = false
     @Published var statusText = "Hosting stopped."
     @Published var discoveredCoordinators: [DiscoveryResponse.CoordinatorRecord] = []
+    /// The last enrollment failure, shown in Settings (nil when enrolled or not tried).
+    @Published var enrollmentError: String?
     @Published var agentId: String = "iphone-\(UUID().uuidString.prefix(8))"
     @Published var registrationToken: String = ""
     @Published var meshToken: String = ""
@@ -126,9 +128,18 @@ final class SwarmRuntimeController: ObservableObject {
         if let value = UserDefaults.standard.string(forKey: DefaultsKey.coordinatorURL), !value.isEmpty {
             // Migrate away from defunct coordinator URLs that no longer resolve.
             let defunct = [
-                "coordinator.edgecoder.io",
                 "control.edgecoder.io"
             ]
+            // The same coordinators under their public names (same tokens, nothing to re-enroll).
+            let publicNames = [
+                "edgecoder-seed-eu.fly.dev": "coordinator-eu.edgecoder.io",
+                "edgecoder-seed.fly.dev": "coordinator.edgecoder.io"
+            ]
+            var value = value
+            for (internalHost, publicHost) in publicNames where value.contains(internalHost) {
+                value = value.replacingOccurrences(of: internalHost, with: publicHost)
+                break
+            }
             if defunct.contains(where: { value.contains($0) }) {
                 selectedCoordinatorURL = AppConfig.current.coordinatorBootstrapURL.absoluteString
                 // Tokens from the old coordinator are invalid on the new one.
@@ -211,7 +222,7 @@ final class SwarmRuntimeController: ObservableObject {
     }
 
     /// Enroll this device with the portal. Call when user is authenticated and token is missing.
-    func ensureEnrollment(force: Bool = false) async {
+    func ensureEnrollment(force: Bool = false, retriedWithNewId: Bool = false) async {
         guard !isLocalCoordinator else {
             appendEvent("Skipping portal enrollment for local coordinator.")
             return
@@ -231,26 +242,73 @@ final class SwarmRuntimeController: ObservableObject {
                 body: EnrollBody(nodeId: currentAgentId, nodeKind: "agent")
             )
             registrationToken = payload.registrationToken
+            enrollmentError = nil
             persistRuntimeSettings()
             appendEvent("Enrollment token refreshed for \(currentAgentId).")
+        } catch APIClientError.serverError(let code) where code == "node_owned_by_another_user" && !retriedWithNewId {
+            // This device's ID was enrolled by another account (signed in here before). That one keeps
+            // it; this account gets a fresh ID for the device and enrolls that.
+            appendEvent("\(currentAgentId) belongs to another account; enrolling a new ID for this one.")
+            agentId = Self.defaultIosAgentId()
+            registrationToken = ""
+            meshToken = ""
+            isRegistered = false
+            persistRuntimeSettings()
+            await ensureEnrollment(force: true, retriedWithNewId: true)
         } catch {
+            enrollmentError = Self.enrollmentMessage(error)
             appendEvent("Enrollment refresh failed: \(error.localizedDescription)")
-            // Silent fail; user can manually enroll from Swarm tab
         }
     }
 
-    func discoverCoordinators() async {
+    /// Why enrollment failed, in words for Settings.
+    static func enrollmentMessage(_ error: Error) -> String {
+        switch error {
+        case APIClientError.serverError("not_authenticated"): return "Sign in to enroll this iPhone."
+        case APIClientError.serverError("agent_limit_reached"): return "Your account has reached its machine limit."
+        case APIClientError.serverError("node_owned_by_another_user"): return "This ID belongs to another account. Tap Reset ID."
+        case APIClientError.timeout: return "Couldn't reach EdgeCoder. Try again."
+        default: return error.localizedDescription
+        }
+    }
+
+    /// Asks the portal which platform coordinator serves this device (GET /nodes/discover-coordinator
+    /// with the registration token, as the Mac's agent does). Enrolls first when needed; keeps the
+    /// current coordinator when none is offered.
+    func discoverCoordinators(retried: Bool = false) async {
+        if registrationToken.isEmpty { await ensureEnrollment(force: true) }
+        guard !registrationToken.isEmpty else {
+            statusText = enrollmentError ?? "Enroll this iPhone first."
+            appendEvent("Coordinator discovery skipped: not enrolled.")
+            return
+        }
         do {
-            let payload: DiscoveryResponse = try await api.request(
-                baseURL: api.config.controlPlaneBaseURL,
-                path: "/network/coordinators",
-                method: "GET"
+            let payload: PortalCoordinatorResponse = try await api.request(
+                baseURL: api.config.portalBaseURL,
+                path: "/nodes/discover-coordinator",
+                method: "GET",
+                headers: ["Authorization": "Bearer \(registrationToken)"]
             )
-            discoveredCoordinators = payload.coordinators
-            if let first = payload.coordinators.first?.coordinatorUrl {
-                selectedCoordinatorURL = first
+            guard let url = payload.coordinatorUrl, !url.isEmpty else {
+                statusText = "No coordinator is available right now; keeping \(selectedCoordinatorURL)."
+                appendEvent("Coordinator discovery: \(payload.reason ?? "none offered").")
+                return
             }
-            appendEvent("Coordinator discovery returned \(payload.coordinators.count) endpoint(s).")
+            discoveredCoordinators = [
+                DiscoveryResponse.CoordinatorRecord(
+                    peerId: payload.coordinatorNodeId ?? "",
+                    coordinatorUrl: url,
+                    source: [payload.region, payload.source].compactMap { $0 }.joined(separator: " · ")
+                )
+            ]
+            selectedCoordinatorURL = url
+            persistRuntimeSettings()
+            appendEvent("Coordinator discovery: \(url).")
+        } catch APIClientError.serverError("registration_token_invalid") where !retried {
+            // The token was replaced elsewhere: enroll again once and retry.
+            registrationToken = ""
+            await ensureEnrollment(force: true)
+            if !registrationToken.isEmpty { await discoverCoordinators(retried: true) }
         } catch {
             statusText = "Coordinator discovery failed: \(error.localizedDescription)"
             appendEvent(statusText)
