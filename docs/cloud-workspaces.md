@@ -1,7 +1,7 @@
 # Cloud workspaces: bits and Code sessions keep going when the Mac is away
 
 Status: Phase 1 (bits, no shell) is built behind `CLOUD_FAILOVER_ENABLED` (off by default).
-Phase 2a (Code sessions in a cloud workspace, file tools and git, no shell) is in progress behind
+Phase 2a (Code sessions in a cloud workspace, file tools and git, no shell) is built behind
 `CLOUD_WORKSPACES_ENABLED` (off by default).
 
 ## The rule
