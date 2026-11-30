@@ -27,7 +27,8 @@ import { z } from "zod";
 import { CODE_COMMAND_BODY_LIMIT, CODE_CONTROL_ACTIONS, codeControlRequestSchema, type CodeSnapshot } from "../../common/code-relay.js";
 import { CLOUD_AGENT_ID } from "../cloud-bots/types.js";
 import { sessionRunnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
-import type { CodeFailover } from "../cloud-workspaces/code-failover.js";
+import type { CodeFailover, CodeMachineLike } from "../cloud-workspaces/code-failover.js";
+import { CLOUD_SESSIONS_AGENT_ID } from "../cloud-workspaces/logic.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -124,6 +125,24 @@ export function codeMachineView(agentId: string, m: CoordinatorCodeMachine | und
     sessions,
     updatedAtMs,
     runner: sessionRunnerStatus({ machineName: name, online, lastHeardMs: updatedAtMs || null, nowMs }),
+  };
+}
+
+/** The account's cloud sessions as a "machine" card (they belong to no Mac). */
+export function cloudMachineView(m: CodeMachineLike & { projects: Array<{ projectId: string; name: string; parent: string; branch?: string; remote?: string }> }, runners: Map<string, RunnerStatus>): CodeMachineView {
+  return {
+    agentId: CLOUD_SESSIONS_AGENT_ID,
+    name: "Cloud",
+    online: true,
+    controls: "on",
+    hosting: "cloud",
+    projects: m.projects.map((p) => ({ projectId: p.projectId, name: p.name ?? "", parent: p.parent ?? "", ...(p.branch ? { branch: p.branch } : {}), ...(p.remote ? { remote: p.remote } : {}) })),
+    sessions: m.sessions.map((s) => ({
+      sessionId: s.sessionId, projectId: s.projectId, title: s.title, status: s.status as "idle" | "running" | "waiting", updatedAtMs: s.updatedAtMs, pendingApprovals: s.pendingApprovals,
+      startedFrom: "phone" as const, ...(s.mode ? { mode: s.mode } : {}), ...(runners.get(s.sessionId) ? { runner: runners.get(s.sessionId)! } : {}),
+    })),
+    updatedAtMs: Date.now(),
+    runner: { state: "cloud", text: "In the cloud", lastHeardMs: null, canMessage: true },
   };
 }
 
@@ -234,7 +253,25 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
         if (!m.online && pick?.runner) m.runner = pick.runner;
       }
     }
-    return reply.send({ machines });
+    // Sessions started in the cloud (no Mac), listed first as their own "machine".
+    const cloud = deps.codeFailover?.enabled ? await deps.codeFailover.cloudView(userId).catch(() => null) : null;
+    if (cloud) machines.unshift(cloudMachineView(cloud.machine, cloud.runners));
+    return reply.send({ machines, cloudSessions: !!cloud });
+  });
+
+  // A new Code session that belongs to no Mac: a GitHub repository (and branch), run in a cloud
+  // workspace (docs/cloud-workspaces.md). Verified, funded accounts with GitHub connected.
+  app.post("/portal/api/code/cloud/sessions", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const userId = await signedIn(req, reply);
+    if (!userId) return reply;
+    const b = z
+      .object({ repo: z.string().min(3).max(200), branch: z.string().max(255).optional(), title: z.string().max(120).optional(), mode: z.enum(["ask", "auto-edits", "plan", "auto", "full"]).optional(), text: z.string().max(32_000).optional() })
+      .strict()
+      .safeParse(req.body ?? {});
+    if (!b.success) return reply.code(400).send({ error: "bad_request" });
+    if (!deps.codeFailover) return reply.code(404).send({ error: "cloud_sessions_off" });
+    const r = await deps.codeFailover.createCloudSession(userId, { ...b.data, via: codeClientOf(req.headers as Record<string, unknown>) });
+    return reply.code(r.status).send(r.body);
   });
 
   // The desktop asks before it runs a Code turn after being away (docs/cloud-workspaces.md, Phase 2):
@@ -265,6 +302,14 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     for (const k of ACCOUNT_FIELDS) delete args[k];
     const parsed = codeControlRequestSchema.safeParse({ action, args });
     if (!parsed.success) return reply.code(400).send({ error: "bad_request", message: parsed.error.issues[0] ? `${parsed.error.issues[0].path.join(".")}: ${parsed.error.issues[0].message}`.slice(0, 300) : undefined });
+    // Sessions started in the cloud belong to no machine: the cloud answers everything about them.
+    if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
+      const view = deps.codeFailover ? await deps.codeFailover.cloudView(userId) : null;
+      if (!view) return reply.code(404).send({ error: "cloud_sessions_off" });
+      const r = await deps.codeFailover!.command(userId, view.machine, parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) });
+      if (r) return reply.code(r.status).send(r.body);
+      return reply.code(404).send({ error: "unknown_session", message: "That session isn't one of your cloud sessions." });
+    }
     // First check here (enrolled to this user); the coordinator checks the verified ownership row again.
     const agentIds = await agentNodes(userId);
     if (!agentIds.includes(p.data.agentId)) return reply.code(403).send({ error: "not_your_machine" });
@@ -308,6 +353,9 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       const r = await deps.codeFailover
         .result(userId, p.data.commandId, async (sessionId) => {
           const known = await coordinatorView(`acct-${userId}`, agentIds);
+          const cloud = await deps.codeFailover!.cloudView(userId).catch(() => null);
+          const own = cloud?.machine.sessions.find((s) => s.sessionId === sessionId);
+          if (cloud && own) return { machine: cloud.machine, session: own };
           for (const id of agentIds) {
             const machine = codeMachineView(id, known.get(id));
             const session = machine.sessions.find((s) => s.sessionId === sessionId);

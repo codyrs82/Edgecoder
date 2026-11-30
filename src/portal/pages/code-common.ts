@@ -45,6 +45,11 @@ export const CODE_COMMON_JS = String.raw`
       return j || {};
     }
     function codeMachines() { return codeFetch("/portal/api/code/machines").then(function(r) { return r.machines || []; }); }
+    /* Sessions started in the cloud are listed under this "machine" (they belong to no Mac). */
+    var CLOUD_SESSIONS_AGENT = "cloud-workspaces";
+    function isCloudSessions(m) { return !!m && m.agentId === CLOUD_SESSIONS_AGENT; }
+    /* A new cloud session from a GitHub repository: { sessionId } (routes/code.ts). */
+    function codeCloudCreate(args) { return codeFetch("/portal/api/code/cloud/sessions", args); }
 
     /* One command to a Mac through the relay; its result is polled (~0.4 s, then slower, up to 30 s). */
     async function codeCommand(agentId, action, args) {
@@ -91,9 +96,13 @@ export const CODE_COMMON_JS = String.raw`
     /* Why a machine can't be read or driven from here, in plain words (null: it can). */
     function codeMachineNote(m, inSession) {
       if (!m) return "This Mac isn't one of yours, or it was removed from your account.";
-      // Never "offline": the session waits for its Mac (docs/cloud-workspaces.md; Code in the cloud comes in Phase 2).
-      if (!m.online && m.controls === "off") return "Waiting for " + m.name + ": open the EdgeCoder app on it, then Settings, Code from your phone, and choose On.";
-      if (!m.online) return "Waiting for " + m.name + " (last heard " + codeAgo(m.updatedAtMs) + "). Open the EdgeCoder app on it to continue" + (inSession ? " this session." : "; what's below is from its last report.");
+      if (isCloudSessions(m)) return null;
+      // Never "offline": the server's status line for it (docs/cloud-workspaces.md), with when it was last heard.
+      if (!m.online) {
+        var line = (m.runner && m.runner.text) || "Waiting for " + m.name;
+        if (m.runner && m.runner.state === "cloud") return null;
+        return line + (m.updatedAtMs ? " (last heard " + codeAgo(m.updatedAtMs) + ")" : "") + (inSession ? "." : "; what's below is from its last report.");
+      }
       if (m.controls === "off") return "Code from your phone is off on " + m.name + ". On the Mac, open the EdgeCoder app, then Settings, Code from your phone, and choose On.";
       if (m.controls === "view") return m.name + " shares its sessions as View only. To read and reply here, set Code from your phone to On in the EdgeCoder app's Settings.";
       return null;

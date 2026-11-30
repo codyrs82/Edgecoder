@@ -191,6 +191,18 @@ export interface FailoverAccountState {
   code?: Record<string, CodeLease>;
   /** Messages from the web or the phone waiting for a Code session's grace period, by conversation id. */
   codeQueue?: Record<string, CodeQueued>;
+  /** Code sessions started in the cloud (no Mac), by their conversation id (= session id). */
+  cloudSessions?: Record<string, CloudSession>;
+}
+
+/** A Code session that belongs to no machine: a GitHub repository and branch, run in a cloud workspace. */
+export interface CloudSession {
+  repo: string;
+  branch: string | null;
+  title: string;
+  mode: string;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 /** A Code session's cloud lease (Phase 2): one runner at a time, as for bits. */
@@ -253,6 +265,12 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
       if (q && typeof q === "object" && typeof q.agentId === "string" && typeof q.sessionId === "string" && Number.isFinite(q.atMs)) codeQueue[k] = q;
     }
   }
+  const cloudSessions: Record<string, CloudSession> = {};
+  if (s.cloudSessions && typeof s.cloudSessions === "object") {
+    for (const [k, c] of Object.entries(s.cloudSessions)) {
+      if (c && typeof c === "object" && typeof c.repo === "string" && typeof c.title === "string" && Number.isFinite(c.createdAtMs)) cloudSessions[k] = c;
+    }
+  }
   return {
     v: 1,
     enabled: s.enabled !== false,
@@ -260,6 +278,7 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
     leases,
     ...(Object.keys(code).length ? { code } : {}),
     ...(Object.keys(codeQueue).length ? { codeQueue } : {}),
+    ...(Object.keys(cloudSessions).length ? { cloudSessions } : {}),
   };
 }
 

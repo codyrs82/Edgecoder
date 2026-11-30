@@ -41,6 +41,13 @@ class MemoryConversations implements ConversationAccess {
   async isE2E(id: string) {
     return this.convs.get(id)?.e2e ?? false;
   }
+  accountE2EOn = false;
+  async accountE2E() {
+    return this.accountE2EOn;
+  }
+  async create(userId: string, id: string) {
+    if (!this.convs.has(id)) this.convs.set(id, { owner: userId, e2e: false, messages: [] });
+  }
   async latest(_u: string, id: string, max: number) {
     return (this.convs.get(id)?.messages ?? []).slice(-max);
   }
@@ -287,5 +294,48 @@ describe("Code sessions in the cloud: who can", () => {
     const t = setup();
     t.setMac({ online: true });
     expect(await t.send("hi")).toBeNull();
+  });
+});
+
+describe("Code sessions started in the cloud (no Mac)", () => {
+  it("a new session from a repository runs at once in the cloud, with no grace period, and is listed", async () => {
+    const t = setup({ turns: writeTurn });
+    const r = await t.failover.createCloudSession("u1", { repo: "https://github.com/acme/site.git", branch: "main", mode: "auto-edits", text: "Make the header blue", via: "web" });
+    expect(r.status).toBe(201);
+    const id = r.body.sessionId as string;
+    expect(r.body.agentId).toBe("cloud-workspaces");
+    await t.failover.idle();
+    const st = await t.state();
+    expect(st.cloudSessions?.[id]).toMatchObject({ repo: "acme/site", branch: "main", title: "Make the header blue" });
+    expect(st.code?.[id]).toMatchObject({ agentId: "cloud-workspaces", turns: 1, commits: 1, repo: "acme/site" });
+    const msgs = t.conversations.convs.get(id)!.messages;
+    expect(msgs.map((m) => m.role)).toEqual(["user", "system", "assistant"]);
+    expect(msgs[1].content).toBe("Working in the cloud on acme/site, from origin/main.");
+    const view = (await t.failover.cloudView("u1"))!;
+    expect(view.machine.sessions).toEqual([expect.objectContaining({ sessionId: id, title: "Make the header blue", chatId: id })]);
+    expect(view.runners.get(id)).toMatchObject({ state: "cloud", text: "In the cloud" });
+    // The sweep never hands a cloud session back (it has no Mac).
+    await t.failover.sweep();
+    expect((await t.state()).code?.[id]).toBeDefined();
+  });
+
+  it("a later message from the web runs right away too", async () => {
+    const t = setup();
+    const id = (await t.failover.createCloudSession("u1", { repo: "acme/site" })).body.sessionId as string;
+    const machine = (await t.failover.cloudView("u1"))!.machine;
+    const r = await t.failover.command("u1", machine, "message", { sessionId: id, text: "hello" });
+    expect(r).toMatchObject({ status: 202 });
+    await t.failover.idle();
+    expect(t.conversations.convs.get(id)!.messages.at(-1)).toMatchObject({ role: "assistant", content: "Done." });
+  });
+
+  it("keeps the abuse limits: a GitHub repository, verified and funded, no end-to-end encrypted account", async () => {
+    expect((await setup().failover.createCloudSession("u1", { repo: "not a repo" })).status).toBe(400);
+    expect((await setup().failover.createCloudSession("u1", { repo: "acme/site", branch: "../x" })).status).toBe(400);
+    expect((await setup({ verified: false }).failover.createCloudSession("u1", { repo: "acme/site" })).body.error).toBe("unverified");
+    expect((await setup({ funded: false }).failover.createCloudSession("u1", { repo: "acme/site" })).body.error).toBe("unfunded");
+    const t = setup();
+    t.conversations.accountE2EOn = true;
+    expect((await t.failover.createCloudSession("u1", { repo: "acme/site" })).body.error).toBe("e2e");
   });
 });

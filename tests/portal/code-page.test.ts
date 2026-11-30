@@ -133,9 +133,12 @@ describe("the Code page's browser helpers", () => {
     expect(note({ ...base, controls: "off" })).toContain("Code from your phone is off on MAW-MB-02");
     expect(note({ ...base, controls: "off" })).toContain("Settings, Code from your phone, and choose On");
     expect(note({ ...base, controls: "view" })).toContain("View only");
-    // Never "offline": the session waits for its Mac (docs/cloud-workspaces.md).
+    // Never "offline": the server's status line (docs/cloud-workspaces.md); Code from your phone being off isn't a blocker.
     expect(note({ ...base, online: false })).toContain("Waiting for MAW-MB-02 (last heard");
-    expect(note({ ...base, online: false, controls: "off" })).toContain("Waiting for MAW-MB-02: open the EdgeCoder app on it, then Settings, Code from your phone");
+    expect(note({ ...base, online: false, runner: { state: "waiting", text: "Waiting for MAW-MB-02: this folder isn't on GitHub" } })).toContain("Waiting for MAW-MB-02: this folder isn't on GitHub (last heard");
+    expect(note({ ...base, online: false, controls: "off" })).not.toContain("Settings, Code from your phone");
+    expect(note({ ...base, online: false, runner: { state: "cloud", text: "Running in the cloud" } })).toBeNull();
+    expect(note({ ...base, agentId: "cloud-workspaces" })).toBeNull();
     expect(note({ ...base, online: false })).not.toMatch(/offline/i);
     expect(note(null)).toContain("isn't one of yours");
     expect(vm.runInContext(`codeErrorText(codeErr("relay_off"))`, ctx)).toContain("Code from your phone is off");
@@ -191,12 +194,12 @@ describe("the sidebar's Code mode list", () => {
     expect(vm.runInContext(`codeNavHtml(machines, "nothing like it", "")`, ctx)).toContain("No matching sessions");
   });
 
-  it("asks you to turn on Code from your phone when no Mac shares its sessions", () => {
+  it("says there are no sessions yet (no Code from your phone gate) when nothing shares sessions", () => {
     const { ctx } = sidebarCtx(null);
     vm.runInContext(sidebarModeJs("code"), ctx);
-    expect(vm.runInContext(`codeNavHtml([], "", "")`, ctx)).toContain("Turn on <strong>Code from your phone</strong> in the EdgeCoder desktop app");
+    expect(vm.runInContext(`codeNavHtml([], "", "")`, ctx)).toContain("No sessions yet");
     ctx.off = [machines[1]];
-    expect(vm.runInContext(`codeNavHtml(off, "", "")`, ctx)).toContain("Code from your phone");
+    expect(vm.runInContext(`codeNavHtml(off, "", "")`, ctx)).not.toContain("Code from your phone");
   });
 
   it("remembers the mode from the Chat and Code pages and reuses it elsewhere; storage errors are harmless", () => {
