@@ -1,6 +1,6 @@
 // Allowing a nearby device for Bluetooth offline help first runs the pairing exchange
 // (src/mesh/ble/ble-pair.ts) and shows the code both screens show; a device the other side asked
-// to pair shows "Allow <name>? Code ..." here. A device without the exchange is allowed without a code.
+// to pair shows "Allow <name>? Code ..." here. A device without the exchange can't be allowed until it updates.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, within } from "@testing-library/svelte";
 
@@ -68,17 +68,18 @@ describe("Bluetooth pairing codes", () => {
     expect(api.setBleOfflineSetting).not.toHaveBeenCalled();
   });
 
-  it("a device without the exchange: allowed without a code, after a one-line note", async () => {
+  it("a device without the exchange can't be allowed: it's asked to update", async () => {
     const { pair: _drop, ...old } = PHONE;
     api.listBleNearby.mockResolvedValue({ peers: [old], available: true });
     render(Settings, {});
     await screen.findByText(/qwen2.5-coder/);
     await fireEvent.click(allowButton());
     const note = await screen.findByTestId("ble-pair-confirm");
-    expect(note.textContent).toContain("Can't confirm this device's code");
+    expect(note.textContent).toContain("must show matching codes");
     expect(api.startBlePair).not.toHaveBeenCalled();
-    await fireEvent.click(within(note).getByRole("button", { name: "Allow" }));
-    expect(api.setBleOfflineSetting).toHaveBeenCalledWith({ enabled: true, devices: [{ agentId: "ios-1", name: "EC-ios-1", sealKey: KEY }] });
+    expect(within(note).queryByRole("button", { name: "Allow" })).toBeNull();
+    await fireEvent.click(within(note).getByRole("button", { name: "OK" }));
+    expect(api.setBleOfflineSetting).not.toHaveBeenCalled();
   });
 
   it("another device asking to pair shows its code here to allow or cancel", async () => {

@@ -11,5 +11,8 @@ export default defineConfig({
     include: ["component-tests/**/*.test.ts"],
     setupFiles: ["component-tests/setup.ts"],
     restoreMocks: true,
+    // Node 25+ defines its own global localStorage (undefined without --localstorage-file), which
+    // hides jsdom's. Turn it off; the flag is also valid (and the default) on Node 22.
+    execArgv: ["--no-experimental-webstorage"],
   },
 });

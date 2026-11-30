@@ -26,7 +26,12 @@ struct MessageBubble: View {
             VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
                 // Content
                 if message.role == .assistant {
+                    if let events = message.toolEvents, !streaming {
+                        let steps = SyncToolEvent.steps(events)
+                        if !steps.isEmpty { toolActivity(steps) }
+                    }
                     if !message.content.isEmpty { assistantContent }
+                    if message.inProgress == true, !streaming { stillRunningNote }
                     if let f = message.failure { failureView(f) }
                     if message.cutShort == true { cutShortView }
                     if let sources = message.webSources, !sources.isEmpty, !streaming { sourcesView(sources) }
@@ -75,6 +80,35 @@ struct MessageBubble: View {
         .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
         .padding(.horizontal, 20)
         .padding(.vertical, message.role == .assistant ? 8 : 6)
+    }
+
+    // MARK: - Synced from the desktop
+
+    /// The reply's tool calls, collapsed to one line ("Ran 2 commands ›").
+    private func toolActivity(_ steps: [ToolActivityStep]) -> some View {
+        ToolActivityLine(summary: ToolActivityLine<EmptyView>.summary(tools: steps.map(\.tool))) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                    Text(step.detail.isEmpty ? step.tool : "\(step.tool) \u{00B7} \(step.detail)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(step.failed ? Theme.red : Theme.textMuted)
+                        .lineLimit(2)
+                }
+            }
+        }
+    }
+
+    /// Saved while its turn was still running on the desktop.
+    private var stillRunningNote: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "laptopcomputer")
+                .font(.caption2)
+                .accessibilityHidden(true)
+            Text("Still running on your computer")
+                .font(.caption2)
+        }
+        .foregroundColor(Theme.textMuted)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Actions under a reply

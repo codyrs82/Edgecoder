@@ -142,6 +142,82 @@ describe("EditorChatPanel and projects", () => {
     expect(await screen.findByText("In api")).toBeTruthy();
   });
 
+  type Panel = { newChat: (choose?: boolean) => Promise<void>; projectChosen: (root: string) => void };
+
+  it("a plain New chat doesn't default to the open project: the folder chip says Choose a project and nothing can be sent", async () => {
+    const onPickProject = vi.fn();
+    const onScratch = vi.fn();
+    const onOpenFolder = vi.fn();
+    const view = render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site", onPickProject, onScratch, onOpenFolder });
+    await screen.findByRole("textbox");
+    await (view.component as unknown as Panel).newChat(true);
+    const chip = await screen.findByRole("button", { name: "Choose a project" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Branch/ })).toBeNull();
+    // The dropdown: recent projects, No project, Open folder.
+    await fireEvent.click(chip);
+    const pop = await screen.findByRole("dialog", { name: "Choose a project" });
+    await fireEvent.click(within(pop).getByRole("button", { name: /No project/ }));
+    expect(onScratch).toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Choose a project" }));
+    await fireEvent.click(within(await screen.findByRole("dialog", { name: "Choose a project" })).getByRole("button", { name: /Open folder/ }));
+    expect(onOpenFolder).toHaveBeenCalled();
+    // The empty state offers the same choices.
+    expect(screen.getByRole("region", { name: "Pick a project to start" })).toBeTruthy();
+  });
+
+  it("choosing the project that's already open starts the chat in it", async () => {
+    const onPickProject = vi.fn();
+    const view = render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site", onPickProject });
+    await screen.findByRole("textbox");
+    await (view.component as unknown as Panel).newChat(true);
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose a project" }));
+    await fireEvent.click(within(await screen.findByRole("dialog", { name: "Choose a project" })).getByRole("button", { name: /^site/ }));
+    expect(onPickProject).not.toHaveBeenCalled();
+    expect(await screen.findByRole("textbox")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Project site: change" })).toBeTruthy();
+  });
+
+  it("choosing another project asks the app to open it, and the chat moves there", async () => {
+    const onPickProject = vi.fn();
+    const view = render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site", onPickProject });
+    await screen.findByRole("textbox");
+    localStorage.setItem("edgecoder-recent-projects", JSON.stringify([{ root: "/Users/me/EdgeCoder/site", openedAt: 1 }, { root: "/p/api", openedAt: 2 }]));
+    await (view.component as unknown as Panel).newChat(true);
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose a project" }));
+    await fireEvent.click(within(await screen.findByRole("dialog", { name: "Choose a project" })).getByRole("button", { name: /^api/ }));
+    expect(onPickProject).toHaveBeenCalledWith("/p/api");
+    await view.rerender({ projectRoot: "/p/api" });
+    expect(await screen.findByRole("button", { name: "Project api: change" })).toBeTruthy();
+    expect(screen.getByRole("textbox").getAttribute("placeholder")).toContain("api");
+  });
+
+  it("New chat in a project keeps it preselected; the chip changes it until the first message, then it's fixed", async () => {
+    api.streamIdeChat.mockImplementation(async (_msgs: unknown, _root: string, onEvent: (e: unknown) => void) => {
+      onEvent({ type: "text", content: "Done." });
+    });
+    const view = render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site" });
+    await (view.component as unknown as Panel).newChat();
+    expect(await screen.findByRole("button", { name: "Project site: change" })).toBeTruthy();
+    const box = screen.getByRole("textbox");
+    await fireEvent.input(box, { target: { value: "Add a footer" } });
+    await fireEvent.keyDown(box, { key: "Enter" });
+    await vi.waitFor(() => expect(api.streamIdeChat).toHaveBeenCalled());
+    expect(api.streamIdeChat.mock.calls[0][1]).toBe("/Users/me/EdgeCoder/site");
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Project site: change" })).toBeNull());
+    expect(screen.getByRole("group", { name: "Project" }).textContent).toContain("site");
+  });
+
+  it("a project opened another way (Open folder, a scratch folder) is taken by a chat still choosing", async () => {
+    const view = render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site" });
+    await screen.findByRole("textbox");
+    await (view.component as unknown as Panel).newChat(true);
+    await screen.findByRole("button", { name: "Choose a project" });
+    // Open folder picked the folder already open: no prop change, the app tells the panel.
+    (view.component as unknown as Panel).projectChosen("/Users/me/EdgeCoder/site");
+    expect(await screen.findByRole("button", { name: "Project site: change" })).toBeTruthy();
+  });
+
   it("Plan mode: the chat keeps its mode, the plan gets Approve plan, and approving carries it out in Accept edits", async () => {
     api.streamIdeChat.mockImplementation(async (_msgs: unknown, _root: string, onEvent: (e: unknown) => void) => {
       onEvent({ type: "text", content: "Plan:\n1. Add footer.html\n2. Link it" });

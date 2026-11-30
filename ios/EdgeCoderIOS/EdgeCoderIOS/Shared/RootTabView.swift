@@ -4,6 +4,7 @@ struct RootTabView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var swarmRuntime: SwarmRuntimeController
     @EnvironmentObject private var conversationStore: ConversationStore
+    @EnvironmentObject private var conversationSync: ConversationSync
     @EnvironmentObject private var chatRouter: ChatRouter
     @EnvironmentObject private var purchasePolicy: PurchasePolicy
     @EnvironmentObject private var networkStatus: NetworkStatusStore
@@ -21,7 +22,7 @@ struct RootTabView: View {
     var body: some View {
         let rail = sideColumn
         TabView(selection: $selectedTab) {
-            ChatTabView(conversationStore: conversationStore)
+            ChatTabView(conversationStore: conversationStore, conversationSync: conversationSync)
                 .tabItemFor(.chat, hidingBar: rail != nil)
 
             BotsView()
@@ -84,6 +85,14 @@ struct RootTabView: View {
                     await swarmRuntime.ensureEnrollment()
                     await swarmRuntime.autoStartIfReady()
                 }
+            }
+        }
+        .task(id: sessionStore.user?.userId) {
+            // Chat sync follows who is signed in: started for the account, stopped signed out.
+            if let userId = sessionStore.user?.userId {
+                await conversationSync.start(userId: userId)
+            } else {
+                conversationSync.stop()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .edgeCoderBalanceChanged)) { _ in

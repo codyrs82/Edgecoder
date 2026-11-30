@@ -509,12 +509,13 @@
     liveSessionId = x.id;
   }
 
+  /** A new coding chat: in `root` (a project's +), or with null choosing its project (plain New chat). */
   async function newCodingChat(root: string | null) {
     liveSessionId = null;
     activeTab = "editor";
     if (root && !(await openProjectRoot(root))) return;
     await tick();
-    await editorView?.newChat();
+    await editorView?.newChat(!root);
     queueMicrotask(() => document.querySelector<HTMLTextAreaElement>("#view-editor .panel-input textarea")?.focus());
   }
 
@@ -567,6 +568,20 @@
     projectRoot = root;
     rememberProject(root);
     try { localStorage.setItem("edgecoder-project-root", root); } catch { /* storage unavailable */ }
+    // A new coding chat still choosing its project takes the one just opened.
+    editorView?.projectChosen(root);
+  }
+
+  /** A new coding chat's "No project": a fresh scratch folder in the projects folder. */
+  async function scratchProject() {
+    try {
+      const root = await ideNewProject("scratch");
+      // A fresh folder: apply the agent's edits as it goes (each reply stays undoable).
+      setAutoApplyEdits(root, true);
+      adoptProject(root);
+    } catch (err) {
+      notify(`Couldn't create a scratch folder: ${(err as Error).message}`, "error");
+    }
   }
 
   /** Open a folder (a bot's home folder) as the editor's project. */
@@ -652,7 +667,7 @@
             <!-- The same keyboard menu as the conversation list (#161): arrows, Home/End, Escape, click away. -->
             <div class="new-menu" role="menu" aria-label="New" tabindex="-1"
               use:menu={{ trigger: newMenuTrigger, onClose: (returnFocus) => { newMenuOpen = false; if (returnFocus) newMenuTrigger?.focus(); } }}>
-              <button role="menuitem" onclick={newChatHere} title={activeTab === "editor" ? (projectName ? `A new chat in ${projectName}` : "Pick a project first") : "A new chat"}><SquarePen size={15} /> New chat{#if activeTab === "editor" && projectName}<span class="menu-hint">in {projectName}</span>{/if}</button>
+              <button role="menuitem" onclick={newChatHere} title={activeTab === "editor" ? "A new coding chat: choose its project" : "A new chat"}><SquarePen size={15} /> New chat</button>
               <button role="menuitem" onclick={() => startNewProject("new")}><FolderPlus size={15} /> New project…</button>
               <button role="menuitem" onclick={() => startNewProject("clone")} title="Clone a repository into your projects folder, or update the copy there"><FolderGit2 size={15} /> Clone from GitHub…</button>
               <button role="menuitem" onclick={() => { newMenuOpen = false; void openProject(); }}><FolderOpen size={15} /> Open folder…</button>
@@ -764,6 +779,7 @@
             onPickProject={(root) => void openProjectRoot(root)}
             onNewProject={() => startNewProject("new")}
             onClone={() => startNewProject("clone")}
+            onScratch={() => void scratchProject()}
             onConnectGitHub={() => openSettings("integrations")}
             onConversationChange={(id) => (editorChatId = id)}
           />
@@ -982,16 +998,6 @@
   .new-menu button:disabled {
     color: var(--text-secondary);
     cursor: default;
-  }
-  .new-menu .menu-hint {
-    margin-left: auto;
-    padding-left: 12px;
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-    max-width: 120px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .new-menu .menu-text {
     overflow: hidden;

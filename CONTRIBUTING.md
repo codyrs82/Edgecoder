@@ -10,7 +10,7 @@ Thanks for helping. This page covers how to propose a change. How the code is la
 
 ## Setup
 
-- Node.js 22 (see `.nvmrc`) and npm. Docker and Ollama are optional.
+- Node.js 26 (see `.nvmrc`; 22.12+ also works) and npm. Docker and Ollama are optional.
 - `npm ci`, then `npm run dev` for the all-in-one stack, or see the README for running services one at a time.
 - Desktop app: `cd desktop && npm ci && npm run tauri dev` (needs the Rust toolchain and the Tauri system dependencies).
 

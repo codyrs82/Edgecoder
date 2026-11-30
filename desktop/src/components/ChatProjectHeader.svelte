@@ -3,6 +3,7 @@
   // The coding chat's project line: project · branch (switcher), uncommitted changes, ahead/behind,
   // the GitHub repository, and Pull / Commit / Publish / Connect GitHub.
   import { Popover } from "bits-ui";
+  import type { Snippet } from "svelte";
   import { ArrowDown, ArrowUp, Check, ChevronDown, CloudUpload, Download, Folder, GitBranch, GitCommitHorizontal, Github, LoaderCircle, Plus, RefreshCw } from "@lucide/svelte";
   import { gitCheckout, gitCommit, gitInit, gitPublishGitHub, gitPull, gitPush, gitState, type GitHubCliStatus, type GitState } from "../lib/api";
   import { githubCli, githubCliStatus } from "../lib/github-cli";
@@ -19,8 +20,10 @@
     onReviewChanges?: () => void;
     /** Settings → Integrations, for connecting GitHub. */
     onConnectGitHub?: () => void;
+    /** An empty chat: the project shows as a chip that changes it (ProjectChooser). */
+    chooser?: Snippet;
   }
-  let { projectRoot, refreshKey = 0, onChanged, onReviewChanges, onConnectGitHub }: Props = $props();
+  let { projectRoot, refreshKey = 0, onChanged, onReviewChanges, onConnectGitHub, chooser }: Props = $props();
   const uid = $props.id();
 
   let st = $state<GitState | null>(null);
@@ -152,7 +155,11 @@
 
 <div class="project-header" aria-label="Project" role="group">
   <div class="where">
-    <span class="project" title={tildePath(projectRoot)}><Folder size={14} aria-hidden="true" /><span class="project-name">{name}</span></span>
+    {#if chooser}
+      <span class="project">{@render chooser()}</span>
+    {:else}
+      <span class="project" title={tildePath(projectRoot)}><Folder size={14} aria-hidden="true" /><span class="project-name">{name}</span></span>
+    {/if}
 
     {#if st}
       <span class="sep sep-project" aria-hidden="true">·</span>

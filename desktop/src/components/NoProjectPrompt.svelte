@@ -3,7 +3,7 @@
   // A coding chat needs a project. With none open this is the one thing the chat shows: pick a
   // recent project, or create, clone or open one. A chat that already has messages (from before
   // chats were tied to projects) gets the compact form, under its messages, to link it to one.
-  import { Folder, FolderGit2, FolderOpen, FolderPlus } from "@lucide/svelte";
+  import { Folder, FolderDot, FolderGit2, FolderOpen, FolderPlus } from "@lucide/svelte";
   import { loadRecentProjects, projectName, tildePath } from "../lib/projects";
 
   interface Props {
@@ -13,8 +13,10 @@
     onNewProject: () => void;
     onOpenFolder: () => void;
     onClone: () => void;
+    /** No project: work in a fresh scratch folder. */
+    onScratch?: () => void;
   }
-  let { compact = false, onPick, onNewProject, onOpenFolder, onClone }: Props = $props();
+  let { compact = false, onPick, onNewProject, onOpenFolder, onClone, onScratch }: Props = $props();
   const uid = $props.id();
 
   const recent = $derived(loadRecentProjects().slice(0, compact ? 4 : 6));
@@ -47,6 +49,9 @@
     <button type="button" class="btn btn--primary btn--lg" onclick={onNewProject}><FolderPlus size={15} /> New project</button>
     <button type="button" class="btn btn--lg" onclick={onClone}><FolderGit2 size={15} /> Clone from GitHub</button>
     <button type="button" class="btn btn--lg" onclick={onOpenFolder}><FolderOpen size={15} /> Open folder</button>
+    {#if onScratch && !compact}
+      <button type="button" class="btn btn--lg" onclick={onScratch} title="Work in a new scratch folder"><FolderDot size={15} /> No project</button>
+    {/if}
   </div>
 </section>
 

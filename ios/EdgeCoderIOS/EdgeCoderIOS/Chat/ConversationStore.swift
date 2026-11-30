@@ -3,12 +3,36 @@ import Foundation
 @MainActor
 final class ConversationStore: ObservableObject {
     @Published var conversations: [Conversation] = []
+    /// Chat sync: conversation id → the account it syncs with (claimed chats only).
+    @Published private(set) var owners: [String: String] = [:]
+
+    /// Chat sync hooks (ConversationSync): a chat was saved or deleted here by you.
+    var onSaved: ((Conversation) -> Void)?
+    var onDeleted: ((String) -> Void)?
 
     private let fileManager = FileManager.default
+    private var records: [String: ConversationSyncRecord] = [:]
+    private var recordsLoaded = false
+
+    private let rootDirectory: URL
+
+    init(directory: URL? = nil) {
+        if let directory {
+            rootDirectory = directory
+        } else {
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            rootDirectory = docs.appendingPathComponent("Conversations")
+        }
+    }
 
     private var conversationsDirectory: URL {
-        let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir = docs.appendingPathComponent("Conversations")
+        try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+        return rootDirectory
+    }
+
+    /// What this phone knows of each chat on the portal, one file per chat (never read by the chat screen).
+    private var recordsDirectory: URL {
+        let dir = rootDirectory.appendingPathComponent("sync", isDirectory: true)
         try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -28,7 +52,15 @@ final class ConversationStore: ObservableObject {
 
     // MARK: - Save
 
+    /// You changed a chat here (a turn ended, a rename): written, and sent to your account.
     func save(_ conversation: Conversation) {
+        let merged = keepingSyncedState(conversation)
+        write(merged)
+        onSaved?(merged)
+    }
+
+    /// Written without telling the sync (a copy pulled from your account isn't pushed back).
+    func write(_ conversation: Conversation) {
         let url = conversationsDirectory.appendingPathComponent("\(conversation.id).json")
         do {
             let data = try encoder.encode(conversation)
@@ -42,6 +74,26 @@ final class ConversationStore: ObservableObject {
         } else {
             conversations.insert(conversation, at: 0)
         }
+    }
+
+    /// The chat screen holds its own copy; a pull may have added messages (or the portal's ids for
+    /// a turn) to the saved one since. Messages the portal has that the copy lacks are kept.
+    private func keepingSyncedState(_ incoming: Conversation) -> Conversation {
+        guard let stored = load(id: incoming.id), let rec = record(incoming.id), !rec.synced.isEmpty else { return incoming }
+        var out = incoming
+        let have = Set(incoming.messages.map(\.id))
+        for m in stored.messages where rec.synced[m.id] != nil && !have.contains(m.id) {
+            // A message the copy holds under its old id (before the portal's id was taken) isn't kept twice.
+            if out.messages.contains(where: { rec.synced[$0.id] == nil && $0.role == m.role && $0.content == m.content }) {
+                out.messages.removeAll { rec.synced[$0.id] == nil && $0.role == m.role && $0.content == m.content }
+            }
+            var at = out.messages.count
+            while at > 0 && out.messages[at - 1].timestamp > m.timestamp { at -= 1 }
+            out.messages.insert(m, at: at)
+        }
+        if out.synced == nil { out.synced = stored.synced }
+        if out.projectRoot == nil { out.projectRoot = stored.projectRoot }
+        return out
     }
 
     // MARK: - Load single
@@ -63,7 +115,14 @@ final class ConversationStore: ObservableObject {
 
     // MARK: - Delete
 
+    /// You deleted a chat here: gone from this phone, and from your account.
     func delete(id: String) {
+        remove(id: id)
+        onDeleted?(id)
+    }
+
+    /// Deleted here only (deleted on another device); the sync record stays until the caller drops it.
+    func remove(id: String) {
         let url = conversationsDirectory.appendingPathComponent("\(id).json")
         try? fileManager.removeItem(at: url)
         conversations.removeAll { $0.id == id }
@@ -81,6 +140,7 @@ final class ConversationStore: ObservableObject {
     // MARK: - Load all from disk
 
     func loadAll() {
+        loadRecordsIfNeeded()
         guard let files = try? fileManager.contentsOfDirectory(
             at: conversationsDirectory,
             includingPropertiesForKeys: nil
@@ -94,6 +154,48 @@ final class ConversationStore: ObservableObject {
             }
         }
         conversations = loaded.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    // MARK: - Sync records
+
+    func record(_ id: String) -> ConversationSyncRecord? {
+        loadRecordsIfNeeded()
+        return records[id]
+    }
+
+    var allRecords: [String: ConversationSyncRecord] {
+        loadRecordsIfNeeded()
+        return records
+    }
+
+    func putRecord(_ record: ConversationSyncRecord) {
+        loadRecordsIfNeeded()
+        guard records[record.conversationId] != record else { return }
+        records[record.conversationId] = record
+        if owners[record.conversationId] != record.userId { owners[record.conversationId] = record.userId }
+        let url = recordsDirectory.appendingPathComponent("\(record.conversationId).json")
+        if let data = try? JSONEncoder().encode(record) { try? data.write(to: url, options: .atomic) }
+    }
+
+    func removeRecord(_ id: String) {
+        loadRecordsIfNeeded()
+        records[id] = nil
+        owners[id] = nil
+        try? fileManager.removeItem(at: recordsDirectory.appendingPathComponent("\(id).json"))
+    }
+
+    private func loadRecordsIfNeeded() {
+        guard !recordsLoaded else { return }
+        recordsLoaded = true
+        guard let files = try? fileManager.contentsOfDirectory(at: recordsDirectory, includingPropertiesForKeys: nil) else { return }
+        var loaded: [String: ConversationSyncRecord] = [:]
+        for file in files where file.pathExtension == "json" {
+            if let data = try? Data(contentsOf: file), let r = try? JSONDecoder().decode(ConversationSyncRecord.self, from: data) {
+                loaded[r.conversationId] = r
+            }
+        }
+        records = loaded
+        owners = loaded.mapValues(\.userId)
     }
 
     // MARK: - Last active conversation tracking
