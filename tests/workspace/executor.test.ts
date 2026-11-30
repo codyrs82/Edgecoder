@@ -23,7 +23,11 @@ async function call(route: string, body: Record<string, unknown> = {}, auth: str
   return { status: res.status, body: (await res.json()) as any };
 }
 
+// The workspace runs on Linux; git file:// remotes and symlinks behave differently on Windows.
+const WIN = process.platform === "win32";
+
 beforeAll(async () => {
+  if (WIN) return;
   tmp = mkdtempSync(join(tmpdir(), "ws-exec-"));
   remotes = join(tmp, "remotes");
   const seed = join(tmp, "seed");
@@ -52,11 +56,12 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  if (WIN) return;
   close?.();
   rmSync(tmp, { recursive: true, force: true });
 });
 
-describe("workspace executor: auth", () => {
+describe.skipIf(WIN)("workspace executor: auth", () => {
   it("refuses a call without the bearer secret or with another one", async () => {
     expect((await call("/v1/read", { path: "README.md" }, null)).status).toBe(401);
     expect((await call("/v1/read", { path: "README.md" }, `Bearer ${"x".repeat(43)}`)).status).toBe(401);
@@ -69,7 +74,7 @@ describe("workspace executor: auth", () => {
   });
 });
 
-describe("workspace executor: files", () => {
+describe.skipIf(WIN)("workspace executor: files", () => {
   it("reads, lists, writes and edits inside the checkout", async () => {
     expect((await call("/v1/read", { path: "README.md" })).body.content).toContain("# Site");
     const list = await call("/v1/list", { path: "" });
@@ -120,7 +125,7 @@ describe("workspace executor: files", () => {
   });
 });
 
-describe("workspace executor: git", () => {
+describe.skipIf(WIN)("workspace executor: git", () => {
   it("commits, and pushes only to the session's edgecoder/cloud/* branch", async () => {
     const st = await call("/v1/git/status");
     expect(st.body.branch).toBe("edgecoder/cloud/abc123");
@@ -161,7 +166,7 @@ describe("workspace executor: git", () => {
   });
 });
 
-describe("paths", () => {
+describe.skipIf(WIN)("paths", () => {
   it("isGithubPath matches .github in any case, only at the root", () => {
     expect(isGithubPath(".github/workflows/a.yml")).toBe(true);
     expect(isGithubPath(".GITHUB")).toBe(true);
