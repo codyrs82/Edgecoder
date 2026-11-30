@@ -227,13 +227,6 @@
       blePairIncoming = blePairIncoming.filter((x) => x.pairId !== pairId);
     }
   }
-  function allowBleWithoutCode(d: BleNearbyDevice) {
-    if (!d.sealKey) return;
-    blePair = null;
-    const name = (bleNameDraft[d.agentId] ?? "").trim() || d.name;
-    void saveBleOffline({ ...bleOffline, devices: [...bleOffline.devices, { agentId: d.agentId, name, sealKey: d.sealKey }] });
-  }
-
   // Code from your phone (src/common/code-relay.ts): the app keeps the choice and restarts its agent
   // with AGENT_CODE_RELAY. Off by default.
   type CodeRelay = "off" | "view" | "on";
@@ -664,7 +657,7 @@
                 <span class="sp-desc" role="group" aria-label={`Confirm ${d.name}`} data-testid="ble-pair-confirm">
                   {#if step.state === "pairing"}Getting a code…
                   {:else if step.state === "code"}Code: <strong class="pair-code">{step.code}</strong> — check the other device shows the same code <button class="link-inline" disabled={bleOfflineSaving} onclick={() => void confirmBlePairing(step.pairId, true, (bleNameDraft[d.agentId] ?? "").trim() || undefined)}>Allow</button> <button class="link-inline" onclick={() => void confirmBlePairing(step.pairId, false)}>Cancel</button>
-                  {:else if step.state === "nocode"}Can't confirm this device's code (it needs a newer EdgeCoder version). <button class="link-inline" disabled={bleOfflineSaving} onclick={() => allowBleWithoutCode(d)}>Allow</button> <button class="link-inline" onclick={() => (blePair = null)}>Cancel</button>
+                  {:else if step.state === "nocode"}Update EdgeCoder on {d.name} to allow it: devices must show matching codes. <button class="link-inline" onclick={() => (blePair = null)}>OK</button>
                   {:else}{step.message} <button class="link-inline" onclick={() => (blePair = null)}>OK</button>{/if}
                 </span>
               {/if}
