@@ -41,11 +41,15 @@ Code sessions say "Waiting for <Mac>: open EdgeCoder on it to continue" until Ph
 
 - **Away.** The Mac's last bot or Code report is older than `BOTS_STALE_MS` (5 min) or its
   coordinator connection is gone. The grace period starts at the last report:
-  `CLOUD_FAILOVER_GRACE_MINUTES` (default 10).
-- **Work.** Failover happens only when, after the grace period, there is something to do: the bit's
-  next run (schedule, check-in, start or follow-up from its last report) is due, or someone sent it a
-  message from the web or the phone. A message during the grace period is kept and runs when the
-  grace period ends. A Mac that's simply asleep with nothing due costs nothing.
+  `CLOUD_FAILOVER_GRACE_MINUTES` (default 10) for scheduled work, `CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES`
+  (default 2, never longer than the other) once someone sent the bit a message from the web or the
+  phone. The status countdown uses whichever applies.
+- **Work.** Failover happens only when there is something to do: the bit's next run (schedule,
+  check-in, start or follow-up from its last report) is due and the grace period is over, or someone
+  sent it a message and the message grace period is over. A message sent earlier is kept and runs
+  when it ends. A Mac that's simply asleep with nothing due costs nothing.
+- **Switch.** Everyone gets failover once the server flag is on; the account can turn it off in web
+  and desktop Settings ("Continue bits in the cloud", `GET/PUT /portal/api/cloud-failover`).
 - **Sweep.** Every portal instance runs the sweep every 30 s for accounts with a failover row
   (`cloudfailover:<userId>` in `portal_onboarding`, a keyed JSON row; no schema change). The row is
   created the first time the account's bits are listed with the flag on; the account can turn
@@ -73,6 +77,13 @@ row's version (so two portal instances can't both take it):
      it appends "Continued in the cloud while <Mac> was away" and the cloud's messages to the bit's
      conversation, clears the hold and catches up on held triggers. An epoch it already imported is
      ignored, so a resend can't duplicate messages. Then the lease is deleted.
+     Macs with the snapshot feature `cloud_branch` also get `branches`: the `edgecoder/cloud/*`
+     branches the cloud's runs pushed (with their PR), from the run messages' `pullRequests`. The
+     desktop then asks on that bit, with a one-line notice, "Continued in the cloud: pull its
+     branch?". **Pull** (`POST /v1/ide/bots/:id/cloud-branch/pull`, desktop only) fetches the branch
+     and checks it out in the bit's folder only when `git status` is clean; otherwise it lists what's
+     uncommitted and offers **Open on GitHub**. **Not now** forgets the ask. Nothing pulls on its
+     own. A coordinator that refuses the `branches` key (older build) gets the release without it.
   3. Older Macs: the cloud run is cancelled at once and the lease deleted. The cloud's messages stay
      visible on the web; the Mac's app needs an update to import them.
 - **The portal goes away.** A lease that isn't renewed expires after 3 minutes; a Mac hold expires on

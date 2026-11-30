@@ -87,7 +87,7 @@ online it shows its usual status. When the machine stops reporting, the status r
 
 | Status | Meaning |
 | --- | --- |
-| Waiting for MAW-MB-02 — continues in the cloud in 6 min | The grace period (10 minutes from the machine's last report). Messages you send now are kept. |
+| Waiting for MAW-MB-02 — continues in the cloud in 6 min | The grace period: 10 minutes from the machine's last report for scheduled work, 2 minutes once you've sent the bit a message from the web or the iPhone. |
 | Running in the cloud | The bit carries on on EdgeCoder's servers: it answers messages and does its scheduled runs. |
 | Waiting for MAW-MB-02: *reason* | It can't continue in the cloud, for example "this folder isn't on GitHub" or "connect GitHub to continue in the cloud". |
 
@@ -96,8 +96,12 @@ In the cloud, a bit works like a cloud bit: GitHub through its API on the folder
 the Mac that aren't pushed. Pull requests it opens use `edgecoder/cloud/…` branches. Its runs are
 billed in cSats like a cloud bit's (at most 100 cSats a day). When the machine is back, the cloud
 stops, and the app adds what the bit said in the cloud to its conversation under "Continued in the
-cloud while this Mac was away". This is rolling out; until it's on for your account the status reads
-"Waiting for MAW-MB-02: open EdgeCoder on it to continue". Details:
+cloud while this Mac was away". If the cloud pushed a branch, the bit asks "Continued in the cloud:
+pull its branch?": **Pull** fetches the branch and checks it out in the bit's folder when the folder
+has no uncommitted changes (otherwise it lists them and offers **Open on GitHub**); **Not now** leaves
+the branch on GitHub. It never pulls on its own. To keep bits waiting for your Mac instead, turn off
+**Continue bits in the cloud** in Settings (web or desktop). This is rolling out; until it's on for
+your account the status reads "Waiting for MAW-MB-02: open EdgeCoder on it to continue". Details:
 [docs/cloud-workspaces.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md).
 
 ## Cloud bits

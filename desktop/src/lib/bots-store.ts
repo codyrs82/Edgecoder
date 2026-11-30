@@ -42,11 +42,28 @@ export function announceStuck(list: Bot[], say: (text: string, id: string) => vo
   }
 }
 
+/** Cloud branches already announced (one line per failover). */
+const cloudSeen = new Map<string, number>();
+
+/** The one-line notice when a bit comes back from the cloud with a branch to pull (the ask itself is on the bit). */
+export function announceCloudBranch(list: Bot[], say: (text: string, id: string) => void = (t, id) => notify(t, "info", id)): void {
+  for (const b of list) {
+    if (!b.cloudBranch) {
+      cloudSeen.delete(b.id);
+      continue;
+    }
+    if (cloudSeen.get(b.id) === b.cloudBranch.epoch) continue;
+    cloudSeen.set(b.id, b.cloudBranch.epoch);
+    say(`${b.name} continued in the cloud: pull its branch?`, `bot-cloud-${b.id}`);
+  }
+}
+
 export async function refreshBots(): Promise<Bot[]> {
   try {
     const list = await listBots();
     bots.set(list);
     announceStuck(list);
+    announceCloudBranch(list);
     return list;
   } catch {
     return [];

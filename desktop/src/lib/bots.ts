@@ -116,6 +116,8 @@ export interface Bot {
   held?: "run_cap" | "budget" | "cloud";
   /** Paused because its last runs kept hitting the same problem; your message or resuming clears it. */
   stuck?: { atMs: number; problem: string; runs: number };
+  /** The cloud pushed this branch while the Mac was away: ask "pull its branch?" until Pull or Not now (docs/cloud-workspaces.md). */
+  cloudBranch?: { branch: string; url?: string; number?: number; title?: string; epoch: number; atMs: number };
   budgetCSatsPerDay: number | null;
   allowedTools: string[];
   autoApproveEdits: boolean;

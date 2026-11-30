@@ -183,8 +183,12 @@ export interface RemoteBotSummary {
   updatedAtMs: number;
 }
 
-/** What this Mac's app can do from the web beyond the original commands ("create": new bots from the web). */
-export const BOT_RELAY_FEATURES = ["create", "cloud_handback"] as const;
+/**
+ * What this Mac's app can do from the web beyond the original commands ("create": new bots from the
+ * web; "cloud_handback": cloud failover hold/release; "cloud_branch": a release may name the
+ * edgecoder/cloud/* branches the cloud pushed).
+ */
+export const BOT_RELAY_FEATURES = ["create", "cloud_handback", "cloud_branch"] as const;
 
 export interface BotsSnapshot {
   v: 1;
@@ -437,6 +441,22 @@ export function webBotId(requestedBy: string, requestId: string): string {
 }
 
 const none = z.object({}).strict().default({});
+/** The branch prefix a desktop bit's cloud failover pushes to (docs/cloud-workspaces.md). */
+export const CLOUD_BRANCH_PREFIX = "edgecoder/cloud/";
+/** A branch the cloud pushed (and the pull request it opened on it, if any), handed back on "release". */
+export const cloudBranchSchema = z
+  .object({
+    branch: z
+      .string()
+      .max(200)
+      .regex(/^edgecoder\/cloud\/[A-Za-z0-9._/-]+$/)
+      .refine((b) => !b.includes("..") && !b.endsWith("/") && !b.endsWith(".lock") && !b.includes("//"), "not a branch name"),
+    url: z.string().max(500).regex(/^https:\/\/github\.com\//).optional(),
+    number: z.number().int().positive().optional(),
+    title: z.string().max(200).optional()
+  })
+  .strict();
+export type CloudBranch = z.infer<typeof cloudBranchSchema>;
 /** One cloud failover handback (see botControlRequestSchema). */
 export const cloudHandbackArgsSchema = z
   .object({
@@ -446,7 +466,9 @@ export const cloudHandbackArgsSchema = z
     messages: z
       .array(z.object({ id: z.string().min(1).max(100), role: z.enum(["user", "assistant", "event"]), content: z.string().max(4_000), atMs: z.number().int().nonnegative() }).strict())
       .max(30)
-      .default([])
+      .default([]),
+    // Only to Macs with the "cloud_branch" feature (older Macs and coordinators reject the key).
+    branches: z.array(cloudBranchSchema).max(5).optional()
   })
   .strict();
 export type CloudHandbackArgs = z.infer<typeof cloudHandbackArgsSchema>;

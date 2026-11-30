@@ -40,7 +40,19 @@ const GENERAL = section(
         `<select id="webAutoSelect" aria-label="Search the web automatically"><option value="on">On (default)</option><option value="off">Off</option></select>`,
         { keywords: "web search internet browse automatic sources citations" }
       )
-  )
+  ) +
+    // Cloud failover (docs/cloud-workspaces.md): shown once the server has it on (CLOUD_FAILOVER_SCRIPT).
+    `<div id="cloudFailoverGroup" class="hidden">` +
+    group("Bits") +
+    card(
+      settingRow(
+        "Continue bits in the cloud",
+        `<span id="cloudFailoverDesc">When your Mac is away, its bits keep working on GitHub in the cloud.</span>`,
+        `<label class="check" for="cloudFailoverToggle"><input id="cloudFailoverToggle" type="checkbox" role="switch" aria-label="Continue bits in the cloud" aria-describedby="cloudFailoverDesc cloudFailoverStatus" disabled /></label><span class="set-desc" id="cloudFailoverStatus" role="status" aria-live="polite">Loading…</span>`,
+        { keywords: "bits bots cloud failover away offline mac continue github" }
+      )
+    ) +
+    `</div>`
 );
 
 const PROFILE = section(
@@ -199,7 +211,52 @@ export const CHAT_SHARING_SCRIPT = `
     })();
 `;
 
-const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + `
+/**
+ * General > Bits > Continue bits in the cloud (routes/bots.ts GET/PUT /portal/api/cloud-failover):
+ * the group shows only when the server has failover on; the switch stays disabled until the saved
+ * value is known, and a failed save puts it back. Uses call() and showToast(). Exported for tests.
+ */
+export const CLOUD_FAILOVER_SCRIPT = `
+    (function() {
+      const group = document.getElementById("cloudFailoverGroup");
+      const box = document.getElementById("cloudFailoverToggle");
+      const status = document.getElementById("cloudFailoverStatus");
+      if (!group || !box || !status) return;
+      let saved = false;
+      let busy = false;
+      async function safeCall(path, options) {
+        try { return await call(path, options); } catch (e) { return { ok: false, status: 0, json: {} }; }
+      }
+      function show(on) { box.checked = on; status.textContent = on ? "On" : "Off"; }
+      async function load() {
+        const r = await safeCall("/portal/api/cloud-failover");
+        if (!r.ok || !r.json || r.json.serverEnabled !== true) return;
+        group.classList.remove("hidden");
+        saved = r.json.enabled === true;
+        show(saved);
+        box.disabled = false;
+      }
+      box.addEventListener("change", async function() {
+        if (busy) { box.checked = !box.checked; return; }
+        const want = box.checked;
+        busy = true;
+        status.textContent = "Saving…";
+        const r = await safeCall("/portal/api/cloud-failover", { method: "PUT", body: JSON.stringify({ enabled: want }) });
+        busy = false;
+        if (r.ok && r.json) {
+          saved = r.json.enabled === true;
+          show(saved);
+          showToast(saved ? "Bits continue in the cloud while your Mac is away." : "Bits wait for your Mac.");
+        } else {
+          show(saved);
+          showToast("Could not save: " + String((r.json && (r.json.message || r.json.error)) || r.status), true);
+        }
+      });
+      load();
+    })();
+`;
+
+const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + CLOUD_FAILOVER_SCRIPT + `
     function b64urlToArrayBuffer(base64url) {
       const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
       const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);

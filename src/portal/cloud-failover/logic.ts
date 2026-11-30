@@ -10,8 +10,10 @@
 
 import { GITHUB_REPO_RE } from "../cloud-bots/types.js";
 
-/** How long a Mac may be away before its work continues in the cloud (CLOUD_FAILOVER_GRACE_MINUTES). */
+/** How long a Mac may be away before its scheduled work continues in the cloud (CLOUD_FAILOVER_GRACE_MINUTES). */
 export const DEFAULT_GRACE_MS = 10 * 60_000;
+/** How long a Mac may be away before a message from the web or the phone is answered in the cloud (CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES). */
+export const DEFAULT_MESSAGE_GRACE_MS = 2 * 60_000;
 /** A cloud lease lasts this long unless renewed (the sweep renews it every 30 s while the Mac is away). */
 export const LEASE_TTL_MS = 3 * 60_000;
 /** A Mac hold never lasts longer than this, whatever a command says. */
@@ -104,6 +106,16 @@ export interface StatusInput {
   block: FailoverBlock | null;
   /** A cloud runner holds the lease now. */
   cloudLease: boolean;
+  /** Someone sent it a message from the web or the phone that's waiting: the shorter message grace applies. */
+  pendingMessage?: boolean;
+  /** CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES (default 2 min; never longer than graceMs). */
+  messageGraceMs?: number;
+}
+
+/** The grace period that applies: the message grace when a message is waiting, else the scheduled one. */
+export function effectiveGraceMs(i: { graceMs: number; messageGraceMs?: number; pendingMessage?: boolean }): number {
+  if (!i.pendingMessage) return i.graceMs;
+  return Math.min(i.graceMs, i.messageGraceMs ?? DEFAULT_MESSAGE_GRACE_MS);
 }
 
 const minutesLeft = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
@@ -116,7 +128,7 @@ export function runnerStatus(i: StatusInput): RunnerStatus {
   if (i.cloudLease) return { state: "cloud", text: "Running in the cloud", lastHeardMs, canMessage: true };
   if (i.online) return { state: "machine", text: `On ${name}`, lastHeardMs, canMessage: false };
   if (i.block) return { state: "waiting", text: `Waiting for ${name}: ${BLOCK_TEXT[i.block]}`, lastHeardMs, reason: i.block, canMessage: false };
-  const failoverAtMs = (lastHeardMs ?? i.nowMs) + i.graceMs;
+  const failoverAtMs = (lastHeardMs ?? i.nowMs) + effectiveGraceMs(i);
   if (i.nowMs < failoverAtMs) {
     return { state: "grace", text: `Waiting for ${name} — continues in the cloud in ${minutesLeft(failoverAtMs - i.nowMs)} min`, lastHeardMs, failoverAtMs, canMessage: true };
   }
@@ -137,13 +149,19 @@ export interface DueInput {
   nextDueMs?: number | null;
   /** Someone sent it a message the cloud hasn't answered. */
   pendingMessage: boolean;
+  /** The grace period for a waiting message (default 2 min; never longer than graceMs). */
+  messageGraceMs?: number;
 }
 
-/** Whether the cloud should take over now: away past the grace period, with work due. */
+/**
+ * Whether the cloud should take over now: a message from the web or the phone once the Mac has been
+ * away for the message grace period (2 min), a due scheduled run once it has been away for the full
+ * grace period (10 min). Both count from the Mac's last report.
+ */
 export function failoverDue(i: DueInput): boolean {
   const awaySince = i.lastHeardMs ?? 0;
+  if (i.pendingMessage && i.nowMs >= awaySince + effectiveGraceMs({ ...i, pendingMessage: true })) return true;
   if (i.nowMs < awaySince + i.graceMs) return false;
-  if (i.pendingMessage) return true;
   return typeof i.nextDueMs === "number" && i.nextDueMs <= i.nowMs;
 }
 

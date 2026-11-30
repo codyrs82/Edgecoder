@@ -54,6 +54,7 @@ import { DATA_TOOLS, GroundingGuard, GROUNDING_REMINDER, groundingRules, type Gr
 import { blockedResult, outcomeOf, runFailureClass, projectCheck, runsDigest, stuckProblem, updateBlocks, actionKey, STUCK_RUNS, type KnownBlock, type RunOutcome } from "./bot-outcomes.js";
 import { normalizeRemoteUrl } from "./git-setup.js";
 import { gitExecEnv, hardenedGitArgs } from "./git-safe.js";
+import { cloudBranchWebUrl, githubRepoForBit, pendingFromRelease, pullCloudBranch as realPullCloudBranch, type CloudPullResult, type PendingCloudBranch } from "./cloud-branch.js";
 import { PermissionStore, riskOf, type PermissionMode } from "./permissions.js";
 import { decideToolCall, suggestToolRules, type Decision } from "./permission-policy.js";
 import { allowanceOffer, SessionAllowances, withAllowances } from "./session-allowances.js";
@@ -269,6 +270,8 @@ export interface BotConfig {
   repoPath?: string;
   /** The last cloud failover whose messages it took back (cloud_handback "release"; a resend is ignored). */
   cloudEpoch?: number;
+  /** A branch the cloud pushed while this Mac was away: the desktop asks "pull its branch?" until Pull or Not now. */
+  cloudBranch?: PendingCloudBranch;
   /** GitHub triggers (need a GitHub repository). */
   triggers: BotGitHubTrigger[];
   /** At most this many trigger-started runs an hour. */
@@ -975,6 +978,8 @@ export class BotManager {
       homeDir?: () => string;
       /** USD the bot spent on its owner's frontier key today (FrontierSpend.todayFor("bot:<id>")). */
       frontierSpentToday?: (botId: string) => number;
+      /** Fetch and check out a cloud failover branch (cloud-branch.ts pullCloudBranch; tests). */
+      pullCloudBranch?: (root: string, branch: string) => Promise<CloudPullResult>;
     },
   ) {
     this.approvals = deps.approvals ?? new Map();
@@ -1487,6 +1492,9 @@ export class BotManager {
         if (conv.length > MAX_MESSAGES) conv.splice(0, conv.length - MAX_MESSAGES);
         this.saveConversation(id, true);
       }
+      // The cloud pushed a branch: ask at this computer whether to pull it (never automatically).
+      const pending = pendingFromRelease(args.branches, args.epoch, now);
+      if (pending) bot.cloudBranch = pending;
       bot.cloudEpoch = args.epoch;
       this.save();
     }
@@ -1498,6 +1506,37 @@ export class BotManager {
       if (bot.enabled && !this.overBudget(bot)) this.runNow(id, "github", first);
     }
     return { imported };
+  }
+
+  /**
+   * The owner's Pull on "Continued in the cloud: pull its branch?" (desktop only): fetch the cloud's
+   * branch and check it out in the bit's folder if the checkout is clean. A dirty checkout is left
+   * alone and the ask stays, with what's uncommitted.
+   */
+  async pullCloudBranch(id: string): Promise<CloudPullResult & { url?: string | null }> {
+    const bot = this.find(id);
+    const pending = bot.cloudBranch;
+    if (!pending) throw new BotError("There's no cloud branch to pull.", 404);
+    if (this.active.has(id)) throw new BotError(`Wait for ${bot.name}'s run to finish, then pull.`, 409);
+    const url = cloudBranchWebUrl(pending, githubRepoForBit(bot.repository, botWorkRoot(bot)));
+    const r = await (this.deps.pullCloudBranch ?? realPullCloudBranch)(botWorkRoot(bot), pending.branch);
+    const live = this.bots.find((b) => b.id === id);
+    if (r.ok && live && live.cloudBranch?.branch === pending.branch) {
+      delete live.cloudBranch;
+      this.save();
+      this.note(id, r.message);
+    }
+    return { ...r, url };
+  }
+
+  /** "Not now": forget the ask (the branch stays on GitHub). */
+  dismissCloudBranch(id: string): BotView {
+    const bot = this.find(id);
+    if (bot.cloudBranch) {
+      delete bot.cloudBranch;
+      this.save();
+    }
+    return this.view(bot);
   }
 
   private note(id: string, text: string): void {
@@ -2961,6 +3000,16 @@ export function registerBotRoutes(app: FastifyInstance, bots: BotManager, deps: 
       return { bot: bots.setupFolder(id, choice, { allowAuto: body.allowAuto }) };
     }),
   );
+  // Cloud failover hand-back (cloud-branch.ts), from the desktop only: Pull the cloud's branch into
+  // the bit's folder (refused on a dirty checkout, with what's uncommitted), or Not now.
+  app.post("/v1/ide/bots/:id/cloud-branch/pull", (req, reply) =>
+    handle(reply, async () => {
+      const id = idParams.parse(req.params).id;
+      const r = await bots.pullCloudBranch(id);
+      return { ...r, bot: bots.get(id) };
+    }),
+  );
+  app.post("/v1/ide/bots/:id/cloud-branch/dismiss", (req, reply) => handle(reply, () => ({ bot: bots.dismissCloudBranch(idParams.parse(req.params).id) })));
   app.post("/v1/ide/bots/:id/cancel", (req, reply) => handle(reply, () => ({ cancelled: bots.cancel(idParams.parse(req.params).id) })));
   app.get("/v1/ide/bots/:id/messages", (req, reply) => handle(reply, () => ({ messages: bots.messages(idParams.parse(req.params).id) })));
   app.post("/v1/ide/bots/:id/messages", { bodyLimit: ATTACHMENT_BODY_LIMIT }, (req, reply) =>

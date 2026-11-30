@@ -224,7 +224,8 @@ Reputation, abandonment and replica exclusion are keyed on the agent's reward ac
 | `CLOUD_BOTS_RUN_TIMEOUT_MS` | `600000` | A cloud bit run's wall-clock limit. |
 | `CLOUD_BOTS_GITHUB_POLL_MS` | `180000` | How often a cloud bit with GitHub triggers polls its repository. |
 | `CLOUD_FAILOVER_ENABLED` | off | `on`: desktop bits whose machine is away continue in the cloud ([cloud workspaces](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md)). Off, their status still never says "offline". |
-| `CLOUD_FAILOVER_GRACE_MINUTES` | `10` | How long a machine may be away before its bits continue in the cloud (1 to 1440). |
+| `CLOUD_FAILOVER_GRACE_MINUTES` | `10` | How long a machine may be away before its bits' scheduled work continues in the cloud (1 to 1440). |
+| `CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES` | `2` | How long a machine may be away before a message sent to one of its bits from the web or iPhone is answered in the cloud (1 to 1440; never longer than `CLOUD_FAILOVER_GRACE_MINUTES`). |
 | `OAUTH_STATE_SECRET` | _(32+ random chars)_ | HMAC key for the browser-bound OAuth state cookie (`__Host-oauth_state`, #88). **Required in production** (at least 32 characters; the portal refuses to start without it). Set the same value on every instance. Outside production, unset means a random key per process. |
 
 ## Bluetooth Local (BLE proxy — Mac IDE mode)

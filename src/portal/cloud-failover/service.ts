@@ -17,12 +17,13 @@
 
 import { createHash } from "node:crypto";
 import { CLOUD_FAILOVER_KEY_PREFIX } from "../account-admin.js";
-import type { RemoteBotMessage, RemoteBotSummary } from "../../common/bot-relay.js";
+import { cloudBranchSchema, type CloudBranch, type RemoteBotMessage, type RemoteBotSummary } from "../../common/bot-relay.js";
 import type { BotSecrets } from "../cloud-bots/secrets.js";
 import type { CloudBotStore } from "../cloud-bots/store.js";
 import { DEFAULT_LIMITS, defaultColor, utcDayStart, type CloudBot, type CloudBotConfig, type CloudMessage } from "../cloud-bots/types.js";
 import {
   DEFAULT_GRACE_MS,
+  DEFAULT_MESSAGE_GRACE_MS,
   LEASE_TTL_MS,
   MAX_HOLD_MS,
   acquireLease,
@@ -45,6 +46,8 @@ import {
 export const FAILOVER_KEY_PREFIX = CLOUD_FAILOVER_KEY_PREFIX;
 /** The Mac app understands cloud_handback (its snapshot's features). */
 export const HANDBACK_FEATURE = "cloud_handback";
+/** The Mac app takes the cloud's branches on release and offers to pull them. */
+export const BRANCH_FEATURE = "cloud_branch";
 /** Messages handed back to the Mac at most, and characters each. */
 const HANDBACK_MAX_MESSAGES = 30;
 const HANDBACK_MESSAGE_CHARS = 4_000;
@@ -74,14 +77,22 @@ export interface KeyedRows {
 
 export interface FailoverConfig {
   enabled: boolean;
+  /** Scheduled work waits this long after the Mac's last report (CLOUD_FAILOVER_GRACE_MINUTES). */
   graceMs: number;
+  /** A message from the web or the phone waits this long (CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES; default 2 min). */
+  messageGraceMs?: number;
+}
+
+function minutesFromEnv(value: string | undefined, fallbackMs: number): number {
+  const minutes = Number(value);
+  return value !== undefined && value.trim() !== "" && Number.isFinite(minutes) && minutes >= 1 && minutes <= 24 * 60 ? Math.floor(minutes * 60_000) : fallbackMs;
 }
 
 export function failoverConfigFromEnv(env: Record<string, string | undefined> = process.env): FailoverConfig {
-  const minutes = Number(env.CLOUD_FAILOVER_GRACE_MINUTES);
   return {
     enabled: /^(on|true|1|yes)$/i.test(String(env.CLOUD_FAILOVER_ENABLED ?? "").trim()),
-    graceMs: Number.isFinite(minutes) && minutes >= 1 && minutes <= 24 * 60 ? Math.floor(minutes * 60_000) : DEFAULT_GRACE_MS,
+    graceMs: minutesFromEnv(env.CLOUD_FAILOVER_GRACE_MINUTES, DEFAULT_GRACE_MS),
+    messageGraceMs: minutesFromEnv(env.CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES, DEFAULT_MESSAGE_GRACE_MS),
   };
 }
 
@@ -116,6 +127,8 @@ interface AccountView {
   shadows: Map<string, CloudBot>;
   /** Shadows whose daily budget is spent. */
   spent: Set<string>;
+  /** Shadows with a message from the web or the phone nobody answered yet. */
+  pending: Set<string>;
 }
 
 export interface Answer {
@@ -136,6 +149,10 @@ export class CloudFailover {
 
   get enabled(): boolean {
     return this.d.config.enabled;
+  }
+
+  private get messageGraceMs(): number {
+    return this.d.config.messageGraceMs ?? DEFAULT_MESSAGE_GRACE_MS;
   }
 
   attach(io: FailoverIo): void {
@@ -170,14 +187,16 @@ export class CloudFailover {
     const shadows = new Map<string, CloudBot>();
     for (const b of bots) if (b.config.failover) shadows.set(b.id, b);
     const spent = new Set<string>();
+    const pending = new Set<string>();
     const day = utcDayStart(this.now());
     await Promise.all(
       [...shadows.values()].map(async (b) => {
-        const u = await this.d.cloudStore.usageSince(b.id, day).catch(() => null);
+        const [u, waiting] = await Promise.all([this.d.cloudStore.usageSince(b.id, day).catch(() => null), this.pendingMessage(userId, b).catch(() => false)]);
         if (u && u.cSats >= b.config.limits.budgetCSatsPerDay) spent.add(b.id);
+        if (waiting) pending.add(b.id);
       }),
     );
-    return { userId, state, version, hasGithub: !!token, shadows, spent };
+    return { userId, state, version, hasGithub: !!token, shadows, spent, pending };
   }
 
   private blockFor(view: AccountView, m: FailoverMachine, bot: RemoteBotSummary) {
@@ -200,6 +219,8 @@ export class CloudFailover {
       lastHeardMs: m.reportedAtMs,
       nowMs: this.now(),
       graceMs: this.d.config.graceMs,
+      messageGraceMs: this.messageGraceMs,
+      pendingMessage: view.pending.has(shadowBotId(view.userId, m.agentId, bot.id)),
       block: this.blockFor(view, m, bot),
       cloudLease: this.enabled && leaseLive(lease, this.now()),
     });
@@ -254,7 +275,7 @@ export class CloudFailover {
     if (this.sent.size > 10_000) this.sent.delete(this.sent.keys().next().value!);
     const shadow = await this.ensureShadow(view, m, bot, null);
     const msg = await this.d.cloudStore.addMessage({ botId: shadow.id, userId, role: "user", content, runId: null, meta: { via: "web" }, createdAtMs: nowMs });
-    if (failoverDue({ nowMs, lastHeardMs: m.reportedAtMs, graceMs: this.d.config.graceMs, pendingMessage: true })) {
+    if (failoverDue({ nowMs, lastHeardMs: m.reportedAtMs, graceMs: this.d.config.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: true })) {
       await this.takeOver(userId, m, bot, "message").catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_failover_takeover_failed"));
     }
     const data = { queued: true, messageId: msg.id, cloud: true };
@@ -384,22 +405,42 @@ export class CloudFailover {
       return;
     }
     if (supports && shadow) {
-      const messages = await this.handbackMessages(userId, shadow, lease);
-      const r = await io.sendCommand(m.agentId, { accountId, botId: bot.id, action: "cloud_handback", args: { state: "release", epoch: lease.epoch, messages } }).catch(() => ({ status: 502, body: {} }));
+      const { messages, branches } = await this.handbackMessages(userId, shadow, lease);
+      const send = (args: Record<string, unknown>) => io.sendCommand(m.agentId, { accountId, botId: bot.id, action: "cloud_handback", args }).catch(() => ({ status: 502, body: {} }));
+      const base = { state: "release", epoch: lease.epoch, messages };
+      // The branches the cloud pushed, so the Mac can offer to pull them (Macs with "cloud_branch").
+      const withBranches = branches.length && (mb.features ?? []).includes(BRANCH_FEATURE);
+      let r = await send(withBranches ? { ...base, branches } : base);
+      // A coordinator from before "branches" refuses the key: hand back without it rather than never.
+      if (withBranches && r.status === 400) r = await send(base);
       if (r.status !== 200) return; // try again next sweep (the Mac ignores an epoch it already imported)
     }
     await this.save(view, releaseLease(view.state, key, lease.epoch));
     this.d.log?.info({ userId, agentId: m.agentId, botId: bot.id, epoch: lease.epoch, imported: supports }, "cloud_failover_handback");
   }
 
+  /** What the cloud said during this lease, and the edgecoder/cloud/* branches its runs pushed (newest last). */
   private async handbackMessages(userId: string, shadow: CloudBot, lease: Lease) {
     const { items } = await this.d.cloudStore.listMessages(userId, shadow.id, { limit: 40 });
     const out: Array<{ id: string; role: "user" | "assistant" | "event"; content: string; atMs: number }> = [];
+    const branches = new Map<string, CloudBranch>();
     for (const x of items) {
       if (x.meta?.seeded || x.createdAtMs < lease.sinceMs) continue;
       out.push({ id: x.id, role: x.role, content: x.content.length > HANDBACK_MESSAGE_CHARS ? `${x.content.slice(0, HANDBACK_MESSAGE_CHARS - 1)}…` : x.content, atMs: x.createdAtMs });
+      const prs = Array.isArray(x.meta?.pullRequests) ? (x.meta!.pullRequests as Array<Record<string, unknown>>) : [];
+      for (const p of prs) {
+        const parsed = cloudBranchSchema.safeParse({
+          branch: p?.branch,
+          ...(typeof p?.url === "string" && p.url ? { url: p.url.slice(0, 500) } : {}),
+          ...(typeof p?.number === "number" ? { number: p.number } : {}),
+          ...(typeof p?.title === "string" ? { title: p.title.slice(0, 200) } : {}),
+        });
+        if (!parsed.success) continue;
+        branches.delete(parsed.data.branch);
+        branches.set(parsed.data.branch, parsed.data);
+      }
     }
-    return out.slice(-HANDBACK_MAX_MESSAGES);
+    return { messages: out.slice(-HANDBACK_MAX_MESSAGES), branches: [...branches.values()].slice(-5) };
   }
 
   /** One account: take over what's due, renew live leases, hand back to Macs that came back. */
@@ -440,7 +481,7 @@ export class CloudFailover {
           continue;
         }
         const nextDueMs = lease ? lease.nextDueMs : (bot.nextRun?.atMs ?? null);
-        if (failoverDue({ nowMs, lastHeardMs: m.reportedAtMs, graceMs: this.d.config.graceMs, nextDueMs, pendingMessage: pending })) {
+        if (failoverDue({ nowMs, lastHeardMs: m.reportedAtMs, graceMs: this.d.config.graceMs, messageGraceMs: this.messageGraceMs, nextDueMs, pendingMessage: pending })) {
           await this.takeOver(userId, m, bot, pending ? "message" : "schedule", view).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_failover_takeover_failed"));
         }
       }
@@ -476,7 +517,7 @@ export class CloudFailover {
   /** The account's switch, for its settings. */
   async settings(userId: string): Promise<Answer> {
     const view = await this.load(userId);
-    return { status: 200, body: { serverEnabled: this.enabled, enabled: view.state.enabled, github: view.hasGithub, graceMinutes: Math.round(this.d.config.graceMs / 60_000) } };
+    return { status: 200, body: { serverEnabled: this.enabled, enabled: view.state.enabled, github: view.hasGithub, graceMinutes: Math.round(this.d.config.graceMs / 60_000), messageGraceMinutes: Math.round(Math.min(this.d.config.graceMs, this.messageGraceMs) / 60_000) } };
   }
 
   async saveSettings(userId: string, enabled: boolean): Promise<Answer> {
