@@ -8,6 +8,9 @@ struct DrawerRow: Identifiable, Equatable {
     let date: Date?
     /// SF Symbol before the title (Code: "cloud" or "laptopcomputer"); nil for none.
     var icon: String? = nil
+    /// A small SF Symbol after the title (a desktop Code chat: "laptopcomputer"), and what it means.
+    var marker: String? = nil
+    var markerLabel: String? = nil
 }
 
 /// A quick link at the top of the drawer to one of the app's main areas (Code, Bits, Wallet, ...).
@@ -44,7 +47,13 @@ protocol DrawerDataSource: ObservableObject {
     func sections(matching query: String) -> [DrawerSection]
     /// Re-read from storage (the drawer calls this when it opens).
     func reload()
+    /// Pull to refresh: re-read, waiting for anything fetched from the account.
+    func refresh() async
     func delete(id: String)
+}
+
+extension DrawerDataSource {
+    func refresh() async { reload() }
 }
 
 /// Groups dated items into the drawer's recency sections: Today, Yesterday, Earlier. Items keep

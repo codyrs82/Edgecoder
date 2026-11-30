@@ -65,6 +65,7 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
                 }
             }
             .listStyle(.plain)
+            .refreshable { await source.refresh() }
             .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.immediately)
@@ -235,11 +236,19 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
                         .accessibilityLabel(icon == "cloud" ? "Cloud" : "Your computer")
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title)
-                        .font(.body.weight(.medium))
-                        .foregroundColor(Theme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(spacing: 6) {
+                        Text(row.title)
+                            .font(.body.weight(.medium))
+                            .foregroundColor(Theme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let marker = row.marker {
+                            Image(systemName: marker)
+                                .font(.caption)
+                                .foregroundColor(Theme.textMuted)
+                                .accessibilityLabel(row.markerLabel ?? "")
+                        }
+                    }
                     if let subtitle = row.subtitle {
                         Text(subtitle)
                             .font(.subheadline)
