@@ -105,7 +105,7 @@ export const PLAN_APPROVED_MESSAGE = "The plan is approved. Carry it out now, st
 
 const DEFAULT_KEY = "edgecoder-default-permission-mode";
 
-/** Settings → General: the mode new chats and sessions start in (default Accept edits; Full access after its confirm). */
+/** Settings → General: the mode new chats and sessions start in (default Auto; Full access after its confirm). */
 export function defaultMode(): EngineMode {
   try {
     const v = localStorage.getItem(DEFAULT_KEY);
@@ -113,7 +113,7 @@ export function defaultMode(): EngineMode {
   } catch {
     // storage unavailable
   }
-  return "auto-edits";
+  return "auto";
 }
 
 export function setDefaultMode(mode: EngineMode): void {

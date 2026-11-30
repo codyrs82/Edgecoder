@@ -23,6 +23,7 @@ export const IDE_ROUTES = [
   { method: "POST", path: "/v1/ide/project/trust", auth: true },
   { method: "POST", path: "/v1/ide/tool-approval", auth: true },
   { method: "POST", path: "/v1/ide/chat", auth: true },
+  { method: "POST", path: "/v1/ide/chat/mode", auth: true },
   { method: "GET", path: "/v1/ide/web/status", auth: true },
   { method: "POST", path: "/v1/ide/web-chat", auth: true },
   { method: "GET", path: "/v1/ide/fs/list", auth: true },

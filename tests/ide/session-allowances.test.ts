@@ -44,7 +44,9 @@ describe("kinds", () => {
     expect(offer("edit_file", { path: "src/a.ts", old_string: "a", new_string: "b" })).toEqual({ keys: ["edits"], label: "edits inside the project" });
     expect(offer("write_file", { path: "notes.md", content: "x" })).toEqual({ keys: ["edits"], label: "edits inside the project" });
     expect(offer("git_commit", { message: "wip" })).toEqual({ keys: ["commit:feat/x"], label: "git commits on feat/x" });
-    expect(offer("git_branch", { name: "feat/y" })?.keys).toEqual(["tool:git_branch"]);
+    expect(offer("git_branch", { name: "feat/y", create: true })?.keys).toEqual(["tool:git_branch"]);
+    // Switching is its own kind: allowing new branches doesn't let it switch branches.
+    expect(offer("git_branch", { name: "feat/y" })?.keys).toEqual(["tool:git_branch_switch"]);
     expect(offer("web_search", { query: "x" })?.keys).toEqual(["web"]);
   });
 });

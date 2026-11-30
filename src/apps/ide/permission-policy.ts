@@ -401,11 +401,13 @@ function classifySegment(argvIn: string[], ctx: CommandContext): CommandClass {
   }
   if (INSTALL_SUBCOMMANDS[name]?.test(sub)) return ask("install", `${name} ${sub} installs packages`.replace(/\s+/g, " "));
   if (name === "git") {
-    if (args.includes("-c") || args.some((a) => a.startsWith("--config") || a.startsWith("--exec-path") || a.startsWith("--git-dir") || a.startsWith("--work-tree"))) return ask("git", "changes git configuration");
+    // `git -c key=value <sub>` sets config; a -c after the subcommand is the subcommand's (`git switch -c`).
+    if (args.slice(0, Math.max(0, args.indexOf(sub))).includes("-c") || args.some((a) => a.startsWith("--config") || a.startsWith("--exec-path") || a.startsWith("--git-dir") || a.startsWith("--work-tree"))) return ask("git", "changes git configuration");
     if (sub === "push") return ask("push", "git push publishes commits");
     if ((sub === "fetch" || sub === "pull") && plainGitSync(args, sub, ctx.root)) return ask("git-sync", `git ${sub} reaches the network`);
     if (["fetch", "pull", "clone", "submodule", "ls-remote"].includes(sub)) return ask("network", `git ${sub} reaches the network`);
     if (GIT_READ.has(sub)) return run("read", `git ${sub} only reads`);
+    if (sub === "stash" && gitStashReads(args)) return run("read", `git stash ${args[args.indexOf("stash") + 1]} only reads`);
     if (sub === "add") return run("git-local", "git add stages changes");
     if (sub === "commit") {
       if (args.includes("--amend")) return ask("git", "git commit --amend rewrites the last commit");
@@ -413,6 +415,8 @@ function classifySegment(argvIn: string[], ctx: CommandContext): CommandClass {
       if (b && !DEFAULT_BRANCHES.has(b)) return run("git-local", `git commit on the work branch ${b}`);
       return ask("git", b ? `git commit on the default branch (${b})` : "git commit outside a named branch");
     }
+    const local = gitLocalBranchWork(sub, args, ctx.root);
+    if (local) return run("git-local", local);
     if (sub === "reset" && args.includes("--hard")) return ask("destructive", "git reset --hard discards changes");
     if (sub === "clean") return ask("delete", "git clean deletes untracked files");
     if (["rebase", "filter-branch", "filter-repo"].includes(sub)) return ask("destructive", `git ${sub} rewrites history`);
@@ -794,6 +798,51 @@ export interface DecideContext {
 /** Tools that ask in every mode but Full access (they publish or reach other people). */
 export const ALWAYS_ASK: ReadonlySet<ToolName> = new Set<ToolName>(["git_push", "open_pull_request", "github_create_pr"]);
 
+/** `git stash list` / `git stash show` (no further subcommand): they only read. */
+export function gitStashReads(args: readonly string[]): boolean {
+  const i = args.indexOf("stash");
+  return i >= 0 && (args[i + 1] === "list" || args[i + 1] === "show") && !args.some((a) => a === "--output" || a.startsWith("--output=") || a === "--ext-diff");
+}
+
+/**
+ * Everyday local git that only moves between or updates local branches (all of it recoverable from the
+ * reflog, none of it reaches the network): switching or creating a branch, a plain rebase or merge
+ * onto a ref, and stash save / apply / pop. Returns why it runs, or null when it should ask (file
+ * restores like `git checkout -- a.ts` or `git checkout .`, interactive or --exec rebases, stash drop).
+ */
+export function gitLocalBranchWork(sub: string, args: readonly string[], root: string): string | null {
+  const rest = args.slice(args.indexOf(sub) + 1);
+  const words = rest.filter((a) => !a.startsWith("-"));
+  const flags = rest.filter((a) => a.startsWith("-"));
+  const isPath = (w: string) => w === "." || w.includes("*") || existsSync(resolve(root, w));
+  if (sub === "switch") {
+    if (flags.every((f) => ["-c", "-C", "--create", "--detach", "-d"].includes(f)) && words.length >= 1 && words.length <= 2) return "git switch changes the local branch";
+    return null;
+  }
+  if (sub === "checkout") {
+    if (rest.includes("--") || words.length === 0 || words.length > 2) return null;
+    if (flags.every((f) => f === "-b" || f === "-B") && flags.length === 1) return "git checkout -b starts a local branch";
+    if (flags.length === 0 && words.length === 1 && !isPath(words[0])) return "git checkout switches the local branch";
+    return null;
+  }
+  if (sub === "rebase" || sub === "merge") {
+    const allowed = sub === "rebase" ? ["--autostash", "--continue", "--abort", "--skip", "--quiet", "-q"] : ["--ff-only", "--no-ff", "--ff", "--abort", "--continue", "--no-edit", "--quiet", "-q"];
+    if (flags.every((f) => allowed.includes(f)) && words.length <= 1) return `a plain git ${sub} of local branches`;
+    return null;
+  }
+  if (sub === "stash") {
+    const op = words[0] ?? "push";
+    if (["push", "save", "apply", "pop"].includes(op) && flags.every((f) => ["-u", "--include-untracked", "-m", "--message", "--index", "-q", "--quiet"].includes(f))) return `git stash ${op} keeps changes in the stash`;
+    return null;
+  }
+  return null;
+}
+
+/** The branch git_branch creates or switches to; empty means it only lists branches. */
+function gitBranchName(args: Record<string, unknown>): string {
+  return typeof args.name === "string" ? args.name.trim() : "";
+}
+
 export const PLAN_REFUSAL = "Plan mode: only read-only tools until the user approves the plan. Finish your investigation and reply with the plan.";
 
 /** True for a call that only reads (plan mode allows it). */
@@ -816,6 +865,8 @@ function ruleCovers(ctx: DecideContext, command: unknown, cls: CommandClass, leg
  */
 export function decideToolCall(tool: ToolName, args: Record<string, unknown>, ctx: DecideContext, legacyRisk?: (command: unknown) => string | null): Decision {
   if (READ_TOOLS.has(tool)) return { action: "run", reason: "reads only" };
+  // git_branch without a name only lists the branches.
+  if (tool === "git_branch" && !gitBranchName(args)) return { action: "run", reason: "lists branches (reads only)" };
   if (ctx.mode === "full") return decideFull(tool, args, ctx);
   // The web tool is offered only when the chat's Web toggle or the bot's "Search the web" permission
   // is on: that is the allowance. Manual mode still asks for each call (it costs cSats and sends the
@@ -861,6 +912,8 @@ export function decideToolCall(tool: ToolName, args: Record<string, unknown>, ct
     return { action: "ask", reason: "commits ask" };
   }
   if (tool === "git_branch" && ctx.mode === "auto") return { action: "run", reason: "a local branch" };
+  // Accept edits also starts a new local branch without asking: it changes no files and is easy to undo.
+  if (tool === "git_branch" && ctx.mode === "auto-edits" && args.create === true) return { action: "run", reason: "a new local branch" };
   const gitCmd = GIT_TOOL_COMMAND[tool];
   if (gitCmd) {
     if ((ctx.rules ?? []).some((r) => ruleMatches(r, gitCmd))) return { action: "run", reason: "an always-allow rule for this project" };

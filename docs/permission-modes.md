@@ -4,7 +4,10 @@ How much the agent asks before it acts. Every chat (the Chat view and the Code v
 live session (`edgecoder code`, shown in the app) and every bit has its own mode. Pick it with the
 button under the message box (number keys **1–5** while the list is open), with **Shift+Tab** or
 `/mode` in the terminal, or with `--mode` when starting `edgecoder code`. New chats start in the
-default from **Settings → General → Permissions** (Accept edits unless you change it).
+default from **Settings → General → Permissions** (Auto unless you change it; a session started
+without one begins in Auto in a clean git repository, Accept edits with uncommitted changes, Manual
+outside a repository). Changing the mode while a reply is running applies to its next step, and an
+approval card the new mode would run clears on its own.
 
 | # | Mode | Engine name | File edits | Commands |
 | --- | --- | --- | --- | --- |
@@ -49,7 +52,7 @@ The decision is made in one place, `src/apps/ide/permission-policy.ts` (`decideT
 | Reads (above) | Installs: `npm install/i/ci/add`, `pnpm add`, `yarn add`, `pip install`, `brew …`, `apt …`, `cargo install`, `npx <anything but a known dev tool>` | `sudo`, `su`, `doas` |
 | Edits inside the project (not protected paths or secrets) | Network: `curl`, `wget`, `ssh`, `scp`, `rsync`, `gh`, `git fetch/pull/clone` (`git fetch` / `git pull` and the `git_pull` tool can be always-allowed, below) | `rm -rf /`, `~`, `$HOME`, `.`, `*`, `..`, `--no-preserve-root` |
 | Tests, lint, typecheck, build, format: `npm test …`, `npm run test/lint/build/typecheck/check/format…`, `yarn/pnpm/bun` the same, `vitest`, `jest`, `pytest`, `python -m pytest`, `tsc`, `eslint`, `prettier`, `svelte-check`, `ruff`, `mypy`, `cargo test/build/check/clippy/fmt`, `go test/build/vet`, `make` / `make test/build/lint/check`, `npx vitest/tsc/eslint/…` | `git push` (every mode) | Download-and-run: `curl` or `wget` output piped into a shell (`sh`, `bash`, …) or into `python`, `node`, `ruby`, `perl` |
-| `git status/diff/log/show`, `git add`, `git commit` on the session's work branch (not `main`/`master`), the `git_commit` tool likewise | Deletes: `rm` of project files (only build output such as `dist`, `build`, `coverage`, `node_modules`, `.next`, `target` runs), `git clean`, `git reset --hard`, history rewrites | Writing secrets: a redirect or copy to `.env*` or another secrets file, a command or file containing an API key or token |
+| `git status/diff/log/show`, `git stash list/show`, `git add`, `git commit` on the session's work branch (not `main`/`master`), the `git_commit` tool likewise; switching or creating a local branch (`git switch`, `git checkout <branch>`, `checkout -b`), a plain `git rebase` / `git merge` onto a ref, `git stash` / `apply` / `pop` | Deletes: `rm` of project files (only build output such as `dist`, `build`, `coverage`, `node_modules`, `.next`, `target` runs), `git clean`, `git reset --hard`, history rewrites | Writing secrets: a redirect or copy to `.env*` or another secrets file, a command or file containing an API key or token |
 | Deleting build output inside the project (`rm -rf dist`) | Anything touching a path outside the project, or a protected path | `mkfs`, `dd of=/dev/…`, a fork bomb |
 | | Docker and friends: `docker`, `docker compose`, `podman`, `kubectl`, `helm` | |
 | In the [sandbox](#sandboxed-commands) (on by default): inline code (`python3 - <<'EOF' … EOF`, `python -c`, `node -e`, `bash -c`), project scripts (`python3 tools/x.py`, `./scripts/x.sh`), other package scripts (`npm run deploy`) and programs Auto doesn't know | Inline code, scripts and unknown programs when the sandbox is off or this computer has none; `xargs` | |

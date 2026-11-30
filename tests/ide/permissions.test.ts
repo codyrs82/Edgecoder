@@ -87,16 +87,16 @@ describe("modes", () => {
     expect(nextMode("plan")).toBe("ask");
   });
 
-  it("defaults to auto-edits in a git repository with a clean tree, else ask", () => {
+  it("defaults to auto in a clean git repository, auto-edits with changes, ask outside a repository", () => {
     expect(defaultMode(root)).toBe("ask"); // not a repository
+    expect(defaultMode(root, { shell: [], edits: true })).toBe("auto-edits");
     const git = (...a: string[]) => execFileSync("git", ["-C", root, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { stdio: "ignore" });
     git("init", "-q");
     git("add", "-A");
     git("commit", "-qm", "init");
-    expect(defaultMode(root)).toBe("auto-edits");
+    expect(defaultMode(root)).toBe("auto");
     writeFileSync(join(root, "src", "a.ts"), "changed\n");
-    expect(defaultMode(root)).toBe("ask");
-    expect(defaultMode(root, { shell: [], edits: true })).toBe("auto-edits");
+    expect(defaultMode(root)).toBe("auto-edits");
   });
 
   it("ask: read-only commands run without asking, others ask", async () => {
