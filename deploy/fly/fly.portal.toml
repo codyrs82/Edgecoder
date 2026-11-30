@@ -32,7 +32,7 @@ kill_timeout = 100
   # CLOUD_WORKSPACES_ENABLED=on, Code sessions (Phase 2) continue in the cloud while their Mac is
   # away. Workspaces are Fly Machines in CLOUD_WORKSPACES_APP, created with the secret
   # FLY_WORKSPACES_TOKEN (fly secrets set; a deploy token for that app only).
-  CLOUD_FAILOVER_ENABLED = "off"
+  CLOUD_FAILOVER_ENABLED = "on"
   CLOUD_WORKSPACES_APP = "edgecoder-workspaces"
   # Portal admins (coordinator ops + admin APIs) are not set here. Set the comma-separated
   # allowlist as a secret so it stays out of the repo:
