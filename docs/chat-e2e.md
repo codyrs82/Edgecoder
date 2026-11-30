@@ -135,6 +135,16 @@ Two ways back in when no other device can approve. Both stay: the code is the on
 after every rotation. It wraps every key, survives losing every device and every passkey, and the
 portal can't forge or use it.
 
+- *Shown as soon as the portal has it.* The app keeps the code on screen ("I saved it" hides it)
+  from the moment the portal accepts the key with its recovery wrap, before turning the setting on
+  or reading the state back, so a failure in a later step still shows it with the error.
+- *Turned on with a key that already exists* (made earlier, here or on another device): no new code;
+  the app says so and points to the next item.
+- *Make a new recovery code* (Settings → End-to-end encryption, on a device that holds the current
+  key, with E2E on): a rotation with no device removed (next section). The new code wraps every key
+  that device holds; the portal **replaces** the recovery wraps, so the old code stops working.
+  Recovery passkeys then show "(older chats only)" until **Update passkey recovery** on the iPhone.
+
 **Recovery passkey** (iPhone, iOS 18 or later). Uses the WebAuthn PRF extension (CTAP `hmac-secret`):
 given a salt, a passkey returns 32 bytes that only that passkey can produce.
 - *Set up* (Settings → End-to-end encryption → Set up passkey recovery, on an iPhone that holds the

@@ -4,7 +4,9 @@ import SwiftUI
 /// The desktop's settings (ChatE2ESettings.svelte) on the iPhone: turn it on (the recovery code is
 /// shown once) or off (with a key holder's proof); approve this iPhone (matching codes) or recover
 /// it (recovery code, or a passkey on iOS 18+); approve other devices; remove one (a new key and
-/// recovery code); set up passkey recovery with one of this account's passkeys.
+/// recovery code); make a new recovery code; set up passkey recovery with one of this account's passkeys.
+/// The recovery code shown is the client's pendingRecoveryCode: published as soon as the portal has
+/// it, so it stays up (until "I saved it") even when a later step of turning on fails.
 struct ChatE2ESection: View {
     let userId: String
     @ObservedObject private var e2e = ChatE2EClient.shared
@@ -13,8 +15,10 @@ struct ChatE2ESection: View {
     @State private var typedCode = ""
     @State private var busy = false
     @State private var note: String?
-    @State private var recoveryCode: String?
+    /// Information, not an error (e.g. turned on with a key that already existed).
+    @State private var info: String?
     @State private var confirmOff = false
+    @State private var confirmNewCode = false
     @State private var removing: (deviceId: String, label: String)?
 
     private var on: Bool { e2e.status?.chatE2E == true }
@@ -31,7 +35,7 @@ struct ChatE2ESection: View {
                 .disabled(busy || e2e.status == nil)
                 .accessibilityIdentifier("e2eSwitch")
             }
-            if let recoveryCode { recoveryCodeView(recoveryCode) }
+            if let code = e2e.pendingRecoveryCode { recoveryCodeView(code) }
             switch e2e.phase {
             case .off:
                 EmptyView()
@@ -64,8 +68,14 @@ struct ChatE2ESection: View {
                     }
                 }
                 devicesRows
+                if on {
+                    Button("Make a new recovery code") { confirmNewCode = true }
+                        .font(.caption).disabled(busy)
+                        .accessibilityIdentifier("e2eNewRecoveryCode")
+                }
                 if ChatE2EFeature.passkeyRecoverySupported { passkeyRows }
             }
+            if let info { muted(info) }
             if let note { Text(note).font(.caption).foregroundColor(Theme.red) }
         }
         .task(id: userId) { await load() }
@@ -73,7 +83,10 @@ struct ChatE2ESection: View {
             Button("Turn off", role: .destructive) { run { try await e2e.disable() } }
         }
         .confirmationDialog("Remove this device? A new key and recovery code are made.", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { d in
-            Button("Remove \(d.label)", role: .destructive) { run { recoveryCode = try await e2e.rotate(revoke: d.deviceId) } }
+            Button("Remove \(d.label)", role: .destructive) { run { try await e2e.rotate(revoke: d.deviceId); passkeyInfo() } }
+        }
+        .confirmationDialog("Make a new recovery code? The old one stops working.", isPresented: $confirmNewCode, titleVisibility: .visible) {
+            Button("Make new code") { run { try await e2e.rotate(); passkeyInfo() } }
         }
     }
 
@@ -83,7 +96,7 @@ struct ChatE2ESection: View {
             muted("Write it down. It's shown once and opens your chats if you lose every device.")
             Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled).foregroundColor(Theme.textPrimary)
                 .accessibilityIdentifier("e2eRecoveryCode")
-            Button("I saved it") { recoveryCode = nil }
+            Button("I saved it") { e2e.recoveryCodeSaved() }
         }
     }
 
@@ -133,6 +146,7 @@ struct ChatE2ESection: View {
     private func run(_ op: @escaping @MainActor () async throws -> Void) {
         busy = true
         note = nil
+        info = nil
         Task { @MainActor in
             defer { busy = false }
             do {
@@ -146,7 +160,19 @@ struct ChatE2ESection: View {
     }
 
     private func turnOn() {
-        run { recoveryCode = try await e2e.enable() }
+        run {
+            // No new code: the account's key already existed (made earlier here or on another device).
+            if try await e2e.enable() == nil, e2e.pendingRecoveryCode == nil {
+                info = "Turned on with your existing key. Lost its recovery code? Make a new one below."
+            }
+        }
+    }
+
+    /// After a rotation: recovery passkeys don't get the new key until they're asked again.
+    private func passkeyInfo() {
+        if ChatE2EFeature.passkeyRecoverySupported, !(e2e.status?.passkeys ?? []).isEmpty {
+            info = "Recovery passkeys now open older chats only. Tap Update passkey recovery."
+        }
     }
 
     private func setUpPasskey() {

@@ -54,7 +54,10 @@ final class ChatE2EClientTests: XCTestCase {
             currentKeyId = k.keyId
             offProof = nil
         }
+        /// Fails the next setEnabled (a network drop after the key was accepted).
+        var failNextSetEnabled = false
         func setEnabled(_ on: Bool, offProof proof: String?) async throws {
+            if failNextSetEnabled { failNextSetEnabled = false; throw URLError(.networkConnectionLost) }
             if on && currentKeyId == nil { throw SyncHTTPError(status: 409) }
             chatE2E = on
             offProof = on ? nil : proof

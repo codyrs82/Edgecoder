@@ -167,6 +167,10 @@ final class ChatE2EClient: ObservableObject {
 
     @Published private(set) var status: ChatE2EStatus?
     @Published private(set) var phase: ChatE2EPhase = .off
+    /// A recovery code the owner hasn't confirmed saving yet. Set the moment the portal accepts the
+    /// key with its recovery wraps (turning on, a rotation), before any later step that could fail,
+    /// so a failure after that still shows the code. Cleared by recoveryCodeSaved() or signing out.
+    @Published private(set) var pendingRecoveryCode: String?
 
     private let api: ChatE2EAPI
     private let store: ChatE2ELocalStore
@@ -210,7 +214,11 @@ final class ChatE2EClient: ObservableObject {
         keys.removeAll()
         status = nil
         phase = .off
+        pendingRecoveryCode = nil
     }
+
+    /// The owner tapped "I saved it".
+    func recoveryCodeSaved() { pendingRecoveryCode = nil }
 
     private static func deviceKey(_ s: ChatE2ELocalState) throws -> ChatE2EDeviceKey {
         if s.keyKind == "se" { return ChatE2ESecureEnclaveDeviceKey(agreement: try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: s.keyData)) }
@@ -343,7 +351,10 @@ final class ChatE2EClient: ObservableObject {
 
     /// Turn E2E on for the account. The first time this makes the account's chat key and returns
     /// the recovery code to show once (never stored anywhere readable). Turned on again after an
-    /// "off": a rotation, so the old off proof can't be replayed. Otherwise: the setting only.
+    /// "off": a rotation, so the old off proof can't be replayed. Otherwise (the key already
+    /// exists, made here earlier or on another device): the setting only, and nil.
+    /// The code is also in pendingRecoveryCode as soon as the portal has its wrap, so a failure in
+    /// a later step (turning the setting on, reading the state back) doesn't lose it.
     @discardableResult
     func enable() async throws -> String? {
         let (s, d) = try need()
@@ -362,6 +373,7 @@ final class ChatE2EClient: ObservableObject {
                 certs: [.init(deviceId: s.deviceId, cert: ChatE2ECrypto.certifyDevice(key, deviceId: s.deviceId, publicKey: d.publicKey))],
                 recovery: [.init(keyId: key.kid, wrapped: try ChatE2ECrypto.wrapForRecovery(key, code: code, userId: s.userId))]
             ))
+            pendingRecoveryCode = code
             trust(key)
             recoveryCode = code
         }
@@ -379,8 +391,10 @@ final class ChatE2EClient: ObservableObject {
         onChange?()
     }
 
-    /// A new current key (after a lost device): endorsed by the current one, wrapped only for
-    /// active devices whose certificate verifies, and a new recovery code covering every key. Old
+    /// A new current key (after a lost device, or "Make a new recovery code" with no device
+    /// removed): endorsed by the current one, wrapped only for active devices whose certificate
+    /// verifies, and a new recovery code covering every key this iPhone holds (the portal deletes the
+    /// old recovery wraps, so the old code stops working). Also in pendingRecoveryCode. Old
     /// messages stay under their old keys. Passkeys keep only the keys they had ("Update passkey
     /// recovery" asks the passkey again), so a lost device's passkey doesn't silently get the new key.
     @discardableResult
@@ -416,6 +430,8 @@ final class ChatE2EClient: ObservableObject {
             endorsement: ChatE2ECrypto.endorseKey(by: cur, nextKid: next.kid, nextCommit: next.commit),
             wraps: wraps, certs: certs, recovery: recovery
         ))
+        // The portal replaced the recovery wraps: only this code opens them now. Shown even if a later step fails.
+        pendingRecoveryCode = code
         trust(next)
         try await refresh()
         onChange?()
