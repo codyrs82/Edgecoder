@@ -20,11 +20,13 @@ function e2ePortal() {
     devices: [] as E2EStatusView["devices"],
     wraps: new Map<string, DeviceWrap>(), // `${kid}|${deviceId}`
     recovery: [] as Array<{ keyId: string; wrapped: Envelope }>,
+    passkeys: [] as NonNullable<E2EStatusView["passkeys"]>,
   };
   const api: E2EApi = {
     status: async (deviceId) => structuredClone({
       chatE2E: s.on, currentKeyId: s.current, offProof: s.current ? s.offProof : null, keys: s.keys, devices: s.devices,
       wraps: [...s.wraps].filter(([k]) => k.endsWith(`|${deviceId}`)).map(([k, w]) => ({ keyId: k.split("|")[0], wrapped: w })),
+      passkeys: s.passkeys,
     }),
     registerDevice: async (d) => {
       const ex = s.devices.find((x) => x.deviceId === d.deviceId);
@@ -53,6 +55,10 @@ function e2ePortal() {
     revokeDevice: async (id) => {
       Object.assign(s.devices.find((d) => d.deviceId === id)!, { status: "revoked", cert: null });
       for (const k of [...s.wraps.keys()]) if (k.endsWith(`|${id}`)) s.wraps.delete(k);
+    },
+    removePasskey: async (cid) => {
+      if (!s.passkeys.some((p) => p.credentialId === cid)) throw Object.assign(new Error("404"), { status: 404 });
+      s.passkeys = s.passkeys.filter((p) => p.credentialId !== cid);
     },
   };
   return { api, s };
@@ -165,6 +171,18 @@ describe("devices and keys", () => {
     expect(c.hasKey(oldKid)).toBe(true); // and keeps reading old messages
     await b.refresh();
     expect(b.phase).toBe("needs-approval"); // the lost device starts over as a new, unapproved one
+  });
+
+  it("removing a lost device can also remove the recovery passkeys it could use", async () => {
+    const p = e2ePortal();
+    const a = device(p.api, "Mac A");
+    await a.load(USER);
+    await a.enable();
+    const kid = p.s.current!;
+    p.s.passkeys = [{ credentialId: "Q".repeat(27), keyIds: [kid], createdAtMs: 1 }, { credentialId: "R".repeat(27), keyIds: [kid], createdAtMs: 2 }];
+    await a.removePasskey("Q".repeat(27));
+    expect(a.status?.passkeys?.map((x) => x.credentialId)).toEqual(["R".repeat(27)]);
+    await expect(a.removePasskey("Q".repeat(27))).rejects.toThrow("404");
   });
 
   it("the portal can't turn it off by itself: without a key holder's proof, devices keep encrypting", async () => {

@@ -28,9 +28,12 @@ final class PasskeyPRF: NSObject {
     private var pending: CheckedContinuation<Output, Error>?
     private var controller: ASAuthorizationController?
 
-    /// Any of this site's passkeys, with one salt (setting up passkey recovery).
-    func evaluate(salt: Data) async throws -> Output {
-        try await run(allowed: [], input: .inputValues(.init(saltInput1: salt)))
+    /// One of the signed-in account's passkeys (`allowed`, from the portal), with one salt (setting
+    /// up passkey recovery). Never empty: an empty list would offer every passkey for this site,
+    /// another account's included.
+    func evaluate(salt: Data, allowed: [Data]) async throws -> Output {
+        guard !allowed.isEmpty else { throw Failure.failed }
+        return try await run(allowed: allowed, input: .inputValues(.init(saltInput1: salt)))
     }
 
     /// One of these passkeys, each with its own salt (recovering).

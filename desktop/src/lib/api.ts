@@ -658,6 +658,7 @@ export const portalE2EApi: import("./chat-e2e").E2EApi = {
   setEnabled: (on, offProof) => portalSyncCall<unknown>("PUT", "/me/chat-e2e", { chatE2E: on, ...(offProof ? { offProof } : {}) }).then(() => undefined),
   recovery: () => portalSyncCall<{ recovery: Array<{ keyId: string; wrapped: import("./chat-e2e-crypto").Envelope }> }>("GET", "/me/chat-e2e/recovery").then((r) => r.recovery),
   revokeDevice: (deviceId) => portalSyncCall<unknown>("DELETE", `/me/chat-e2e/devices/${encodeURIComponent(deviceId)}`).then(() => undefined),
+  removePasskey: (credentialId) => portalSyncCall<unknown>("DELETE", `/me/chat-e2e/passkeys/${encodeURIComponent(credentialId)}`).then(() => undefined),
 };
 
 /**

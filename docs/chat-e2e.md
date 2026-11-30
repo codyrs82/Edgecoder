@@ -1,7 +1,7 @@
 # End-to-end encryption for synced chats
 
-Status: **design for owner review; implemented on desktop (and, for reading and recovery, on iOS)
-behind a switch that is off by default.**
+Status: **design for owner review; implemented on desktop and iOS behind a switch that is off by
+default.**
 Nothing changes for anyone until the account setting `chatE2E` is turned on, and the desktop
 toggle that turns it on is hidden unless the build has `VITE_CHAT_E2E=1` or the dev switch
 `localStorage["edgecoder-dev-chat-e2e"] = "1"` is set (restart after setting it). On iOS the same
@@ -13,7 +13,9 @@ devices), `desktop/src/lib/chat-cloud.ts` (sync), `src/portal/chat-e2e.ts` and
 iOS: `ios/.../Chat/ChatE2ECrypto.swift` (CryptoKit port), `Chat/ChatE2EClient.swift` (keys, devices,
 recovery), `Auth/PasskeyPRF.swift` (passkey PRF, iOS 18+), `Settings/ChatE2ESection.swift`.
 Shared test vectors: `tests/security/fixtures/chat-e2e-vectors.json` (made and checked by
-`desktop/tests/chat-e2e-vectors.test.ts`, checked by `ChatE2EVectorsTests.swift`).
+`desktop/tests/chat-e2e-vectors.test.ts`, checked by `ChatE2EVectorsTests.swift`) and
+`tests/security/fixtures/chat-e2e-ios-vectors.json` (what the iPhone uploads: made and checked by
+`ChatE2EUploadVectorsTests.swift`, opened by the same desktop test).
 
 ## Today (PR #689)
 
@@ -136,8 +138,10 @@ portal can't forge or use it.
 **Recovery passkey** (iPhone, iOS 18 or later). Uses the WebAuthn PRF extension (CTAP `hmac-secret`):
 given a salt, a passkey returns 32 bytes that only that passkey can produce.
 - *Set up* (Settings → End-to-end encryption → Set up passkey recovery, on an iPhone that holds the
-  current key): the app picks a random 32-byte salt, asks one of the account's passkeys for its PRF
-  output (`ASAuthorizationPlatformPublicKeyCredentialAssertionRequest.prf`, user verification
+  current key): the app picks a random 32-byte salt, asks one of **the signed-in account's**
+  passkeys (their credential ids come from `GET /me/chat-e2e/account-passkeys` and go in
+  `allowCredentials`, so another account's passkey saved on the same iPhone isn't offered; the
+  portal also refuses a wrap for a passkey that isn't the account's) for its PRF output (`ASAuthorizationPlatformPublicKeyCredentialAssertionRequest.prf`, user verification
   required, a random local challenge: this is not a sign-in and nothing about it reaches the
   portal), derives the KEK (table above) and wraps **every key the iPhone holds**. The portal stores,
   per passkey, only `{ v, kid, cid, s, n, c }`: credential id, salt, and the wrapped key. It never
@@ -165,8 +169,8 @@ Limits:
 - **Deleted passkey.** If the passkey is deleted (Passwords app, iCloud Keychain reset), its wraps
   can never be opened again; nothing else is lost. Remove its recovery entry in Settings (or leave it:
   it is useless to anyone). Recovery still works with the recovery code or another passkey.
-- **Rotations.** Wraps a passkey already has stay (they open older keys). A rotation (on the desktop)
-  can't add the new key for a passkey, because only the passkey can make the KEK. Settings then shows
+- **Rotations.** Wraps a passkey already has stay (they open older keys). A rotation (on the desktop
+  or the iPhone) doesn't add the new key for a passkey, because only the passkey can make the KEK. Settings then shows
   the passkey as "older chats only", and the desktop says to open the iPhone app; **Update passkey
   recovery** on an iPhone that holds the new key re-wraps every key under a fresh salt. Until then, a
   passkey recovery opens older chats only and the device still needs approval or the recovery code.
@@ -185,6 +189,11 @@ already; re-encrypting history wouldn't take them back). Devices keep old keys t
 
 The lost device can't follow the rotation (no wrap, and it is never endorsed to it). A revoked device id
 can't register again; the app starts over as a new, unapproved device.
+
+When the account has recovery passkeys, removing a device on the desktop asks one more thing:
+which passkeys to remove too (label and date added; none checked), for passkeys the lost device
+could use. They are removed (`DELETE /me/chat-e2e/passkeys/:credentialId`) before the rotation.
+The iPhone (the same Remove, then a new key and code) lists passkeys with their own Remove.
 
 Other rotations use the same path (e.g. a recovery code that leaked). Turning E2E back on after it was
 turned off also rotates, so an old "off" proof can't be replayed.
@@ -216,9 +225,23 @@ desktop and stay encrypted at rest only.
   web chat sends history to the model from the portal, which can't read it.
 - **Web chat itself is not E2E** and can't be: the portal runs the inference for web chat.
 - **iOS:** with the switch on, an approved (or recovered) iPhone opens E2E chats when it pulls them
-  and shows their real titles; placeholders it stored earlier are replaced once they open. Without
-  the switch, or before approval, it sees placeholders like the web app. It doesn't yet encrypt what it
-  pushes, so a chat started on the iPhone is refused (409 `e2e_required`) while E2E is on (see below).
+  and shows their real titles; placeholders it stored earlier are replaced once they open. It seals
+  what it pushes exactly as the desktop does (same envelope, AAD and labels; message content and
+  `extra` in one envelope, the title as `e2eTitle`; it sends no meta). A change of mode, or a plain
+  message or title pulled while on, is sent again sealed with a newer time. An iPhone without the
+  current key sends nothing and says so above the message box ("Not synced: approve this iPhone
+  for end-to-end encryption in Settings."); it never sends plaintext and never sends back a
+  placeholder it couldn't open. Without the switch it behaves as before (placeholders; its pushes
+  are refused with 409 `e2e_required` and retried).
+- **iPhone chats the portal runs** (the iPhone's chat API path: your machines or the network,
+  through `/portal/api/chat`): the portal must read the history to run the model, so these follow
+  the web-chat rule above, not E2E. While E2E is on the iPhone doesn't make them synced chats
+  (`ensureRemote` declines, and a chat that ran on the portal under its own id before E2E moves to a
+  new one): each runs as a web chat (`source` null), which the portal keeps encrypted at rest only
+  and devices don't sync, and the first reply says "Runs on EdgeCoder's servers, so this chat isn't
+  end-to-end encrypted or synced." Without this, the portal would write plain turns into a synced
+  chat (refused for E2E chats with 409 `e2e_chat`). Chats run on the iPhone itself, over Bluetooth
+  or by the coordinator directly sync sealed as usual.
 - **Improvement-sharing feed:** already excludes synced chats (`source IS NOT NULL`); now also excludes
   any message with an envelope.
 - **Server-side search:** none exists over chats today; with E2E none is possible. Search has to run on
@@ -258,7 +281,9 @@ POST   /me/chat-e2e/devices/:id/approve    wraps and certificate for a device
 DELETE /me/chat-e2e/devices/:id            revoke a device
 GET    /me/chat-e2e/recovery               the recovery-code wraps
 GET    /me/chat-e2e/passkeys               recovery passkeys: credential id, PRF salt, wraps
-PUT    /me/chat-e2e/passkeys/:credentialId every wrap for one passkey (replaces its old ones; one salt)
+GET    /me/chat-e2e/account-passkeys       the account's sign-in passkey credential ids (setup offers only these)
+PUT    /me/chat-e2e/passkeys/:credentialId every wrap for one passkey (replaces its old ones; one salt);
+                                           409 not_account_passkey for a passkey that isn't the account's
 DELETE /me/chat-e2e/passkeys/:credentialId remove passkey recovery for that passkey
 PUT    /portal/api/conversations/:id/sync  messages may carry `e2e` (content "", no extra); `e2eTitle`, `e2eMeta`
 GET    /portal/api/conversations/:id/sync  returns envelopes untouched
@@ -275,18 +300,18 @@ and each key id exists. `GET /me/chat-e2e` lists recovery passkeys and the key i
   (CryptoKit `HKDF<SHA256>`, `AES.GCM`, `HMAC<SHA256>`, checked against the shared vectors);
   register, show the safety code, accept a key only for the commitment shown (or one endorsed by a
   key it trusts); recovery-code entry; approve other devices; passkey recovery (iOS 18+); open
-  envelopes on pull. **Not yet:** encrypting what it pushes, turning E2E on/off, rotating keys (those
-  stay on the desktop).
+  envelopes on pull; seal what it pushes; turn E2E on (recovery code shown once, "I saved it", as
+  on the desktop) and off (with the off proof); remove a device (rotation, new recovery code).
 - **Web:** the same in WebCrypto, with the device key in IndexedDB. But since the portal serves the
   page, web E2E only protects against database leaks, not the portal. Options: leave the web without
   access (today's implementation), or add a web client knowing that limit.
 
 ## Open questions for the owner
 
-1. **Recovery method:** decided: the recovery code and passkeys on iOS 18+ (implemented). Still open:
-   should turning E2E on require the owner to type the code back before it counts as saved? And
-   should removing a device on the desktop also offer to remove recovery passkeys (if the lost device
-   could use them)?
+1. **Recovery method:** decided: the recovery code and passkeys on iOS 18+ (implemented); removing a
+   device on the desktop offers to remove recovery passkeys too (implemented). Still open: should
+   turning E2E on require the owner to type the code back before it counts as saved? (Neither app
+   does today.)
 2. **Web app access:** keep E2E chats unreadable on the web (implemented), or build a web client that
    only protects against database leaks?
 3. **Default:** should E2E stay opt-in per account, or become the default once iOS supports it?
@@ -294,7 +319,7 @@ and each key id exists. `GET /me/chat-e2e` lists recovery passkeys and the key i
 5. **Device key storage on desktop:** move the device key into the macOS keychain / Secure Enclave
    through a Tauri command before release?
 6. **Approve the DB change** above (passkey recovery adds none).
-7. **iOS pushes while E2E is on:** the iPhone doesn't encrypt pushes yet, so its own chats are
-   refused (409) and retried. Build iPhone-side encryption next, or keep iPhone chats local while on?
-8. **Which passkeys:** setup accepts any of the site's passkeys on the iPhone (normally the sign-in
-   passkey). Limit it to the signed-in account's registered passkeys (needs their ids from the portal)?
+7. **iOS pushes while E2E is on:** decided and built: the iPhone seals its pushes. Chats the portal
+   runs from the iPhone are web chats while E2E is on (above): keep that, or keep them on the phone
+   only (no portal copy at all, which means no portal-run models while E2E is on)?
+8. **Which passkeys:** decided and built: only the signed-in account's passkeys.

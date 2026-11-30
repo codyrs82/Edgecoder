@@ -71,6 +71,11 @@ struct PortalConversationSyncAPI: ConversationSyncAPI {
 @MainActor
 final class ConversationSync: ObservableObject {
     static let pushDebounce: TimeInterval = 2
+    /// Above the message box while E2E is on and this iPhone can't encrypt yet (e2eLocked).
+    static let e2eLockedNote = "Not synced: approve this iPhone for end-to-end encryption in Settings."
+    /// Under the first reply of a chat the portal runs while E2E is on (it goes to a web chat).
+    static let e2eWebChatReason = "e2e_web_chat"
+    static let e2eWebChatNote = "Runs on EdgeCoder's servers, so this chat isn't end-to-end encrypted or synced."
 
     /// Who it syncs for; nil while signed out.
     @Published private(set) var userId: String?
@@ -92,6 +97,11 @@ final class ConversationSync: ObservableObject {
     /// Opens end-to-end encrypted chats on a pull (ChatE2EClient; docs/chat-e2e.md). Nil, or what it
     /// can't open: the portal's placeholders are kept, as before.
     var e2eOpener: (@MainActor (_ userId: String, _ conversationId: String, SyncPulledHead, [SyncMessage]) async -> (SyncPulledHead, [SyncMessage]))?
+    /// Seals pushes while end-to-end encryption is on (ChatE2EClient; docs/chat-e2e.md). Nil: plain,
+    /// as before (the switch is off).
+    weak var e2eSealer: ChatSyncSealer?
+    /// E2E is on for the account but this iPhone can't encrypt yet: its chats wait here, unsent.
+    @Published private(set) var e2eLocked = false
 
     /// Chats waiting to be pushed, and deletes waiting to reach the portal (kept across launches).
     struct SyncQueue: Codable, Equatable {
@@ -134,6 +144,7 @@ final class ConversationSync: ObservableObject {
     /// Signed out: nothing syncs (the queue is kept; each chat stays with its own account).
     func stop() {
         userId = nil
+        e2eLocked = false
         for t in timers.values { t.cancel() }
         timers.removeAll()
         retryTask?.cancel()
@@ -190,6 +201,8 @@ final class ConversationSync: ObservableObject {
         }
         saveQueue()
         for id in queue.push { await push(id) }
+        // Approved (or E2E turned off) with nothing waiting: the note goes away too.
+        if e2eLocked, queue.push.isEmpty, await pushMode(user) != .locked { e2eLocked = false }
     }
 
     private func scheduleRetry() {
@@ -214,6 +227,18 @@ final class ConversationSync: ObservableObject {
         busy[id] = t
         await t.value
         if busy[id] == t { busy[id] = nil }
+    }
+
+    /// Signed in, and pushes are sealed or held back (end-to-end encryption is on for the account).
+    func sealsPushes() async -> Bool {
+        guard let user = userId else { return false }
+        return await pushMode(user) != .plain
+    }
+
+    /// How to push now. Without a sealer: plain. A sealer that can't tell says locked (never plain by mistake).
+    func pushMode(_ user: String) async -> ChatE2EPushMode {
+        guard let e2eSealer else { return .plain }
+        return await e2eSealer.pushMode(userId: user)
     }
 
     func push(_ id: String) async {
@@ -245,7 +270,34 @@ final class ConversationSync: ObservableObject {
             guard let r = store.record(id) else { return done() }
             rec = r
         }
-        guard let current = store.load(id: id) else { return done() }
+        let mode = await pushMode(user)
+        guard userId == user else { return }
+        // E2E on, but this iPhone can't encrypt yet (waiting for approval): kept queued, never sent plain.
+        if mode == .locked {
+            e2eLocked = true
+            return scheduleRetry()
+        }
+        e2eLocked = false
+        let sealed = mode != .plain
+        guard var current = store.load(id: id) else { return done() }
+        var restamp = rec.reseal ?? []
+        if (rec.e2e == true) != sealed {
+            // Turned on (or off): everything is sent again in the new form (docs/chat-e2e.md, migration).
+            rec.synced = [:]
+            rec.title = nil
+            rec.e2e = sealed ? true : nil
+            restamp.formUnion(current.messages.map(\.id))
+        }
+        if !restamp.isEmpty {
+            // Sent again with a newer time, so the portal's last-writer-wins takes this copy.
+            for i in current.messages.indices where restamp.contains(current.messages[i].id) && ConversationSyncLogic.pushable(current.messages[i]) {
+                current.messages[i].updatedAtMs = nextStamp()
+                rec.synced[current.messages[i].id] = nil
+            }
+            rec.reseal = nil
+            store.write(current)
+            store.putRecord(rec)
+        }
         let changes = ConversationSyncLogic.changesToPush(current, record: rec)
         if changes.messages.isEmpty && changes.title == nil { return done() }
         var groups = ConversationSyncLogic.batches(changes.messages)
@@ -253,7 +305,12 @@ final class ConversationSync: ObservableObject {
         do {
             for (i, group) in groups.enumerated() {
                 let first = i == 0
-                let body = SyncPushBody(source: "chat", title: first ? changes.title : nil, createdAtMs: first ? ConversationSyncLogic.ms(current.createdAt) : nil, messages: group)
+                var body = SyncPushBody(source: "chat", title: first ? changes.title : nil, createdAtMs: first ? ConversationSyncLogic.ms(current.createdAt) : nil, messages: group)
+                if sealed, let sealer = e2eSealer {
+                    // The plain copy is what's recorded; only the sealed one is sent.
+                    body = SyncPushBody(source: "chat", createdAtMs: body.createdAtMs, messages: try group.map { try sealer.sealMessage(conversationId: id, $0) })
+                    if let t = first ? changes.title : nil { body.e2eTitle = try sealer.sealTitle(conversationId: id, t) }
+                }
                 let r = try await api.push(id: id, body: body)
                 ConversationSyncLogic.recordPush(&rec, sent: group, response: r, title: first ? changes.title : nil)
                 store.putRecord(rec)
@@ -277,6 +334,10 @@ final class ConversationSync: ObservableObject {
                 done()
             case 401:
                 break // signed out on the portal: kept for the next sign-in
+            case 409:
+                // e2e_required: turned on from another device; read the account's state again first.
+                await e2eSealer?.refreshAfterRefusal()
+                scheduleRetry()
             default:
                 scheduleRetry()
             }
@@ -288,8 +349,12 @@ final class ConversationSync: ObservableObject {
     /// Before the first message goes through the portal's chat API: the chat exists on the portal
     /// under its own id (with what was said here before), so the model sees the whole chat and
     /// every device sees the turn. Nil: signed out, or it couldn't (the caller makes a web chat).
+    /// With end-to-end encryption on, never: the portal runs the model and would store the turn as
+    /// plain text in a synced chat, which E2E refuses. Such a chat runs as a web chat instead
+    /// (docs/chat-e2e.md, "iPhone chats the portal runs").
     func ensureRemote(_ c: Conversation, pendingMessageId: String?) async -> String? {
         guard let user = userId, c.source == .chat, ConversationSyncLogic.validId(c.id), c.portalConversationId == nil else { return nil }
+        guard await pushMode(user) == .plain, userId == user else { return nil }
         var rec = store.record(c.id) ?? ConversationSyncRecord(conversationId: c.id, userId: user)
         guard rec.userId == user, rec.full != true else { return nil }
         let changes = ConversationSyncLogic.changesToPush(c, record: rec, excluding: pendingMessageId.map { [$0] } ?? [])
@@ -389,6 +454,12 @@ final class ConversationSync: ObservableObject {
             after = next
         }
         guard var head, userId == user else { return false }
+        // Still plain on the portal while this iPhone seals (written before E2E, or by a device
+        // that hadn't switched): sent again, sealed (the desktop does the same).
+        let sealing = e2eSealer != nil && head.source == "chat" ? await pushMode(user) : .plain
+        guard userId == user else { return false }
+        let plainIds: Set<String> = { guard case .sealed = sealing else { return [] }; return Set(messages.filter { $0.e2e == nil }.map(\.messageId)) }()
+        let plainTitle: Bool = { guard case .sealed = sealing else { return false }; return head.e2eTitle == nil && !head.title.isEmpty }()
         if let opener = e2eOpener, head.e2eTitle != nil || head.e2eMeta != nil || messages.contains(where: { $0.e2e != nil }) {
             (head, messages) = await opener(user, id, head, messages)
             guard userId == user else { return false }
@@ -397,11 +468,22 @@ final class ConversationSync: ObservableObject {
         if local == nil && head.source == nil { return false }
         let rec = store.record(id) ?? ConversationSyncRecord(conversationId: id, userId: user)
         guard rec.userId == user else { return false }
-        let merged = ConversationSyncLogic.merge(local: local, head: head, messages: messages, record: rec, adoptIds: local.map(ConversationSyncLogic.runsOnPortal) ?? false)
+        var merged = ConversationSyncLogic.merge(local: local, head: head, messages: messages, record: rec, adoptIds: local.map(ConversationSyncLogic.runsOnPortal) ?? false)
+        let reseal = plainIds.intersection(merged.conversation.messages.filter(ConversationSyncLogic.pushable).map(\.id))
+        if !reseal.isEmpty || plainTitle {
+            merged.record.reseal = (merged.record.reseal ?? []).union(reseal)
+            if plainTitle { merged.record.title = nil }
+        }
         store.putRecord(merged.record)
         if merged.changed {
             store.write(merged.conversation)
             NotificationCenter.default.post(name: .edgeCoderConversationSynced, object: id)
+        }
+        if (!reseal.isEmpty || plainTitle), ConversationSyncLogic.syncable(merged.conversation) {
+            queue.push.insert(id)
+            saveQueue()
+            // After this pull (pushes of one chat wait for it).
+            Task { [weak self] in await self?.push(id) }
         }
         return merged.changed
     }

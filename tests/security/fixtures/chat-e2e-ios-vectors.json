@@ -1,0 +1,85 @@
+{
+  "messages" : [
+    {
+      "content" : "Why does the test fail? ✓ ünïcödé / \"quoted\"",
+      "envelope" : {
+        "c" : "FOtHNfUWXcUsNsT-x5QKfZD_mhkbghkx4Q1wugDzJ2wSKDZZeWkhg-lHD_VjDT7XnXlmqSQNChctKC2xoq6AXaFplsVqGnKqgKfCgdutwoMchXIBWw2ahlzxi2QX3jU",
+        "kid" : "k_vectorkey0001",
+        "n" : "AAECAwQFBgcICQoL",
+        "t" : 1700000100001,
+        "v" : 1
+      },
+      "messageId" : "m-ios-0001",
+      "role" : "user",
+      "updatedAtMs" : 1700000100001
+    },
+    {
+      "content" : "Because the clock is mocked.",
+      "envelope" : {
+        "c" : "79frEmLXXZebJpHbud0tRhb3GhKqKeYA49C2ZTvhVXO6dgTjz5EyxiKamHKy0u-jugFsVnJSs9Edqb6d9-TUPf49N1bLj4_pUXfRdYK4HHccKYtqrIyWjb3DW1RcRPJ7eQw7Oezbj5kV7Y9XyyXr6NhJ",
+        "kid" : "k_vectorkey0001",
+        "n" : "EBESExQVFhcYGRob",
+        "t" : 1700000100002,
+        "v" : 1
+      },
+      "messageId" : "m-ios-0002",
+      "notice" : "Web search was off for this reply.",
+      "role" : "assistant",
+      "updatedAtMs" : 1700000100002
+    }
+  ],
+  "meta" : {
+    "envelope" : {
+      "c" : "eE7sOLYdzZt12irfvhw0XhEgiFXjzE5CfdRN62fmnKsaD0FAiI19z4LaNiX-a4wJuCcblr8KhEuNkPWZ61bHmL3Choe5BA3tVpE",
+      "kid" : "k_vectorkey0001",
+      "n" : "kJGSk5SVlpeYmZqb",
+      "v" : 1
+    },
+    "value" : {
+      "permissionMode" : "ask",
+      "projectRoot" : "/Users/me/project"
+    }
+  },
+  "note" : "Made by ios/EdgeCoderIOS/EdgeCoderIOSTests/ChatE2EUploadVectorsTests.swift from Chat/ChatE2ECrypto.swift (what the iPhone uploads); opened by desktop/tests/chat-e2e-vectors.test.ts. Key and device from chat-e2e-vectors.json. Test keys only.",
+  "offProof" : "fbfQjKayaHpG9ME-GFp-a7qQbRPOxyoERMCkOdF9e4o",
+  "recovery" : {
+    "code" : "7PDK-CDN1-P5D8-3K0J-W6KK-FQ71-THHZ-1507",
+    "wraps" : [
+      {
+        "c" : "BnDvH3W7HfzQODVk2js9VCqn3dxOp7kJXWiq38vrnznVi--1aAR46Otd74coN2hi",
+        "kid" : "k_vectorkey0001",
+        "n" : "oKGio6Slpqeoqaqr",
+        "v" : 1
+      },
+      {
+        "c" : "kFTBlP-fPorZquzVaAFb9cYbj6trMPtXEjn6a8gsgrtouNO6F5NWCNNnis_UqIwh",
+        "kid" : "k_9zZfSp-9wXLI0gLj",
+        "n" : "sLGys7S1tre4ubq7",
+        "v" : 1
+      }
+    ]
+  },
+  "rotation" : {
+    "commit" : "5ZYfZN7f411WRhscJjht0zfzhwDtmO7CjYcNWak-WzI",
+    "deviceCert" : "Byeo4b-fbduoLJFgxW11IzAtHnr3ij7V4BBCldAcKHo",
+    "deviceWrap" : {
+      "c" : "utUUAAi1g-lgI1z4DEdF1IVF57eoEUt6xGbFLte8kE3l7NKH6_ZIH-_EgmVTqDCT",
+      "epk" : "BH1vv9zdkjElVWgvAHV_Ni6B6mMW7mfzKB6XybYQhWZBf5EXeCRpTZYzEIDtwNyoag1PL2e5yYYHnCr5CZuyVVU",
+      "kid" : "k_9zZfSp-9wXLI0gLj",
+      "n" : "dHU0PRR7sTiMYJs8",
+      "v" : 1
+    },
+    "endorsement" : "wLSgn-hw69m3aQnJ3Kd-HWiK17MGk8351Utr5B0Ygow",
+    "kid" : "k_9zZfSp-9wXLI0gLj",
+    "raw" : "BSkMbO9Piz1FXSEo6W0MNcfC66g5n7QaFlng60GKchk"
+  },
+  "title" : {
+    "envelope" : {
+      "c" : "5x6FdKgxKYBgW6haQwUJGrpt6JhhzaK0CuV5ELdqdjcs7MeqlFlBPveN",
+      "kid" : "k_vectorkey0001",
+      "n" : "gIGCg4SFhoeIiYqL",
+      "v" : 1
+    },
+    "value" : "Flaky test on the iPhone"
+  }
+}

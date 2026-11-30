@@ -203,6 +203,40 @@ enum ChatE2ECrypto {
 
     // MARK: messages and fields
 
+    /// JSON for a sealed value: keys sorted (the same bytes every time: `{"content":…,"extra":…}`,
+    /// the desktop's order), "/" not escaped. Decrypting never depends on the byte form.
+    static func json<T: Encodable>(_ value: T) throws -> Data {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try e.encode(value)
+    }
+
+    /// A message's content and extra sealed together (desktop encryptMessage): `{ content, extra }`,
+    /// extra null when there is none. The AAD binds the chat, message, time, role and key id.
+    static func encryptMessage(_ key: ChatE2EKey, conversationId: String, messageId: String, role: String, updatedAtMs: Int64, content: String, extra: SyncExtra?, nonce: Data? = nil) throws -> ChatE2EEnvelope {
+        struct Body: Encodable {
+            let content: String
+            let extra: SyncExtra?
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: ChatE2EMessageBody.CodingKeys.self)
+                try c.encode(content, forKey: .content)
+                if let extra { try c.encode(extra, forKey: .extra) } else { try c.encodeNil(forKey: .extra) }
+            }
+        }
+        let body = try json(Body(content: content, extra: extra.flatMap { $0.isEmptyForPush ? nil : $0 }))
+        let (n, c) = try seal(key.enc, body, aad: messageAad(conversationId: conversationId, messageId: messageId, updatedAtMs: updatedAtMs, role: role, kid: key.kid), nonce: nonce)
+        return ChatE2EEnvelope(kid: key.kid, t: updatedAtMs, n: n, c: c)
+    }
+
+    /// A title (a JSON string) or meta (a JSON object), sealed to its chat and field (desktop encryptField).
+    static func encryptField<T: Encodable>(_ key: ChatE2EKey, conversationId: String, field: String, value: T, nonce: Data? = nil) throws -> ChatE2EEnvelope {
+        let (n, c) = try seal(key.enc, json(value), aad: fieldAad(conversationId: conversationId, field: field, kid: key.kid), nonce: nonce)
+        return ChatE2EEnvelope(kid: key.kid, n: n, c: c)
+    }
+
+    /// A printed recovery code: 160 random bits, Crockford base32 in groups of four (desktop generateRecoveryCode).
+    static func generateRecoveryCode() -> String { group(base32(randomBytes(20))) }
+
     static func decryptMessage(keys: (String) -> ChatE2EKey?, conversationId: String, messageId: String, role: String, envelope env: ChatE2EEnvelope) throws -> (body: ChatE2EMessageBody, updatedAtMs: Int64) {
         guard env.v == 1, let t = env.t else { throw ChatE2EError.badEnvelope }
         guard let key = keys(env.kid) else { throw ChatE2EError.unknownKey }

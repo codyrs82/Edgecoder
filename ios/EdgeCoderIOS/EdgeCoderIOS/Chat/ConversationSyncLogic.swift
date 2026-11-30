@@ -29,8 +29,9 @@ enum ConversationSyncLogic {
         return id.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
     }
 
-    /// A reply that failed (Buy cSats, Retry) stays on this phone.
-    static func pushable(_ m: ChatMessage) -> Bool { m.failure == nil }
+    /// A reply that failed (Buy cSats, Retry) stays on this phone. So does the portal's placeholder
+    /// for an end-to-end encrypted message this phone couldn't open (sending it back would replace the real one).
+    static func pushable(_ m: ChatMessage) -> Bool { m.failure == nil && m.content != e2ePlaceholder }
 
     /// Chats this phone pushes: its own Chat conversations with messages, run here or on the portal
     /// under their own id. A chat that runs on a separate web-chat conversation (made before sync,

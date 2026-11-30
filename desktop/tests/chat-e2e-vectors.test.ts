@@ -8,11 +8,22 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   b64u, certifyDevice, chatKeyFromRaw, decryptField, decryptMessage, encryptField, encryptMessage, endorseKey, fromB64u,
-  offProof, randomBytes, safetyCode, unwrapForDevice, unwrapWithPasskey, unwrapWithRecovery, wrapForDevice, wrapForPasskey,
-  wrapForRecovery, type DeviceKeyPair, type DeviceWrap, type Envelope, type PasskeyWrap,
+  offProof, randomBytes, safetyCode, unwrapForDevice, unwrapWithPasskey, unwrapWithRecovery, verifyDeviceCert, verifyEndorsement,
+  verifyOffProof, wrapForDevice, wrapForPasskey, wrapForRecovery, type DeviceKeyPair, type DeviceWrap, type Envelope, type PasskeyWrap,
 } from "../src/lib/chat-e2e-crypto";
 
 const FIXTURE = new URL("../../tests/security/fixtures/chat-e2e-vectors.json", import.meta.url);
+/** What the iPhone seals for upload (made by ChatE2EUploadVectorsTests.swift from ChatE2ECrypto.swift). */
+const IOS_FIXTURE = new URL("../../tests/security/fixtures/chat-e2e-ios-vectors.json", import.meta.url);
+
+interface IosVectors {
+  messages: Array<{ messageId: string; role: string; updatedAtMs: number; content: string; notice?: string; envelope: Envelope }>;
+  title: { value: string; envelope: Envelope };
+  meta: { value: Record<string, unknown>; envelope: Envelope };
+  recovery: { code: string; wraps: Envelope[] };
+  rotation: { kid: string; raw: string; commit: string; endorsement: string; deviceWrap: DeviceWrap; deviceCert: string };
+  offProof: string;
+}
 
 interface Vectors {
   note: string;
@@ -102,5 +113,38 @@ describe("shared chat E2E vectors (desktop ↔ iOS)", () => {
     expect(v.passkey.wrap).toMatchObject({ v: 1, kid: v.key.kid, cid: v.passkey.credentialId, s: v.passkey.salt });
     expect((await unwrapWithPasskey(v.passkey.wrap, fromB64u(v.passkey.prf), v.userId)).commit).toBe(v.key.commit);
     await expect(unwrapWithPasskey(v.passkey.wrap, fromB64u(v.passkey.otherPrf), v.userId)).rejects.toThrow("bad_passkey");
+  });
+
+  it("what the iPhone seals for upload opens with the TypeScript implementation", async () => {
+    const v = JSON.parse(readFileSync(FIXTURE, "utf8")) as Vectors;
+    const ios = JSON.parse(readFileSync(IOS_FIXTURE, "utf8")) as IosVectors;
+    const key = await chatKeyFromRaw(v.key.kid, fromB64u(v.key.raw));
+    const ring = (kid: string) => (kid === key.kid ? key : undefined);
+
+    expect(ios.messages.length).toBeGreaterThanOrEqual(2);
+    for (const m of ios.messages) {
+      expect(m.envelope).toMatchObject({ v: 1, kid: key.kid, t: m.updatedAtMs });
+      const opened = await decryptMessage(ring, v.conversationId, m, m.envelope);
+      expect(opened).toEqual({ content: m.content, extra: m.notice ? { notice: m.notice } : null, updatedAtMs: m.updatedAtMs });
+      // Bound to its place like the desktop's own: another role or message doesn't open.
+      await expect(decryptMessage(ring, v.conversationId, { ...m, role: m.role === "user" ? "assistant" : "user" }, m.envelope)).rejects.toThrow("decrypt_failed");
+    }
+    expect(ios.title.envelope).not.toHaveProperty("t");
+    expect(await decryptField(ring, v.conversationId, "title", ios.title.envelope)).toBe(ios.title.value);
+    expect(await decryptField(ring, v.conversationId, "meta", ios.meta.envelope)).toEqual(ios.meta.value);
+
+    // A rotation made on the iPhone: the desktop trusts it through the endorsement and the wrap opens.
+    const next = await chatKeyFromRaw(ios.rotation.kid, fromB64u(ios.rotation.raw));
+    expect(next.commit).toBe(ios.rotation.commit);
+    expect(await verifyEndorsement(key, { kid: next.kid, commit: next.commit }, ios.rotation.endorsement)).toBe(true);
+    const device = await deviceFromFixture(v.device);
+    expect((await unwrapForDevice(ios.rotation.deviceWrap, v.device.deviceId, device)).commit).toBe(next.commit);
+    expect(await verifyDeviceCert(next, v.device.deviceId, v.device.publicKey, ios.rotation.deviceCert)).toBe(true);
+    expect(await verifyOffProof(next, ios.offProof)).toBe(true);
+
+    // The iPhone's recovery code (its own generator) opens every key it covers.
+    expect(ios.recovery.code).toMatch(/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
+    expect((await unwrapWithRecovery(ios.recovery.wraps[0], ios.recovery.code, v.userId)).commit).toBe(key.commit);
+    expect((await unwrapWithRecovery(ios.recovery.wraps[1], ios.recovery.code, v.userId)).commit).toBe(next.commit);
   });
 });
