@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, cleanup } from "@testing-library/svelte";
+import { render, cleanup, fireEvent, screen } from "@testing-library/svelte";
 
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: vi.fn().mockResolvedValue(undefined) }));
 
@@ -65,5 +65,60 @@ describe("ChatMessage: a failed reply", () => {
     const note = screen.getByTestId("reply-failure");
     expect(note.textContent).toMatch(/^Couldn't run · Anthropic returned 401: invalid x-api-key/);
     expect(note.getAttribute("title")).toBe("Anthropic returned 401: invalid x-api-key");
+  });
+});
+
+describe("ChatMessage: tool output folded like Claude Code's transcript", () => {
+  const shellCall = (id: string, command: string) => ({ type: "tool_call" as const, id, tool: "run_shell", args: { command }, requires_approval: false, approval_status: "approved" as const });
+  const shellOut = (id: string, stdout: string, exit_code = 0) => ({ type: "shell_output" as const, id, stdout, stderr: "", exit_code });
+  const lots = Array.from({ length: 40 }, (_, i) => `file-${i}.ts`).join("\n");
+
+  it("folds finished commands into one summary; opening it shows rows, and each row opens its output", async () => {
+    render(ChatMessage, { role: "assistant", content: "Done.", toolEvents: [shellCall("a", "ls -la"), shellOut("a", lots), shellCall("b", "grep -rn x ."), shellOut("b", "x"), shellCall("c", "git diff"), shellOut("c", "diff")] });
+    expect(document.body.textContent).not.toContain("file-12.ts");
+    const group = screen.getByRole("button", { name: /Ran 3 commands/ });
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(group);
+    expect(group.getAttribute("aria-expanded")).toBe("true");
+    const row = screen.getByRole("button", { name: /Ran\s*ls -la/ });
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain("file-12.ts");
+    await fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toContain("file-12.ts");
+    await fireEvent.click(row);
+    expect(document.body.textContent).not.toContain("file-12.ts");
+    await fireEvent.click(group);
+    expect(screen.queryByRole("button", { name: /Ran\s*ls -la/ })).toBeNull();
+  });
+
+  it("while streaming: a running command is its own compact row, its output hidden once it lands", async () => {
+    const { rerender } = render(ChatMessage, { role: "assistant", content: "", streaming: true, toolEvents: [shellCall("a", "npm test")] });
+    const row = screen.getByRole("button", { name: /Running\s*npm test/ });
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".spinner")).toBeTruthy();
+    await rerender({ role: "assistant", content: "", streaming: true, toolEvents: [shellCall("a", "npm test"), shellOut("a", lots)] });
+    expect(document.body.textContent).not.toContain("file-12.ts");
+    expect(screen.getByRole("button", { name: /Ran\s*npm test/ })).toBeTruthy();
+    expect(document.querySelector(".spinner")).toBeNull();
+  });
+
+  it("a failed command stays out of the group, marked", () => {
+    render(ChatMessage, { role: "assistant", content: "", toolEvents: [shellCall("a", "ls"), shellOut("a", "x"), shellCall("b", "pwd"), shellOut("b", "/"), shellCall("c", "npm test"), shellOut("c", "1 failing", 1)] });
+    expect(screen.getByRole("button", { name: /Ran 2 commands/ })).toBeTruthy();
+    const failed = screen.getByRole("button", { name: /npm test/ });
+    expect(failed.textContent).toContain("exit 1");
+    expect(failed.querySelector("[aria-label='Failed']")).toBeTruthy();
+  });
+
+  it("an approval card stays open with Allow / Deny next to a folded group", () => {
+    render(ChatMessage, { role: "assistant", content: "", streaming: true, onToolApproval: vi.fn(), toolEvents: [
+      shellCall("a", "ls"), shellOut("a", "x"), shellCall("b", "pwd"), shellOut("b", "/"),
+      { type: "tool_call", id: "w", tool: "write_file", args: { path: "a.txt", content: "hi" }, requires_approval: true, approval_status: "pending" },
+    ] });
+    expect(screen.getByRole("button", { name: /Ran 2 commands/ })).toBeTruthy();
+    expect(screen.getByTestId("approval-details")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
   });
 });
