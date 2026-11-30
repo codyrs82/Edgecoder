@@ -21,6 +21,7 @@
   import CompactionNote from "./CompactionNote.svelte";
   import ContextMeter from "./ContextMeter.svelte";
   import { createFollower, type FollowState } from "../lib/follow-bottom";
+  import { recordHandoff } from "../lib/workstream";
   import { applyCompaction, compactPaidTokensSetting, contextTokens, estimateTokens, historyForModel, isCompactCommand, isPaidChoice, PRE_SEND_SHARE } from "../lib/compaction";
   import { streamPortalChat, streamIdeChat, setIdeChatTurnMode, ideCompact, ideSendToolApproval, agentGitHubToken, portalCreateConversation, getModelPullProgress, isRemoteMode, backendReady } from "../lib/api";
   import type { StreamProgress, ModelPullProgress, IdeStreamEvent } from "../lib/api";
@@ -593,6 +594,8 @@
 
   function finishTurn(content: string, plan = false) {
     const msg = addMessage(conversation, "assistant", content);
+    // Where this chat left off, for the project's other chats (and this one's next session; workstream.ts).
+    recordHandoff(conversation, content);
     // The reply keeps the id it was autosaved under: the saved in-progress copy is replaced.
     if (turnMessageId) msg.id = turnMessageId;
     const last = conversation.messages[conversation.messages.length - 1];

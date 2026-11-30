@@ -4,7 +4,7 @@
 // Nothing syncs while signed out, and a chat claimed by one account never goes to another.
 // The decisions (what changed, how a pull merges) are in chat-sync.ts.
 import {
-  batches, changesToPush, conversationFromServer, fingerprint, mergeFromServer, retryDelayMs, syncable, toSyncMessage,
+  batches, changesToPush, conversationFromServer, fingerprint, handoffFromMeta, mergeFromServer, retryDelayMs, syncable, toSyncMessage,
   type SyncMessage, type SyncRecord, type SyncSource,
 } from "./chat-sync";
 import type { Conversation } from "./types";
@@ -291,6 +291,9 @@ export class ChatCloud {
     const merged = mergeFromServer(local, { title: head.title, updatedAtMs: head.updatedAtMs, messages }, rec);
     await this.deps.local.putRecord({ ...rec, serverUpdatedAt: head.updatedAtMs, pushed: merged.pushed, title: merged.title });
     if (!merged.conversation) return null;
+    // A newer handoff note from the other device (workstream.ts) comes with its messages.
+    const handoff = handoffFromMeta(head.meta);
+    if (handoff && handoff.at > (merged.conversation.handoff?.at ?? 0)) merged.conversation.handoff = handoff;
     await this.deps.local.write(merged.conversation);
     this.deps.onPulled?.(merged.conversation);
     return merged.conversation;
