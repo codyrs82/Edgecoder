@@ -1,0 +1,103 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+/**
+ * Cloud workspaces for the portal server (docs/cloud-workspaces.md, Phase 2): the workspace manager
+ * and the Code failover, or null without a database. Nothing is created unless
+ * CLOUD_FAILOVER_ENABLED=on, CLOUD_WORKSPACES_ENABLED=on, FLY_WORKSPACES_TOKEN and
+ * PORTAL_BOT_SECRETS_KEY are all set.
+ */
+
+import type { Pool } from "pg";
+import type { CloudInference } from "../cloud-bots/runner.js";
+import { BotSecrets } from "../cloud-bots/secrets.js";
+import { failoverConfigFromEnv, type KeyedRows } from "../cloud-failover/service.js";
+import type { ConversationSyncStore } from "../conversation-sync.js";
+import { CodeFailover, type ConversationAccess } from "./code-failover.js";
+import { FlyMachines } from "./fly.js";
+import { workspaceConfigFromEnv } from "./logic.js";
+import { WorkspaceManager } from "./manager.js";
+import { PgWorkspaceStore } from "./store.js";
+
+export interface CloudWorkspacesStore {
+  pool: Pool;
+  conversationSync: Pick<ConversationSyncStore, "pull" | "sync">;
+  getConversationOwner(conversationId: string): Promise<string | null>;
+  isE2EConversation(conversationId: string): Promise<boolean>;
+  chatE2E: { isEnabled(userId: string): Promise<boolean> };
+  getUserById(userId: string): Promise<{ emailVerified?: boolean } | null>;
+}
+
+/** The synced conversations (conversation-sync.ts) as the Code failover reads and appends them. */
+export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "getUserById">): ConversationAccess {
+  return {
+    owner: (id) => store.getConversationOwner(id),
+    // End-to-end encrypted chats (the chat, or the account's setting) stay out of the cloud: the portal can't read them and mustn't write plaintext.
+    isE2E: async (id) => {
+      if (await store.isE2EConversation(id)) return true;
+      const owner = await store.getConversationOwner(id);
+      return owner ? store.chatE2E.isEnabled(owner) : false;
+    },
+    latest: async (userId, id, max) => {
+      const out: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }> = [];
+      let after: { createdAtMs: number; messageId: string } | undefined;
+      for (let page = 0; page < 12; page++) {
+        const p = await store.conversationSync.pull(userId, id, after);
+        if (!p) break;
+        for (const m of p.messages) if (!m.e2e) out.push({ messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.extra });
+        if (out.length > max * 4) out.splice(0, out.length - max);
+        if (!p.next) break;
+        after = p.next;
+      }
+      return out.slice(-max);
+    },
+    append: async (userId, id, messages) => {
+      const nowMs = Date.now();
+      const r = await store.conversationSync.sync({
+        conversationId: id,
+        userId,
+        source: "editor",
+        messages: messages.map((m) => ({ ...m, updatedAtMs: Math.max(nowMs, m.createdAtMs), extra: m.extra ?? null })),
+      });
+      if (!r.ok) throw new Error(`conversation ${r.error}`);
+    },
+  };
+}
+
+export function createCloudWorkspaces(deps: {
+  store: CloudWorkspacesStore | null;
+  rows: KeyedRows | null;
+  inference: CloudInference;
+  githubToken: (userId: string) => Promise<string | null>;
+  /** The account's cSats balance (fetchAccountBalances), null when unknown. */
+  balance: (userId: string) => Promise<number | null>;
+  log: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
+  env?: Record<string, string | undefined>;
+}): { manager: WorkspaceManager; codeFailover: CodeFailover } | null {
+  if (!deps.store || !deps.rows) return null;
+  const env = deps.env ?? process.env;
+  const config = workspaceConfigFromEnv(env);
+  const secrets = BotSecrets.fromEnv(env);
+  const token = env.FLY_WORKSPACES_TOKEN?.trim();
+  const fly = config.enabled && token ? new FlyMachines({ app: config.app, token }) : null;
+  const log = { info: (o: object, m: string) => deps.log.info(o, m), warn: (o: object, m: string) => deps.log.warn(o, m) };
+  const manager = new WorkspaceManager({ config, store: new PgWorkspaceStore(deps.store.pool), fly, secrets, log });
+  const store = deps.store;
+  const codeFailover = new CodeFailover({
+    failover: failoverConfigFromEnv(env),
+    workspacesEnabled: config.enabled,
+    rows: deps.rows,
+    manager,
+    conversations: conversationAccess(store),
+    githubToken: deps.githubToken,
+    secretsEnabled: secrets.enabled,
+    account: async (userId) => {
+      const [user, balance] = await Promise.all([store.getUserById(userId).catch(() => null), deps.balance(userId).catch(() => null)]);
+      return { verified: user?.emailVerified === true, funded: balance !== null && balance >= config.minBalanceCSats };
+    },
+    inference: deps.inference,
+    caps: { sessionCSatsPerDay: config.sessionCSatsPerDay, accountCSatsPerDay: config.accountCSatsPerDay, maxPerAccount: config.maxPerAccount, maxTotal: config.maxTotal },
+    log,
+  });
+  return { manager, codeFailover };
+}

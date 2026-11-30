@@ -1,0 +1,15 @@
+# Cloud workspaces (docs/cloud-workspaces.md, Phase 2): the `edgecoder-workspaces` app.
+#
+# No [http_service] and no machines of its own: the portal creates one machine per workspace
+# through the Machines API (src/portal/cloud-workspaces/manager.ts) with its services, size and
+# env. This file only builds and pushes the image (.github/workflows/deploy-workspaces.yml):
+#   flyctl deploy --config deploy/fly/fly.workspaces.toml --build-only --push --image-label latest
+#
+# Create the app on its own network so it can't reach the portal, coordinators, LND or Postgres
+# over 6PN:  fly apps create edgecoder-workspaces --network workspaces
+app = "edgecoder-workspaces"
+primary_region = "ord"
+
+[build]
+  dockerfile = "../docker/Dockerfile.workspace"
+  ignorefile = "../docker/Dockerfile.workspace.dockerignore"

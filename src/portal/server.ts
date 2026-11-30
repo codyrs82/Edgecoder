@@ -23,7 +23,7 @@ import { registerCoordinatorOpsRoutes } from "./routes/coordinator-ops.js";
 import { registerWalletRoutes } from "./routes/wallet.js";
 import { registerPayoutDestinationRoutes } from "./routes/payout-destination.js"; import { setupAccountSecurity } from "./account-security-setup.js";
 import { createPayoutCallbackClient, registerPayoutCallbackNotifyRoute, registerPayoutCallbackRoutes } from "./routes/payout-callback.js";
-import { registerChatApiRoutes } from "./routes/chat.js"; import { createCloudBots } from "./cloud-bots/setup.js";
+import { registerChatApiRoutes } from "./routes/chat.js"; import { createCloudBots } from "./cloud-bots/setup.js"; import { createCloudWorkspaces } from "./cloud-workspaces/setup.js"; import { portalCloudInference } from "./cloud-bots/inference.js";
 import { registerReviewRoutes } from "./routes/reviews.js";
 import { registerMarketRoutes } from "./routes/market.js";
 import { createLatestAgentVersion, ownMachineModels, registerMachineRoutes } from "./routes/machines.js";
@@ -885,7 +885,7 @@ const marketRouteDeps = { EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, discov
 export type MarketRoutesDeps = typeof marketRouteDeps;
 registerMarketRoutes(app, marketRouteDeps);
 const { service: cloudBots, runner: cloudBotRunner, failover: cloudFailover } = createCloudBots({ pool: store?.pool ?? null, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal, capacity: chatCapacity, ownMachineModels: chatRouteDeps.ownMachineModels, log: app.log, rows: store ?? null, githubToken: async (userId) => (store ? ((await store.getGitHubToken(userId))?.accessToken ?? null) : null) }); // Cloud bots (docs/cloud-bots.md): run here, with no machine
-registerMachineRoutes(app, { PORTAL_SERVICE_TOKEN, EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrlsForPortal: everyCoordinatorUrlWithRegistry, getCurrentUser, store, cloud: cloudBots, failover: cloudFailover, latestAgentVersion: createLatestAgentVersion() }); // Settings > Nodes > Machines (remote model control, routes/machines.ts; with the machines' bots and cloud bots, routes/bots.ts) and Settings > Network (the world view, routes/network-world.ts).
+const cloudWorkspaces = createCloudWorkspaces({ store: store ?? null, rows: store ?? null, inference: portalCloudInference({ PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal, capacity: chatCapacity, ownMachineModels: chatRouteDeps.ownMachineModels }), githubToken: async (userId) => (store ? ((await store.getGitHubToken(userId))?.accessToken ?? null) : null), balance: async (userId) => { const b = await fetchAccountBalances(accountBalanceDeps, userId); return b.complete || b.cSats > 0 ? b.cSats : null; }, log: app.log }); registerMachineRoutes(app, { PORTAL_SERVICE_TOKEN, EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrlsForPortal: everyCoordinatorUrlWithRegistry, getCurrentUser, store, cloud: cloudBots, failover: cloudFailover, codeFailover: cloudWorkspaces?.codeFailover ?? null, latestAgentVersion: createLatestAgentVersion() }); // Cloud workspaces: Code sessions continue in the cloud while their Mac is away (docs/cloud-workspaces.md, Phase 2). Settings > Nodes > Machines (remote model control, routes/machines.ts; with the machines' bots and cloud bots, routes/bots.ts) and Settings > Network (the world view, routes/network-world.ts).
 registerNetworkWorldRoutes(app, { PORTAL_SERVICE_TOKEN, EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrlsForPortal: everyCoordinatorUrl, getCurrentUser }); // every coordinator, the healthy pick first
 // The Wallet screens (web, desktop, iOS): one read-only overview, and a session-bound Lightning top-up.
 registerWalletApiRoutes(app, { ...marketRouteDeps, fallbackNetwork: WALLET_DEFAULT_NETWORK });
@@ -988,7 +988,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       await store.migrate();
     })
     .then(() => app.listen({ port: 4310, host: LISTEN_HOST }).then(async () => (await import("./shutdown.js")).installGracefulShutdown(app))) // a deploy drains streamed calls
-    .then(() => { if (process.env.CLOUD_BOTS_WORKER !== "off") cloudBotRunner?.start(); portalSocial.start(); portalGrowth.start(); return portalAlerting.start(); }) // alerting checks and the cloud bots' worker, scheduler and GitHub poller start once the portal listens
+    .then(() => { if (process.env.CLOUD_BOTS_WORKER !== "off") cloudBotRunner?.start(); if (cloudWorkspaces?.codeFailover.enabled) cloudWorkspaces.codeFailover.start(); portalSocial.start(); portalGrowth.start(); return portalAlerting.start(); }) // alerting checks and the cloud bots' worker, scheduler and GitHub poller start once the portal listens
     .catch((error) => {
       app.log.error(error);
       process.exit(1);

@@ -14,6 +14,9 @@ import { ChatCipher, messageAad, titleAad } from "./chat-crypto.js";
 import { ConversationSyncStore, migrateConversationSync } from "./conversation-sync.js";
 import { CHAT_E2E_PLACEHOLDER, CHAT_E2E_TITLE, ChatE2EStore, migrateChatE2E } from "./chat-e2e.js";
 import { randomUUID } from "node:crypto";
+import { BotSecrets } from "./cloud-bots/secrets.js";
+import { openGithubToken, sealGithubToken, sealGithubTokensAtRest } from "./github-token-seal.js";
+import { migrateCloudWorkspaces } from "./cloud-workspaces/store.js";
 import {
   USER_DELETE_PLAN,
   PENDING_BOTS_KEY_PREFIX,
@@ -312,7 +315,8 @@ CREATE INDEX IF NOT EXISTS idx_portal_conversations_user ON portal_conversations
 export class PortalStore {
   /** Also handed to the shared rate-limit store (security.ts) before routes are declared. */
   /** chatCipher seals chat content and titles at rest (src/portal/chat-crypto.ts, PORTAL_CHAT_KEY). */
-  constructor(readonly pool: Pool, private readonly chatCipher: ChatCipher = ChatCipher.fromEnv()) {}
+  /** botSecrets seals the account's GitHub connection at rest (github-token-seal.ts, PORTAL_BOT_SECRETS_KEY). */
+  constructor(readonly pool: Pool, private readonly chatCipher: ChatCipher = ChatCipher.fromEnv(), private readonly botSecrets: BotSecrets = BotSecrets.fromEnv()) {}
 
   private syncStore?: ConversationSyncStore;
   /** Desktop chat sync (conversation-sync.ts): upsert by message id, index, pull. */
@@ -429,6 +433,10 @@ export class PortalStore {
     await migrateConversationSync(this.pool);
     // End-to-end encrypted chat sync (chat-e2e.ts, docs/chat-e2e.md): new nullable columns and three new tables. Owner approval needed.
     await migrateChatE2E(this.pool);
+    // Cloud workspaces (docs/cloud-workspaces.md, Phase 2): one row per workspace machine. Owner-approved 2026-11-30.
+    await migrateCloudWorkspaces(this.pool);
+    // The GitHub connection sealed at rest with PORTAL_BOT_SECRETS_KEY (github-token-seal.ts). Owner-approved 2026-11-30.
+    await sealGithubTokensAtRest(this.pool, this.botSecrets);
   }
 
   /**
@@ -2548,7 +2556,7 @@ export class PortalStore {
          github_avatar_url = EXCLUDED.github_avatar_url,
          scopes = EXCLUDED.scopes,
          updated_at_ms = EXCLUDED.updated_at_ms`,
-      [input.userId, input.accessToken, input.githubLogin ?? null, input.githubAvatarUrl ?? null, input.scopes ?? null, Date.now()]
+      [input.userId, sealGithubToken(this.botSecrets, input.userId, input.accessToken), input.githubLogin ?? null, input.githubAvatarUrl ?? null, input.scopes ?? null, Date.now()]
     );
   }
 
@@ -2559,8 +2567,11 @@ export class PortalStore {
     );
     const row = result.rows[0];
     if (!row) return null;
+    // Sealed rows open here; plaintext rows (before the migration) read as they are. One that won't open is "not connected".
+    const accessToken = openGithubToken(this.botSecrets, userId, row.access_token);
+    if (!accessToken) return null;
     return {
-      accessToken: row.access_token,
+      accessToken,
       githubLogin: row.github_login ?? null,
       githubAvatarUrl: row.github_avatar_url ?? null,
     };

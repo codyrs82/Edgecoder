@@ -85,6 +85,8 @@ export const USER_DELETE_PLAN: readonly DeleteStep[] = [
   { table: "portal_cloud_bot_messages", column: "user_id", by: "userId" },
   { table: "portal_cloud_bot_runs", column: "user_id", by: "userId" },
   { table: "portal_cloud_bots", column: "user_id", by: "userId" },
+  // Cloud workspaces (src/portal/cloud-workspaces/store.ts): the workspace rows with their sealed bearer secrets.
+  { table: "portal_cloud_workspaces", column: "user_id", by: "userId" },
   // Deletion is refused while machines are enrolled; this only matters for a row added mid-way.
   { table: "portal_node_enrollments", column: "owner_user_id", by: "userId" },
   { table: "portal_users", column: "user_id", by: "userId" }

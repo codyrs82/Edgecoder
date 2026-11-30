@@ -101,6 +101,17 @@ export interface TrustedProject {
   /** Its parent folder's name (tells two "app" folders apart). */
   parent: string;
   branch?: string;
+  /** Its GitHub origin as owner/repo, commits not on any remote, uncommitted changes (cloud workspaces). */
+  remote?: string;
+  ahead?: number;
+  dirty?: boolean;
+}
+
+/** A folder's git facts for the phone and the cloud (no paths, no URLs with credentials). */
+export interface ProjectGitInfo {
+  remote?: string | null;
+  ahead?: number | null;
+  dirty?: boolean | null;
 }
 
 /** Every folder open to the phone that still exists as a directory (full paths: for this computer only). */
@@ -121,15 +132,29 @@ export function projectIdOf(path: string, machineSalt: string): string {
 }
 
 /** The trusted projects with ids for `machineSalt` and, given `branchOf`, each folder's current branch. */
-export function listTrustedProjects(machineSalt: string, branchOf?: (root: string) => string | null): TrustedProject[] {
+export function listTrustedProjects(machineSalt: string, branchOf?: (root: string) => string | null, gitInfoOf?: (root: string) => ProjectGitInfo | null): TrustedProject[] {
   return trustedProjectRoots().map((root) => {
     let branch: string | null = null;
+    let git: ProjectGitInfo | null = null;
     try {
       branch = branchOf?.(root) ?? null;
     } catch {
       branch = null;
     }
-    return { projectId: projectIdOf(root, machineSalt), name: basename(root), parent: basename(dirname(root)), ...(branch ? { branch } : {}) };
+    try {
+      git = gitInfoOf?.(root) ?? null;
+    } catch {
+      git = null;
+    }
+    return {
+      projectId: projectIdOf(root, machineSalt),
+      name: basename(root),
+      parent: basename(dirname(root)),
+      ...(branch ? { branch } : {}),
+      ...(git?.remote && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(git.remote) ? { remote: git.remote } : {}),
+      ...(typeof git?.ahead === "number" && Number.isInteger(git.ahead) && git.ahead >= 0 ? { ahead: git.ahead } : {}),
+      ...(typeof git?.dirty === "boolean" ? { dirty: git.dirty } : {}),
+    };
   });
 }
 

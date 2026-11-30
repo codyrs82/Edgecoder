@@ -28,6 +28,12 @@ kill_timeout = 100
   # portal Postgres as active members. The registry is served only once REGISTRY_SIGNING_KEY_PEM is set
   # (a secret, generated offline).
   REGISTRY_SEEDS = "coord-25bacdd7b3f3:ef50370733f0c02751c1617e6e66eca1bcb641542c82098a3479eac7ef59b3a8@https://coordinator.edgecoder.io=us,coord-b17fb990ea6b:df0500ee7020c4f3ea0676762b8dbe66a4ac7f4820707b00ee17b1cf36637ed9@https://coordinator-eu.edgecoder.io=eu"
+  # Cloud failover (docs/cloud-workspaces.md): "on" lets desktop bits (Phase 1) and, with
+  # CLOUD_WORKSPACES_ENABLED=on, Code sessions (Phase 2) continue in the cloud while their Mac is
+  # away. Workspaces are Fly Machines in CLOUD_WORKSPACES_APP, created with the secret
+  # FLY_WORKSPACES_TOKEN (fly secrets set; a deploy token for that app only).
+  CLOUD_FAILOVER_ENABLED = "on"
+  CLOUD_WORKSPACES_APP = "edgecoder-workspaces"
   # Portal admins (coordinator ops + admin APIs) are not set here. Set the comma-separated
   # allowlist as a secret so it stays out of the repo:
   #   fly secrets set SYSTEM_ADMIN_EMAILS=admin@example.com,ops@example.com -a <portal app>

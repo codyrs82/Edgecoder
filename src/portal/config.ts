@@ -140,6 +140,23 @@ export const portalConfigSchema = z.object({
   CLOUD_FAILOVER_ENABLED: envEnum(["on", "off"]).default("off"),
   CLOUD_FAILOVER_GRACE_MINUTES: envInt(10, { min: 1, max: 1_440 }),
   CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES: envInt(2, { min: 1, max: 1_440 }),
+  // Cloud workspaces (src/portal/cloud-workspaces/, docs/cloud-workspaces.md Phase 2): Code sessions continue on a Fly Machine.
+  CLOUD_WORKSPACES_ENABLED: envEnum(["on", "off"]).default("off"),
+  CLOUD_WORKSPACES_APP: z.string().regex(/^[a-z0-9-]{1,63}$/, { message: "must be a Fly app name" }).default("edgecoder-workspaces"),
+  /** A Fly deploy token for the workspaces app only (fly tokens create deploy -a edgecoder-workspaces). */
+  FLY_WORKSPACES_TOKEN: optStr,
+  CLOUD_WORKSPACES_IMAGE: z.string().default("registry.fly.io/edgecoder-workspaces:latest"),
+  /** Where the portal reaches the executors (default https://<CLOUD_WORKSPACES_APP>.fly.dev, Fly's proxy). */
+  CLOUD_WORKSPACES_EXECUTOR_URL: optStr,
+  CLOUD_WORKSPACES_REGION: z.string().regex(/^[a-z]{3}$/, { message: "must be a Fly region code" }).default("ord"),
+  CLOUD_WORKSPACES_MAX_TOTAL: envInt(20, { min: 0, max: 10_000 }),
+  CLOUD_WORKSPACES_MAX_PER_ACCOUNT: envInt(2, { min: 1, max: 20 }),
+  CLOUD_WORKSPACES_SESSION_CSATS_PER_DAY: envInt(100, { min: 1, max: 1_000_000 }),
+  CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY: envInt(500, { min: 1, max: 10_000_000 }),
+  /** Workspace time, cSats per vCPU-minute of running machine (Fly shared-cpu-2x/2 GB plus a margin; see the docs). */
+  CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE: envNumber(0.2, { min: 0, max: 1_000 }),
+  /** The least balance (cSats) an account needs for a workspace. */
+  CLOUD_WORKSPACES_MIN_BALANCE_CSATS: envInt(100, { min: 0, max: 10_000_000 }),
   // #39: read by chatCapacityOptionsFromEnv (src/portal/chat-capacity.ts); declared here so a bad value stops startup.
   PORTAL_CHAT_CAPACITY_TIMEOUT_MS: envInt(2_000, { min: 100, max: 30_000 }),
   PORTAL_CHAT_CAPACITY_TTL_MS: envInt(15_000, { min: 0, max: 600_000 }),

@@ -2281,6 +2281,14 @@ export const pullBotCloudBranch = (id: string) => fsCall<CloudBranchPull>("POST"
 /** "Not now": forget the ask (the branch stays on GitHub). */
 export const dismissBotCloudBranch = (id: string) => fsCall<{ bot: Bot }>("POST", botPath(id, "/cloud-branch/dismiss"), {}).then((r) => r.bot);
 
+// Cloud workspaces for Code chats (docs/cloud-workspaces.md, Phase 2; code-cloud.ts).
+/** Ask the portal for a Code chat's lease before a turn after being away: ok (with the cloud's hand-back), or 409 cloud_running. */
+export const portalCodeLease = (conversationId: string) =>
+  portalSyncCall<{ ok: boolean; handback?: import("./code-cloud").CloudHandback | null }>("POST", "/portal/api/code/cloud/lease", { conversationId });
+/** Pull a Code chat's edgecoder/cloud/* branch into its project folder (only on a clean checkout). */
+export const pullCodeCloudBranch = (projectRoot: string, branch: string) =>
+  fsCall<{ ok: boolean; branch?: string; message: string; dirty?: string[]; url?: string | null }>("POST", "/v1/ide/code/cloud-branch/pull", { projectRoot, branch });
+
 /** The account's cloud failover switch (portal GET/PUT /portal/api/cloud-failover; docs/cloud-workspaces.md). */
 export interface CloudFailoverSettings {
   serverEnabled: boolean;

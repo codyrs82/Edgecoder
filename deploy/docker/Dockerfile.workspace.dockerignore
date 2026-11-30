@@ -1,0 +1,19 @@
+tests
+desktop
+ios
+site-docs
+docs
+assets
+extensions
+packages
+node_modules
+dist
+.git
+.github
+.claude
+*.md
+
+# local Fly bootstrap output (generated secrets)
+.fly-bootstrap/
+.env
+.env.*

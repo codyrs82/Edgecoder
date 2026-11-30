@@ -145,3 +145,50 @@ export async function pullCloudBranch(root: string, branch: string): Promise<Clo
   }
   return { ok: true, branch, message: `Pulled ${branch}: this folder is on that branch now.` };
 }
+
+// ---- What a Code session's folder has that GitHub doesn't (cloud workspaces, Phase 2) ----
+
+export interface FolderGitInfo {
+  /** owner/repo of the folder's GitHub origin, or null. */
+  remote: string | null;
+  /** Commits on HEAD that aren't on any remote (they can't follow a session to the cloud). */
+  ahead: number | null;
+  /** Uncommitted changes, untracked files included. */
+  dirty: boolean | null;
+}
+
+export async function folderGitInfo(root: string): Promise<FolderGitInfo | null> {
+  if (!existsSync(join(root, ".git"))) return null;
+  const [ahead, status] = await Promise.all([
+    git(root, ["rev-list", "--count", "HEAD", "--not", "--remotes"], [], 10_000),
+    git(root, ["status", "--porcelain=v1", "-unormal"], [], 10_000),
+  ]);
+  return {
+    remote: githubRepoForBit(undefined, root),
+    ahead: ahead.code === 0 && /^\d+$/.test(ahead.out.trim()) ? Number(ahead.out.trim()) : null,
+    dirty: status.code === 0 ? status.out.trim().length > 0 : null,
+  };
+}
+
+/**
+ * A cached, never-blocking `folderGitInfo` for the phone's snapshot (read every few seconds): the
+ * last answer at once, refreshed in the background at most once a minute per folder.
+ */
+export function cachedFolderGitInfo(ttlMs = 60_000, read: (root: string) => Promise<FolderGitInfo | null> = folderGitInfo): (root: string) => FolderGitInfo | null {
+  const cache = new Map<string, { atMs: number; value: FolderGitInfo | null; busy: boolean }>();
+  return (root) => {
+    const hit = cache.get(root);
+    const now = Date.now();
+    if (!hit || (!hit.busy && now - hit.atMs > ttlMs)) {
+      const entry = hit ?? { atMs: 0, value: null, busy: false };
+      entry.busy = true;
+      cache.set(root, entry);
+      void read(root)
+        .then((v) => Object.assign(entry, { value: v, atMs: Date.now() }))
+        .catch(() => Object.assign(entry, { atMs: Date.now() }))
+        .finally(() => (entry.busy = false));
+      if (cache.size > 500) cache.delete(cache.keys().next().value!);
+    }
+    return cache.get(root)?.value ?? null;
+  };
+}

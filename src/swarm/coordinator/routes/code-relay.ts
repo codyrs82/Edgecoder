@@ -13,7 +13,7 @@
 
 import { z } from "zod";
 import { pgStore } from "../../../db/store.js";
-import { CODE_COMMAND_BODY_LIMIT, CODE_CONTROL_ACTIONS, MAX_CODE_PROJECTS, MAX_CODE_SESSIONS, MAX_CODE_SNAPSHOT_BYTES, codeControlRequestSchema, codeRequestPermission, codeRequestTargets, projectIdSchema, type CodeSnapshot } from "../../../common/code-relay.js";
+import { CODE_COMMAND_BODY_LIMIT, CODE_CONTROL_ACTIONS, CODE_PROJECT_REMOTE_RE, MAX_CODE_PROJECTS, MAX_CODE_SESSIONS, MAX_CODE_SNAPSHOT_BYTES, codeControlRequestSchema, codeRequestPermission, codeRequestTargets, projectIdSchema, type CodeSnapshot } from "../../../common/code-relay.js";
 import type { CoordinatorApp } from "../app.js";
 import { identity, coordinatorKeys, securityLog } from "../context.js";
 import { requireAgentSelf, requirePortalServiceToken } from "../auth.js";
@@ -31,8 +31,23 @@ const snapshotSchema = z
     controls: z.enum(["on", "view"]),
     account: accountId,
     generatedAtMs: z.number().int().nonnegative(),
-    // Projects are named by an opaque id and folder names only: nothing else is kept.
-    projects: z.array(z.object({ projectId: projectIdSchema, name: z.string().max(255), parent: z.string().max(255), branch: z.string().max(255).optional() }).strict()).max(MAX_CODE_PROJECTS),
+    // Projects are named by an opaque id and folder names only, plus the GitHub owner/repo of their
+    // origin and how far the Mac is ahead of it (cloud workspaces): nothing else is kept.
+    projects: z
+      .array(
+        z
+          .object({
+            projectId: projectIdSchema,
+            name: z.string().max(255),
+            parent: z.string().max(255),
+            branch: z.string().max(255).optional(),
+            remote: z.string().regex(CODE_PROJECT_REMOTE_RE).optional(),
+            ahead: z.number().int().min(0).max(1_000_000).optional(),
+            dirty: z.boolean().optional()
+          })
+          .strict()
+      )
+      .max(MAX_CODE_PROJECTS),
     sessions: z.array(z.object({ id: z.string().uuid(), projectId: projectIdSchema, title: z.string().max(200), projectName: z.string().max(255) }).passthrough()).max(MAX_CODE_SESSIONS),
     hosting: z.literal("cloud").optional()
   })

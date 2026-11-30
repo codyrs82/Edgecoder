@@ -1,0 +1,215 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+/**
+ * Cloud workspaces for Code sessions, the pure parts (docs/cloud-workspaces.md, Phase 2): settings
+ * from the environment, which sessions can continue in the cloud, caps, cost, the permission mode a
+ * session runs with in the cloud, the lines the session shows, and the workspace's idle rules.
+ */
+
+import { githubRepoOf } from "../cloud-failover/logic.js";
+
+export const WORKSPACE_IDLE_SUSPEND_MS = 10 * 60_000;
+export const WORKSPACE_IDLE_DESTROY_MS = 24 * 60 * 60_000;
+/** The machine size (docs: shared-cpu-2x, 2 GB, 10 GB rootfs). */
+export const WORKSPACE_GUEST = { cpu_kind: "shared", cpus: 2, memory_mb: 2048 } as const;
+export const WORKSPACE_ROOTFS_GB = 10;
+/** The executor's port inside the machine (behind Fly's proxy on 443). */
+export const WORKSPACE_PORT = 8080;
+export const CLOUD_BRANCH_PREFIX = "edgecoder/cloud/";
+
+export interface WorkspaceConfig {
+  enabled: boolean;
+  app: string;
+  /** Where the executors are reached through Fly's proxy (CLOUD_WORKSPACES_EXECUTOR_URL, default https://<app>.fly.dev). */
+  executorUrl: string;
+  /** FLY_WORKSPACES_TOKEN set (never the token itself here). */
+  hasToken: boolean;
+  image: string;
+  region: string;
+  maxTotal: number;
+  maxPerAccount: number;
+  sessionCSatsPerDay: number;
+  accountCSatsPerDay: number;
+  cSatsPerVcpuMinute: number;
+  minBalanceCSats: number;
+}
+
+function int(value: string | undefined, d: number, min: number, max: number): number {
+  const n = Number(value);
+  return value !== undefined && value.trim() !== "" && Number.isFinite(n) && n >= min && n <= max ? Math.floor(n) : d;
+}
+
+export function workspaceConfigFromEnv(env: Record<string, string | undefined> = process.env): WorkspaceConfig {
+  const rate = Number(env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE);
+  const app = /^[a-z0-9-]{1,63}$/.test(env.CLOUD_WORKSPACES_APP ?? "") ? env.CLOUD_WORKSPACES_APP! : "edgecoder-workspaces";
+  const executorUrl = String(env.CLOUD_WORKSPACES_EXECUTOR_URL ?? `https://${app}.fly.dev`).trim();
+  return {
+    enabled: /^(on|true|1|yes)$/i.test(String(env.CLOUD_WORKSPACES_ENABLED ?? "").trim()),
+    app,
+    // Malformed: no executor URL, so no workspace is made (WorkspaceManager.available).
+    executorUrl: /^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/?$/.test(executorUrl) ? executorUrl.replace(/\/$/, "") : "",
+    hasToken: !!env.FLY_WORKSPACES_TOKEN?.trim(),
+    image: env.CLOUD_WORKSPACES_IMAGE?.trim() || "registry.fly.io/edgecoder-workspaces:latest",
+    region: /^[a-z]{3}$/.test(env.CLOUD_WORKSPACES_REGION ?? "") ? env.CLOUD_WORKSPACES_REGION! : "ord",
+    maxTotal: int(env.CLOUD_WORKSPACES_MAX_TOTAL, 20, 0, 10_000),
+    maxPerAccount: int(env.CLOUD_WORKSPACES_MAX_PER_ACCOUNT, 2, 1, 20),
+    sessionCSatsPerDay: int(env.CLOUD_WORKSPACES_SESSION_CSATS_PER_DAY, 100, 1, 1_000_000),
+    accountCSatsPerDay: int(env.CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY, 500, 1, 10_000_000),
+    cSatsPerVcpuMinute: env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE !== undefined && Number.isFinite(rate) && rate >= 0 && rate <= 1_000 ? rate : 0.2,
+    minBalanceCSats: int(env.CLOUD_WORKSPACES_MIN_BALANCE_CSATS, 100, 0, 10_000_000),
+  };
+}
+
+// ---- Which sessions can continue in the cloud ----
+
+/** Why a Code session can't continue in the cloud, checked in this order. */
+export type CodeBlock =
+  | "server_off"
+  | "workspaces_off"
+  | "account_off"
+  | "view_only"
+  | "no_github"
+  | "no_sync"
+  | "e2e"
+  | "no_token"
+  | "github_off"
+  | "unverified"
+  | "unfunded"
+  | "budget"
+  | "account_full"
+  | "service_full";
+
+export const CODE_BLOCK_TEXT: Record<CodeBlock, string> = {
+  server_off: "open EdgeCoder on it to continue",
+  workspaces_off: "open EdgeCoder on it to continue",
+  account_off: "cloud failover is off",
+  view_only: "it shares sessions read-only",
+  no_github: "this folder isn't on GitHub",
+  no_sync: "this session isn't synced to your account",
+  e2e: "this chat is end-to-end encrypted",
+  no_token: "connect GitHub to continue in the cloud",
+  github_off: "cloud GitHub isn't set up on this server",
+  unverified: "verify your email to continue in the cloud",
+  unfunded: "add cSats to continue in the cloud",
+  budget: "today's cloud budget is spent",
+  account_full: "your other sessions are using the cloud",
+  service_full: "the cloud is full right now",
+};
+
+export interface CodeBlockInput {
+  failoverEnabled: boolean;
+  workspacesEnabled: boolean;
+  accountEnabled: boolean;
+  machineControls: "on" | "view" | "off";
+  /** owner/repo of the session's project (its GitHub origin), or null. */
+  repo: string | null;
+  /** The session has a synced conversation on this account (its desktop chat). */
+  synced: boolean;
+  e2e: boolean;
+  hasGithubConnection: boolean;
+  secretsEnabled: boolean;
+  verified: boolean;
+  funded: boolean;
+  /** Today's spend of this session and the account, in cSats. */
+  sessionSpentToday: number;
+  accountSpentToday: number;
+  /** Workspaces the account and the service have now (not counting this session's own). */
+  accountActive: number;
+  totalActive: number;
+  /** This session already has a workspace (caps on count don't apply to it). */
+  hasWorkspace: boolean;
+  config: Pick<WorkspaceConfig, "sessionCSatsPerDay" | "accountCSatsPerDay" | "maxPerAccount" | "maxTotal">;
+}
+
+export function codeBlock(i: CodeBlockInput): CodeBlock | null {
+  if (!i.failoverEnabled) return "server_off";
+  if (!i.workspacesEnabled) return "workspaces_off";
+  if (!i.accountEnabled) return "account_off";
+  if (i.machineControls !== "on") return "view_only";
+  if (!i.repo) return "no_github";
+  if (!i.synced) return "no_sync";
+  if (i.e2e) return "e2e";
+  if (!i.hasGithubConnection) return "no_token";
+  if (!i.secretsEnabled) return "github_off";
+  if (!i.verified) return "unverified";
+  if (!i.funded) return "unfunded";
+  if (i.sessionSpentToday >= i.config.sessionCSatsPerDay || i.accountSpentToday >= i.config.accountCSatsPerDay) return "budget";
+  if (!i.hasWorkspace && i.accountActive >= i.config.maxPerAccount) return "account_full";
+  if (!i.hasWorkspace && i.totalActive >= i.config.maxTotal) return "service_full";
+  return null;
+}
+
+/** owner/repo from a project's reported remote (only github.com counts). */
+export function projectRepo(remote: unknown): string | null {
+  return githubRepoOf(remote);
+}
+
+// ---- Permission modes ----
+
+export type SessionMode = "ask" | "auto-edits" | "plan" | "auto" | "full";
+export const FULL_ACCESS_NOTE = "Full access runs as Auto in the cloud";
+
+/** The mode a session runs with in the cloud: the same, except Full access runs as Auto. */
+export function cloudMode(mode: unknown): Exclude<SessionMode, "full"> {
+  if (mode === "ask" || mode === "auto-edits" || mode === "plan" || mode === "auto") return mode;
+  if (mode === "full") return "auto";
+  return "ask";
+}
+
+/** Whether a file change needs the owner's approval in this mode (plan: never allowed). */
+export function editPolicy(mode: Exclude<SessionMode, "full">): "allow" | "ask" | "refuse" {
+  if (mode === "plan") return "refuse";
+  if (mode === "ask") return "ask";
+  return "allow";
+}
+
+// ---- Lines the session shows ----
+
+/** The cloud's working branch for a session. */
+export function workBranchFor(sessionKey: string): string {
+  const id = sessionKey.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 12) || "session";
+  return `${CLOUD_BRANCH_PREFIX}${id}`;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The first cloud message: where it continues from, and what didn't follow from the Mac. */
+export function continuingText(i: { machineName: string; branch: string | null; ahead?: number; dirty?: boolean; mode?: unknown }): string {
+  const from = i.branch ? `origin/${i.branch}` : "the default branch";
+  const parts = [`Continuing in the cloud while ${i.machineName} is away, from ${from}.`];
+  const ahead = Math.max(0, Math.floor(i.ahead ?? 0));
+  const missing = [ahead > 0 ? plural(ahead, "commit") : "", i.dirty ? "uncommitted changes" : ""].filter(Boolean);
+  if (missing.length) parts.push(`${i.machineName} had ${missing.join(" and ")} that aren't on GitHub, so they aren't here.`);
+  if (i.mode === "full") parts.push(`${FULL_ACCESS_NOTE}.`);
+  return parts.join(" ");
+}
+
+/** What the Mac shows when it takes the session back. */
+export function handbackText(i: { turns: number; commits: number; branch: string }): string {
+  return `Continued in the cloud: ${plural(i.turns, "turn")}, ${plural(i.commits, "commit")} on ${i.branch}`;
+}
+
+// ---- Cost and idle ----
+
+/** cSats for running time at a rate per vCPU-minute (rounded to 3 decimals, like the ledger). */
+export function workspaceCostCSats(runningMs: number, rate: number, vcpus: number = WORKSPACE_GUEST.cpus): number {
+  if (!(runningMs > 0) || !(rate > 0)) return 0;
+  return Math.round((runningMs / 60_000) * vcpus * rate * 1000) / 1000;
+}
+
+export type WorkspaceState = "creating" | "running" | "suspended" | "destroyed";
+
+/** What the sweep does with a workspace: suspend after 10 min idle, destroy after 24 h idle. */
+export function idleAction(i: { state: WorkspaceState; lastUsedAtMs: number; nowMs: number; busy?: boolean }): "suspend" | "destroy" | null {
+  if (i.state === "destroyed") return null;
+  const idle = i.nowMs - i.lastUsedAtMs;
+  if (idle >= WORKSPACE_IDLE_DESTROY_MS) return "destroy";
+  if (!i.busy && i.state === "running" && idle >= WORKSPACE_IDLE_SUSPEND_MS) return "suspend";
+  return null;
+}
+
+/** The UTC day a time falls in (daily caps reset at 00:00 UTC). */
+export function utcDay(ms: number): number {
+  return Math.floor(ms / 86_400_000) * 86_400_000;
+}

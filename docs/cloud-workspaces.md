@@ -1,8 +1,8 @@
 # Cloud workspaces: bits and Code sessions keep going when the Mac is away
 
-Status: design for owner review. Phase 1 (bits, no shell) is built behind `CLOUD_FAILOVER_ENABLED`
-(off by default). Phase 2 (Code sessions with a sandboxed shell) is design only: it needs the
-infrastructure changes listed at the end.
+Status: Phase 1 (bits, no shell) is built behind `CLOUD_FAILOVER_ENABLED` (off by default).
+Phase 2a (Code sessions in a cloud workspace, file tools and git, no shell) is built behind
+`CLOUD_WORKSPACES_ENABLED` (off by default).
 
 ## The rule
 
@@ -35,7 +35,24 @@ Reasons a bit can't fail over, in the order they are checked:
 | `PORTAL_BOT_SECRETS_KEY` is unset on the server | cloud GitHub isn't set up on this server |
 | Today's cloud budget for this bit is spent | today's cloud budget is spent |
 
-Code sessions say "Waiting for <Mac>: open EdgeCoder on it to continue" until Phase 2.
+Code sessions say "Waiting for <Mac>: open EdgeCoder on it to continue" while `CLOUD_WORKSPACES_ENABLED`
+is off. With it on, each session gets its own `runner`, and its reasons are, in order:
+
+| Reason | Text after "Waiting for <Mac>:" |
+| --- | --- |
+| Failover or workspaces off on the server | open EdgeCoder on it to continue |
+| The account turned it off | cloud failover is off |
+| The Mac shares its sessions read-only | it shares sessions read-only |
+| The project folder has no GitHub `origin` | this folder isn't on GitHub |
+| The session has no synced conversation (it doesn't mirror a desktop Code chat) | this session isn't synced to your account |
+| The chat (or the account) uses end-to-end encryption | this chat is end-to-end encrypted |
+| GitHub isn't connected on the account | connect GitHub to continue in the cloud |
+| `PORTAL_BOT_SECRETS_KEY` is unset | cloud GitHub isn't set up on this server |
+| The email isn't verified | verify your email to continue in the cloud |
+| The balance is under `CLOUD_WORKSPACES_MIN_BALANCE_CSATS` | add cSats to continue in the cloud |
+| Today's session or account budget is spent | today's cloud budget is spent |
+| The account has 2 workspaces already | your other sessions are using the cloud |
+| `CLOUD_WORKSPACES_MAX_TOTAL` reached | the cloud is full right now |
 
 ## Failover trigger
 
@@ -121,7 +138,52 @@ count towards the 20-bit limit.
 - **Limits**: 20 messages a minute per account (each portal machine), the shadow's cSat budgets,
   and the cloud bit worker's per-account concurrency.
 
-## Phase 2: cloud workspaces for Code sessions (design)
+## Phase 2: cloud workspaces for Code sessions
+
+Phase 2a is built behind `CLOUD_WORKSPACES_ENABLED` (off by default; it also needs
+`CLOUD_FAILOVER_ENABLED=on`, `FLY_WORKSPACES_TOKEN` and `PORTAL_BOT_SECRETS_KEY`). Where it lives:
+
+| Part | Code |
+| --- | --- |
+| Rules: reasons, caps, cost, modes, the session's lines | `src/portal/cloud-workspaces/logic.ts` |
+| Fly Machines API (create, wait, suspend, start, destroy) | `src/portal/cloud-workspaces/fly.ts` |
+| Workspace manager (one machine per session, bearer secret, idle suspend/destroy, metering) | `src/portal/cloud-workspaces/manager.ts`, table `portal_cloud_workspaces` (`store.ts`) |
+| Agent loop for a cloud turn (tools over HTTP, commit and push after the turn) | `src/portal/cloud-workspaces/agent.ts` |
+| Code failover (lease under `code` in the account's failover row, messages, reads, approvals, hand-back) | `src/portal/cloud-workspaces/code-failover.ts`, wired in `src/portal/routes/code.ts` |
+| Tool executor, push helper, egress proxy (in the image) | `src/workspace/` |
+| Image, nftables, entrypoint | `deploy/docker/Dockerfile.workspace`, `docker/workspace/` |
+| Mac: `ahead`/`dirty`/`remote` per project, `chatId` per session, Pull for Code chats | `src/apps/ide/cloud-branch.ts`, `code-remote.ts`, `provider-server.ts` |
+| Desktop: lease ask before a turn after being away, the hand-back with Pull | `desktop/src/lib/code-cloud.ts`, `CodeCloudAsk.svelte`, `EditorChatPanel.svelte` |
+
+How it runs, in short:
+
+- **Which conversation.** A session continues in the cloud through its synced conversation: the
+  desktop Code chat it mirrors (`chatId` in the session summary). Sessions without one (started
+  from the phone and never opened on the Mac) wait for the Mac. End-to-end encrypted chats too.
+- **A message while the Mac is away** goes into that conversation (`ranIn: "cloud"`, `via`) and
+  waits in the account's failover row (`codeQueue`) for the message grace period (2 min). Then the
+  sweep takes the session's lease (`code[<conversation id>]`, compare-and-set, new epoch), opens or
+  resumes the session's workspace, writes the first line ("Continuing in the cloud while MAW-MB-02 is
+  away, from origin/feature-x. MAW-MB-02 had 2 commits and uncommitted changes that aren't on
+  GitHub, so they aren't here.") and runs the turn in the portal. Each tool call is one HTTP call to
+  the workspace. After a turn that changed files the cloud commits and pushes to
+  `edgecoder/cloud/<session id, 12 chars>`.
+- **While the cloud holds it** the web and the iPhone read the session from the conversation
+  (`snapshot` and `messages` commands are answered by the portal, ids `cloud-…`), answer its
+  approvals (Manual mode) and Stop it. Other commands (mode, undo, plan) answer "change it on the
+  Mac when it's back".
+- **Hand-back.** When the Mac is online again (the sweep, every 30 s) or the desktop asks for the
+  lease, a running turn is stopped at its next step; then "Continued in the cloud: N turns, M
+  commits on edgecoder/cloud/<id>" goes into the conversation with `cloudHandback`, the workspace
+  is destroyed and the lease deleted. The desktop shows that line above the composer with **Pull**
+  (`POST /v1/ide/code/cloud-branch/pull`, the bits' pull flow, clean checkouts only) and **Not now**.
+- **The Mac asks first.** Before a Code turn after being away (the app just started, slept, or was
+  offline), the desktop calls `POST /portal/api/code/cloud/lease` with the chat's id, directly with
+  its signed-in session (the channel chat sync already uses; decided over a new coordinator action).
+  A 409 `cloud_running` makes it wait for the cloud's turn to stop (up to ~30 s); a portal it can't
+  reach never blocks the Mac. This closes the gap Phase 1 leaves.
+- **Approvals.** A file change in Manual mode records the pending call in the lease; the web or the
+  iPhone answers it (`approve`); no answer in 10 minutes refuses it.
 
 ### Shape
 
@@ -188,6 +250,14 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
 
 - Billed in cSats to the owner, like cloud bits: model calls as today, plus workspace time at a
   published rate per vCPU-minute (cost plus margin, from Fly's price for the size above).
+  Built: `CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE`, default **0.2**. Fly's shared-cpu-2x with 2 GB
+  is about $11.39 a month, $0.00013 per vCPU-minute, 0.13 cSats at 1 cSat = 1 sat and $100k/BTC;
+  0.2 adds about 50% for the rootfs, the proxy and the idle minutes before a suspend. A running
+  workspace costs 0.4 cSats a minute (24 an hour); suspended time is free. Running time is metered
+  by the sweep and counts with the turn's model spend towards the daily caps.
+  **Not yet debited**: workspace time is recorded per workspace (`cost_csats`, `day_csats`) and
+  enforced by the caps, but taking it from the wallet needs a coordinator ledger route for portal
+  charges (an economy change for owner approval). Model calls are billed by the coordinators as today.
 - Caps: per session (default 100 cSats a day), per account (default 500 cSats a day and 2 workspaces
   at once), and `CLOUD_WORKSPACES_MAX_TOTAL` across the service. At a cap the status says "Waiting
   for MAW-MB-02: today's cloud budget is spent".
@@ -203,9 +273,9 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
   `.github/` changes are refused, as for cloud bits, so a pushed branch can't change CI with
   repository secrets.
 - Logs carry workspace and session ids, not file contents or tokens.
-- To add to `docs/security/agent-threat-model.md` when Phase 2 starts: the workspace executor as a
-  new trust boundary (portal ↔ workspace bearer secret), the GitHub token in the push helper, and the
-  egress proxy.
+- The workspace executor as a trust boundary (portal ↔ workspace bearer secret), the GitHub token
+  in the push helper and the egress proxy are in `docs/security/agent-threat-model.md`
+  ("Cloud workspaces").
 
 ## Rollout
 
@@ -213,7 +283,9 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
    Mac handback. `CLOUD_FAILOVER_ENABLED=on` on the portal turns it on; owner test accounts first.
    The coordinator must be deployed before the Mac apps that send `cloud_handback` results (it
    validates the action).
-2. **Phase 2a**: workspace infra, Code sessions in the cloud with file tools and git (no shell).
+2. **Phase 2a** (built, #725): workspace infra, Code sessions in the cloud with file tools and git
+   (no shell). Deploy order: coordinators before Mac apps that send `remote`/`ahead`/`dirty` (an
+   older coordinator refuses them; the agent then falls back to the older project shape).
 3. **Phase 2b**: sandboxed shell and package installs.
 4. **Phase 3**: bits use workspaces too (shell in the cloud), so a bit does the same work in both
    places.
@@ -224,7 +296,8 @@ Phase 1 changes no protected path: it stores leases in keyed rows of `portal_onb
 in the existing cloud bit tables. Turning it on is an environment change (`CLOUD_FAILOVER_ENABLED=on`
 in `deploy/fly/fly.portal.toml` `[env]` or `fly secrets set`).
 
-Phase 2 needs:
+Phase 2 needs (all approved by the owner on 2026-11-30 and made in #725; `CLOUD_FAILOVER_ENABLED`
+is in `fly.portal.toml` as `off`, and `FLY_WORKSPACES_TOKEN` is set by the owner):
 
 | Path | Change |
 | --- | --- |
@@ -241,5 +314,8 @@ Phase 2 needs:
 2. Grace period: 10 minutes, or shorter for a message (a person is waiting) than for a schedule?
 3. Phase 1 runs with the account's GitHub sign-in token (`repo` scope). Is that acceptable, or should
    failover use a GitHub App installation token scoped to one repository?
-4. Workspace price per vCPU-minute, and the default per-account daily cap.
+4. Workspace price per vCPU-minute, and the default per-account daily cap. (Built with 0.2 cSats and
+   500 cSats a day as env defaults; see Costs.)
 5. Should a returning Mac pull `edgecoder/cloud/*` automatically when its checkout is clean?
+   (Built: never automatic, as for bits.)
+6. Debiting workspace time from the wallet needs a portal-charge route on the coordinators' ledger.

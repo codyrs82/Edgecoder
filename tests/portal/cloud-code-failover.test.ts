@@ -1,0 +1,291 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import type { ChatPiece } from "../../src/inference-api/types.js";
+import type { CloudInference } from "../../src/portal/cloud-bots/runner.js";
+import { BotSecrets } from "../../src/portal/cloud-bots/secrets.js";
+import { parseAccountState } from "../../src/portal/cloud-failover/logic.js";
+import type { KeyedRows } from "../../src/portal/cloud-failover/service.js";
+import { CodeFailover, type CodeMachineLike, type ConversationAccess } from "../../src/portal/cloud-workspaces/code-failover.js";
+import { FlyMachines, type FetchLike } from "../../src/portal/cloud-workspaces/fly.js";
+import { workspaceConfigFromEnv } from "../../src/portal/cloud-workspaces/logic.js";
+import { WorkspaceManager } from "../../src/portal/cloud-workspaces/manager.js";
+import { MemoryWorkspaceStore } from "../../src/portal/cloud-workspaces/store.js";
+
+const MIN = 60_000;
+const SESSION = "11111111-2222-4333-8444-555555555555";
+const CHAT = "chat-1234abcd";
+
+class MemoryRows implements KeyedRows {
+  rows = new Map<string, { state: unknown; version: number }>();
+  async getKeyedRow(key: string) {
+    const r = this.rows.get(key);
+    return r ? structuredClone(r) : null;
+  }
+  async compareAndSetKeyedRow(key: string, expected: number | null, state: unknown, nowMs: number) {
+    const cur = this.rows.get(key);
+    if (expected === null ? !!cur : cur?.version !== expected) return null;
+    const version = expected === null ? nowMs : Math.max(nowMs, expected + 1);
+    this.rows.set(key, { state: structuredClone(state), version });
+    return version;
+  }
+  async listKeyedRows(prefix: string) {
+    return [...this.rows.entries()].filter(([k]) => k.startsWith(prefix)).map(([key, r]) => ({ key, ...structuredClone(r) }));
+  }
+}
+
+class MemoryConversations implements ConversationAccess {
+  convs = new Map<string, { owner: string; e2e: boolean; messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }> }>();
+  async owner(id: string) {
+    return this.convs.get(id)?.owner ?? null;
+  }
+  async isE2E(id: string) {
+    return this.convs.get(id)?.e2e ?? false;
+  }
+  async latest(_u: string, id: string, max: number) {
+    return (this.convs.get(id)?.messages ?? []).slice(-max);
+  }
+  async append(_u: string, id: string, msgs: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra?: Record<string, unknown> | null }>) {
+    const c = this.convs.get(id);
+    if (!c) throw new Error("not_found");
+    for (const m of msgs) c.messages.push({ ...m, extra: m.extra ?? null });
+  }
+}
+
+/** Fly and the executor in one fake (see cloud-workspaces-manager.test.ts). */
+function fakeFly(log: string[]) {
+  const machines = new Map<string, { env: Record<string, string>; files: Record<string, string> }>();
+  let n = 0;
+  const fetch: FetchLike = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : {};
+    const reply = (status: number, json: unknown) => ({ status, json: async () => json, text: async () => JSON.stringify(json) });
+    const m = /\/machines(?:\/([^/?]+))?(?:\/(\w+))?/.exec(url);
+    if (url.startsWith("https://api.machines.dev") && m) {
+      if (init.method === "POST" && !m[1]) {
+        const id = `m${++n}`;
+        machines.set(id, { env: body.config.env, files: {} });
+        log.push("fly:create");
+        return reply(200, { id, state: "created" });
+      }
+      if (init.method === "DELETE") {
+        machines.delete(m[1]);
+        log.push("fly:destroy");
+      }
+      return reply(200, {});
+    }
+    const mach = machines.get(init.headers["fly-force-instance-id"]);
+    if (!mach || createHash("sha256").update(init.headers.authorization.slice(7)).digest("hex") !== mach.env.WORKSPACE_TOKEN_SHA256) return reply(401, { error: "unauthorized" });
+    const route = new URL(url).pathname;
+    log.push(`exec:${route}`);
+    if (route === "/v1/clone") return reply(200, { head: "abc", branch: body.workBranch });
+    if (route === "/v1/write") {
+      mach.files[body.path] = body.content;
+      return reply(200, { path: body.path, bytes: body.content.length, created: true });
+    }
+    if (route === "/v1/git/commit") return reply(200, { committed: true, sha: "def" });
+    if (route === "/v1/git/push") return reply(200, { pushed: true, branch: "edgecoder/cloud/x", commits: 1 });
+    return reply(404, { error: "not_found" });
+  };
+  return { fetch, machines };
+}
+
+function inference(turns: ChatPiece[][]): CloudInference {
+  return {
+    async open() {
+      return {
+        where: "Fake",
+        backend: async function* () {
+          for (const p of turns.shift() ?? [{ delta: "Done." }, { done: true, cSatsSpent: 0.5 }]) yield p;
+        },
+      };
+    },
+  };
+}
+
+function machine(over: Partial<CodeMachineLike> = {}, mode = "auto-edits"): CodeMachineLike {
+  return {
+    agentId: "agent-mac",
+    name: "MAW-MB-02",
+    online: false,
+    controls: "on",
+    updatedAtMs: 0,
+    projects: [{ projectId: "0123456789abcdef", branch: "feature-x", remote: "acme/site", ahead: 2, dirty: true }],
+    sessions: [{ sessionId: SESSION, projectId: "0123456789abcdef", title: "Fix the header", status: "idle", updatedAtMs: 0, pendingApprovals: 0, startedFrom: "mac", mode, chatId: CHAT }],
+    ...over,
+  };
+}
+
+function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string } = {}) {
+  let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const now = () => clock;
+  const log: string[] = [];
+  const fly = fakeFly(log);
+  const rows = new MemoryRows();
+  const conversations = new MemoryConversations();
+  conversations.convs.set(CHAT, { owner: "u1", e2e: !!opts.e2e, messages: [{ messageId: "m1", role: "user", content: "Make the header blue", createdAtMs: clock - 60 * MIN, extra: null }, { messageId: "m2", role: "assistant", content: "Done on the Mac.", createdAtMs: clock - 59 * MIN, extra: null }] });
+  const config = workspaceConfigFromEnv({ CLOUD_WORKSPACES_ENABLED: "on", FLY_WORKSPACES_TOKEN: "fly-token" });
+  const store = new MemoryWorkspaceStore();
+  const manager = new WorkspaceManager({ config, store, fly: new FlyMachines({ app: config.app, token: "fly-token", fetch: fly.fetch }), secrets: new BotSecrets(Buffer.alloc(32, 3)), fetch: fly.fetch, now });
+  const failover = new CodeFailover({
+    failover: { enabled: true, graceMs: 10 * MIN, messageGraceMs: 2 * MIN },
+    workspacesEnabled: true,
+    rows,
+    manager,
+    conversations,
+    githubToken: async () => "gho_token",
+    secretsEnabled: true,
+    account: async () => ({ verified: opts.verified ?? true, funded: opts.funded ?? true }),
+    inference: inference([...(opts.turns ?? [])]),
+    caps: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
+    now,
+  });
+  let mac = machine({ updatedAtMs: clock - MIN }, opts.mode);
+  failover.attach({ machinesFor: async () => [mac] });
+  const state = async () => parseAccountState((await rows.getKeyedRow("cloudfailover:u1"))?.state);
+  return {
+    failover, rows, conversations, store, log, state, now,
+    tick: (ms: number) => (clock += ms),
+    mac: () => mac,
+    setMac: (m: Partial<CodeMachineLike>) => (mac = { ...mac, ...m }),
+    messages: () => conversations.convs.get(CHAT)!.messages,
+    send: (text: string) => failover.command("u1", mac, "message", { sessionId: SESSION, text, via: "iphone" }),
+  };
+}
+
+const writeTurn: ChatPiece[][] = [
+  [{ toolCalls: [{ function: { name: "write_file", arguments: { path: "src/header.css", content: "h1 { color: blue }" } } }] } as ChatPiece, { done: true, cSatsSpent: 1 }],
+  [{ delta: "Made the header blue in src/header.css." }, { done: true, cSatsSpent: 1 }],
+];
+
+describe("Code sessions in the cloud: the lease", () => {
+  it("a message while the Mac is away waits for the grace period, then the cloud takes the lease and runs the turn", async () => {
+    const t = setup({ turns: writeTurn });
+    const sent = await t.send("Now make it bold");
+    expect(sent).toMatchObject({ status: 202, body: { commandId: `cloud-msg-${SESSION}` } });
+    expect((await t.state()).codeQueue?.[CHAT]).toMatchObject({ agentId: "agent-mac", sessionId: SESSION });
+    expect((await t.state()).code).toBeUndefined();
+    const status = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
+    expect(status.state).toBe("grace");
+    expect(status.text).toMatch(/continues in the cloud in 1 min/);
+
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    const s = await t.state();
+    expect(s.codeQueue).toBeUndefined();
+    expect(s.code?.[CHAT]).toMatchObject({ holder: "cloud", agentId: "agent-mac", sessionId: SESSION, turns: 1, commits: 1, pendingAtMs: null, workBranch: "edgecoder/cloud/11111111-222", repo: "acme/site", branch: "feature-x" });
+    const msgs = t.messages();
+    expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "user", "system", "assistant"]);
+    expect(msgs[2].extra).toMatchObject({ ranIn: "cloud", via: "iphone" });
+    expect(msgs[3].content).toBe("Continuing in the cloud while MAW-MB-02 is away, from origin/feature-x. MAW-MB-02 had 2 commits and uncommitted changes that aren't on GitHub, so they aren't here.");
+    expect(msgs[4]).toMatchObject({ role: "assistant", content: "Made the header blue in src/header.css." });
+    expect(msgs[4].extra).toMatchObject({ ranIn: "cloud", usage: { cSats: 2 } });
+    expect(t.log).toEqual(expect.arrayContaining(["fly:create", "exec:/v1/clone", "exec:/v1/write", "exec:/v1/git/commit", "exec:/v1/git/push"]));
+    expect((await t.failover.statuses("u1", [t.mac()])).get(SESSION)!.state).toBe("cloud");
+  });
+
+  it("the Mac comes back: the hand-back goes into the chat, the workspace is destroyed and the lease deleted", async () => {
+    const t = setup({ turns: writeTurn });
+    await t.send("Now make it bold");
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    t.setMac({ online: true, updatedAtMs: t.now() });
+    await t.failover.sweep();
+    expect((await t.state()).code).toBeUndefined();
+    const last = t.messages().at(-1)!;
+    expect(last).toMatchObject({ role: "system", content: "Continued in the cloud: 1 turn, 1 commit on edgecoder/cloud/11111111-222" });
+    expect(last.extra).toMatchObject({ ranIn: "cloud", cloudNotice: "handback", cloudHandback: { turns: 1, commits: 1, branch: "edgecoder/cloud/11111111-222", repo: "acme/site" } });
+    expect(t.log).toContain("fly:destroy");
+    expect(await t.store.countLive("u1")).toBe(0);
+  });
+
+  it("the Mac asks for the lease before a turn: 409 while a cloud turn runs, then the hand-back", async () => {
+    const t = setup({ turns: writeTurn });
+    await t.send("Now make it bold");
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    // A turn running on some portal machine.
+    const row = (await t.rows.getKeyedRow("cloudfailover:u1"))!;
+    const st = parseAccountState(row.state);
+    st.code![CHAT].turn = { id: "t1", startedAtMs: t.now(), untilMs: t.now() + 60_000 };
+    await t.rows.compareAndSetKeyedRow("cloudfailover:u1", row.version, st, t.now());
+    const busy = await t.failover.leaseAsk("u1", CHAT);
+    expect(busy).toMatchObject({ status: 409, body: { error: "cloud_running" } });
+    expect((await t.state()).code?.[CHAT].cancel).toBe(true);
+    // The turn stopped (its lease ran out).
+    t.tick(2 * MIN);
+    const ok = await t.failover.leaseAsk("u1", CHAT);
+    expect(ok.status).toBe(200);
+    expect(ok.body.handback).toMatchObject({ turns: 1, commits: 1, branch: "edgecoder/cloud/11111111-222", text: "Continued in the cloud: 1 turn, 1 commit on edgecoder/cloud/11111111-222" });
+    expect((await t.state()).code).toBeUndefined();
+    // Nothing held: the next ask is a plain ok.
+    expect(await t.failover.leaseAsk("u1", CHAT)).toEqual({ status: 200, body: { ok: true } });
+  });
+
+  it("while the cloud holds the session, the web reads it from the conversation (snapshot and messages)", async () => {
+    const t = setup({ turns: writeTurn });
+    await t.send("Now make it bold");
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    const find = async () => ({ machine: t.mac(), session: t.mac().sessions[0] });
+    const snap = await t.failover.command("u1", t.mac(), "snapshot", { sessionId: SESSION });
+    expect(snap).toEqual({ status: 202, body: { commandId: `cloud-snap-${SESSION}` } });
+    const r = await t.failover.result("u1", `cloud-snap-${SESSION}`, find);
+    expect(r!.body.status).toBe("done");
+    const data = r!.body.result as any;
+    expect(data.session).toMatchObject({ id: SESSION, mode: "auto-edits", cloud: true, running: false });
+    expect(data.tail.at(-1)).toMatchObject({ role: "assistant", by: "remote" });
+    // Another account can't read it.
+    expect((await t.failover.result("u2", `cloud-snap-${SESSION}`, find))!.status).toBe(404);
+  });
+
+  it("Full access runs as Auto in the cloud", async () => {
+    const t = setup({ mode: "full" });
+    await t.send("Go on");
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    expect(t.messages().find((m) => m.role === "system")!.content).toContain("Full access runs as Auto in the cloud");
+    const r = await t.failover.result("u1", `cloud-snap-${SESSION}`, async () => ({ machine: t.mac(), session: t.mac().sessions[0] }));
+    expect((r!.body.result as any).session.mode).toBe("auto");
+  });
+
+  it("Plan mode makes no file changes in the cloud (no commit, no push)", async () => {
+    const t = setup({ mode: "plan", turns: [...writeTurn] });
+    await t.send("Go on");
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    expect(t.log).not.toContain("exec:/v1/write");
+    expect(t.log).not.toContain("exec:/v1/git/push");
+    expect((await t.state()).code?.[CHAT].commits).toBe(0);
+  });
+});
+
+describe("Code sessions in the cloud: who can", () => {
+  it("an end-to-end encrypted chat stays on the Mac", async () => {
+    const t = setup({ e2e: true });
+    expect(await t.send("hi")).toBeNull();
+    const st = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
+    expect(st).toMatchObject({ state: "waiting", text: "Waiting for MAW-MB-02: this chat is end-to-end encrypted" });
+  });
+
+  it("verified and funded accounts only", async () => {
+    expect((await setup({ verified: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: verify your email to continue in the cloud");
+    expect((await setup({ funded: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: add cSats to continue in the cloud");
+  });
+
+  it("a folder that isn't on GitHub can't fail over", async () => {
+    const t = setup();
+    const m = machine({ projects: [{ projectId: "0123456789abcdef", branch: "main" }] });
+    expect((await t.failover.statuses("u1", [m])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: this folder isn't on GitHub");
+  });
+
+  it("an online Mac gets its commands as before", async () => {
+    const t = setup();
+    t.setMac({ online: true });
+    expect(await t.send("hi")).toBeNull();
+  });
+});

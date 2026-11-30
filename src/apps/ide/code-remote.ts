@@ -44,7 +44,7 @@ import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, type CodeImage 
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
-import { isProjectOpenToPhone, listTrustedProjects, projectIdOf, trustedRootForId, type TrustedProject } from "./workspace-trust.js";
+import { isProjectOpenToPhone, listTrustedProjects, projectIdOf, trustedRootForId, type ProjectGitInfo, type TrustedProject } from "./workspace-trust.js";
 
 /** A pending command longer than this is shown cut and must be approved on the Mac. */
 export const MAX_APPROVABLE_COMMAND_BYTES = 4 * 1024;
@@ -75,6 +75,8 @@ export interface RemoteSessionSummary {
   remoteModes?: true;
   /** What "Allow for this session" answers let run without asking in this session ("npm test commands"). */
   allowances?: string[];
+  /** The desktop Code chat it mirrors (the account's synced conversation id). */
+  chatId?: string;
 }
 
 export interface RemoteMessage {
@@ -188,6 +190,8 @@ function summaryOf(hub: SessionHub, s: SessionData, salt: string): RemoteSession
     updatedAt: s.updatedAt,
     images: true,
     remoteModes: true,
+    // The desktop Code chat this session mirrors: its synced conversation (cloud workspaces continue it).
+    ...(s.chatId ? { chatId: s.chatId } : {}),
     ...(() => {
       const labels = hub.allowanceLabels(s.id).slice(0, 20).map((l) => scrubPaths(cap(l, 120), s.projectRoot));
       return labels.length ? { allowances: labels } : {};
@@ -268,8 +272,8 @@ export function remoteSessionSnapshot(hub: SessionHub, s: SessionData, salt: str
 }
 
 /** The phone's overview: the trusted projects and the sessions `account` may see. */
-export function codeRemoteSnapshot(hub: SessionHub, account: string, salt: string, branch?: (root: string) => string | null, now = Date.now()): CodeRemoteSnapshot {
-  const projects = listTrustedProjects(salt, branch).slice(0, 200);
+export function codeRemoteSnapshot(hub: SessionHub, account: string, salt: string, branch?: (root: string) => string | null, now = Date.now(), gitInfo?: (root: string) => ProjectGitInfo | null): CodeRemoteSnapshot {
+  const projects = listTrustedProjects(salt, branch, gitInfo).slice(0, 200);
   let sessions = visible(hub, account).slice(0, MAX_REMOTE_SESSIONS).map((s) => summaryOf(hub, s, salt));
   const size = () => Buffer.byteLength(JSON.stringify({ projects, sessions }));
   while (sessions.length && size() > MAX_SNAPSHOT_BYTES) sessions = sessions.slice(0, -1);
@@ -328,6 +332,8 @@ export interface CodeRemoteDeps {
   machineSalt: () => string;
   /** A folder's current branch (null outside git). */
   branch?: (root: string) => string | null;
+  /** A folder's GitHub origin, commits not on any remote and uncommitted changes (cloud workspaces; cached by the caller). */
+  gitInfo?: (root: string) => ProjectGitInfo | null;
 }
 
 const FULL_ON_CREATE: CodeRemoteOutcome = { status: "refused", error: "full_after_create", message: "Start the session first, then turn on Full access in it (it asks you to confirm)." };
@@ -461,7 +467,7 @@ export function registerCodeRemoteRoutes(app: FastifyInstance, hub: SessionHub, 
     if (!q.success) return reply.status(400).send({ status: "refused", error: "malformed" });
     const signedIn = await deps.account().catch(() => null);
     if (!signedIn || signedIn !== q.data.account) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
-    return codeRemoteSnapshot(hub, signedIn, deps.machineSalt(), deps.branch);
+    return codeRemoteSnapshot(hub, signedIn, deps.machineSalt(), deps.branch, Date.now(), deps.gitInfo);
   });
   // A message may carry images (CODE_COMMAND_BODY_LIMIT; each image is checked again by codeImagesSchema).
   app.post("/v1/ide/code/remote/command", { bodyLimit: CODE_COMMAND_BODY_LIMIT }, async (req, reply) => {

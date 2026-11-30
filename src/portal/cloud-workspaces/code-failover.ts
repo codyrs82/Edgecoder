@@ -1,0 +1,640 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+/**
+ * Code sessions continue in a cloud workspace while their Mac is away (docs/cloud-workspaces.md,
+ * Phase 2). Off unless CLOUD_FAILOVER_ENABLED and CLOUD_WORKSPACES_ENABLED are both on.
+ *
+ * - A message from the web or the iPhone to a session whose Mac is away is added to the session's
+ *   synced conversation (#689) and waits for the message grace period; then the cloud takes the
+ *   session's lease (the bits' compare-and-set row, `cloudfailover:<userId>`, under `code`) and runs
+ *   the turn here in the portal, with the tools in the session's own workspace (manager.ts).
+ *   Turns are appended to the same conversation with `ranIn: "cloud"`.
+ * - While the cloud holds the lease the web and the iPhone read the session from that conversation
+ *   (snapshot, messages) and answer its approvals here; nothing reaches the Mac.
+ * - The Mac comes back: a running turn stops at its next step, then the conversation gets the
+ *   hand-back ("Continued in the cloud: N turns, M commits on edgecoder/cloud/<id>", which the
+ *   desktop shows with Pull), the workspace is destroyed and the lease deleted. The desktop also
+ *   asks for the lease before running a turn after being away (leaseAsk), so there's no gap.
+ * - No API starts a workspace directly: only this failover does, for verified, funded accounts,
+ *   within the caps (logic.ts codeBlock).
+ */
+
+import { randomUUID } from "node:crypto";
+import type { RemoteToolStep } from "../../common/bot-relay.js";
+import type { CloudInference } from "../cloud-bots/runner.js";
+import { failoverDue, LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
+import { FAILOVER_KEY_PREFIX, type FailoverConfig, type KeyedRows } from "../cloud-failover/service.js";
+import { parseAccountState, emptyAccountState, DEFAULT_MESSAGE_GRACE_MS } from "../cloud-failover/logic.js";
+import { runCloudTurn, type TurnOutcome } from "./agent.js";
+import { cloudMode, codeBlock, continuingText, handbackText, projectRepo, workBranchFor, type CodeBlock, CODE_BLOCK_TEXT, utcDay } from "./logic.js";
+import type { WorkspaceManager } from "./manager.js";
+import type { WorkspaceRow } from "./store.js";
+
+/** A machine's Code view as the portal builds it (routes/code.ts codeMachineView), the fields used here. */
+export interface CodeMachineLike {
+  agentId: string;
+  name: string;
+  online: boolean;
+  controls: "off" | "view" | "on";
+  updatedAtMs: number;
+  projects: Array<{ projectId: string; branch?: string; remote?: string; ahead?: number; dirty?: boolean }>;
+  sessions: Array<{ sessionId: string; projectId: string; title: string; status: string; updatedAtMs: number; pendingApprovals: number; startedFrom: string; mode?: string; chatId?: string }>;
+}
+type SessionLike = CodeMachineLike["sessions"][number];
+
+/** The synced conversations (conversation-sync.ts), as this service uses them. */
+export interface ConversationAccess {
+  owner(conversationId: string): Promise<string | null>;
+  isE2E(conversationId: string): Promise<boolean>;
+  /** The newest messages, oldest first. */
+  latest(userId: string, conversationId: string, max: number): Promise<Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }>>;
+  append(userId: string, conversationId: string, messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra?: Record<string, unknown> | null; inProgress?: boolean }>): Promise<void>;
+}
+
+export interface CodeFailoverDeps {
+  failover: FailoverConfig;
+  workspacesEnabled: boolean;
+  rows: KeyedRows;
+  manager: WorkspaceManager | null;
+  conversations: ConversationAccess;
+  githubToken: (userId: string) => Promise<string | null>;
+  secretsEnabled: boolean;
+  /** Verified email and a balance of at least CLOUD_WORKSPACES_MIN_BALANCE_CSATS. */
+  account: (userId: string) => Promise<{ verified: boolean; funded: boolean }>;
+  inference: CloudInference;
+  caps: { sessionCSatsPerDay: number; accountCSatsPerDay: number; maxPerAccount: number; maxTotal: number };
+  now?: () => number;
+  log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
+}
+
+export interface CodeFailoverIo {
+  /** The account's machines with their Code snapshots (the coordinators' view). */
+  machinesFor(userId: string): Promise<CodeMachineLike[]>;
+}
+
+export interface Answer {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const APPROVAL_WAIT_MS = 10 * 60_000;
+const HISTORY_MESSAGES = 40;
+const HISTORY_CHARS = 60_000;
+const TAIL_MESSAGES = 12;
+const CLOUD_CMD_PREFIX = "cloud-";
+
+/** The conversation a session syncs to: its desktop chat, else its own id. */
+export const sessionKeyOf = (s: { sessionId: string; chatId?: string }) => s.chatId || s.sessionId;
+
+class StopTurn extends Error {}
+
+export class CodeFailover {
+  private readonly now: () => number;
+  private io: CodeFailoverIo | null = null;
+  private sweeping = false;
+  private readonly sent = new Map<string, number[]>();
+  /** Turns running on this portal machine, by conversation id. */
+  private readonly running = new Map<string, Promise<void>>();
+  /** Per-conversation facts that rarely change (synced, e2e), for a minute. */
+  private readonly convCache = new Map<string, { atMs: number; owner: string | null; e2e: boolean }>();
+  private readonly accountCache = new Map<string, { atMs: number; verified: boolean; funded: boolean; github: boolean }>();
+
+  constructor(private readonly d: CodeFailoverDeps) {
+    this.now = d.now ?? Date.now;
+  }
+
+  get enabled(): boolean {
+    return this.d.failover.enabled && this.d.workspacesEnabled && !!this.d.manager?.available;
+  }
+
+  private get messageGraceMs(): number {
+    return Math.min(this.d.failover.graceMs, this.d.failover.messageGraceMs ?? DEFAULT_MESSAGE_GRACE_MS);
+  }
+
+  attach(io: CodeFailoverIo): void {
+    this.io = io;
+  }
+
+  /** Wait for this machine's turns (tests, shutdown). */
+  async idle(): Promise<void> {
+    while (this.running.size) await Promise.allSettled([...this.running.values()]);
+  }
+
+  // ---- The account's row ----
+
+  private key(userId: string) {
+    return FAILOVER_KEY_PREFIX + userId;
+  }
+
+  private async load(userId: string): Promise<{ state: FailoverAccountState; version: number | null }> {
+    const row = await this.d.rows.getKeyedRow(this.key(userId)).catch(() => null);
+    return row ? { state: parseAccountState(row.state), version: row.version } : { state: emptyAccountState(), version: null };
+  }
+
+  /** Change the row with compare-and-set, retried a few times; returns the saved state or null. */
+  private async mutate(userId: string, fn: (s: FailoverAccountState) => FailoverAccountState | null): Promise<FailoverAccountState | null> {
+    for (let i = 0; i < 5; i++) {
+      const { state, version } = await this.load(userId);
+      const next = fn(state);
+      if (!next) return null;
+      const v = await this.d.rows.compareAndSetKeyedRow(this.key(userId), version, next, this.now()).catch(() => null);
+      if (v !== null) return next;
+    }
+    return null;
+  }
+
+  private async lease(userId: string, key: string): Promise<CodeLease | null> {
+    return (await this.load(userId)).state.code?.[key] ?? null;
+  }
+
+  private patchLease(userId: string, key: string, epoch: number, patch: Partial<CodeLease>): Promise<FailoverAccountState | null> {
+    return this.mutate(userId, (s) => {
+      const cur = s.code?.[key];
+      if (!cur || cur.epoch !== epoch) return null;
+      return { ...s, code: { ...s.code, [key]: { ...cur, ...patch } } };
+    });
+  }
+
+  // ---- Status ----
+
+  private async conv(conversationId: string): Promise<{ owner: string | null; e2e: boolean }> {
+    const hit = this.convCache.get(conversationId);
+    if (hit && this.now() - hit.atMs < 60_000) return hit;
+    const [owner, e2e] = await Promise.all([this.d.conversations.owner(conversationId).catch(() => null), this.d.conversations.isE2E(conversationId).catch(() => false)]);
+    const v = { atMs: this.now(), owner, e2e };
+    this.convCache.set(conversationId, v);
+    if (this.convCache.size > 5_000) this.convCache.delete(this.convCache.keys().next().value!);
+    return v;
+  }
+
+  private async eligible(userId: string): Promise<{ verified: boolean; funded: boolean; github: boolean }> {
+    const hit = this.accountCache.get(userId);
+    if (hit && this.now() - hit.atMs < 60_000) return hit;
+    const [a, token] = await Promise.all([this.d.account(userId).catch(() => ({ verified: false, funded: false })), this.d.githubToken(userId).catch(() => null)]);
+    const v = { ...a, github: !!token };
+    this.accountCache.set(userId, { atMs: this.now(), ...v });
+    if (this.accountCache.size > 5_000) this.accountCache.delete(this.accountCache.keys().next().value!);
+    return v;
+  }
+
+  /** Why this session can't continue in the cloud, or null. */
+  async blockFor(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike): Promise<CodeBlock | null> {
+    const key = sessionKeyOf(s);
+    const project = m.projects.find((p) => p.projectId === s.projectId);
+    const quick = codeBlock({
+      failoverEnabled: this.d.failover.enabled, workspacesEnabled: this.d.workspacesEnabled && !!this.d.manager?.available, accountEnabled: state.enabled,
+      machineControls: m.controls, repo: projectRepo(project?.remote), synced: true, e2e: false, hasGithubConnection: true, secretsEnabled: this.d.secretsEnabled,
+      verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
+    });
+    if (quick) return quick;
+    const [c, acct] = await Promise.all([this.conv(key), this.eligible(userId)]);
+    const token = acct.github;
+    const mgr = this.d.manager!;
+    const [spent, counts, live] = await Promise.all([mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key)]);
+    return codeBlock({
+      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: projectRepo(project?.remote),
+      synced: c.owner === userId, e2e: c.e2e, hasGithubConnection: !!token, secretsEnabled: this.d.secretsEnabled,
+      verified: acct.verified, funded: acct.funded, sessionSpentToday: spent.session, accountSpentToday: spent.account,
+      accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: this.d.caps,
+    });
+  }
+
+  /** `runner` for each session of these machines (by session id). */
+  async statuses(userId: string, machines: CodeMachineLike[]): Promise<Map<string, RunnerStatus>> {
+    const out = new Map<string, RunnerStatus>();
+    const { state } = await this.load(userId);
+    const nowMs = this.now();
+    for (const m of machines) {
+      for (const s of m.sessions) {
+        const key = sessionKeyOf(s);
+        const lease = state.code?.[key];
+        const block = m.online || lease ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
+        const st = runnerStatus({
+          machineName: m.name, online: m.online, lastHeardMs: m.updatedAtMs || null, nowMs, graceMs: this.messageGraceMs, messageGraceMs: this.messageGraceMs,
+          pendingMessage: !!state.codeQueue?.[key], block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
+        });
+        // The session's own reason (CodeBlock), in the same words as bits.
+        out.set(s.sessionId, block ? { ...st, text: `Waiting for ${m.name || "your Mac"}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never } : st);
+      }
+    }
+    return out;
+  }
+
+  // ---- Commands from the web and the iPhone ----
+
+  /**
+   * A command for a session while its Mac is away (or while the cloud holds it). null: not the
+   * cloud's (the caller sends it to the Mac as before).
+   */
+  async command(userId: string, m: CodeMachineLike, action: string, args: Record<string, unknown>): Promise<Answer | null> {
+    if (!this.enabled) return null;
+    const sessionId = typeof args.sessionId === "string" ? args.sessionId : null;
+    const s = sessionId ? m.sessions.find((x) => x.sessionId === sessionId) : undefined;
+    if (!s) return null;
+    const key = sessionKeyOf(s);
+    const { state } = await this.load(userId);
+    const lease = state.code?.[key];
+    if (m.online) {
+      if (!lease) return null;
+      // The Mac is back: hand back first; while the cloud's turn is still stopping, wait.
+      if (lease.turn && lease.turn.untilMs > this.now()) {
+        await this.patchLease(userId, key, lease.epoch, { cancel: true });
+        if (action === "message") return { status: 409, body: { error: "cloud_running", message: "A turn is finishing in the cloud. Try again in a moment." } };
+        return null;
+      }
+      await this.handBack(userId, key, lease, m).catch(() => undefined);
+      return null;
+    }
+    const status = (await this.statuses(userId, [m])).get(s.sessionId);
+    if (!lease && !status?.canMessage) return null;
+    const id = (kind: string) => `${CLOUD_CMD_PREFIX}${kind}-${s.sessionId}`;
+    switch (action) {
+      case "snapshot":
+      case "messages":
+        return { status: 202, body: { commandId: id(action === "snapshot" ? "snap" : "msgs") } };
+      case "message":
+        return this.message(userId, m, s, String(args.text ?? ""), typeof args.via === "string" ? args.via : "web");
+      case "approve": {
+        if (!lease?.approval || lease.approval.callId !== args.callId) return { status: 409, body: { error: "no_approval", message: "Nothing is waiting for that approval." } };
+        await this.patchLease(userId, key, lease.epoch, { approval: { ...lease.approval, answer: args.approved === true } });
+        return { status: 202, body: { commandId: id("done") } };
+      }
+      case "cancel": {
+        if (lease) await this.patchLease(userId, key, lease.epoch, { cancel: true });
+        return { status: 202, body: { commandId: id("done") } };
+      }
+      default:
+        return { status: 409, body: { error: "in_cloud", message: "This session is running in the cloud; change it on the Mac when it's back." } };
+    }
+  }
+
+  /** The result of a cloud command id (GET /portal/api/code/commands/cloud-…). */
+  async result(userId: string, commandId: string, findSession: (sessionId: string) => Promise<{ machine: CodeMachineLike; session: SessionLike } | null>): Promise<Answer | null> {
+    const m = /^cloud-(snap|msgs|msg|done)-([0-9a-f-]{36})$/.exec(commandId);
+    if (!m) return null;
+    if (m[1] === "done") return { status: 200, body: { status: "done", result: { ok: true } } };
+    if (m[1] === "msg") return { status: 200, body: { status: "done", result: { queued: true, cloud: true } } };
+    const found = await findSession(m[2]);
+    if (!found) return { status: 404, body: { error: "unknown_command" } };
+    const key = sessionKeyOf(found.session);
+    if ((await this.conv(key)).owner !== userId) return { status: 404, body: { error: "unknown_command" } };
+    const { state } = await this.load(userId);
+    const lease = state.code?.[key] ?? null;
+    const items = await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : 50);
+    if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { items } } };
+    return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, !!state.codeQueue?.[key]) } };
+  }
+
+  private async tail(userId: string, key: string, n: number) {
+    const msgs = await this.d.conversations.latest(userId, key, n);
+    return msgs.map((x) => ({
+      id: x.messageId,
+      role: x.role === "system" ? ("event" as const) : x.role,
+      content: x.content.length > 4_000 ? `${x.content.slice(0, 3_999)}…` : x.content,
+      at: x.createdAtMs,
+      ...(x.extra?.ranIn === "cloud" ? { by: "remote" as const } : {}),
+      ...(typeof x.extra?.turnId === "string" ? { turnId: x.extra.turnId } : {}),
+      ...(Array.isArray(x.extra?.steps) ? { steps: (x.extra!.steps as RemoteToolStep[]).slice(0, 50) } : {}),
+    }));
+  }
+
+  /** The session as the web and the iPhone read it (code-remote.ts RemoteSessionSnapshot), from the conversation. */
+  private snapshot(m: CodeMachineLike, s: SessionLike, lease: CodeLease | null, tail: unknown[], queued: boolean) {
+    const nowMs = this.now();
+    const turn = lease?.turn && lease.turn.untilMs > nowMs ? lease.turn : null;
+    const waiting = lease?.approval && lease.approval.answer === undefined ? lease.approval : null;
+    return {
+      session: { id: s.sessionId, title: s.title, projectId: s.projectId, model: "auto", mode: cloudMode(s.mode), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs, cloud: true },
+      seq: nowMs,
+      running: turn ? { turnId: turn.id, text: turn.activity ? `${turn.activity}…` : "", steps: [] } : null,
+      pending: waiting ? [{ callId: waiting.callId, tool: waiting.tool, detail: waiting.detail, approvable: true }] : [],
+      queue: [],
+      tail,
+      machineName: m.name,
+    };
+  }
+
+  /** A message from the web or the phone: into the conversation, then run when the grace period is over. */
+  private async message(userId: string, m: CodeMachineLike, s: SessionLike, text: string, via: string): Promise<Answer> {
+    const nowMs = this.now();
+    const recent = (this.sent.get(userId) ?? []).filter((t) => nowMs - t < 60_000);
+    if (recent.length >= 20) return { status: 429, body: { error: "rate_limited", message: "Too many messages; try again in a minute." } };
+    this.sent.set(userId, [...recent, nowMs]);
+    if (this.sent.size > 10_000) this.sent.delete(this.sent.keys().next().value!);
+    const key = sessionKeyOf(s);
+    await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "user", content: text.slice(0, 32_000), createdAtMs: nowMs, extra: { ranIn: "cloud", via: via === "iphone" ? "iphone" : "web" } }]);
+    await this.mutate(userId, (st) => {
+      const lease = st.code?.[key];
+      if (lease) return { ...st, code: { ...st.code, [key]: { ...lease, pendingAtMs: nowMs } } };
+      return { ...st, codeQueue: { ...st.codeQueue, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: st.codeQueue?.[key]?.atMs ?? nowMs } } };
+    });
+    if (failoverDue({ nowMs, lastHeardMs: m.updatedAtMs || null, graceMs: this.d.failover.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: true })) {
+      await this.takeOver(userId, m, s).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_code_takeover_failed"));
+    }
+    return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}msg-${s.sessionId}` } };
+  }
+
+  // ---- Taking over, running turns, handing back ----
+
+  private async takeOver(userId: string, m: CodeMachineLike, s: SessionLike): Promise<void> {
+    const key = sessionKeyOf(s);
+    const { state } = await this.load(userId);
+    if (!state.code?.[key] && (await this.blockFor(userId, state, m, s))) return;
+    const project = m.projects.find((p) => p.projectId === s.projectId);
+    const repo = projectRepo(project?.remote);
+    if (!repo) return;
+    const nowMs = this.now();
+    const saved = await this.mutate(userId, (st) => {
+      const queued = st.codeQueue?.[key];
+      const cur = st.code?.[key];
+      const codeQueue = { ...st.codeQueue };
+      delete codeQueue[key];
+      if (cur) return { ...st, codeQueue, code: { ...st.code, [key]: { ...cur, untilMs: nowMs + LEASE_TTL_MS, pendingAtMs: cur.pendingAtMs ?? queued?.atMs ?? null } } };
+      const epoch = st.epoch + 1;
+      const lease: CodeLease = {
+        holder: "cloud", epoch, sinceMs: nowMs, untilMs: nowMs + LEASE_TTL_MS, agentId: m.agentId, sessionId: s.sessionId, machineName: m.name,
+        repo, branch: project?.branch ?? null, workBranch: workBranchFor(s.sessionId), mode: s.mode ?? "ask", turns: 0, commits: 0, pendingAtMs: queued?.atMs ?? nowMs,
+      };
+      return { ...st, epoch, codeQueue, code: { ...st.code, [key]: lease } };
+    });
+    if (!saved) return;
+    this.d.log?.info({ userId, agentId: m.agentId, sessionId: s.sessionId, epoch: saved.code![key].epoch }, "cloud_code_takeover");
+    this.startTurn(userId, key, m);
+  }
+
+  private startTurn(userId: string, key: string, m: CodeMachineLike): void {
+    if (this.running.has(key)) return;
+    const p = this.runTurn(userId, key, m)
+      .catch((err) => this.d.log?.warn({ err: (err as Error).message.slice(0, 200) }, "cloud_code_turn_crashed"))
+      .finally(() => this.running.delete(key));
+    this.running.set(key, p);
+  }
+
+  private async say(userId: string, key: string, role: "assistant" | "system", content: string, extra: Record<string, unknown>): Promise<void> {
+    await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role, content, createdAtMs: this.now(), extra: { ranIn: "cloud", ...extra } }]);
+  }
+
+  /** One turn for the waiting message(s), on this portal machine. */
+  private async runTurn(userId: string, key: string, m: CodeMachineLike): Promise<void> {
+    const turnId = randomUUID();
+    const startMs = this.now();
+    // Claim the turn: only when none is running anywhere and a message waits.
+    const claimed = await this.mutate(userId, (st) => {
+      const cur = st.code?.[key];
+      if (!cur || cur.pendingAtMs === null || cur.cancel || (cur.turn && cur.turn.untilMs > startMs)) return null;
+      return { ...st, code: { ...st.code, [key]: { ...cur, turn: { id: turnId, startedAtMs: startMs, untilMs: startMs + LEASE_TTL_MS } } } };
+    });
+    const lease = claimed?.code?.[key];
+    if (!lease) return;
+    const epoch = lease.epoch;
+    const mgr = this.d.manager!;
+    const ac = new AbortController();
+    let workspace: WorkspaceRow | null = null;
+    let spent = 0;
+    let outcome: TurnOutcome | null = null;
+    let stopped = "";
+    const finish = async (patch: Partial<CodeLease>) => {
+      await this.mutate(userId, (st) => {
+        const cur = st.code?.[key];
+        if (!cur || cur.epoch !== epoch) return null;
+        // A message that came in during the turn keeps it pending for the next one.
+        const pendingAtMs = cur.pendingAtMs !== null && cur.pendingAtMs > startMs ? cur.pendingAtMs : null;
+        return { ...st, code: { ...st.code, [key]: { ...cur, ...patch, pendingAtMs, turn: null, approval: null, cancel: false } } };
+      });
+    };
+    try {
+      const token = await this.d.githubToken(userId).catch(() => null);
+      if (!token) throw new StopTurn("GitHub isn't connected on your account, so the cloud can't open the repository.");
+      const opened = await mgr.open({ userId, sessionKey: key, repo: lease.repo, branch: lease.branch, workBranch: lease.workBranch, leaseEpoch: epoch, token });
+      if (!opened.ok) throw new StopTurn(opened.message);
+      workspace = opened.workspace;
+      if (!lease.noted) {
+        const projectId = m.sessions.find((x) => sessionKeyOf(x) === key)?.projectId;
+        const project = m.projects.find((p) => p.projectId === projectId);
+        await this.say(userId, key, "system", continuingText({ machineName: lease.machineName, branch: lease.branch, ahead: project?.ahead, dirty: project?.dirty, mode: lease.mode }), { cloudNotice: "continuing", workBranch: lease.workBranch });
+        await this.patchLease(userId, key, epoch, { noted: true });
+      }
+      const spentBefore = await mgr.spentToday(userId, key);
+      const budgetLeft = () => Math.min(this.d.caps.sessionCSatsPerDay - spentBefore.session, this.d.caps.accountCSatsPerDay - spentBefore.account) - spent;
+      if (budgetLeft() <= 0) throw new StopTurn("Today's cloud budget is spent. It resets at 00:00 UTC.");
+      const opened2 = await this.d.inference.open({ userId, compute: "auto", signal: ac.signal, maxCSats: () => Math.max(0, budgetLeft()) });
+      if ("error" in opened2) throw new StopTurn(opened2.error);
+      const history = modelHistory(await this.d.conversations.latest(userId, key, HISTORY_MESSAGES));
+      const ws = workspace;
+      let lastBeat = 0;
+      const check = async (activity?: string) => {
+        if (ac.signal.aborted) throw new StopTurn(stopped || "Stopped.");
+        const nowMs = this.now();
+        if (nowMs - lastBeat < 5_000 && !activity) return;
+        lastBeat = nowMs;
+        const cur = await this.lease(userId, key);
+        if (!cur || cur.epoch !== epoch) {
+          stopped = "The session went back to its Mac.";
+          ac.abort();
+          throw new StopTurn(stopped);
+        }
+        if (cur.cancel) {
+          stopped = "Stopped.";
+          ac.abort();
+          throw new StopTurn(stopped);
+        }
+        if (budgetLeft() <= 0) {
+          stopped = "Today's cloud budget is spent.";
+          ac.abort();
+          throw new StopTurn(stopped);
+        }
+        await this.patchLease(userId, key, epoch, { untilMs: nowMs + LEASE_TTL_MS, turn: { id: turnId, startedAtMs: startMs, untilMs: nowMs + LEASE_TTL_MS, ...(activity ? { activity } : {}) } });
+      };
+      const approve = async (call: { callId: string; tool: string; detail: string }) => {
+        await this.patchLease(userId, key, epoch, { approval: { ...call, askedAtMs: this.now() } });
+        const until = this.now() + APPROVAL_WAIT_MS;
+        while (this.now() < until) {
+          await new Promise((r) => setTimeout(r, 2_000));
+          await check();
+          const cur = await this.lease(userId, key);
+          const a = cur?.approval;
+          if (a && a.callId === call.callId && a.answer !== undefined) {
+            await this.patchLease(userId, key, epoch, { approval: null });
+            return a.answer;
+          }
+        }
+        await this.patchLease(userId, key, epoch, { approval: null });
+        return false;
+      };
+      const backend = opened2.backend;
+      outcome = await runCloudTurn({
+        history,
+        mode: cloudMode(lease.mode),
+        fullAccess: lease.mode === "full",
+        machineName: lease.machineName,
+        repo: lease.repo,
+        branch: lease.workBranch,
+        workspace: { call: (route, body) => mgr.call(ws, route, body) },
+        backend: async function* (req, signal) {
+          for await (const p of backend(req, signal)) {
+            if ("done" in p) spent += p.cSatsSpent ?? 0;
+            yield p;
+          }
+        },
+        approve,
+        check,
+        signal: ac.signal,
+      });
+      // Commit and push what the turn changed (the push helper takes only edgecoder/cloud/*).
+      let commits = 0;
+      if (outcome.changed && !ac.signal.aborted) {
+        const firstLine = history.filter((h) => h.role === "user").pop()?.content.split("\n")[0].slice(0, 72) || "Changes from EdgeCoder in the cloud";
+        const c = await mgr.call<{ committed: boolean }>(ws, "/v1/git/commit", { message: `${firstLine}\n\nMade in the cloud while ${lease.machineName} was away.` }).catch((err) => ({ committed: false, error: (err as Error).message }));
+        if (c.committed) {
+          const pushed = await mgr.call<{ commits: number }>(ws, "/v1/git/push", { token }).catch((err) => ({ commits: -1, error: (err as Error).message }));
+          if (pushed.commits >= 0) commits = 1;
+          else outcome.text += `\n\n_The changes are committed in the cloud but couldn't be pushed: ${(pushed as { error?: string }).error ?? "push failed"}._`;
+        } else if ((c as { error?: string }).error) outcome.text += `\n\n_The changes couldn't be committed: ${(c as { error?: string }).error}._`;
+      }
+      const reply = outcome.text || (outcome.failed ? `I couldn't finish this turn in the cloud: ${outcome.failed}` : stopped ? `_${stopped}_` : "");
+      if (reply) await this.say(userId, key, "assistant", reply, { turnId, steps: outcome.steps, usage: { cSats: Number(spent.toFixed(3)) } });
+      await mgr.addModelCost(ws.id, spent);
+      const cur = await this.lease(userId, key);
+      await finish({ turns: (cur?.turns ?? lease.turns) + 1, commits: (cur?.commits ?? lease.commits) + commits });
+    } catch (err) {
+      const why = err instanceof StopTurn ? err.message : "The turn failed.";
+      if (!(err instanceof StopTurn)) this.d.log?.warn({ err: (err as Error).message.slice(0, 200) }, "cloud_code_turn_failed");
+      if (!outcome) await this.say(userId, key, "assistant", `I couldn't continue in the cloud: ${why}`, { turnId, failed: true }).catch(() => undefined);
+      if (workspace && spent > 0) await mgr.addModelCost(workspace.id, spent).catch(() => undefined);
+      await finish({}).catch(() => undefined);
+    }
+  }
+
+  /** The Mac is back: hand-back message (with the branch), workspace destroyed, lease deleted. */
+  private async handBack(userId: string, key: string, lease: CodeLease, m: CodeMachineLike | null): Promise<{ turns: number; commits: number; branch: string } | null> {
+    const released = await this.mutate(userId, (st) => {
+      const cur = st.code?.[key];
+      if (!cur || cur.epoch !== lease.epoch || (cur.turn && cur.turn.untilMs > this.now())) return null;
+      const code = { ...st.code };
+      delete code[key];
+      return { ...st, code };
+    });
+    if (!released) return null;
+    await this.d.manager?.destroyForSession(userId, key).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_workspace_destroy_failed"));
+    const summary = { turns: lease.turns, commits: lease.commits, branch: lease.workBranch };
+    if (lease.turns > 0) {
+      await this.say(userId, key, "system", handbackText(summary), {
+        cloudNotice: "handback",
+        cloudHandback: { epoch: lease.epoch, turns: lease.turns, commits: lease.commits, branch: lease.workBranch, repo: lease.repo, ...(m ? { machine: m.name } : {}) },
+      }).catch(() => undefined);
+    }
+    this.d.log?.info({ userId, sessionId: lease.sessionId, epoch: lease.epoch, turns: lease.turns, commits: lease.commits }, "cloud_code_handback");
+    return summary;
+  }
+
+  /**
+   * The desktop asks before it runs a turn after being away: ok (with the hand-back when the cloud
+   * had the session), or 409 while a cloud turn is still stopping.
+   */
+  async leaseAsk(userId: string, conversationId: string): Promise<Answer> {
+    if (!this.d.failover.enabled) return { status: 200, body: { ok: true } };
+    const { state } = await this.load(userId);
+    if (state.codeQueue?.[conversationId]) {
+      await this.mutate(userId, (st) => {
+        if (!st.codeQueue?.[conversationId]) return null;
+        const codeQueue = { ...st.codeQueue };
+        delete codeQueue[conversationId];
+        return { ...st, codeQueue };
+      });
+    }
+    const lease = state.code?.[conversationId];
+    if (!lease) return { status: 200, body: { ok: true } };
+    if (lease.turn && lease.turn.untilMs > this.now()) {
+      await this.patchLease(userId, conversationId, lease.epoch, { cancel: true });
+      return { status: 409, body: { error: "cloud_running", message: "A turn is finishing in the cloud. Try again in a moment.", retryAfterMs: 5_000 } };
+    }
+    const handback = await this.handBack(userId, conversationId, lease, null);
+    if (!handback) return { status: 409, body: { error: "cloud_running", message: "A turn is finishing in the cloud. Try again in a moment.", retryAfterMs: 5_000 } };
+    return { status: 200, body: { ok: true, handback: handback.turns > 0 ? { ...handback, repo: lease.repo, text: handbackText(handback) } : null } };
+  }
+
+  // ---- The sweep ----
+
+  async sweepAccount(userId: string): Promise<void> {
+    if (!this.io) return;
+    const { state, version } = await this.load(userId);
+    if (version === null || (!state.code && !state.codeQueue)) return;
+    const machines = await this.io.machinesFor(userId);
+    const byAgent = new Map(machines.map((m) => [m.agentId, m]));
+    const nowMs = this.now();
+    for (const [key, lease] of Object.entries(state.code ?? {})) {
+      const m = byAgent.get(lease.agentId) ?? null;
+      const s = m?.sessions.find((x) => sessionKeyOf(x) === key);
+      if (!m || m.online || !s) {
+        // Back (or gone): stop a running turn, then hand back.
+        if (lease.turn && lease.turn.untilMs > nowMs) await this.patchLease(userId, key, lease.epoch, { cancel: true });
+        else await this.handBack(userId, key, lease, m);
+        continue;
+      }
+      const renewed = await this.patchLease(userId, key, lease.epoch, { untilMs: nowMs + LEASE_TTL_MS });
+      const cur = renewed?.code?.[key];
+      if (cur && cur.pendingAtMs !== null && !(cur.turn && cur.turn.untilMs > nowMs) && !cur.cancel) this.startTurn(userId, key, m);
+      if (cur?.cancel && !(cur.turn && cur.turn.untilMs > nowMs)) await this.patchLease(userId, key, lease.epoch, { cancel: false });
+    }
+    for (const [key, q] of Object.entries(state.codeQueue ?? {})) {
+      const m = byAgent.get(q.agentId);
+      const s = m?.sessions.find((x) => x.sessionId === q.sessionId);
+      if (!m || !s || m.online) {
+        // The Mac came back within the grace period (the message is in the conversation) or the session is gone.
+        await this.mutate(userId, (st) => {
+          if (!st.codeQueue?.[key]) return null;
+          const codeQueue = { ...st.codeQueue };
+          delete codeQueue[key];
+          return { ...st, codeQueue };
+        });
+        continue;
+      }
+      if (failoverDue({ nowMs, lastHeardMs: m.updatedAtMs || null, graceMs: this.d.failover.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: true })) {
+        await this.takeOver(userId, m, s).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_code_takeover_failed"));
+      }
+    }
+  }
+
+  async sweep(limit = 500): Promise<void> {
+    if (!this.enabled || !this.io || this.sweeping) return;
+    this.sweeping = true;
+    try {
+      for (const r of await this.d.rows.listKeyedRows(FAILOVER_KEY_PREFIX, limit)) {
+        const userId = r.key.slice(FAILOVER_KEY_PREFIX.length);
+        const st = parseAccountState(r.state);
+        if (!userId || (!st.code && !st.codeQueue)) continue;
+        await this.sweepAccount(userId).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_code_sweep_failed"));
+      }
+      await this.d.manager?.sweep((ws) => [...this.running.keys()].includes(ws.sessionKey));
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
+  start(intervalMs = 30_000): () => void {
+    const t = setInterval(() => void this.sweep().catch(() => undefined), intervalMs);
+    t.unref?.();
+    return () => clearInterval(t);
+  }
+
+  /** Today's day start (for callers showing the caps). */
+  today(): number {
+    return utcDay(this.now());
+  }
+}
+
+/** The conversation as the model sees it: user and assistant turns within a budget; notices left out. */
+export function modelHistory(items: Array<{ role: string; content: string; extra?: Record<string, unknown> | null }>): Array<{ role: "user" | "assistant"; content: string }> {
+  const out: Array<{ role: "user" | "assistant"; content: string }> = [];
+  let used = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const m = items[i];
+    if (m.role !== "user" && m.role !== "assistant") continue;
+    used += m.content.length;
+    if (out.length > 0 && used > HISTORY_CHARS) break;
+    out.unshift({ role: m.role, content: m.content });
+  }
+  while (out.length && out[0].role === "assistant") out.shift();
+  return out;
+}

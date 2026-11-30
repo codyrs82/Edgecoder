@@ -55,6 +55,10 @@ The owner's three goals: an agent install must not be a path to
    relayed through the coordinator. No direct agent-to-agent trust exists apart from
    coordinator-mediated identities.
 6. **Buyer → worker.** Buyer-supplied prompts and code run on workers, inside the sandbox for code.
+7. **Portal ↔ cloud workspace.** A Code session whose Mac is away continues in a workspace, one Fly
+   Machine per session ([Cloud workspaces](#cloud-workspaces)). The portal calls the workspace's
+   tool executor through Fly's proxy with a per-workspace bearer secret; the workspace never calls
+   the portal and isn't a mesh node.
 
 ## Entry points the agent touches
 
@@ -310,6 +314,52 @@ They keep running on the Mac, with its folder and tools.
   approvals while the Mac is online, within the bot's allowed tools and budget. The mitigation is
   `AGENT_BOT_RELAY=view`. Snapshots (conversation tails) sit in coordinator memory. They are
   readable by the coordinator's operator, like the inference traffic the coordinator already relays.
+
+## Cloud workspaces
+
+A Code session whose Mac has been away for the message grace period continues on EdgeCoder's
+servers ([docs/cloud-workspaces.md](../cloud-workspaces.md), Phase 2; off unless
+`CLOUD_WORKSPACES_ENABLED=on`). The agent loop, model calls, billing and budgets stay in the portal
+(`src/portal/cloud-workspaces/`); a workspace machine only runs tools (`src/workspace/`).
+
+- **Portal → workspace (the new boundary).** Each workspace has its own bearer secret: 32 random
+  bytes, sealed in the portal database with `PORTAL_BOT_SECRETS_KEY` and bound to the workspace id.
+  The machine gets only its SHA-256 (`WORKSPACE_TOKEN_SHA256`), so the Fly machine config and the
+  Fly API never hold the secret. Calls go through Fly's proxy over TLS, pinned to the machine
+  (`fly-force-instance-id`); the executor compares hashes in constant time. A workspace holds one
+  account's one session and is destroyed when the Mac takes the session back or after 24 hours
+  idle; machines are never reused across sessions.
+- **Isolation.** The `edgecoder-workspaces` app is on its own Fly network (`--network workspaces`),
+  so it can't reach the portal, coordinators, LND or Postgres over 6PN. It holds no MESH token, no
+  agent identity and no model keys, and can't take or host jobs.
+- **Egress.** nftables, loaded before anything else (the entrypoint stops if they don't load):
+  output is dropped except loopback and, for the `egress` user only, DNS to Fly's resolver on port
+  53 (not the Machines API on the same address) and HTTPS. That user runs the allowlisting CONNECT proxy
+  (`src/workspace/egress-proxy.ts`): github.com, api.github.com, codeload.github.com and
+  objects.githubusercontent.com (Phase 2b adds the package registries). The proxy resolves names
+  itself and refuses private, loopback, link-local, CGNAT, ULA (6PN) and metadata addresses, so DNS
+  can't point an allowed name inside.
+- **The GitHub token.** The account's GitHub connection (`repo` scope) is sealed at rest in
+  `portal_github_tokens` (`src/portal/github-token-seal.ts`). The portal sends a copy with each
+  clone and push request only; the executor (root) passes it to git through a credential helper
+  that reads it from the git child's environment. It is never written to disk, to `.git/config` or
+  to a remote URL, and the Phase 2b shell runs as another user in bubblewrap, which can't read root
+  processes. The push helper pushes HEAD only to `refs/heads/edgecoder/cloud/*` and refuses when
+  the commits since the clone change anything under `.github/` (so a pushed branch can't change CI
+  that runs with repository secrets). File tools also refuse `.github/` writes, never touch `.git/`
+  (hooks there would run as root on commit; git runs with `core.hooksPath=/dev/null` anyway) and
+  refuse paths that leave the checkout, symlinks included.
+- **Who gets one.** Only the failover creates a workspace (no API starts one), for accounts with a
+  verified email and at least `CLOUD_WORKSPACES_MIN_BALANCE_CSATS`; 2 per account and
+  `CLOUD_WORKSPACES_MAX_TOTAL` across the service; 100 cSats per session and 500 per account a day.
+  End-to-end encrypted chats never go to the cloud (the portal can't read them and mustn't write
+  plaintext into them). Full access runs as Auto.
+- **Residual risk.** Prompt injection from repository text can steer edits within the session's
+  `edgecoder/cloud/*` branch. The model has no network tool; the token is used only by git, for
+  the session's repository, but it is the account's sign-in token and reaches every repository its
+  `repo` scope does, so a compromised executor process could use it (a GitHub App token scoped to
+  one repository is the open question in the design). Logs carry workspace and session ids, never
+  file contents or tokens.
 
 ## 2. Theft of bitcoin/cSats
 
