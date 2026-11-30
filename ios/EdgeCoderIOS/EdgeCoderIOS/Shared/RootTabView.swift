@@ -93,6 +93,8 @@ struct RootTabView: View {
                 await conversationSync.start(userId: userId)
             } else {
                 conversationSync.stop()
+                // Unlocked end-to-end chat keys are forgotten (the device key stays in the keychain).
+                ChatE2EClient.shared.unload()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .edgeCoderBalanceChanged)) { _ in

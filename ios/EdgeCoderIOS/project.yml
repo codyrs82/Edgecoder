@@ -129,6 +129,9 @@ targets:
       - path: EdgeCoderIOS/Chat/ConversationSyncModels.swift
       - path: EdgeCoderIOS/Chat/ConversationSyncLogic.swift
       - path: EdgeCoderIOS/Chat/ConversationSync.swift
+      # End-to-end encrypted chats (docs/chat-e2e.md): CryptoKit port (shared vectors) and the client.
+      - path: EdgeCoderIOS/Chat/ChatE2ECrypto.swift
+      - path: EdgeCoderIOS/Chat/ChatE2EClient.swift
       - path: EdgeCoderIOS/Chat/WorkspaceMode.swift
       # PR5 Code mode: portal/Mac answers, errors, diffs, the drawer's Code list.
       - path: EdgeCoderIOS/Code/CodeModels.swift
