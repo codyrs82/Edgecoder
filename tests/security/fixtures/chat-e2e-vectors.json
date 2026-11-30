@@ -1,0 +1,100 @@
+{
+  "note": "Made by desktop/tests/chat-e2e-vectors.test.ts from desktop/src/lib/chat-e2e-crypto.ts; checked by ChatE2EVectorsTests.swift. Test keys only.",
+  "userId": "u_vectors_0001",
+  "conversationId": "0b6f6c2e-6a1e-4d55-9b1e-1f7f0f9c0a11",
+  "key": {
+    "kid": "k_vectorkey0001",
+    "raw": "vkwKtQZUQzU19d3SWjAJLWQC6H8b9N8rXfMsNYKp-B0",
+    "commit": "MMhs2qOJczXdsqDkK8Rpx9i5olgYTpdZFvwJQ9xjZG4"
+  },
+  "nextKey": {
+    "kid": "k_vectorkey0002",
+    "raw": "ti83uKnojDmQyT9kqZM7AOWvfAju9iGka8nc-kr5D48",
+    "commit": "KEIfQSBPIlEerCSnlTewURBGTCOD8TgQtBRM1AKcR9Q",
+    "endorsement": "KM4lnWaz_rEUDxZ02wDNdImwB3999TRnV972VgxrxD4"
+  },
+  "offProof": "56ZmAIic4CYLvjFxWScoz4y7iVatoYCLlnJfeO_1e1c",
+  "message": {
+    "messageId": "m-00000001",
+    "role": "assistant",
+    "updatedAtMs": 1700000000123,
+    "content": "The build passes now. ✓ ünïcödé",
+    "extra": {
+      "toolEvents": [
+        {
+          "type": "tool_call",
+          "tool": "run_shell",
+          "command": "npm test"
+        }
+      ],
+      "usage": {
+        "cSats": 3
+      }
+    },
+    "envelope": {
+      "v": 1,
+      "kid": "k_vectorkey0001",
+      "t": 1700000000123,
+      "n": "Qwqdv-fJMOVKwCtO",
+      "c": "dtTFDcKgvPgsyTDrY4dePaJ4YcPhSI0RJmBmGGEEszCbQZWO_A21KnUqIYwb07TrymSnQatuvswxfc4SsnvSFSjUnMh_UPKZapGsdTa_v2mlM1tLkN3loZSWe0dlTFxvNqnhdAa5xP_dbjfmRbs4nPP2ZVfb1fl78WhsgEOWHI8SOMcVPctXeW9BuqYoAc5qq5E2DWgrY1J7HmpheoRDXC3C32xBImA1lnl-gVA"
+    }
+  },
+  "title": {
+    "value": "Fix the flaky test",
+    "envelope": {
+      "v": 1,
+      "kid": "k_vectorkey0001",
+      "n": "ulyou8t0I3tHOQeq",
+      "c": "UJE06oyEJ9zZw1iO9j4-r-aO-rd_8lLVRzBgDURzHG9tu5yD"
+    }
+  },
+  "meta": {
+    "value": {
+      "projectRoot": "/Users/me/project",
+      "permissionMode": "ask"
+    },
+    "envelope": {
+      "v": 1,
+      "kid": "k_vectorkey0001",
+      "n": "WVJLUHARee3nczpB",
+      "c": "S7WuZWS6EfDTRvWJk2MRWWAY4o3jzFmSeC9IHMg0dntZ04VDltpiAZ7w0dIeLYq1u4Z2pGrWwwQYqixVlzhfYCn2TMEIskltET4"
+    }
+  },
+  "device": {
+    "deviceId": "d_vectordevice01",
+    "privateKey": "hfBYWL1r9E4-FvhXDBSwPTiJAAEDRxwOCjOzFfTPFM4",
+    "publicKey": "BJByiBAZcpvnoZzSbd7f2HQmbW_r1vIU01-Smed33UxyE5wv6NV19K-Bzi6g617Bt5wHHXJc58Zvgiq3Y9b4xAU",
+    "wrap": {
+      "v": 1,
+      "kid": "k_vectorkey0001",
+      "epk": "BB2trf7riLVRNOkLZxijvpCsCbtcdhg6q0MrJK72_HroYcrHJV84IuSwmWEj2z8XafGuRwHQGokRB-JUxFWVSio",
+      "n": "No2UCYvieztEx9WM",
+      "c": "0RMtUjjbaBwkvRVgT1FpaCwbwI83GUChfzMagiONLOEk9wsrLtRNF9I4V3Qq2Vlp"
+    },
+    "cert": "bGqFtpCyl5Uudyd4E0n2x3ib5-x_ZCzEtop9PI4sUq8",
+    "safetyCode": "MG5W-WBHZ-RVN2-EMYP"
+  },
+  "recovery": {
+    "code": "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ",
+    "wrap": {
+      "v": 1,
+      "kid": "k_vectorkey0001",
+      "n": "D4I-ZEtEEqQ1Lmu7",
+      "c": "RC-qqAR1PXvFA2QPOX9dd4l1gJfk1MbyYdAvnkQy0pB6t8WrZEnCpHzGM81FpR4-"
+    }
+  },
+  "passkey": {
+    "credentialId": "kklDG1ywrPpC4S1c2KLuJY07-5M",
+    "prf": "-QYg7BFvoj1leVcAlMJ5CmY3uF0NzQbNbNZRo7viytc",
+    "salt": "a0jhUl6144t7DomVakUD_o7bFhJGJSaYmTLLl1dQR34",
+    "wrap": {
+      "v": 1,
+      "kid": "k_vectorkey0001",
+      "cid": "kklDG1ywrPpC4S1c2KLuJY07-5M",
+      "s": "a0jhUl6144t7DomVakUD_o7bFhJGJSaYmTLLl1dQR34",
+      "n": "Q5wkd3-aUaAMbuS2",
+      "c": "t0uQfipiWJFBz0fGl4McxeP9YniZ1gB5XagIPTaXBxX_1oU0Ll6kT4EEsVgw9fEW"
+    },
+    "otherPrf": "5bOvYrc8gAuvj5YoNC_zkHGEpswS6qqfRZOoJQpq7DQ"
+  }
+}

@@ -5,7 +5,42 @@ import {
   certifyDevice, chatKeyFromRaw, decryptField, decryptMessage, E2EError, encryptField, encryptMessage, endorseKey, fromB64u,
   generateChatKey, generateDeviceKeyPair, generateRecoveryCode, offProof, safetyCode, unwrapForDevice, unwrapWithRecovery,
   verifyDeviceCert, verifyEndorsement, verifyOffProof, wrapForDevice, wrapForRecovery, type ChatKey, type Envelope,
+  randomBytes, unwrapWithPasskey, wrapForPasskey, b64u,
 } from "../src/lib/chat-e2e-crypto";
+
+describe("passkey wraps (PRF output → HKDF → AES-GCM)", () => {
+  const user = "u_passkey_01";
+  const cid = b64u(new Uint8Array(20).fill(7));
+
+  it("round trip: the same PRF output opens it, and the wrap names the passkey and salt", async () => {
+    const k = await generateChatKey();
+    const prf = randomBytes(32);
+    const salt = randomBytes(32);
+    const w = await wrapForPasskey(k, prf, salt, cid, user);
+    expect(w).toMatchObject({ v: 1, kid: k.kid, cid, s: b64u(salt) });
+    expect(fromB64u(w.c)).toHaveLength(48);
+    const out = await unwrapWithPasskey(w, prf, user);
+    expect(out.commit).toBe(k.commit);
+    expect(out.raw).toEqual(k.raw);
+  });
+
+  it("another passkey's output, another account, or a wrap moved to another passkey or key id doesn't open", async () => {
+    const k = await generateChatKey();
+    const prf = randomBytes(32);
+    const w = await wrapForPasskey(k, prf, randomBytes(32), cid, user);
+    await expect(unwrapWithPasskey(w, randomBytes(32), user)).rejects.toThrow("bad_passkey");
+    await expect(unwrapWithPasskey(w, prf, "u_someone_else")).rejects.toThrow("bad_passkey");
+    await expect(unwrapWithPasskey({ ...w, cid: b64u(new Uint8Array(20).fill(8)) }, prf, user)).rejects.toThrow("bad_passkey");
+    await expect(unwrapWithPasskey({ ...w, kid: "k_anotherkey01" }, prf, user)).rejects.toThrow("bad_passkey");
+  });
+
+  it("refuses a PRF output or salt that isn't 32 bytes, and a credential id that isn't base64url", async () => {
+    const k = await generateChatKey();
+    await expect(wrapForPasskey(k, randomBytes(16), randomBytes(32), cid, user)).rejects.toThrow("bad_envelope");
+    await expect(wrapForPasskey(k, randomBytes(32), randomBytes(31), cid, user)).rejects.toThrow("bad_envelope");
+    await expect(wrapForPasskey(k, randomBytes(32), randomBytes(32), "not base64url!", user)).rejects.toThrow("bad_envelope");
+  });
+});
 
 const CONV = "0b6f6c2e-6a1e-4d55-9b1e-1f7f0f9c0a11";
 const MSG = { messageId: "m-00000001", role: "assistant", updatedAtMs: 1_700_000_000_123, content: "The build passes now.", extra: { toolEvents: [{ type: "tool_call", tool: "run_command", command: "npm test" }] } };

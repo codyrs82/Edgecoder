@@ -14,6 +14,9 @@
   let typedCode = $state("");
   let pending = $state<Array<{ deviceId: string; label: string; code: string }>>([]);
   let devices = $state<Array<{ deviceId: string; label: string; status: string; me: boolean }>>([]);
+  // Recovery passkeys are set up on the iPhone (iOS 18+); this app only shows them (docs/chat-e2e.md).
+  let passkeys = $state(0);
+  let passkeysStale = $state(false);
 
   async function load() {
     const user = chatCloud.signedInAs;
@@ -26,6 +29,8 @@
       myCode = phase === "needs-approval" ? await chatE2E.mySafetyCode() : null;
       pending = phase === "ready" ? await chatE2E.pendingDevices() : [];
       devices = v.devices.filter((d) => d.status !== "revoked").map((d) => ({ deviceId: d.deviceId, label: d.label, status: d.status, me: d.deviceId === chatE2E.deviceId }));
+      passkeys = v.passkeys?.length ?? 0;
+      passkeysStale = !!v.currentKeyId && (v.passkeys ?? []).some((p) => !p.keyIds.includes(v.currentKeyId!));
     } catch {
       error = "Couldn't reach your account.";
     }
@@ -93,7 +98,7 @@
       <div class="sp-row stack">
         <span class="sp-title">This device's code</span>
         <code class="code" data-testid="e2e-my-code">{myCode}</code>
-        <span class="sp-desc">Approve only if your other device shows the same code.</span>
+        <span class="sp-desc">Approve only if your other device shows the same code. Recovered on your iPhone with a passkey? Approve this device from there.</span>
       </div>
       <div class="sp-row">
         <input class="grow" aria-label="Recovery code" placeholder="Recovery code" bind:value={typedCode} />
@@ -118,6 +123,15 @@
           <div class="sp-controls">{#if !d.me}<button disabled={busy} onclick={() => revoke(d.deviceId)}>Remove</button>{/if}</div>
         </div>
       {/each}
+      <div class="sp-row">
+        <div class="sp-text">
+          <span class="sp-title">Recovery passkeys</span>
+          <span class="sp-desc" data-testid="e2e-passkeys">
+            {#if passkeys === 0}Add one in the EdgeCoder iPhone app (iOS 18 or later).
+            {:else}{passkeys} set up on iPhone.{#if passkeysStale}{" "}Open the iPhone app to cover your newest key.{/if}{/if}
+          </span>
+        </div>
+      </div>
     {/if}
   </div>
 </section>
