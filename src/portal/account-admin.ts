@@ -54,6 +54,10 @@ export const USER_DELETE_PLAN: readonly DeleteStep[] = [
   { table: "portal_agent_identities", column: "user_id", by: "userId" },
   { table: "portal_messages", column: "conversation_id", via: { table: "portal_conversations", column: "conversation_id" } },
   { table: "portal_conversations", column: "user_id", by: "userId" },
+  // End-to-end encrypted chat sync (chat-e2e.ts): wrapped keys, devices, key commitments.
+  { table: "portal_chat_e2e_wraps", column: "user_id", by: "userId" },
+  { table: "portal_chat_e2e_devices", column: "user_id", by: "userId" },
+  { table: "portal_chat_e2e_keys", column: "user_id", by: "userId" },
   { table: "portal_invite_redemptions", column: "user_id", by: "userId" },
   { table: "portal_wallet_send_mfa_challenges", column: "user_id", by: "userId" },
   { table: "portal_wallet_send_requests", column: "user_id", by: "userId" },

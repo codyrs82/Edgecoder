@@ -2,6 +2,7 @@
 // saves and deletes. App starts it when someone is signed in and stops it on sign-out.
 import { portalSyncIndex, portalSyncPull, portalSyncPush, portalSyncRemove } from "./api";
 import { ChatCloud } from "./chat-cloud";
+import { chatE2E, chatE2EAvailable } from "./chat-e2e-app";
 import {
   deleteConversation, deleteSyncRecord, getSyncRecord, listConversations, loadConversation, putSyncRecord,
   setChatStoreListener, writeSyncedConversation,
@@ -12,6 +13,8 @@ import type { Conversation } from "./types";
 const QUEUE_KEY = "edgecoder-chat-sync-queue";
 /** A chat pulled from your account changed here: `detail` is the chat (the open view takes it). */
 export const CHAT_PULLED_EVENT = "edgecoder:chat-pulled";
+/** Read once at launch: turning the dev switch on or off takes a restart. */
+const e2eWired = chatE2EAvailable();
 
 export const chatCloud = new ChatCloud({
   api: {
@@ -46,6 +49,8 @@ export const chatCloud = new ChatCloud({
     chatsChanged();
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<Conversation>(CHAT_PULLED_EVENT, { detail: c }));
   },
+  // End-to-end encryption (docs/chat-e2e.md): wired only where the build or dev switch shows it.
+  ...(e2eWired ? { crypto: chatE2E } : {}),
 });
 
 let wired = false;
@@ -61,13 +66,21 @@ export function startChatCloud(userId: string): void {
     });
     if (typeof window !== "undefined") window.addEventListener("online", onOnline);
   }
-  if (chatCloud.signedInAs === userId) return;
-  void chatCloud.start(userId).catch(() => {});
+  if (chatCloud.signedInAs === userId || startingFor === userId) return;
+  startingFor = userId;
+  void (async () => {
+    // This device's E2E keys for the account first: until they load, pushes wait (never plain by mistake).
+    if (e2eWired) await chatE2E.load(userId).then(() => chatE2E.refresh()).catch(() => {});
+    if (startingFor === userId) await chatCloud.start(userId);
+  })().catch(() => {}).finally(() => { if (startingFor === userId) startingFor = null; });
 }
+let startingFor: string | null = null;
 
 /** Signed out: nothing syncs until the next sign-in. */
 export function stopChatCloud(): void {
+  startingFor = null;
   chatCloud.stop();
+  if (e2eWired) chatE2E.unload();
 }
 
 /** Bring a chat that is being opened up to date (null: nothing newer, or not syncing). */

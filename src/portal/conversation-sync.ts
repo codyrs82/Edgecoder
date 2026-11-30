@@ -7,9 +7,14 @@
 // list. Messages are upserted by id; a write applies only when its updatedAtMs is newer than the
 // stored one (last writer wins, per message). Content, tool events and the chat's project are
 // sealed at rest like web chat (chat-crypto.ts, PORTAL_CHAT_KEY).
+//
+// End-to-end encrypted chats (docs/chat-e2e.md, chat-e2e.ts): a message may carry an `e2e` envelope
+// instead of content and extra, and a conversation `e2eTitle`/`e2eMeta` instead of title and meta.
+// Those are stored and returned as they came; the portal can't open them and never tries.
 
 import type { Pool, PoolClient } from "pg";
 import { messageAad, titleAad, type ChatCipher } from "./chat-crypto.js";
+import { CHAT_E2E_PLACEHOLDER, CHAT_E2E_TITLE } from "./chat-e2e.js";
 
 /** Longest message content the sync accepts, in characters (the desktop truncates first). */
 export const SYNC_MESSAGE_MAX_CHARS = 200_000;
@@ -40,6 +45,8 @@ export interface SyncMessageInput {
   inProgress?: boolean;
   /** Tool events, turn id, changed files, usage, notice: opaque JSON the desktop reads back. */
   extra?: Record<string, unknown> | null;
+  /** End-to-end encrypted content and extra (then content is "" and extra absent). Stored as is. */
+  e2e?: Record<string, unknown>;
 }
 
 export interface SyncConversationInput {
@@ -50,6 +57,10 @@ export interface SyncConversationInput {
   createdAtMs?: number;
   /** The chat's project folder and permission mode (sealed). */
   meta?: Record<string, unknown> | null;
+  /** End-to-end encrypted title (the stored title becomes a placeholder). */
+  e2eTitle?: Record<string, unknown>;
+  /** End-to-end encrypted meta (null: none). */
+  e2eMeta?: Record<string, unknown> | null;
   messages: SyncMessageInput[];
 }
 
@@ -61,6 +72,7 @@ export interface SyncedMessage {
   updatedAtMs: number;
   inProgress: boolean;
   extra: Record<string, unknown> | null;
+  e2e?: Record<string, unknown>;
 }
 
 export interface SyncedConversationHead {
@@ -138,11 +150,13 @@ export class ConversationSyncStore {
       const id = input.conversationId;
       const createdAt = clampClientTime(input.createdAtMs ?? nowMs, nowMs);
       const ins = await c.query(
-        `INSERT INTO portal_conversations (conversation_id, user_id, title, created_at_ms, updated_at_ms, source, meta)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (conversation_id) DO NOTHING RETURNING conversation_id`,
+        `INSERT INTO portal_conversations (conversation_id, user_id, title, created_at_ms, updated_at_ms, source, meta, e2e_title, e2e_meta)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (conversation_id) DO NOTHING RETURNING conversation_id`,
         [
-          id, input.userId, this.cipher.seal(input.title ?? "New chat", titleAad(id)), createdAt, nowMs, input.source,
-          input.meta ? this.cipher.seal(JSON.stringify(input.meta), metaAad(id)) : null,
+          id, input.userId, this.cipher.seal(input.e2eTitle ? CHAT_E2E_TITLE : (input.title ?? "New chat"), titleAad(id)), createdAt, nowMs, input.source,
+          input.meta && !input.e2eMeta ? this.cipher.seal(JSON.stringify(input.meta), metaAad(id)) : null,
+          input.e2eTitle ? JSON.stringify(input.e2eTitle) : null,
+          input.e2eMeta ? JSON.stringify(input.e2eMeta) : null,
         ],
       );
       const created = ins.rowCount === 1;
@@ -163,28 +177,44 @@ export class ConversationSyncStore {
       const skipped: string[] = [];
       for (const m of input.messages) {
         const updatedAt = clampClientTime(m.updatedAtMs, nowMs);
+        // E2E: the envelope replaces content and extra (an earlier plain version is overwritten).
         const r = await c.query(
-          `INSERT INTO portal_messages (message_id, conversation_id, role, content, created_at_ms, updated_at_ms, in_progress, extra)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-           ON CONFLICT (message_id) DO UPDATE SET content = EXCLUDED.content, updated_at_ms = EXCLUDED.updated_at_ms, in_progress = EXCLUDED.in_progress, extra = EXCLUDED.extra
+          `INSERT INTO portal_messages (message_id, conversation_id, role, content, created_at_ms, updated_at_ms, in_progress, extra, e2e)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (message_id) DO UPDATE SET content = EXCLUDED.content, updated_at_ms = EXCLUDED.updated_at_ms, in_progress = EXCLUDED.in_progress, extra = EXCLUDED.extra, e2e = EXCLUDED.e2e
            WHERE portal_messages.conversation_id = EXCLUDED.conversation_id
              AND COALESCE(portal_messages.updated_at_ms, portal_messages.created_at_ms) < EXCLUDED.updated_at_ms
            RETURNING message_id`,
-          [
-            m.messageId, id, m.role, this.cipher.seal(m.content, messageAad(id, m.messageId)), clampClientTime(m.createdAtMs, nowMs), updatedAt, m.inProgress === true,
-            m.extra ? this.cipher.seal(JSON.stringify(m.extra), extraAad(id, m.messageId)) : null,
-          ],
+          m.e2e
+            ? [m.messageId, id, m.role, "", clampClientTime(m.createdAtMs, nowMs), updatedAt, m.inProgress === true, null, JSON.stringify(m.e2e)]
+            : [
+              m.messageId, id, m.role, this.cipher.seal(m.content, messageAad(id, m.messageId)), clampClientTime(m.createdAtMs, nowMs), updatedAt, m.inProgress === true,
+              m.extra ? this.cipher.seal(JSON.stringify(m.extra), extraAad(id, m.messageId)) : null, null,
+            ],
         );
         (r.rowCount === 1 ? applied : skipped).push(m.messageId);
       }
       const sets: string[] = ["updated_at_ms = $2"];
       const params: unknown[] = [id, nowMs];
-      if (input.title !== undefined) { params.push(this.cipher.seal(input.title, titleAad(id))); sets.push(`title = $${params.length}`); }
-      if (input.meta !== undefined) { params.push(input.meta ? this.cipher.seal(JSON.stringify(input.meta), metaAad(id)) : null); sets.push(`meta = $${params.length}`); }
+      if (input.e2eTitle !== undefined) {
+        params.push(this.cipher.seal(CHAT_E2E_TITLE, titleAad(id)), JSON.stringify(input.e2eTitle));
+        sets.push(`title = $${params.length - 1}`, `e2e_title = $${params.length}`);
+      } else if (input.title !== undefined) {
+        params.push(this.cipher.seal(input.title, titleAad(id)));
+        sets.push(`title = $${params.length}`, "e2e_title = NULL");
+      }
+      if (input.e2eMeta !== undefined) {
+        params.push(input.e2eMeta ? JSON.stringify(input.e2eMeta) : null);
+        sets.push("meta = NULL", `e2e_meta = $${params.length}`);
+      } else if (input.meta !== undefined) {
+        params.push(input.meta ? this.cipher.seal(JSON.stringify(input.meta), metaAad(id)) : null);
+        sets.push(`meta = $${params.length}`, "e2e_meta = NULL");
+      }
       params.push(input.source);
       sets.push(`source = COALESCE(source, $${params.length})`);
       // Only a change moves the conversation's time (what other devices pull by).
-      if (!created && (applied.length > 0 || input.title !== undefined || input.meta !== undefined)) await c.query(`UPDATE portal_conversations SET ${sets.join(", ")} WHERE conversation_id = $1`, params);
+      const headChanged = input.title !== undefined || input.meta !== undefined || input.e2eTitle !== undefined || input.e2eMeta !== undefined;
+      if (!created && (applied.length > 0 || headChanged)) await c.query(`UPDATE portal_conversations SET ${sets.join(", ")} WHERE conversation_id = $1`, params);
       return { ok: true as const, created, applied, skipped, updatedAtMs: nowMs };
     });
   }
@@ -193,7 +223,7 @@ export class ConversationSyncStore {
   async index(userId: string, limit = SYNC_INDEX_MAX): Promise<{ conversations: SyncedConversationHead[]; complete: boolean }> {
     const max = Math.max(1, Math.min(Math.floor(limit), SYNC_INDEX_MAX));
     const r = await this.pool.query(
-      `SELECT conversation_id, title, source, created_at_ms, updated_at_ms FROM portal_conversations
+      `SELECT conversation_id, title, source, created_at_ms, updated_at_ms, e2e_title FROM portal_conversations
        WHERE user_id = $1 ORDER BY updated_at_ms DESC LIMIT $2`,
       [userId, max + 1],
     );
@@ -202,7 +232,7 @@ export class ConversationSyncStore {
       complete: r.rows.length <= max,
       conversations: rows.map((row) => ({
         conversationId: row.conversation_id,
-        title: this.cipher.openOrPlaceholder(row.title, titleAad(row.conversation_id)),
+        title: row.e2e_title ? CHAT_E2E_TITLE : this.cipher.openOrPlaceholder(row.title, titleAad(row.conversation_id)),
         source: row.source === "chat" || row.source === "editor" ? row.source : null,
         createdAtMs: Number(row.created_at_ms),
         updatedAtMs: Number(row.updated_at_ms),
@@ -219,9 +249,13 @@ export class ConversationSyncStore {
     conversationId: string,
     after?: { createdAtMs: number; messageId: string },
     limit = SYNC_PULL_PAGE,
-  ): Promise<{ conversation: SyncedConversationHead & { meta: Record<string, unknown> | null }; messages: SyncedMessage[]; next: { createdAtMs: number; messageId: string } | null } | null> {
+  ): Promise<{
+    conversation: SyncedConversationHead & { meta: Record<string, unknown> | null; e2eTitle: Record<string, unknown> | null; e2eMeta: Record<string, unknown> | null };
+    messages: SyncedMessage[];
+    next: { createdAtMs: number; messageId: string } | null;
+  } | null> {
     const head = await this.pool.query(
-      `SELECT conversation_id, user_id, title, source, meta, created_at_ms, updated_at_ms FROM portal_conversations WHERE conversation_id = $1`,
+      `SELECT conversation_id, user_id, title, source, meta, created_at_ms, updated_at_ms, e2e_title, e2e_meta FROM portal_conversations WHERE conversation_id = $1`,
       [conversationId],
     );
     const h = head.rows[0];
@@ -229,27 +263,31 @@ export class ConversationSyncStore {
     const max = Math.max(1, Math.min(Math.floor(limit), SYNC_PULL_PAGE));
     const from = after ?? { createdAtMs: -1, messageId: "" };
     const r = await this.pool.query(
-      `SELECT message_id, role, content, created_at_ms, updated_at_ms, in_progress, extra FROM portal_messages
+      `SELECT message_id, role, content, created_at_ms, updated_at_ms, in_progress, extra, e2e FROM portal_messages
        WHERE conversation_id = $1 AND (created_at_ms, message_id) > ($2::bigint, $3::text)
        ORDER BY created_at_ms, message_id LIMIT $4`,
       [conversationId, from.createdAtMs, from.messageId, max],
     );
-    const messages: SyncedMessage[] = r.rows.map((row) => ({
-      messageId: row.message_id,
-      role: row.role,
-      content: this.cipher.openOrPlaceholder(row.content, messageAad(conversationId, row.message_id)),
-      createdAtMs: Number(row.created_at_ms),
-      updatedAtMs: Number(row.updated_at_ms ?? row.created_at_ms),
-      inProgress: row.in_progress === true,
-      extra: row.extra ? parseJsonObject(this.cipher.openOrPlaceholder(row.extra, extraAad(conversationId, row.message_id))) : null,
-    }));
+    const messages: SyncedMessage[] = r.rows.map((row) => {
+      const base = { messageId: row.message_id, role: row.role, createdAtMs: Number(row.created_at_ms), updatedAtMs: Number(row.updated_at_ms ?? row.created_at_ms), inProgress: row.in_progress === true };
+      const e2e = row.e2e ? parseJsonObject(row.e2e) : null;
+      // E2E: the envelope as stored, never opened here. The placeholder is for clients that predate E2E.
+      if (e2e) return { ...base, content: CHAT_E2E_PLACEHOLDER, extra: null, e2e };
+      return {
+        ...base,
+        content: this.cipher.openOrPlaceholder(row.content, messageAad(conversationId, row.message_id)),
+        extra: row.extra ? parseJsonObject(this.cipher.openOrPlaceholder(row.extra, extraAad(conversationId, row.message_id))) : null,
+      };
+    });
     const last = r.rows.at(-1);
     return {
       conversation: {
         conversationId,
-        title: this.cipher.openOrPlaceholder(h.title, titleAad(conversationId)),
+        title: h.e2e_title ? CHAT_E2E_TITLE : this.cipher.openOrPlaceholder(h.title, titleAad(conversationId)),
         source: h.source === "chat" || h.source === "editor" ? h.source : null,
         meta: h.meta ? parseJsonObject(this.cipher.openOrPlaceholder(h.meta, metaAad(conversationId))) : null,
+        e2eTitle: h.e2e_title ? parseJsonObject(h.e2e_title) : null,
+        e2eMeta: h.e2e_meta ? parseJsonObject(h.e2e_meta) : null,
         createdAtMs: Number(h.created_at_ms),
         updatedAtMs: Number(h.updated_at_ms),
       },

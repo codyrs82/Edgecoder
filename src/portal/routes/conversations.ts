@@ -8,6 +8,7 @@ import type { PortalRouteDeps } from "./deps.js";
 import {
   SYNC_BATCH_MAX, SYNC_BODY_LIMIT_BYTES, SYNC_CONVERSATION_MAX_MESSAGES, SYNC_EXTRA_MAX_CHARS, SYNC_MESSAGE_MAX_CHARS,
 } from "../conversation-sync.js";
+import { fieldEnvelope, messageEnvelope } from "../chat-e2e.js";
 
 /** Longest conversation title, in characters. */
 export const CONVERSATION_TITLE_MAX_CHARS = 200;
@@ -26,14 +27,18 @@ const syncMessage = z.object({
   updatedAtMs: z.number().int().nonnegative(),
   inProgress: z.boolean().optional(),
   extra: z.record(z.string(), z.unknown()).nullable().optional(),
-});
+  /** End-to-end encrypted (docs/chat-e2e.md): content "" and no extra; stored without being opened. */
+  e2e: messageEnvelope.optional(),
+}).refine((m) => !m.e2e || (m.content === "" && !m.extra), { message: "e2e_with_plaintext" });
 const syncBody = z.object({
   title: z.string().min(1).max(CONVERSATION_TITLE_MAX_CHARS).optional(),
   source: z.enum(["chat", "editor"]),
   createdAtMs: z.number().int().nonnegative().optional(),
   meta: z.record(z.string(), z.unknown()).nullable().optional(),
+  e2eTitle: fieldEnvelope.optional(),
+  e2eMeta: fieldEnvelope.nullable().optional(),
   messages: z.array(syncMessage).max(SYNC_BATCH_MAX),
-});
+}).refine((b) => !(b.e2eTitle && b.title !== undefined) && !(b.e2eMeta !== undefined && b.meta !== undefined), { message: "e2e_with_plaintext" });
 
 /** #16: chat conversation CRUD (/portal/api/conversations). Moved unchanged from server.ts. */
 export function registerConversationRoutes(app: FastifyInstance, { store, getCurrentUser }: PortalRouteDeps): void {
@@ -73,6 +78,8 @@ export function registerConversationRoutes(app: FastifyInstance, { store, getCur
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const { id } = req.params as { id: string };
     if ((await store.getConversationOwner(id)) !== user.userId) return reply.code(404).send({ error: "not_found" });
+    // The real title is end-to-end encrypted: only the app can rename it (docs/chat-e2e.md).
+    if (await store.isE2EConversation?.(id)) return reply.code(409).send({ error: "e2e_chat" });
     const parsed = z.object({ title: z.string().min(1).max(CONVERSATION_TITLE_MAX_CHARS) }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_title", maxChars: CONVERSATION_TITLE_MAX_CHARS });
     const body = parsed.data;
@@ -98,6 +105,7 @@ export function registerConversationRoutes(app: FastifyInstance, { store, getCur
     const { id } = req.params as { id: string };
     if (!SYNC_ID.test(id)) return reply.code(400).send({ error: "invalid_conversation_id" });
     const parsed = syncBody.safeParse(req.body ?? {});
+    // Too big to store: the batch, plain content, or an encrypted envelope.
     if (!parsed.success) {
       const tooBig = parsed.error.issues.some((i) => i.code === "too_big");
       return reply.code(tooBig ? 413 : 400).send({
@@ -110,7 +118,15 @@ export function registerConversationRoutes(app: FastifyInstance, { store, getCur
       if (m.extra && JSON.stringify(m.extra).length > SYNC_EXTRA_MAX_CHARS) return reply.code(413).send({ error: "too_large", messageId: m.messageId, limits: { extraChars: SYNC_EXTRA_MAX_CHARS } });
     }
     if (b.meta && JSON.stringify(b.meta).length > SYNC_META_MAX_CHARS) return reply.code(413).send({ error: "too_large", limits: { metaChars: SYNC_META_MAX_CHARS } });
-    const r = await store.conversationSync.sync({ conversationId: id, userId: user.userId, title: b.title, source: b.source, createdAtMs: b.createdAtMs, meta: b.meta, messages: b.messages });
+    // E2E on for the account: plaintext content, title or meta is refused (an old or confused
+    // client must not undo it). Encrypted envelopes are accepted either way.
+    if (b.title !== undefined || (b.meta !== undefined && b.meta !== null) || b.messages.some((m) => !m.e2e)) {
+      if (await store.chatE2E?.isEnabled(user.userId)) return reply.code(409).send({ error: "e2e_required" });
+    }
+    const r = await store.conversationSync.sync({
+      conversationId: id, userId: user.userId, title: b.title, source: b.source, createdAtMs: b.createdAtMs, meta: b.meta,
+      e2eTitle: b.e2eTitle, e2eMeta: b.e2eMeta, messages: b.messages,
+    });
     if (!r.ok) return reply.code(r.error === "not_found" ? 404 : 413).send({ error: r.error, ...(r.error === "conversation_full" ? { maxMessages: SYNC_CONVERSATION_MAX_MESSAGES } : {}) });
     return reply.send(r);
   });

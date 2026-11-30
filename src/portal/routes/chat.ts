@@ -482,6 +482,10 @@ export function registerChatApiRoutes(
     if ((await store.getConversationOwner(body.conversationId)) !== user.userId) {
       return reply.code(404).send({ error: "conversation_not_found" });
     }
+    // An end-to-end encrypted chat (docs/chat-e2e.md): the portal can't read its history to continue it.
+    if (await store.isE2EConversation?.(body.conversationId)) {
+      return reply.code(409).send({ error: "e2e_chat" });
+    }
 
     // Save user message (a Retry of the last one is not saved twice)
     const last = body.resend ? (await store.getConversationMessages(body.conversationId, 1)).at(-1) : undefined;
