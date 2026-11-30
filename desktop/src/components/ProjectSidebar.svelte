@@ -2,10 +2,12 @@
   // The Code view's sidebar: projects (folders) with their coding chats nested under them, like
   // Claude groups chats by project. Chats without a project are listed last.
   import { tick, type Snippet } from "svelte";
-  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor } from "@lucide/svelte";
+  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, FolderX, FolderSearch, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor, X } from "@lucide/svelte";
   import { drivenRemotely } from "../lib/view-switch";
   import { listConversationsBySource, deleteConversation, renameConversation } from "../lib/chat-store";
-  import { chatListVersion, chatsChanged, groupByProject, loadRecentProjects, tildePath, type ProjectGroup } from "../lib/projects";
+  import { chatListVersion, chatsChanged, groupByProject, hiddenProjects, loadRecentProjects, projectRemote, tildePath, type ProjectGroup } from "../lib/projects";
+  import { checkProjects, missingProjects } from "../lib/missing-projects";
+  import { sessionIsLive } from "../lib/live-session";
   import { menu } from "../lib/menu";
   import { notify } from "../lib/toast";
   import type { Conversation } from "../lib/types";
@@ -34,8 +36,14 @@
     onSelectSession?: (s: SessionSummary) => void;
     /** Above New chat: the Chat / Code switch while this sidebar is showing (App.svelte). */
     top?: Snippet;
+    /** A missing folder (moved or deleted): pick where it is now; its chats and sessions follow. */
+    onLocateProject?: (root: string) => void;
+    /** Take a missing folder off the list (its chats stay, under "Without a project"). */
+    onRemoveProject?: (root: string) => void;
+    /** Clone a missing folder's repository again (its chats follow the clone). */
+    onCloneProject?: (root: string, remoteUrl: string) => void;
   }
-  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, top }: Props = $props();
+  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, top, onLocateProject, onRemoveProject, onCloneProject }: Props = $props();
 
   function sessionsIn(root: string): SessionSummary[] {
     return liveSessions.filter((x) => x.projectRoot === root);
@@ -64,8 +72,22 @@
     void chats;
     // A terminal session's folder is a project here too, even if the app never opened it.
     const fromSessions = liveSessions.map((x) => ({ root: x.projectRoot, openedAt: x.updatedAt }));
-    return groupByProject(chats, [...loadRecentProjects(), ...fromSessions], currentProject);
+    const all = groupByProject(chats, [...loadRecentProjects(), ...fromSessions], currentProject);
+    // "Remove from list": a hidden folder shows again only if a chat is bound to it or it's open.
+    const hidden = hiddenProjects();
+    return { ...all, projects: all.projects.filter((g) => !hidden.has(g.root) || g.chats.length > 0 || g.root === currentProject) };
   });
+
+  // Check the folders exist before anything opens one: a missing one shows greyed with its fixes.
+  let checkedKey = "";
+  $effect(() => {
+    const roots = grouped.projects.map((g) => g.root);
+    const key = roots.join("|");
+    if (key === checkedKey) return;
+    checkedKey = key;
+    void checkProjects(roots);
+  });
+  const missing = $derived($missingProjects);
 
   function isOpen(g: ProjectGroup): boolean {
     return expanded[g.root] ?? g.root === currentProject;
@@ -75,7 +97,12 @@
     expanded = { ...expanded, [g.root]: !isOpen(g) };
   }
 
-  function openProject(g: ProjectGroup) {
+  function openProject(g: ProjectGroup, e?: MouseEvent) {
+    // A missing folder doesn't open: its row offers Locate…, Remove from list and Clone instead.
+    if (missing.has(g.root)) {
+      if (e) toggleMenu(e, `project:${g.root}`);
+      return;
+    }
     expanded = { ...expanded, [g.root]: true };
     onOpenProject(g.root);
   }
@@ -214,28 +241,55 @@
       {#each grouped.projects as g (g.root)}
         {@const open = isOpen(g)}
         {@const current = g.root === currentProject}
+        {@const gone = missing.has(g.root)}
+        {@const remoteUrl = gone ? projectRemote(g.root) : null}
         <li class="project">
-          <div class="project-row" class:current>
+          <div class="project-row" class:current class:missing={gone}>
             <button class="row-btn chevron" type="button" aria-expanded={open} aria-label="{open ? 'Collapse' : 'Expand'} {g.name}" onclick={() => toggle(g)}>
               <span class="chev" class:open><ChevronRight size={13} /></span>
             </button>
-            <button class="project-open" type="button" aria-current={current ? "true" : undefined} title={tildePath(g.root)} onclick={() => openProject(g)}>
-              {#if current}<FolderOpen size={15} />{:else}<Folder size={15} />{/if}
-              <span class="project-name">{g.name}</span>
-            </button>
-            <button class="row-btn add" class:shown={current} type="button" aria-label="New chat in {g.name}" title="New chat in {g.name}" onclick={() => onNewChat(g.root)}>
-              <Plus size={14} />
-            </button>
+            {#if gone}
+              <button
+                class="project-open"
+                type="button"
+                title="{tildePath(g.root)}: the folder was moved or deleted"
+                aria-haspopup="menu"
+                aria-expanded={menuOpenId === `project:${g.root}`}
+                onclick={(e) => openProject(g, e)}
+              >
+                <FolderX size={15} />
+                <span class="project-name">{g.name}</span>
+                <span class="missing-tag">Folder missing</span>
+              </button>
+              {#if menuOpenId === `project:${g.root}`}
+                <div class="row-menu project-menu" role="menu" tabindex="-1" aria-label="Options for {g.name}" use:menu={{ onClose: closeMenu, trigger: menuTrigger }}>
+                  <button role="menuitem" tabindex="-1" type="button" onclick={() => { closeMenu(false); onLocateProject?.(g.root); }}><FolderSearch size={14} /> Locate…</button>
+                  {#if remoteUrl}
+                    <button role="menuitem" tabindex="-1" type="button" onclick={() => { closeMenu(false); onCloneProject?.(g.root, remoteUrl); }}><FolderGit2 size={14} /> Clone from GitHub</button>
+                  {/if}
+                  <button role="menuitem" tabindex="-1" type="button" onclick={() => { closeMenu(false); onRemoveProject?.(g.root); }}><X size={14} /> Remove from list</button>
+                </div>
+              {/if}
+            {:else}
+              <button class="project-open" type="button" aria-current={current ? "true" : undefined} title={tildePath(g.root)} onclick={() => openProject(g)}>
+                {#if current}<FolderOpen size={15} />{:else}<Folder size={15} />{/if}
+                <span class="project-name">{g.name}</span>
+              </button>
+              <button class="row-btn add" class:shown={current} type="button" aria-label="New chat in {g.name}" title="New chat in {g.name}" onclick={() => onNewChat(g.root)}>
+                <Plus size={14} />
+              </button>
+            {/if}
           </div>
           {#if sessionsIn(g.root).length > 0}
             <ul class="chats sessions" aria-label="Live sessions in {g.name}">
               {#each sessionsIn(g.root) as x (x.id)}
                 {@const remote = drivenRemotely(x)}
+                {@const live = sessionIsLive(x, gone)}
                 <li class="chat-row" class:active={x.id === activeSessionId}>
-                  <button class="chat-open" type="button" data-session-id={x.id} data-remote={remote ? "" : undefined} aria-current={x.id === activeSessionId ? "true" : undefined} title={remote ? `${x.title} (open from your phone or the web)` : `${x.title} (${x.live ? "live" : "shared"} from the terminal)`} onclick={() => onSelectSession?.(x)}>
+                  <button class="chat-open" type="button" data-session-id={x.id} data-remote={remote ? "" : undefined} aria-current={x.id === activeSessionId ? "true" : undefined} title={remote ? `${x.title} (open from your phone or the web)` : `${x.title} (${live ? "live" : "shared"} from the terminal)`} onclick={() => onSelectSession?.(x)}>
                     {#if remote}<Monitor size={13} aria-hidden="true" />{:else}<SquareTerminal size={13} />{/if}
                     <span class="chat-title">{x.title}</span>
-                    {#if x.live}<span class="live-dot" aria-label="live">Live</span>{:else}<span class="chat-age">{ago(x.updatedAt)}</span>{/if}
+                    {#if live}<span class="live-dot" aria-label="live">Live</span>{:else}<span class="chat-age">{ago(x.updatedAt)}</span>{/if}
                   </button>
                 </li>
               {/each}
@@ -377,6 +431,25 @@
     font-size: var(--fs-sm);
     cursor: pointer;
     text-align: left;
+  }
+  .project-row {
+    position: relative;
+  }
+  .project-row.missing .project-open {
+    color: var(--text-muted);
+  }
+  .missing-tag {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding-right: 6px;
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+  }
+  .project-menu {
+    top: 100%;
+    left: 24px;
+    right: auto;
+    min-width: 180px;
   }
   .project-row.current .project-open {
     font-weight: 500;

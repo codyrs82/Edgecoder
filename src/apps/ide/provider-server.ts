@@ -26,7 +26,7 @@ import { PullTracker } from "../../model/pull-tracker.js";
 import { ToolExecutor, hasGitHubOrigin, preparePullRequestArgs } from "./tool-executor.js";
 import { MAX_EDITOR_FILE_BYTES, ProjectFs, ProjectFsError, findPaths, readProjectRules } from "./project-fs.js";
 import { RepoActivityCache, fetchRepoActivity, formatBriefing, mergeBriefingChats, type BriefingChat } from "./workstream-briefing.js";
-import { CheckpointStore, isTurnId } from "./checkpoints.js";
+import { CheckpointStore, defaultCheckpointsDir, isTurnId } from "./checkpoints.js";
 import { cleanInlineEdit, inlineEditMessages } from "./inline-edit.js";
 import { backendChat, makeToolRunner, ollamaChat, runAgentLoop, toolSchemas, type ChatFn } from "./agent-loop.js";
 import { completeAt } from "./complete.js";
@@ -720,11 +720,27 @@ const projectBodySchema = z.object({
 app.post("/v1/ide/project", async (req, reply) => {
   const body = projectBodySchema.parse(req.body);
   const { existsSync: fsExists, statSync } = await import("node:fs");
-  if (!fsExists(body.projectRoot) || !statSync(body.projectRoot).isDirectory()) {
-    return reply.status(400).send({ error: "Not a valid directory" });
-  }
+  // The code says which: a folder that's gone (moved, a removed worktree, a wiped temp folder) or a file.
+  if (!fsExists(body.projectRoot)) return reply.status(400).send({ error: "not_found", message: "That folder doesn't exist any more (moved or deleted)." });
+  if (!statSync(body.projectRoot).isDirectory()) return reply.status(400).send({ error: "not_a_dir", message: "Not a folder." });
   activeProjectRoot = body.projectRoot;
   return reply.send({ ok: true, projectRoot: activeProjectRoot, trusted: isProjectTrusted(activeProjectRoot) });
+});
+
+// Which of these project folders still exist (the Code sidebar checks before opening one, and
+// greys out the missing ones instead of failing to open them).
+app.post("/v1/ide/projects/exists", async (req, reply) => {
+  const { roots } = z.object({ roots: z.array(z.string().min(1).max(4096)).max(500) }).parse(req.body ?? {});
+  const { statSync } = await import("node:fs");
+  const exists: Record<string, boolean> = {};
+  for (const r of roots) {
+    try {
+      exists[r] = statSync(r).isDirectory();
+    } catch {
+      exists[r] = false;
+    }
+  }
+  return reply.send({ exists });
 });
 
 app.get("/v1/ide/project", async (_req, reply) => {
@@ -787,8 +803,9 @@ app.get("/v1/ide/fs/find", (req, reply) =>
 app.get("/v1/ide/fs/git-status", (_req, reply) =>
   withProjectFs(reply, (fs) => fs.gitStatus() ?? { branch: null, files: {} }));
 
-// Agent turn checkpoints: what a turn changed, and undo (checkpoints.ts).
-const checkpoints = new CheckpointStore();
+// Agent turn checkpoints: what a turn changed, and undo (checkpoints.ts). Kept on disk too, so a
+// reply's review / undo still works after the agent restarts (an update, a crash).
+const checkpoints = new CheckpointStore({ dir: defaultCheckpointsDir() });
 
 // A turn id the store can't hold (checkpoints.ts isTurnId) is the caller's mistake: 400 that says so, not a 500.
 const badTurnId = (reply: { status: (n: number) => { send: (b: unknown) => unknown } }) =>

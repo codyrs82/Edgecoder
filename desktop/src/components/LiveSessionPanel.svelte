@@ -117,12 +117,27 @@
     void act(() => sessionSettings(sessionId, { mode: m }));
   }
   const plan = $derived(view ? pendingPlan(view) : null);
+
+  /**
+   * The session's model couldn't run (no key here, no machine serves it): switch the session to
+   * Auto and send the last message again.
+   */
+  function useAutoAndResend() {
+    const last = view?.messages.findLast((m) => m.role === "user");
+    if (!view || !last) return;
+    view = { ...view, model: "auto", frontierModel: undefined };
+    void act(async () => {
+      await sessionSettings(sessionId, { model: "auto" });
+      await sessionSend(sessionId, last.content);
+    });
+  }
 </script>
 
 <div class="live-panel" aria-label="Live session">
   {#if view}
     <div class="live-header">
-      <span class="live-badge" title="Shared with the terminal"><Radio size={12} /> Live</span>
+      <!-- Live only while a turn runs; an idle or ended session isn't live just because it's open here. -->
+      {#if view.streaming}<span class="live-badge" title="A reply is running now"><Radio size={12} /> Live</span>{/if}
       <span class="live-title" title={view.title}>{view.title}</span>
       <span class="live-meta" title={tildePath(view.projectRoot)}>{projectName(view.projectRoot)} · {view.frontierModel ? frontierFooter(view.frontierModel, view.frontierUsd ?? 0) : view.model} · {modeOption(view.mode).title}</span>
     </div>
@@ -146,7 +161,7 @@
       <div class="messages">
         {#each view.messages as m (m.id)}
           {#if m.role === "user" && m.by === "terminal"}<div class="from">from the terminal</div>{/if}
-          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} />
+          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} model={view.frontierModel ?? view.model} onUseAuto={m === view.messages.at(-1) && !view.streaming ? useAutoAndResend : undefined} />
           {#if view.summary?.throughId === m.id}<CompactionNote savedTokens={view.summary.savedTokens} />{/if}
         {/each}
         {#if view.streaming}

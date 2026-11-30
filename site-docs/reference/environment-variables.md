@@ -677,6 +677,7 @@ Amounts must be numbers of 0 or more. A value the reader's own limit rejects (no
 | `EDGECODER_PROJECTS_DIR` | the setting, else `~/EdgeCoder` | Where projects are created. |
 | `EDGECODER_GH_BIN` | found on `PATH` | Path of the GitHub CLI (also runs the device sign-in, `/v1/ide/github/login`). |
 | `EDGECODER_SESSIONS_DIR` | `~/.edgecoder/sessions` | Shared coding sessions (`edgecoder code` and the Code view), one JSON file each (0600). |
+| `EDGECODER_CHECKPOINTS_DIR` | `~/.edgecoder/checkpoints` | Each agent turn's checkpoint (0600), so a reply's review / undo survives an agent restart: 200 turns, 8 MB and 14 days each. |
 | `EDGECODER_FRONTIER_FILE` | `~/.edgecoder/frontier.json` | Frontier keys ("bring your own key", docs/frontier-keys.md): which providers have a key, the account each belongs to, the default lead, worker, caps and prices. Never the keys themselves. Spend goes to `frontier-usage.json` next to it. |
 | `EDGECODER_FRONTIER_KEYCHAIN` | `auto` | `off` keeps frontier keys in `frontier-keys.json` (0600) next to `frontier.json` instead of the macOS keychain, the Linux Secret Service or the Windows Credential Locker. Used automatically when no credential store is found. |
 | `EDGECODER_SECURITY_BIN` | `/usr/bin/security` | macOS: the `security` tool that stores frontier keys in the keychain. |

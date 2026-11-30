@@ -1438,9 +1438,29 @@ export const getAvailableModels = () =>
 // IDE Agent (:4304)
 // ---------------------------------------------------------------------------
 
+/** Open a project folder; a folder that's gone throws FsError code "not_found" (isMissingFolder). */
 export async function ideSetProject(projectRoot: string): Promise<void> {
-  await withIdeRetry((h) => post(ideBase(), "/v1/ide/project", { projectRoot }, h));
+  await fsCall("POST", "/v1/ide/project", { projectRoot });
 }
+
+/** The error ideSetProject throws for a folder that was moved or deleted. */
+export function isMissingFolder(e: unknown): boolean {
+  return e instanceof FsError && e.code === "not_found";
+}
+
+/** Which project folders still exist; an older IDE server (no such route) answers that all do. */
+export async function ideProjectsExist(roots: string[]): Promise<Record<string, boolean>> {
+  if (roots.length === 0) return {};
+  try {
+    return (await fsCall<{ exists: Record<string, boolean> }>("POST", "/v1/ide/projects/exists", { roots: roots.slice(0, 500) })).exists ?? {};
+  } catch (e) {
+    if (e instanceof FsError && e.status === 404) return Object.fromEntries(roots.map((r) => [r, true]));
+    throw e;
+  }
+}
+
+/** A project folder moved (Locate…): its sessions on the IDE server follow it. */
+export const ideRerootSessions = (from: string, to: string) => fsCall<{ moved: string[] }>("POST", "/v1/ide/sessions/reroot", { from, to }).then((r) => r.moved);
 
 export async function ideGetProject(): Promise<string | null> {
   try {

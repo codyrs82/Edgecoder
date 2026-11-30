@@ -53,6 +53,25 @@ describe("provider: shared sessions and GitHub sign-in", () => {
     expect((await app.inject({ method: "GET", url: "/v1/ide/sessions/00000000-0000-4000-8000-000000000000", headers })).statusCode).toBe(404);
   });
 
+  it("moves a project's sessions to its new folder (Locate… on a missing folder)", async () => {
+    const gone = join(tmp, "moved-away");
+    const created = await app.inject({ method: "POST", url: "/v1/ide/sessions", headers, payload: { ...who, projectRoot: project } });
+    const id = created.json().session.id;
+    const dest = mkdtempSync(join(tmpdir(), "prov-dest-"));
+    try {
+      const r = await app.inject({ method: "POST", url: "/v1/ide/sessions/reroot", headers, payload: { from: project, to: dest } });
+      expect(r.statusCode).toBe(200);
+      expect(r.json().moved).toContain(id);
+      expect((await app.inject({ method: "GET", url: `/v1/ide/sessions/${id}`, headers })).json().session.projectRoot).toBe(dest);
+      // The new folder must exist; both paths must be absolute.
+      expect((await app.inject({ method: "POST", url: "/v1/ide/sessions/reroot", headers, payload: { from: dest, to: gone } })).statusCode).toBe(400);
+      expect((await app.inject({ method: "POST", url: "/v1/ide/sessions/reroot", headers, payload: { from: "rel", to: dest } })).statusCode).toBe(400);
+      await app.inject({ method: "POST", url: "/v1/ide/sessions/reroot", headers, payload: { from: dest, to: project } });
+    } finally {
+      rmSync(dest, { recursive: true, force: true });
+    }
+  });
+
   // The fake gh here is a shell script (EDGECODER_GH_BIN); the device flow itself is covered on every OS in github-device.test.ts.
   it.skipIf(process.platform === "win32")("starts gh's device flow and returns the code", async () => {
     const res = await app.inject({ method: "POST", url: "/v1/ide/github/login", headers, payload: {} });

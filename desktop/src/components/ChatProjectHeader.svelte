@@ -7,7 +7,7 @@
   import { ArrowDown, ArrowUp, Check, ChevronDown, CloudUpload, Download, Folder, GitBranch, GitCommitHorizontal, Github, LoaderCircle, Plus, RefreshCw } from "@lucide/svelte";
   import { gitCheckout, gitCommit, gitInit, gitPublishGitHub, gitPull, gitPush, gitState, type GitHubCliStatus, type GitState } from "../lib/api";
   import { githubCli, githubCliStatus } from "../lib/github-cli";
-  import { githubSlug, projectName, repoWebUrl, tildePath } from "../lib/projects";
+  import { githubSlug, projectName, rememberProjectRemote, repoWebUrl, tildePath } from "../lib/projects";
   import { notify } from "../lib/toast";
 
   interface Props {
@@ -58,6 +58,8 @@
       } else {
         notRepo = false;
         st = r;
+        // Kept, so the folder can be cloned again if it goes missing (the Code sidebar).
+        if (r.remoteUrl) rememberProjectRemote(root, r.remoteUrl);
       }
     } catch {
       // no IDE server, or the project closed: show the folder only

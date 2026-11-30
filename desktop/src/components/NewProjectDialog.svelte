@@ -19,8 +19,10 @@
     onCreated: (p: CreatedProject) => void;
     /** Opens Settings → Integrations (connecting the GitHub CLI). */
     onConnectGitHub?: () => void;
+    /** "Clone from GitHub" on a missing folder: the repository to clone, filled in. */
+    initialRepo?: string;
   }
-  let { mode = "new", onClose, onCreated, onConnectGitHub }: Props = $props();
+  let { mode = "new", onClose, onCreated, onConnectGitHub, initialRepo }: Props = $props();
   const uid = $props.id();
 
   type Source = ProjectTemplate | "clone";
@@ -34,7 +36,8 @@
   // svelte-ignore state_referenced_locally (the starting tab only)
   let source = $state<Source>(mode === "clone" ? "clone" : "empty");
   let name = $state("");
-  let repo = $state("");
+  // svelte-ignore state_referenced_locally (the starting value only)
+  let repo = $state(initialRepo ?? "");
   let repoFilter = $state("");
   let defaultFolder = $state<string | null>(null);
   /** Chosen location; null = the projects folder. */

@@ -90,3 +90,17 @@ describe("POST /v1/ide/projects/new", () => {
     expect((await post({ parentDir: "not/absolute" })).statusCode).toBe(400);
   });
 });
+
+describe("missing project folders", () => {
+  it("POST /v1/ide/project says not_found for a folder that's gone", async () => {
+    const r = await app.inject({ method: "POST", url: "/v1/ide/project", headers, payload: { projectRoot: join(home, "gone") } });
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toMatchObject({ error: "not_found" });
+  });
+  it("POST /v1/ide/projects/exists answers per folder", async () => {
+    mkdirSync(join(home, "here"));
+    const r = await app.inject({ method: "POST", url: "/v1/ide/projects/exists", headers, payload: { roots: [join(home, "here"), join(home, "gone")] } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().exists).toEqual({ [join(home, "here")]: true, [join(home, "gone")]: false });
+  });
+});

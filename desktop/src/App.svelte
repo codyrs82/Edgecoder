@@ -2,6 +2,8 @@
   import { NO_VISION, visionFor, type AttachmentPayload } from "./lib/attachments";
   import { ensureNetworkEnrollment } from "./lib/network-enrollment";
   import { openWalletRequest } from "./lib/buy-csats";
+  import { openSettingsRequest } from "./lib/model-unavailable";
+  import { isProjectMissing, markFound, markMissing, relocateProject, removeProjectFromList } from "./lib/missing-projects";
   import TabSwitcher from "./components/TabSwitcher.svelte";
   import { viewSwitchSpot, type View } from "./lib/view-switch";
   import { menu } from "./lib/menu";
@@ -21,7 +23,7 @@
   import StarterModel from "./components/StarterModel.svelte";
   import { getLocalComputeStatus, needsSetupScreen, ollamaBaseFor, startLocalComputeSetup, type ComputeStatus } from "./lib/local-compute";
   import type { AuthUser } from "./lib/api";
-  import { getMe, setOllamaBase, clearSessionToken, ideSetProject, ideGetProject, backendReady, completeOAuthWithToken, pendingOAuthVerifier, fsFind, ideNewProject, isRemoteMode } from "./lib/api";
+  import { getMe, setOllamaBase, clearSessionToken, ideSetProject, ideGetProject, isMissingFolder, backendReady, completeOAuthWithToken, pendingOAuthVerifier, fsFind, ideNewProject, isRemoteMode } from "./lib/api";
   import UpdateBanner from "./components/UpdateBanner.svelte";
   import EndpointBanner from "./components/EndpointBanner.svelte";
   import { startPeriodicCheck, stopPeriodicCheck } from "./lib/updater";
@@ -43,7 +45,7 @@
   import LiveSessionPanel from "./components/LiveSessionPanel.svelte";
   import { listPublishedSessions, type SessionSummary } from "./lib/api";
   import NewProjectDialog from "./components/NewProjectDialog.svelte";
-  import { forgetProject, loadRecentProjects, projectName as folderName, rememberProject, tildePath, type CreatedProject, type RecentProject } from "./lib/projects";
+  import { loadRecentProjects, projectName as folderName, rememberProject, tildePath, unhideProject, type CreatedProject, type RecentProject } from "./lib/projects";
   import { notify } from "./lib/toast";
   import type { Conversation } from "./lib/types";
   import type { RepoConnection } from "./lib/api";
@@ -67,6 +69,8 @@
   let settingsSection: string | undefined = $state(undefined);
   // A Buy cSats button anywhere (a failure banner, a chat notice, the balance): the Wallet page.
   $effect(() => openWalletRequest.subscribe((n) => { if (n) openSettings("plan"); }));
+  // "Add key" on a reply whose frontier model has no key here: Settings at the frontier keys.
+  $effect(() => openSettingsRequest.subscribe((r) => { if (r) openSettings(r.section); }));
   function openSettings(section?: string) {
     if (section === "guide") return openGuide();
     settingsSection = section;
@@ -262,8 +266,9 @@
             try {
               await ideSetProject(saved);
               adoptProject(saved);
-            } catch {
-              // moved or deleted: forget it
+            } catch (err) {
+              // Moved or deleted: not reopened (the sidebar shows it greyed, with Locate…); no toast.
+              if (isMissingFolder(err)) markMissing(saved);
               try { localStorage.removeItem("edgecoder-project-root"); } catch { /* ignore */ }
             }
           }
@@ -378,13 +383,18 @@
       return fallback;
     }
   }
+  // Sessions published from a terminal (`edgecoder code`, /remote), and the one open in the Code view.
+  let liveSessions = $state<SessionSummary[]>([]);
+  let liveSessionId = $state<string | null>(null);
   /** The coding chat showing (the projects sidebar highlights it). */
   let editorChatId = $state<string | null>(null);
   /** The New project sheet: closed, new, or on "Clone from GitHub". */
   let newProjectSheet = $state<null | "new" | "clone">(null);
   const projectName = $derived(projectRoot ? projectRoot.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? null : null);
+  /** The open terminal session's folder: the header names it (the open project may be another one). */
+  const liveSessionRoot = $derived(liveSessionId ? liveSessions.find((x) => x.id === liveSessionId)?.projectRoot ?? null : null);
   const titleText = $derived(
-    activeTab === "editor" ? (projectName ?? "No project open") : activeBot ? activeBot.name : activeCloudBot ? activeCloudBot.name : chatHeader.title || "New chat",
+    activeTab === "editor" ? (liveSessionRoot ? folderName(liveSessionRoot) : projectName ?? "No project open") : activeBot ? activeBot.name : activeCloudBot ? activeCloudBot.name : chatHeader.title || "New chat",
   );
   const titleDetail = $derived(activeTab === "editor" ? null : activeBot ? activeBot.role || null : chatHeader.detail);
   $effect(() => {
@@ -469,21 +479,56 @@
   /** Open a project folder: the IDE server works in it and the coding chat follows it. */
   async function openProjectRoot(root: string): Promise<boolean> {
     if (root === projectRoot) return true;
+    // Known missing: the sidebar already shows it greyed with Locate… (no toast for every click).
+    if (isProjectMissing(root)) return false;
     try {
       await ideSetProject(root);
       adoptProject(root);
       return true;
     } catch (err) {
-      notify(`Couldn't open ${tildePath(root)}: ${(err as Error).message}. It may have been moved or deleted.`, "error");
-      forgetProject(root);
+      if (isMissingFolder(err)) {
+        markMissing(root);
+        notify(`${tildePath(root)} was moved or deleted. Locate it or remove it from the sidebar.`, "error", `missing-project:${root}`);
+      } else {
+        notify(`Couldn't open ${tildePath(root)}: ${(err as Error).message}`, "error", `open-project:${root}`);
+      }
       return false;
     }
   }
 
+  /** Locate… on a missing folder: pick where it is now; its chats and sessions move there. */
+  async function locateProject(root: string) {
+    let picked: string | null = null;
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const r = await open({ directory: true, title: `Where is ${folderName(root)} now?` });
+      picked = typeof r === "string" ? r : null;
+    } catch (err) {
+      notify(`Couldn't open the folder picker: ${(err as Error).message}`, "error", "locate-picker");
+      return;
+    }
+    if (!picked) return;
+    try {
+      await ideSetProject(picked);
+      const moved = await relocateProject(root, picked);
+      adoptProject(picked);
+      activeTab = "editor";
+      notify(`${folderName(root)} now opens from ${tildePath(picked)}${moved ? ` (${moved} chat${moved === 1 ? "" : "s"} moved with it)` : ""}.`, "success", `locate:${root}`);
+    } catch (err) {
+      notify(`Couldn't open ${tildePath(picked)}: ${(err as Error).message}`, "error", `locate:${root}`);
+    }
+  }
+
+  /** Clone from GitHub on a missing folder: the clone sheet, then its chats move to the clone. */
+  let cloneFor = $state<{ root: string; repo: string } | null>(null);
+  function cloneMissingProject(root: string, remoteUrl: string) {
+    cloneFor = { root, repo: remoteUrl };
+    newProjectSheet = "clone";
+  }
+
   /** A new coding chat in `root` (null: the open project). */
-  // Sessions published from a terminal (`edgecoder code`, /remote): listed live in the Code view.
-  let liveSessions = $state<SessionSummary[]>([]);
-  let liveSessionId = $state<string | null>(null);
+  // Sessions published from a terminal (`edgecoder code`, /remote): listed in the Code view
+  // (liveSessions and liveSessionId are declared with the title bar's state above).
   $effect(() => {
     if (!user) return;
     let stopped = false;
@@ -505,7 +550,8 @@
 
   async function openLiveSession(x: SessionSummary) {
     activeTab = "editor";
-    if (x.projectRoot !== projectRoot) await openProjectRoot(x.projectRoot);
+    // A session whose folder is missing still opens (its transcript lives on the IDE server).
+    if (x.projectRoot !== projectRoot && !isProjectMissing(x.projectRoot)) await openProjectRoot(x.projectRoot);
     liveSessionId = x.id;
   }
 
@@ -522,9 +568,12 @@
   async function openCodingChat(c: Conversation) {
     liveSessionId = null;
     activeTab = "editor";
-    if (c.projectRoot) {
-      if (!(await openProjectRoot(c.projectRoot))) return;
-    } else {
+    if (c.projectRoot && !(await openProjectRoot(c.projectRoot))) {
+      if (!isProjectMissing(c.projectRoot)) return;
+      // Its folder is missing: the chat opens to read, with no project open to work in
+      // (Locate… in the sidebar brings the folder back).
+      projectRoot = null;
+    } else if (!c.projectRoot) {
       // A chat from before chats had projects: shown on its own, with the prompt to link it.
       projectRoot = null;
     }
@@ -540,6 +589,16 @@
   /** The New project sheet finished: the project is open; start a chat in it and say what happened. */
   async function projectCreated(p: CreatedProject) {
     newProjectSheet = null;
+    // Cloned again for a missing folder: its chats and sessions move to the clone.
+    const was = cloneFor;
+    cloneFor = null;
+    if (was) {
+      await relocateProject(was.root, p.root);
+      adoptProject(p.root);
+      activeTab = "editor";
+      if (p.warning) notify(p.warning, "error");
+      return;
+    }
     adoptProject(p.root);
     activeTab = "editor";
     await tick();
@@ -567,6 +626,8 @@
   function adoptProject(root: string) {
     projectRoot = root;
     rememberProject(root);
+    unhideProject(root);
+    markFound(root);
     try { localStorage.setItem("edgecoder-project-root", root); } catch { /* storage unavailable */ }
     // A new coding chat still choosing its project takes the one just opened.
     editorView?.projectChosen(root);
@@ -760,6 +821,9 @@
             {liveSessions}
             activeSessionId={liveSessionId}
             onSelectSession={(x) => void openLiveSession(x)}
+            onLocateProject={(root) => void locateProject(root)}
+            onRemoveProject={(root) => void removeProjectFromList(root)}
+            onCloneProject={cloneMissingProject}
             top={switchSpot === "code-sidebar" ? viewSwitch : undefined}
           />
         </div>
@@ -788,7 +852,7 @@
     </main>
 
     {#if newProjectSheet}
-      <NewProjectDialog mode={newProjectSheet} onClose={() => (newProjectSheet = null)} onCreated={(p) => void projectCreated(p)} onConnectGitHub={() => { newProjectSheet = null; openSettings("integrations"); }} />
+      <NewProjectDialog mode={newProjectSheet} initialRepo={cloneFor?.repo} onClose={() => { newProjectSheet = null; cloneFor = null; }} onCreated={(p) => void projectCreated(p)} onConnectGitHub={() => { newProjectSheet = null; openSettings("integrations"); }} />
     {/if}
 
     {#if botForm}

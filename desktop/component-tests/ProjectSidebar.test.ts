@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup, within } from "@testing-library/svelte";
+import { render, screen, fireEvent, cleanup, within, waitFor } from "@testing-library/svelte";
 import type { Conversation } from "../src/lib/types";
 
 const store = vi.hoisted(() => ({ chats: [] as Conversation[] }));
@@ -7,8 +7,16 @@ vi.mock("../src/lib/chat-store", () => ({
   listConversationsBySource: vi.fn(async () => store.chats),
   deleteConversation: vi.fn(async () => undefined),
   renameConversation: vi.fn(async () => undefined),
+  saveConversation: vi.fn(async () => undefined),
 }));
-vi.mock("../src/lib/api", () => ({ computeOverview: vi.fn(async () => ({})), portalWebUrl: (p = "") => p }));
+const fsState = vi.hoisted(() => ({ missing: new Set<string>() }));
+vi.mock("../src/lib/api", () => ({
+  computeOverview: vi.fn(async () => ({})),
+  portalWebUrl: (p = "") => p,
+  ideProjectsExist: vi.fn(async (roots: string[]) => Object.fromEntries(roots.map((r) => [r, !fsState.missing.has(r)]))),
+  ideRerootSessions: vi.fn(async () => []),
+}));
+import { missingProjects } from "../src/lib/missing-projects";
 
 import ProjectSidebar from "../src/components/ProjectSidebar.svelte";
 
@@ -24,6 +32,8 @@ const props = (over = {}) => ({
 });
 
 beforeEach(() => {
+  fsState.missing = new Set();
+  missingProjects.set(new Set());
   localStorage.clear();
   localStorage.setItem("edgecoder-recent-projects", JSON.stringify([{ root: "/Users/me/EdgeCoder/api", openedAt: NOW - 86_400_000 }]));
   store.chats = [
@@ -83,7 +93,7 @@ describe("ProjectSidebar", () => {
   it("lists terminal sessions live under their project (even one the app never opened)", async () => {
     const live = (id: string, title: string, projectRoot: string, isLive: boolean) => ({
       id, title, projectRoot, branch: "main", model: "network/qwen3-coder:30b", origin: "terminal" as const, published: true, updatedAt: NOW - 60_000,
-      messages: 2, running: false, live: isLive, controller: null, clients: [], pending: 0,
+      messages: 2, running: isLive, live: isLive, controller: null, clients: [], pending: 0,
     });
     const onSelectSession = vi.fn();
     render(ProjectSidebar, props({
@@ -100,5 +110,74 @@ describe("ProjectSidebar", () => {
     expect(within(other).queryByLabelText("live")).toBeNull();
     await fireEvent.click(within(other).getByRole("button", { name: /Terminal only/ }));
     expect(onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ id: "s2", projectRoot: "/Users/me/EdgeCoder/Edgecoder" }));
+  });
+
+  it("says Live only while a turn runs: an attached but idle session shows its age", async () => {
+    const sess = { id: "s3", title: "Idle but open", projectRoot: "/Users/me/EdgeCoder/website", branch: "main", model: "auto", origin: "terminal" as const, published: true, updatedAt: NOW - 3 * 3_600_000,
+      messages: 4, running: false, live: true, controller: null, clients: [{ clientId: "desk", kind: "desktop" as const }], pending: 0 };
+    render(ProjectSidebar, props({ liveSessions: [sess] }));
+    const list = await screen.findByRole("list", { name: "Live sessions in website" });
+    const row = within(list).getByRole("button", { name: /Idle but open/ });
+    expect(within(row).queryByLabelText("live")).toBeNull();
+    expect(within(row).getByText("3h")).toBeTruthy();
+  });
+});
+
+describe("ProjectSidebar: a missing project folder", () => {
+  const GONE = "/private/tmp/scratchpad/tentrepo";
+  beforeEach(() => {
+    fsState.missing = new Set([GONE]);
+    store.chats.push(chat("c9", "Tentacle test", 30, GONE));
+  });
+
+  it("shows it greyed as Folder missing, never opens it, and offers Locate…, Clone and Remove", async () => {
+    localStorage.setItem("edgecoder-project-remotes", JSON.stringify({ [GONE]: "https://github.com/me/tentrepo.git" }));
+    const onLocateProject = vi.fn();
+    const onRemoveProject = vi.fn();
+    const onCloneProject = vi.fn();
+    const p = props({ onLocateProject, onRemoveProject, onCloneProject });
+    render(ProjectSidebar, p);
+    // Checked before anything opens it: the row turns into the missing one.
+    await screen.findByText("Folder missing");
+    const row = screen.getByRole("button", { name: /^tentrepo/ });
+    // Clicking it (twice) opens its menu, not the folder: no failed open, no toast.
+    await fireEvent.click(row);
+    expect(p.onOpenProject).not.toHaveBeenCalled();
+    const menuEl = await screen.findByRole("menu", { name: "Options for tentrepo" });
+    await fireEvent.click(within(menuEl).getByRole("menuitem", { name: /Locate/ }));
+    expect(onLocateProject).toHaveBeenCalledWith(GONE);
+    await fireEvent.click(row);
+    await fireEvent.click(within(screen.getByRole("menu", { name: "Options for tentrepo" })).getByRole("menuitem", { name: /Clone from GitHub/ }));
+    expect(onCloneProject).toHaveBeenCalledWith(GONE, "https://github.com/me/tentrepo.git");
+    await fireEvent.click(row);
+    await fireEvent.click(within(screen.getByRole("menu", { name: "Options for tentrepo" })).getByRole("menuitem", { name: /Remove from list/ }));
+    expect(onRemoveProject).toHaveBeenCalledWith(GONE);
+    expect(p.onOpenProject).not.toHaveBeenCalled();
+    // A folder that exists opens as before.
+    await fireEvent.click(screen.getByRole("button", { name: "api" }));
+    expect(p.onOpenProject).toHaveBeenCalledWith("/Users/me/EdgeCoder/api");
+  });
+
+  it("offers no Clone without a known remote, and a running session in it isn't Live", async () => {
+    const sess = { id: "s4", title: "Old run", projectRoot: GONE, branch: null, model: "auto", origin: "terminal" as const, published: true, updatedAt: NOW - 120_000,
+      messages: 8, running: true, live: true, controller: null, clients: [], pending: 0 };
+    render(ProjectSidebar, props({ liveSessions: [sess] }));
+    // Checked before anything opens it: the row turns into the missing one.
+    await screen.findByText("Folder missing");
+    const row = screen.getByRole("button", { name: /^tentrepo/ });
+    const list = screen.getByRole("list", { name: "Live sessions in tentrepo" });
+    expect(within(list).queryByLabelText("live")).toBeNull();
+    await fireEvent.click(row);
+    const menuEl = await screen.findByRole("menu", { name: "Options for tentrepo" });
+    expect(within(menuEl).queryByRole("menuitem", { name: /Clone/ })).toBeNull();
+  });
+
+  it("Remove from list keeps its chats, under Without a project", async () => {
+    const { removeProjectFromList } = await import("../src/lib/missing-projects");
+    render(ProjectSidebar, props());
+    await screen.findByText("Folder missing");
+    await removeProjectFromList(GONE);
+    await waitFor(() => expect(screen.queryByText("Folder missing")).toBeNull());
+    expect(within(screen.getByRole("list", { name: "Chats without a project" })).getByText("Tentacle test")).toBeTruthy();
   });
 });
