@@ -12,6 +12,7 @@ import { RATE_LIMIT_SCHEMA_SQL } from "./rate-limit-store.js";
 import { compactReplyUsage, type ReplyUsage } from "./reply-usage.js";
 import { ChatCipher, messageAad, titleAad } from "./chat-crypto.js";
 import { ConversationSyncStore, migrateConversationSync } from "./conversation-sync.js";
+import { CHAT_E2E_PLACEHOLDER, CHAT_E2E_TITLE, ChatE2EStore, migrateChatE2E } from "./chat-e2e.js";
 import { randomUUID } from "node:crypto";
 import {
   USER_DELETE_PLAN,
@@ -319,6 +320,12 @@ export class PortalStore {
     return (this.syncStore ??= new ConversationSyncStore(this.pool, this.chatCipher));
   }
 
+  private e2eStore?: ChatE2EStore;
+  /** End-to-end encrypted chat sync (chat-e2e.ts, docs/chat-e2e.md): devices and wrapped keys, never opened here. */
+  get chatE2E(): ChatE2EStore {
+    return (this.e2eStore ??= new ChatE2EStore(this.pool));
+  }
+
   static fromEnv(): PortalStore | null {
     const url = process.env.PORTAL_DATABASE_URL;
     if (!url) return null;
@@ -420,6 +427,8 @@ export class PortalStore {
     await migrateCoordinatorCredentials(this.pool);
     // Desktop chat sync (conversation-sync.ts): nullable/defaulted columns on the chat tables. Owner approval needed.
     await migrateConversationSync(this.pool);
+    // End-to-end encrypted chat sync (chat-e2e.ts, docs/chat-e2e.md): new nullable columns and three new tables. Owner approval needed.
+    await migrateChatE2E(this.pool);
   }
 
   /**
@@ -2362,7 +2371,7 @@ export class PortalStore {
   /** A user's chats, newest first. Archived chats are left out unless `archived` is true (then only they are listed). */
   async listConversations(userId: string, limit = 50, opts: { archived?: boolean } = {}): Promise<PortalConversation[]> {
     const result = await this.pool.query(
-      `SELECT conversation_id, user_id, title, created_at_ms, updated_at_ms, archived_at_ms
+      `SELECT conversation_id, user_id, title, created_at_ms, updated_at_ms, e2e_title, archived_at_ms
        FROM portal_conversations WHERE user_id = $1 AND (archived_at_ms IS NOT NULL) = $3
        ORDER BY updated_at_ms DESC LIMIT $2`,
       [userId, limit, opts.archived === true]
@@ -2370,7 +2379,8 @@ export class PortalStore {
     return result.rows.map((r) => ({
       conversationId: r.conversation_id,
       userId: r.user_id,
-      title: this.chatCipher.openOrPlaceholder(r.title, titleAad(r.conversation_id)),
+      // End-to-end encrypted (docs/chat-e2e.md): the portal has only a placeholder.
+      title: r.e2e_title ? CHAT_E2E_TITLE : this.chatCipher.openOrPlaceholder(r.title, titleAad(r.conversation_id)),
       createdAtMs: Number(r.created_at_ms),
       updatedAtMs: Number(r.updated_at_ms),
       archivedAtMs: r.archived_at_ms == null ? null : Number(r.archived_at_ms)
@@ -2391,11 +2401,21 @@ export class PortalStore {
     return r.rows[0]?.user_id ?? null;
   }
 
+  /** A chat synced end-to-end encrypted (docs/chat-e2e.md): the web app can't read or continue it. */
+  async isE2EConversation(conversationId: string): Promise<boolean> {
+    const r = await this.pool.query(
+      `SELECT (c.e2e_title IS NOT NULL OR EXISTS (SELECT 1 FROM portal_messages m WHERE m.conversation_id = c.conversation_id AND m.e2e IS NOT NULL)) AS e2e
+       FROM portal_conversations c WHERE c.conversation_id = $1`,
+      [conversationId]
+    );
+    return r.rows[0]?.e2e === true;
+  }
+
   /** The most recent `limit` messages of a conversation, oldest first. */
   async getConversationMessages(conversationId: string, limit: number): Promise<PortalMessage[]> {
     const result = await this.pool.query(
       `SELECT * FROM (
-         SELECT message_id, conversation_id, role, content, tokens_used, credits_spent, created_at_ms, usage_meta
+         SELECT message_id, conversation_id, role, content, tokens_used, credits_spent, created_at_ms, usage_meta, (e2e IS NOT NULL) AS is_e2e
          FROM portal_messages WHERE conversation_id = $1
          ORDER BY created_at_ms DESC LIMIT $2
        ) recent ORDER BY created_at_ms ASC`,
@@ -2405,7 +2425,7 @@ export class PortalStore {
       messageId: r.message_id,
       conversationId: r.conversation_id,
       role: r.role as "user" | "assistant" | "system",
-      content: this.chatCipher.openOrPlaceholder(r.content, messageAad(r.conversation_id, r.message_id)),
+      content: r.is_e2e ? CHAT_E2E_PLACEHOLDER : this.chatCipher.openOrPlaceholder(r.content, messageAad(r.conversation_id, r.message_id)),
       tokensUsed: Number(r.tokens_used),
       creditsSpent: Number(r.credits_spent),
       createdAtMs: Number(r.created_at_ms),
@@ -2478,6 +2498,7 @@ export class PortalStore {
        JOIN portal_users u ON u.user_id = c.user_id
        WHERE u.share_chat_for_improvement = TRUE
          AND c.source IS NULL -- web chat only: chats synced from the desktop (code, tool output) are never shared
+         AND m.e2e IS NULL -- end-to-end encrypted messages can't be read here at all (docs/chat-e2e.md)
          AND (m.created_at_ms, m.message_id) > ($1::bigint, $2::text)
        ORDER BY m.created_at_ms, m.message_id
        LIMIT $3`,

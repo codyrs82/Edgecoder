@@ -648,6 +648,18 @@ export const portalSyncPull = (id: string, after?: { createdAtMs: number; messag
   );
 export const portalSyncRemove = (id: string) => portalSyncCall<{ ok: boolean }>("DELETE", syncPath(id)).then(() => undefined);
 
+// End-to-end encryption for synced chats (docs/chat-e2e.md, chat-e2e.ts): keys and devices. The
+// portal stores what these send without being able to read it.
+export const portalE2EApi: import("./chat-e2e").E2EApi = {
+  status: (deviceId) => portalSyncCall("GET", `/me/chat-e2e?deviceId=${encodeURIComponent(deviceId)}`),
+  registerDevice: (d) => portalSyncCall<unknown>("POST", "/me/chat-e2e/devices", d).then(() => undefined),
+  putKey: (k) => portalSyncCall<unknown>("POST", "/me/chat-e2e/keys", k).then(() => undefined),
+  approve: (a) => portalSyncCall<unknown>("POST", `/me/chat-e2e/devices/${encodeURIComponent(a.deviceId)}/approve`, { wraps: a.wraps, cert: a.cert, certKeyId: a.certKeyId }).then(() => undefined),
+  setEnabled: (on, offProof) => portalSyncCall<unknown>("PUT", "/me/chat-e2e", { chatE2E: on, ...(offProof ? { offProof } : {}) }).then(() => undefined),
+  recovery: () => portalSyncCall<{ recovery: Array<{ keyId: string; wrapped: import("./chat-e2e-crypto").Envelope }> }>("GET", "/me/chat-e2e/recovery").then((r) => r.recovery),
+  revokeDevice: (deviceId) => portalSyncCall<unknown>("DELETE", `/me/chat-e2e/devices/${encodeURIComponent(deviceId)}`).then(() => undefined),
+};
+
 /**
  * Stream chat through the portal server.
  *

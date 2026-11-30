@@ -8,6 +8,8 @@ import {
   type SyncMessage, type SyncRecord, type SyncSource,
 } from "./chat-sync";
 import type { Conversation } from "./types";
+import type { Envelope } from "./chat-e2e-crypto";
+import type { ChatSyncCrypto } from "./chat-e2e";
 
 export const PUSH_DEBOUNCE_MS = 2_000;
 
@@ -27,14 +29,15 @@ export function statusOf(err: unknown): number | undefined {
 
 /** One page of GET /portal/api/conversations/:id/sync. */
 export interface PulledPage {
-  conversation: ServerHead & { meta: Record<string, unknown> | null };
+  /** e2eTitle/e2eMeta: end-to-end encrypted (docs/chat-e2e.md); `title` is then a placeholder. */
+  conversation: ServerHead & { meta: Record<string, unknown> | null; e2eTitle?: Envelope | null; e2eMeta?: Envelope | null };
   messages: SyncMessage[];
   next: { createdAtMs: number; messageId: string } | null;
 }
 
 export interface ChatCloudDeps {
   api: {
-    push(id: string, body: { source: SyncSource; title?: string; createdAtMs?: number; meta?: Record<string, unknown> | null; messages: SyncMessage[] }): Promise<{ applied: string[]; skipped: string[]; updatedAtMs: number }>;
+    push(id: string, body: { source: SyncSource; title?: string; createdAtMs?: number; meta?: Record<string, unknown> | null; e2eTitle?: Envelope; e2eMeta?: Envelope | null; messages: SyncMessage[] }): Promise<{ applied: string[]; skipped: string[]; updatedAtMs: number }>;
     index(): Promise<{ conversations: ServerHead[]; complete: boolean }>;
     pull(id: string, after?: { createdAtMs: number; messageId: string }): Promise<PulledPage>;
     remove(id: string): Promise<void>;
@@ -57,7 +60,16 @@ export interface ChatCloudDeps {
   clearTimer?: (id: unknown) => void;
   /** A pulled chat changed here (the open view may reload it). */
   onPulled?: (c: Conversation) => void;
+  /**
+   * End-to-end encryption (docs/chat-e2e.md, chat-e2e.ts). Without it nothing is encrypted, and
+   * pulled messages that are encrypted are left out (never shown as empty).
+   */
+  crypto?: ChatSyncCrypto;
+  /** Pulled messages or titles that couldn't be opened (wrong or unknown key, tampered with). */
+  onUndecryptable?: (conversationId: string, count: number) => void;
 }
+
+type PushMode = "plain" | "locked" | { kid: string };
 
 export class ChatCloud {
   private userId: string | null = null;
@@ -110,11 +122,25 @@ export class ChatCloud {
     const rec = await this.deps.local.getRecord(c.id);
     if (rec && rec.userId !== user) return;
     if (!rec) await this.deps.local.putRecord({ id: c.id, userId: user, pushed: {} });
-    this.q.push.add(c.id);
+    this.schedulePush(c.id);
+  }
+
+  private schedulePush(id: string) {
+    this.q.push.add(id);
     this.saveQueue();
-    const t = this.timers.get(c.id);
+    const t = this.timers.get(id);
     if (t != null) this.clearTimer(t);
-    this.timers.set(c.id, this.setTimer(() => { this.timers.delete(c.id); void this.push(c.id); }, PUSH_DEBOUNCE_MS));
+    this.timers.set(id, this.setTimer(() => { this.timers.delete(id); void this.push(id); }, PUSH_DEBOUNCE_MS));
+  }
+
+  /** How to push now. A failure to tell counts as locked: plaintext is never sent by mistake. */
+  private async mode(): Promise<PushMode> {
+    if (!this.deps.crypto) return "plain";
+    try {
+      return await this.deps.crypto.pushMode();
+    } catch {
+      return "locked";
+    }
   }
 
   /** A chat was deleted here: delete it on the portal too (queued while offline). */
@@ -172,6 +198,20 @@ export class ChatCloud {
     const rec = await this.deps.local.getRecord(id);
     const done = () => { this.q.push.delete(id); this.saveQueue(); };
     if (!c || !syncable(c) || !rec || rec.userId !== user || rec.full) return done();
+    const mode = await this.mode();
+    // E2E on, but this device can't encrypt yet (waiting for approval): kept queued, never sent plain.
+    if (mode === "locked") return void this.scheduleRetry();
+    const e2e = mode !== "plain";
+    if ((rec.e2e === true) !== e2e) {
+      // Turned on (or off): everything is sent again in the new form (docs/chat-e2e.md, migration).
+      rec.pushed = {};
+      delete rec.title;
+      delete rec.meta;
+      if (e2e) rec.e2e = true;
+      else delete rec.e2e;
+      await this.deps.local.putRecord(rec);
+    }
+    const crypto = e2e ? this.deps.crypto! : null;
     // Each push is newer than the last (two in one millisecond would tie, and a tie doesn't win).
     this.lastStamp = Math.max(this.now(), this.lastStamp + 1);
     const changes = changesToPush(c, rec, this.lastStamp);
@@ -182,12 +222,22 @@ export class ChatCloud {
     try {
       for (let i = 0; i < groups.length; i++) {
         const first = i === 0;
+        const head: { title?: string; meta?: Record<string, unknown> | null; e2eTitle?: Envelope; e2eMeta?: Envelope | null } = {};
+        if (first && changes.title !== undefined) {
+          if (crypto) head.e2eTitle = await crypto.sealField(id, "title", changes.title);
+          else head.title = changes.title;
+        }
+        if (first && changes.meta !== undefined) {
+          if (crypto) head.e2eMeta = changes.meta ? await crypto.sealField(id, "meta", changes.meta) : null;
+          else head.meta = changes.meta;
+        }
+        // Fingerprints are of the plain message (what this app compares); only the sealed copy is sent.
+        const sent = crypto ? await Promise.all(groups[i].map((m) => crypto.sealMessage(id, m))) : groups[i];
         const r = await this.deps.api.push(id, {
           source,
-          ...(first && changes.title !== undefined ? { title: changes.title } : {}),
-          ...(first && changes.meta !== undefined ? { meta: changes.meta } : {}),
+          ...head,
           ...(first ? { createdAtMs: c.createdAt } : {}),
-          messages: groups[i],
+          messages: sent,
         });
         // Applied, or the portal already has a newer write: either way it isn't sent again.
         const fp = new Map(groups[i].map((m) => [m.messageId, m]));
@@ -218,6 +268,8 @@ export class ChatCloud {
         return done();
       }
       if (statusOf(err) === 401) return; // signed out on the portal: kept for the next sign-in
+      // 409 e2e_required: E2E was turned on from another device; read the account's state again first.
+      if (statusOf(err) === 409) await this.deps.crypto?.refresh().catch(() => {});
       this.scheduleRetry();
     }
   }
@@ -251,6 +303,48 @@ export class ChatCloud {
     }
   }
 
+  /** Open what the portal sent: encrypted messages and title decrypted, the rest as it came. */
+  private async open(id: string, head: PulledPage["conversation"], messages: SyncMessage[]): Promise<OpenedPull> {
+    const crypto = this.deps.crypto;
+    const mode = await this.mode();
+    const e2e = mode !== "plain";
+    const out: SyncMessage[] = [];
+    const reseal = new Set<string>();
+    let bad = 0;
+    for (const m of messages) {
+      if (m.e2e) {
+        if (!crypto) { bad++; continue; }
+        try { out.push(await crypto.openMessage(id, m)); } catch { bad++; }
+        continue;
+      }
+      out.push(m);
+      if (e2e) reseal.add(m.messageId);
+    }
+    let title: string | null = head.title;
+    let meta = head.meta;
+    let resealHead = false;
+    if (head.e2eTitle) {
+      title = null;
+      if (crypto) {
+        try {
+          const t = await crypto.openField(id, "title", head.e2eTitle);
+          if (typeof t === "string") title = t;
+        } catch { bad++; }
+      } else bad++;
+    } else if (e2e) resealHead = true;
+    if (head.e2eMeta) {
+      meta = null;
+      if (crypto) {
+        try {
+          const v = await crypto.openField(id, "meta", head.e2eMeta);
+          if (v && typeof v === "object" && !Array.isArray(v)) meta = v as Record<string, unknown>;
+        } catch { bad++; }
+      } else bad++;
+    } else if (e2e && head.meta) resealHead = true;
+    if (bad) this.deps.onUndecryptable?.(id, bad);
+    return { messages: out, title, meta, e2e, reseal, resealHead };
+  }
+
   /**
    * Bring one chat up to date from the portal (on open): the merged chat when anything changed
    * here, else null. Signed out, or another account's chat: null.
@@ -277,19 +371,32 @@ export class ChatCloud {
       after = r.next;
     }
     if (!head || this.userId !== user) return null;
+    const opened = await this.open(id, head, messages);
+    if (this.userId !== user) return null;
     const local = await this.deps.local.load(id);
     if (!local) {
       if (!head.source) return null;
-      const c = conversationFromServer({ ...head, source: head.source }, messages);
-      const pushed = Object.fromEntries(c.messages.map((m) => [m.id, fingerprint(toSyncMessage(m, 0))]));
+      const c = conversationFromServer({ ...head, source: head.source, title: opened.title ?? "Encrypted chat", meta: opened.meta }, opened.messages);
+      // Still plain on the portal while E2E is on: left out of `pushed`, so they go up encrypted.
+      const pushed = Object.fromEntries(c.messages.filter((m) => !opened.reseal.has(m.id)).map((m) => [m.id, fingerprint(toSyncMessage(m, 0))]));
       await this.deps.local.write(c);
-      await this.deps.local.putRecord({ id, userId: user, pushed, title: c.title, meta: JSON.stringify(head.meta ?? null), serverUpdatedAt: head.updatedAtMs });
+      await this.deps.local.putRecord({
+        id, userId: user, pushed, serverUpdatedAt: head.updatedAtMs,
+        ...(opened.resealHead ? {} : { title: c.title, meta: JSON.stringify(opened.meta ?? null) }),
+        ...(opened.e2e ? { e2e: true } : {}),
+      });
+      if (opened.reseal.size || opened.resealHead) this.schedulePush(id);
       this.deps.onPulled?.(c);
       return c;
     }
     rec ??= { id, userId: user, pushed: {} };
-    const merged = mergeFromServer(local, { title: head.title, updatedAtMs: head.updatedAtMs, messages }, rec);
-    await this.deps.local.putRecord({ ...rec, serverUpdatedAt: head.updatedAtMs, pushed: merged.pushed, title: merged.title });
+    const merged = mergeFromServer(local, { title: opened.title ?? "", updatedAtMs: head.updatedAtMs, messages: opened.messages }, rec);
+    for (const mid of opened.reseal) delete merged.pushed[mid];
+    await this.deps.local.putRecord({
+      ...rec, serverUpdatedAt: head.updatedAtMs, pushed: merged.pushed,
+      ...(opened.resealHead ? { title: undefined, meta: undefined } : { title: merged.title }),
+    });
+    if (opened.reseal.size || opened.resealHead) this.schedulePush(id);
     if (!merged.conversation) return null;
     // A newer handoff note from the other device (workstream.ts) comes with its messages.
     const handoff = handoffFromMeta(head.meta);
@@ -298,4 +405,18 @@ export class ChatCloud {
     this.deps.onPulled?.(merged.conversation);
     return merged.conversation;
   }
+}
+
+export interface OpenedPull {
+  /** The plain messages (encrypted ones opened; ones that couldn't be opened left out). */
+  messages: SyncMessage[];
+  /** The title and meta (null title: couldn't be read). */
+  title: string | null;
+  meta: Record<string, unknown> | null;
+  /** E2E is on for this account. */
+  e2e: boolean;
+  /** Messages still plain on the portal while E2E is on (to be pushed again, encrypted). */
+  reseal: Set<string>;
+  /** The title or meta is still plain on the portal while E2E is on. */
+  resealHead: boolean;
 }

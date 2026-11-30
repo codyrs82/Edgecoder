@@ -2,6 +2,7 @@
 // (bounded), what changed since the last push, and how the server's copy merges into this one.
 // The engine that runs it is chat-cloud.ts.
 import type { ChatMessage, Conversation, ToolEvent } from "./types";
+import type { Envelope } from "./chat-e2e-crypto";
 
 /** A tool event's JSON is cut to this many characters (long command output, file reads). */
 export const TOOL_EVENT_MAX_CHARS = 16_384;
@@ -23,6 +24,11 @@ export interface SyncMessage {
   updatedAtMs: number;
   inProgress?: boolean;
   extra?: Record<string, unknown> | null;
+  /**
+   * End-to-end encrypted (docs/chat-e2e.md): content and extra are inside, content is "" and extra
+   * absent. Opened (chat-e2e.ts) before anything else reads the message.
+   */
+  e2e?: Envelope;
 }
 
 /** What this app last pushed for a chat, and whose account it belongs to (kept beside the chat). */
@@ -39,6 +45,8 @@ export interface SyncRecord {
   serverUpdatedAt?: number;
   /** The portal refused more messages (its per-chat limit): no more pushes. */
   full?: boolean;
+  /** `pushed`, title and meta were sent end-to-end encrypted (docs/chat-e2e.md); a change of mode sends everything again. */
+  e2e?: boolean;
 }
 
 function cut(s: string, max: number): string {

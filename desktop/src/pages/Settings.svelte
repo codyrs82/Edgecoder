@@ -17,6 +17,10 @@
   import CompactSettings from "../components/CompactSettings.svelte";
   import CostAskSettings from "../components/CostAskSettings.svelte";
   import { setWebAutoDefault, webAutoDefault } from "../lib/web-tool";
+  import ChatE2ESettings from "../components/ChatE2ESettings.svelte";
+  import { chatE2EAvailable } from "../lib/chat-e2e-app";
+  // End-to-end encryption for synced chats (docs/chat-e2e.md): hidden unless a build or dev switch shows it.
+  const showChatE2E = chatE2EAvailable();
 
   /** Open a portal page (the Bluetooth explainer) in the browser. */
   async function openPortalPage(path: string) {
@@ -492,6 +496,8 @@
       </div>
     </div>
   </section>
+
+  {#if showChatE2E}<ChatE2ESettings />{/if}
 
   <FrontierKeys />
 

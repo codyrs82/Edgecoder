@@ -1,0 +1,278 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+// End-to-end encryption for synced chats (docs/chat-e2e.md). The portal's part is storage only: the
+// account setting, each device's public key, and the account chat key wrapped per device and for
+// the recovery code. Nothing here can unwrap or decrypt anything: there is no key on this side.
+// The shapes are checked (sizes, base64url, versions) so a bad client can't store junk.
+
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+
+/** A title the portal shows for a chat whose real title is end-to-end encrypted. */
+export const CHAT_E2E_TITLE = "Encrypted chat";
+/** What the web app shows for a message it can't read (end-to-end encrypted). */
+export const CHAT_E2E_PLACEHOLDER = "[End-to-end encrypted: open this chat in the EdgeCoder app on one of your devices]";
+/** Devices an account may register (revoked ones included). */
+export const CHAT_E2E_MAX_DEVICES = 50;
+/** Chat keys an account may have (one per rotation). */
+export const CHAT_E2E_MAX_KEYS = 100;
+/** A message's envelope ciphertext, base64url characters (content and tool events together). */
+export const CHAT_E2E_MESSAGE_MAX_CHARS = 2_000_000;
+/** A title or meta envelope ciphertext, base64url characters. */
+export const CHAT_E2E_FIELD_MAX_CHARS = 16_000;
+
+// ── shapes (what the desktop's chat-e2e-crypto.ts makes) ──
+
+const B64U = /^[A-Za-z0-9_-]+$/;
+const b64u = (min: number, max: number) => z.string().min(min).max(max).regex(B64U);
+export const E2E_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const id = z.string().regex(E2E_ID);
+/** 32-byte HKDF or HMAC output. */
+const mac32 = z.string().length(43).regex(B64U);
+/** P-256 uncompressed point (65 bytes). */
+const p256 = z.string().length(87).regex(B64U);
+/** 12-byte nonce. */
+const nonce = z.string().length(16).regex(B64U);
+
+export const messageEnvelope = z.object({ v: z.literal(1), kid: id, t: z.number().int().nonnegative(), n: nonce, c: b64u(22, CHAT_E2E_MESSAGE_MAX_CHARS) }).strict();
+export const fieldEnvelope = z.object({ v: z.literal(1), kid: id, n: nonce, c: b64u(22, CHAT_E2E_FIELD_MAX_CHARS) }).strict();
+/** A 32-byte key under AES-GCM: 48 bytes = 64 characters. */
+const keyCiphertext = z.string().length(64).regex(B64U);
+export const deviceWrap = z.object({ v: z.literal(1), kid: id, epk: p256, n: nonce, c: keyCiphertext }).strict();
+export const recoveryWrap = z.object({ v: z.literal(1), kid: id, n: nonce, c: keyCiphertext }).strict();
+
+export const registerDeviceBody = z.object({ deviceId: id, publicKey: p256, label: z.string().min(1).max(80) }).strict();
+export const putKeyBody = z.object({
+  keyId: id,
+  commit: mac32,
+  endorsedBy: id.optional(),
+  endorsement: mac32.optional(),
+  wraps: z.array(z.object({ deviceId: id, wrapped: deviceWrap }).strict()).min(1).max(CHAT_E2E_MAX_DEVICES),
+  certs: z.array(z.object({ deviceId: id, cert: mac32 }).strict()).max(CHAT_E2E_MAX_DEVICES),
+  recovery: z.array(z.object({ keyId: id, wrapped: recoveryWrap }).strict()).min(1).max(CHAT_E2E_MAX_KEYS),
+}).strict();
+export const approveBody = z.object({
+  wraps: z.array(z.object({ keyId: id, wrapped: deviceWrap }).strict()).min(1).max(CHAT_E2E_MAX_KEYS),
+  cert: mac32,
+  certKeyId: id,
+}).strict();
+
+export type RegisterDeviceInput = z.infer<typeof registerDeviceBody>;
+export type PutKeyInput = z.infer<typeof putKeyBody>;
+export type ApproveInput = z.infer<typeof approveBody>;
+
+export interface ChatE2EStatus {
+  chatE2E: boolean;
+  currentKeyId: string | null;
+  /** A key holder's HMAC saying "off" for the current key: devices don't go back to plaintext without it. */
+  offProof: string | null;
+  keys: Array<{ keyId: string; commit: string; endorsedBy: string | null; endorsement: string | null; createdAtMs: number }>;
+  devices: Array<{ deviceId: string; publicKey: string; label: string; status: "pending" | "active" | "revoked"; cert: string | null; certKeyId: string | null; createdAtMs: number }>;
+  wraps: Array<{ keyId: string; wrapped: unknown }>;
+}
+
+export const CHAT_E2E_SCHEMA_SQL = `
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS chat_e2e BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS chat_e2e_key_id TEXT;
+ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS chat_e2e_off_proof TEXT;
+ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS e2e TEXT;
+ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS e2e_title TEXT;
+ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS e2e_meta TEXT;
+CREATE TABLE IF NOT EXISTS portal_chat_e2e_keys (
+  user_id TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  key_commit TEXT NOT NULL,
+  endorser_key_id TEXT,
+  endorsement TEXT,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (user_id, key_id)
+);
+CREATE TABLE IF NOT EXISTS portal_chat_e2e_devices (
+  user_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  public_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'revoked')),
+  cert TEXT,
+  cert_key_id TEXT,
+  created_at_ms BIGINT NOT NULL,
+  updated_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (user_id, device_id)
+);
+CREATE TABLE IF NOT EXISTS portal_chat_e2e_wraps (
+  user_id TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  wrapped TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (user_id, key_id, recipient)
+);
+`;
+
+/** New nullable/defaulted columns and three new tables (no rewrite of existing rows). Owner approval needed. */
+export async function migrateChatE2E(pool: Pick<Pool, "query">): Promise<void> {
+  await pool.query(CHAT_E2E_SCHEMA_SQL);
+}
+
+const RECOVERY = "recovery";
+const deviceRecipient = (deviceId: string) => `device:${deviceId}`;
+
+export type ChatE2EError =
+  | "no_key"            // turning on before a key exists
+  | "endorsement_required" // a second key must be endorsed by the current one
+  | "key_exists"
+  | "unknown_device"
+  | "unknown_key"
+  | "device_conflict"   // the device id is taken by another key, or was revoked
+  | "too_many_devices"
+  | "too_many_keys";
+
+export class ChatE2EStore {
+  constructor(private readonly pool: Pool) {}
+
+  private async tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const out = await fn(c);
+      await c.query("COMMIT");
+      return out;
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+
+  async isEnabled(userId: string): Promise<boolean> {
+    const r = await this.pool.query(`SELECT chat_e2e FROM portal_users WHERE user_id = $1`, [userId]);
+    return r.rows[0]?.chat_e2e === true;
+  }
+
+  async status(userId: string, deviceId?: string): Promise<ChatE2EStatus> {
+    const [u, keys, devices, wraps] = await Promise.all([
+      this.pool.query(`SELECT chat_e2e, chat_e2e_key_id, chat_e2e_off_proof FROM portal_users WHERE user_id = $1`, [userId]),
+      this.pool.query(`SELECT key_id, key_commit, endorser_key_id, endorsement, created_at_ms FROM portal_chat_e2e_keys WHERE user_id = $1 ORDER BY created_at_ms, key_id`, [userId]),
+      this.pool.query(`SELECT device_id, public_key, label, status, cert, cert_key_id, created_at_ms FROM portal_chat_e2e_devices WHERE user_id = $1 ORDER BY created_at_ms, device_id`, [userId]),
+      deviceId
+        ? this.pool.query(`SELECT key_id, wrapped FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2 ORDER BY key_id`, [userId, deviceRecipient(deviceId)])
+        : Promise.resolve({ rows: [] as Array<{ key_id: string; wrapped: string }> }),
+    ]);
+    return {
+      chatE2E: u.rows[0]?.chat_e2e === true,
+      currentKeyId: u.rows[0]?.chat_e2e_key_id ?? null,
+      offProof: u.rows[0]?.chat_e2e_key_id ? (u.rows[0]?.chat_e2e_off_proof ?? null) : null,
+      keys: keys.rows.map((k) => ({ keyId: k.key_id, commit: k.key_commit, endorsedBy: k.endorser_key_id ?? null, endorsement: k.endorsement ?? null, createdAtMs: Number(k.created_at_ms) })),
+      devices: devices.rows.map((d) => ({ deviceId: d.device_id, publicKey: d.public_key, label: d.label, status: d.status, cert: d.cert ?? null, certKeyId: d.cert_key_id ?? null, createdAtMs: Number(d.created_at_ms) })),
+      wraps: wraps.rows.map((w) => ({ keyId: w.key_id, wrapped: JSON.parse(w.wrapped) })),
+    };
+  }
+
+  /** On needs a key; off stores the device's proof (the portal can't check it; devices do). */
+  async setEnabled(userId: string, on: boolean, offProof?: string): Promise<{ ok: true } | { ok: false; error: ChatE2EError }> {
+    if (on) {
+      const r = await this.pool.query(`UPDATE portal_users SET chat_e2e = TRUE, chat_e2e_off_proof = NULL WHERE user_id = $1 AND chat_e2e_key_id IS NOT NULL`, [userId]);
+      return r.rowCount === 1 ? { ok: true } : { ok: false, error: "no_key" };
+    }
+    await this.pool.query(`UPDATE portal_users SET chat_e2e = FALSE, chat_e2e_off_proof = $2 WHERE user_id = $1`, [userId, offProof ?? null]);
+    return { ok: true };
+  }
+
+  /** A new device waits for approval. The same id and key again is a no-op. */
+  async registerDevice(userId: string, d: RegisterDeviceInput, nowMs = Date.now()): Promise<{ ok: true } | { ok: false; error: ChatE2EError }> {
+    return this.tx(async (c) => {
+      await c.query(`SELECT user_id FROM portal_users WHERE user_id = $1 FOR UPDATE`, [userId]);
+      const ex = await c.query(`SELECT public_key, status FROM portal_chat_e2e_devices WHERE user_id = $1 AND device_id = $2`, [userId, d.deviceId]);
+      if (ex.rows[0]) {
+        return ex.rows[0].public_key === d.publicKey && ex.rows[0].status !== "revoked" ? { ok: true as const } : { ok: false as const, error: "device_conflict" as const };
+      }
+      const n = await c.query(`SELECT COUNT(*)::int AS n FROM portal_chat_e2e_devices WHERE user_id = $1`, [userId]);
+      if (Number(n.rows[0]?.n ?? 0) >= CHAT_E2E_MAX_DEVICES) return { ok: false as const, error: "too_many_devices" as const };
+      await c.query(
+        `INSERT INTO portal_chat_e2e_devices (user_id, device_id, public_key, label, status, created_at_ms, updated_at_ms) VALUES ($1, $2, $3, $4, 'pending', $5, $5)`,
+        [userId, d.deviceId, d.publicKey, d.label, nowMs],
+      );
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * A new current key: the first one, or a rotation (which must name the current key as endorser;
+   * the portal can't check the endorsement itself, devices do). Wraps go to registered devices,
+   * which become active. The recovery wraps replace the old ones.
+   */
+  async putKey(userId: string, k: PutKeyInput, nowMs = Date.now()): Promise<{ ok: true } | { ok: false; error: ChatE2EError }> {
+    return this.tx(async (c) => {
+      const u = await c.query(`SELECT chat_e2e_key_id FROM portal_users WHERE user_id = $1 FOR UPDATE`, [userId]);
+      const current: string | null = u.rows[0]?.chat_e2e_key_id ?? null;
+      if (current && (k.endorsedBy !== current || !k.endorsement)) return { ok: false as const, error: "endorsement_required" as const };
+      const exists = await c.query(`SELECT 1 FROM portal_chat_e2e_keys WHERE user_id = $1 AND key_id = $2`, [userId, k.keyId]);
+      if (exists.rowCount) return { ok: false as const, error: "key_exists" as const };
+      const n = await c.query(`SELECT COUNT(*)::int AS n FROM portal_chat_e2e_keys WHERE user_id = $1`, [userId]);
+      if (Number(n.rows[0]?.n ?? 0) >= CHAT_E2E_MAX_KEYS) return { ok: false as const, error: "too_many_keys" as const };
+      const devs = await c.query(`SELECT device_id FROM portal_chat_e2e_devices WHERE user_id = $1 AND status <> 'revoked'`, [userId]);
+      const known = new Set(devs.rows.map((r) => r.device_id as string));
+      if (k.wraps.some((w) => !known.has(w.deviceId) || w.wrapped.kid !== k.keyId) || k.certs.some((x) => !known.has(x.deviceId))) {
+        return { ok: false as const, error: "unknown_device" as const };
+      }
+      const keyIds = new Set([k.keyId, ...(await c.query(`SELECT key_id FROM portal_chat_e2e_keys WHERE user_id = $1`, [userId])).rows.map((r) => r.key_id as string)]);
+      if (k.recovery.some((r) => !keyIds.has(r.keyId) || r.wrapped.kid !== r.keyId)) return { ok: false as const, error: "unknown_key" as const };
+      await c.query(
+        `INSERT INTO portal_chat_e2e_keys (user_id, key_id, key_commit, endorser_key_id, endorsement, created_at_ms) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [userId, k.keyId, k.commit, k.endorsedBy ?? null, k.endorsement ?? null, nowMs],
+      );
+      for (const w of k.wraps) await this.putWrap(c, userId, k.keyId, deviceRecipient(w.deviceId), w.wrapped, nowMs);
+      for (const x of k.certs) {
+        await c.query(
+          `UPDATE portal_chat_e2e_devices SET status = 'active', cert = $3, cert_key_id = $4, updated_at_ms = $5 WHERE user_id = $1 AND device_id = $2`,
+          [userId, x.deviceId, x.cert, k.keyId, nowMs],
+        );
+      }
+      await c.query(`DELETE FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2`, [userId, RECOVERY]);
+      for (const r of k.recovery) await this.putWrap(c, userId, r.keyId, RECOVERY, r.wrapped, nowMs);
+      // A new key: an "off" proof for the old one no longer applies.
+      await c.query(`UPDATE portal_users SET chat_e2e_key_id = $2, chat_e2e_off_proof = NULL WHERE user_id = $1`, [userId, k.keyId]);
+      return { ok: true as const };
+    });
+  }
+
+  private async putWrap(c: PoolClient, userId: string, keyId: string, recipient: string, wrapped: unknown, nowMs: number) {
+    await c.query(
+      `INSERT INTO portal_chat_e2e_wraps (user_id, key_id, recipient, wrapped, created_at_ms) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (user_id, key_id, recipient) DO UPDATE SET wrapped = EXCLUDED.wrapped, created_at_ms = EXCLUDED.created_at_ms`,
+      [userId, keyId, recipient, JSON.stringify(wrapped), nowMs],
+    );
+  }
+
+  /** Another device (or the recovery code on this one) approved a device: its wraps and certificate. */
+  async approve(userId: string, deviceId: string, a: ApproveInput, nowMs = Date.now()): Promise<{ ok: true } | { ok: false; error: ChatE2EError }> {
+    return this.tx(async (c) => {
+      const d = await c.query(`SELECT status FROM portal_chat_e2e_devices WHERE user_id = $1 AND device_id = $2 FOR UPDATE`, [userId, deviceId]);
+      if (!d.rows[0] || d.rows[0].status === "revoked") return { ok: false as const, error: "unknown_device" as const };
+      const keys = new Set((await c.query(`SELECT key_id FROM portal_chat_e2e_keys WHERE user_id = $1`, [userId])).rows.map((r) => r.key_id as string));
+      if (!keys.has(a.certKeyId) || a.wraps.some((w) => !keys.has(w.keyId) || w.wrapped.kid !== w.keyId)) return { ok: false as const, error: "unknown_key" as const };
+      for (const w of a.wraps) await this.putWrap(c, userId, w.keyId, deviceRecipient(deviceId), w.wrapped, nowMs);
+      await c.query(
+        `UPDATE portal_chat_e2e_devices SET status = 'active', cert = $3, cert_key_id = $4, updated_at_ms = $5 WHERE user_id = $1 AND device_id = $2`,
+        [userId, deviceId, a.cert, a.certKeyId, nowMs],
+      );
+      return { ok: true as const };
+    });
+  }
+
+  async recovery(userId: string): Promise<Array<{ keyId: string; wrapped: unknown }>> {
+    const r = await this.pool.query(`SELECT key_id, wrapped FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2 ORDER BY key_id`, [userId, RECOVERY]);
+    return r.rows.map((w) => ({ keyId: w.key_id, wrapped: JSON.parse(w.wrapped) }));
+  }
+
+  /** A lost device: revoked (it can't register again under that id) and its wraps deleted. */
+  async revokeDevice(userId: string, deviceId: string, nowMs = Date.now()): Promise<boolean> {
+    return this.tx(async (c) => {
+      const r = await c.query(`UPDATE portal_chat_e2e_devices SET status = 'revoked', cert = NULL, updated_at_ms = $3 WHERE user_id = $1 AND device_id = $2`, [userId, deviceId, nowMs]);
+      await c.query(`DELETE FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2`, [userId, deviceRecipient(deviceId)]);
+      return r.rowCount === 1;
+    });
+  }
+}
