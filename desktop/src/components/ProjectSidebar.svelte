@@ -11,7 +11,7 @@
   import { menu } from "../lib/menu";
   import { notify } from "../lib/toast";
   import type { Conversation } from "../lib/types";
-  import type { AuthUser, SessionSummary } from "../lib/api";
+  import { sessionDelete, sessionRename, type AuthUser, type SessionSummary } from "../lib/api";
   import ProfileMenu from "./ProfileMenu.svelte";
 
   interface Props {
@@ -34,6 +34,8 @@
     liveSessions?: SessionSummary[];
     activeSessionId?: string | null;
     onSelectSession?: (s: SessionSummary) => void;
+    /** A session was deleted from its row menu (the open one closes). */
+    onSessionDeleted?: (id: string) => void;
     /** Above New chat: the Chat / Code switch while this sidebar is showing (App.svelte). */
     top?: Snippet;
     /** A missing folder (moved or deleted): pick where it is now; its chats and sessions follow. */
@@ -43,10 +45,16 @@
     /** Clone a missing folder's repository again (its chats follow the clone). */
     onCloneProject?: (root: string, remoteUrl: string) => void;
   }
-  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, top, onLocateProject, onRemoveProject, onCloneProject }: Props = $props();
+  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject }: Props = $props();
+
+  /** Deleted or renamed here, until the next poll of the IDE server agrees. */
+  let deletedSessions = $state<Record<string, true>>({});
+  let renamedSessions = $state<Record<string, string>>({});
 
   function sessionsIn(root: string): SessionSummary[] {
-    return liveSessions.filter((x) => x.projectRoot === root);
+    return liveSessions
+      .filter((x) => x.projectRoot === root && !deletedSessions[x.id])
+      .map((x) => (renamedSessions[x.id] && renamedSessions[x.id] !== x.title ? { ...x, title: renamedSessions[x.id] } : x));
   }
 
   /** Chats shown per project before "Show more". */
@@ -179,6 +187,47 @@
     await tick();
     listEl?.querySelector<HTMLElement>(`[data-chat-id="${id}"]`)?.focus();
   }
+
+  // Sessions (terminal-shared and phone/web-driven) get the same Rename / Delete menu as chats.
+  const sessionMenuId = (id: string) => `session:${id}`;
+
+  async function removeSession(x: SessionSummary) {
+    const key = sessionMenuId(x.id);
+    if (confirmDeleteId !== key) {
+      confirmDeleteId = key;
+      return;
+    }
+    closeMenu(false);
+    try {
+      await sessionDelete(x.id);
+    } catch (err) {
+      notify(`Couldn't delete "${x.title}": ${(err as Error).message}`, "error");
+      return;
+    }
+    deletedSessions = { ...deletedSessions, [x.id]: true };
+    onSessionDeleted?.(x.id);
+  }
+
+  function startRenameSession(x: SessionSummary) {
+    closeMenu(false);
+    renamingId = sessionMenuId(x.id);
+    renameValue = x.title;
+  }
+
+  async function commitRenameSession(x: SessionSummary) {
+    const title = renameValue.trim();
+    renamingId = null;
+    if (!title || title === x.title) return;
+    try {
+      await sessionRename(x.id, title);
+    } catch (err) {
+      notify(`Couldn't rename "${x.title}": ${(err as Error).message}`, "error");
+      return;
+    }
+    renamedSessions = { ...renamedSessions, [x.id]: title };
+    await tick();
+    listEl?.querySelector<HTMLElement>(`[data-session-id="${x.id}"]`)?.focus();
+  }
 </script>
 
 {#snippet chatRow(c: Conversation)}
@@ -286,11 +335,42 @@
                 {@const remote = drivenRemotely(x)}
                 {@const live = sessionIsLive(x, gone)}
                 <li class="chat-row" class:active={x.id === activeSessionId}>
-                  <button class="chat-open" type="button" data-session-id={x.id} data-remote={remote ? "" : undefined} aria-current={x.id === activeSessionId ? "true" : undefined} title={remote ? `${x.title} (open from your phone or the web)` : `${x.title} (${live ? "live" : "shared"} from the terminal)`} onclick={() => onSelectSession?.(x)}>
-                    {#if remote}<Monitor size={13} aria-hidden="true" />{:else}<SquareTerminal size={13} />{/if}
-                    <span class="chat-title">{x.title}</span>
-                    {#if live}<span class="live-dot" aria-label="live">Live</span>{:else}<span class="chat-age">{ago(x.updatedAt)}</span>{/if}
-                  </button>
+                  {#if renamingId === sessionMenuId(x.id)}
+                    <!-- svelte-ignore a11y_autofocus -->
+                    <input
+                      class="rename"
+                      aria-label="Rename session"
+                      bind:value={renameValue}
+                      autofocus
+                      onblur={() => void commitRenameSession(x)}
+                      onkeydown={(e) => {
+                        if (e.key === "Enter") { e.preventDefault(); (e.currentTarget as HTMLInputElement).blur(); }
+                        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); renamingId = null; }
+                      }}
+                    />
+                  {:else}
+                    <button class="chat-open" type="button" data-session-id={x.id} data-remote={remote ? "" : undefined} aria-current={x.id === activeSessionId ? "true" : undefined} title={remote ? `${x.title} (open from your phone or the web)` : `${x.title} (${live ? "live" : "shared"} from the terminal)`} onclick={() => onSelectSession?.(x)}>
+                      {#if remote}<Monitor size={13} aria-hidden="true" />{:else}<SquareTerminal size={13} />{/if}
+                      <span class="chat-title">{x.title}</span>
+                      {#if live}<span class="live-dot" aria-label="live">Live</span>{:else}<span class="chat-age">{ago(x.updatedAt)}</span>{/if}
+                    </button>
+                    <div class="row-actions">
+                      <button
+                        class="row-btn kebab"
+                        type="button"
+                        aria-label="More options for {x.title}"
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpenId === sessionMenuId(x.id)}
+                        onclick={(e) => toggleMenu(e, sessionMenuId(x.id))}
+                      ><EllipsisVertical size={14} /></button>
+                      {#if menuOpenId === sessionMenuId(x.id)}
+                        <div class="row-menu" role="menu" tabindex="-1" aria-label="Options for {x.title}" use:menu={{ onClose: closeMenu, trigger: menuTrigger }}>
+                          <button role="menuitem" tabindex="-1" type="button" onclick={() => startRenameSession(x)}><Pencil size={14} /> Rename</button>
+                          <button role="menuitem" tabindex="-1" type="button" class="danger" onclick={() => void removeSession(x)}><Trash2 size={14} /> {confirmDeleteId === sessionMenuId(x.id) ? (live ? "Stop and delete?" : "Confirm delete?") : "Delete"}</button>
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
                 </li>
               {/each}
             </ul>
