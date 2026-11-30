@@ -46,7 +46,8 @@ final class APIClient {
         baseURL: URL,
         path: String,
         method: String = "GET",
-        body: Encodable? = nil
+        body: Encodable? = nil,
+        headers: [String: String] = [:]
     ) async throws -> T {
         let url = baseURL.appending(path: path)
         var request = URLRequest(url: url)
@@ -54,6 +55,7 @@ final class APIClient {
         request.timeoutInterval = 15
         request.httpShouldHandleCookies = true
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
 
         if let body {
             request.httpBody = try JSONEncoder().encode(AnyEncodable(body))
