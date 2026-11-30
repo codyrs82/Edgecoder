@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var confirmDelete = false
     /// "Search the web automatically" (on by default), as on the web and desktop (docs/web-tool.md).
     @AppStorage(WebSearchPreference.storageKey) private var webAuto = true
+    /// TestFlight preview of end-to-end encryption (the same flag the launch argument sets).
+    @AppStorage(ChatE2EFeature.devFlag) private var e2ePreview = false
+    @State private var isBetaBuild = false
 
     var body: some View {
         NavigationStack {
@@ -20,7 +23,7 @@ struct SettingsView: View {
                 VStack(spacing: 16) {
                     accountCard
                     chatCard
-                    if ChatE2EFeature.isAvailable, let userId = sessionStore.user?.userId {
+                    if e2ePreview || ChatE2EFeature.isAvailable, let userId = sessionStore.user?.userId {
                         SettingsCard {
                             SettingsCardHeader(icon: "lock.fill", title: "End-to-end encryption (preview)", color: Theme.accent)
                             ChatE2ESection(userId: userId)
@@ -32,12 +35,14 @@ struct SettingsView: View {
                     networkCard
                     nodeCard
                     appearanceCard
+                    if isBetaBuild { betaCard }
                     aboutCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
             .background(Theme.bgDeep)
+            .task { isBetaBuild = await BetaBuild.isBeta() }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(Theme.bgBase, for: .navigationBar)
@@ -419,6 +424,18 @@ struct SettingsView: View {
     }
 
     // MARK: - About Card
+
+    /// TestFlight only: preview switches that App Store builds never show.
+    private var betaCard: some View {
+        SettingsCard {
+            SettingsCardHeader(icon: "testtube.2", title: "Beta", color: Theme.textSecondary)
+            Toggle("Try end-to-end encryption", isOn: $e2ePreview)
+                .tint(Theme.accent)
+            Text("Shows End-to-end encryption above. Your chats stay as they are until you turn it on there.")
+                .font(.caption)
+                .foregroundColor(Theme.textMuted)
+        }
+    }
 
     private var appearanceCard: some View {
         SettingsCard {
