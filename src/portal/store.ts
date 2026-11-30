@@ -11,6 +11,7 @@ import { migrateCoordinatorCredentials } from "./coordinator-credentials.js";
 import { RATE_LIMIT_SCHEMA_SQL } from "./rate-limit-store.js";
 import { compactReplyUsage, type ReplyUsage } from "./reply-usage.js";
 import { ChatCipher, messageAad, titleAad } from "./chat-crypto.js";
+import { ConversationSyncStore, migrateConversationSync } from "./conversation-sync.js";
 import { randomUUID } from "node:crypto";
 import {
   USER_DELETE_PLAN,
@@ -310,6 +311,12 @@ export class PortalStore {
   /** chatCipher seals chat content and titles at rest (src/portal/chat-crypto.ts, PORTAL_CHAT_KEY). */
   constructor(readonly pool: Pool, private readonly chatCipher: ChatCipher = ChatCipher.fromEnv()) {}
 
+  private syncStore?: ConversationSyncStore;
+  /** Desktop chat sync (conversation-sync.ts): upsert by message id, index, pull. */
+  get conversationSync(): ConversationSyncStore {
+    return (this.syncStore ??= new ConversationSyncStore(this.pool, this.chatCipher));
+  }
+
   static fromEnv(): PortalStore | null {
     const url = process.env.PORTAL_DATABASE_URL;
     if (!url) return null;
@@ -407,6 +414,8 @@ export class PortalStore {
     await migrateCoordinatorRegistry(this.pool);
     // Per-coordinator portal credentials and their single-use nonces (coordinator-credentials.ts). Owner-approved 2026-11-26.
     await migrateCoordinatorCredentials(this.pool);
+    // Desktop chat sync (conversation-sync.ts): nullable/defaulted columns on the chat tables. Owner approval needed.
+    await migrateConversationSync(this.pool);
   }
 
   /**
@@ -2454,6 +2463,7 @@ export class PortalStore {
        JOIN portal_conversations c ON c.conversation_id = m.conversation_id
        JOIN portal_users u ON u.user_id = c.user_id
        WHERE u.share_chat_for_improvement = TRUE
+         AND c.source IS NULL -- web chat only: chats synced from the desktop (code, tool output) are never shared
          AND (m.created_at_ms, m.message_id) > ($1::bigint, $2::text)
        ORDER BY m.created_at_ms, m.message_id
        LIMIT $3`,

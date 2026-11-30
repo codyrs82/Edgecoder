@@ -28,6 +28,7 @@
   import UpdateCountdown from "./components/UpdateCountdown.svelte";
   import { autoRestart, startAutoRestart } from "./lib/auto-restart-app";
   import { setBusy, takeUpdatedTo } from "./lib/auto-restart";
+  import { startChatCloud, stopChatCloud } from "./lib/chat-cloud-app";
   import ComputePicker from "./components/ComputePicker.svelte";
   import ContextMeter from "./components/ContextMeter.svelte";
   import WebIndicator from "./components/WebIndicator.svelte";
@@ -223,6 +224,13 @@
       .catch(() => { user = null; })
       .finally(() => { authChecked = true; });
     return () => { stopPeriodicCheck(); stopAutoRestart(); stopServiceMonitor(); stopConnectivity(); };
+  });
+
+  // Chats sync with the signed-in account (lib/chat-cloud.ts); nothing syncs while signed out.
+  $effect(() => {
+    const id = user?.userId;
+    if (id) startChatCloud(id);
+    else stopChatCloud();
   });
 
   // Auto-restart waits for these (lib/auto-restart.ts).

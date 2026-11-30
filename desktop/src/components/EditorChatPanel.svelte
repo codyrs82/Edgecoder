@@ -47,6 +47,7 @@
   } from "../lib/chat-store";
   import type { Conversation, ReplyUsage, ToolEvent } from "../lib/types";
   import InterruptedReply from "./InterruptedReply.svelte";
+  import { CHAT_PULLED_EVENT, refreshChat } from "../lib/chat-cloud-app";
   import { CONTINUE_MESSAGE, createAutosaver, interruptedReply, settleInterrupted, snapshotWithPartial, urgentEvent, type Autosaver } from "../lib/turn-autosave";
 
   interface FileContext {
@@ -359,6 +360,24 @@
     pullPollTimer = setInterval(async () => {
       pullProgress = await getModelPullProgress();
     }, 3000);
+  });
+
+  // Your account's copy (chat-cloud.ts): a chat that opens is brought up to date, and a newer
+  // copy pulled meanwhile replaces this one while no reply streams.
+  let refreshedFor = "";
+  $effect(() => {
+    const id = conversation.id;
+    if (id === refreshedFor) return;
+    refreshedFor = id;
+    if (untrack(() => conversation.messages.length) > 0) void refreshChat(id);
+  });
+  function onChatPulled(e: Event) {
+    const c = (e as CustomEvent<Conversation>).detail;
+    if (c?.id === conversation.id && !isStreaming) conversation = c;
+  }
+  onMount(() => {
+    window.addEventListener(CHAT_PULLED_EVENT, onChatPulled);
+    return () => window.removeEventListener(CHAT_PULLED_EVENT, onChatPulled);
   });
 
   // Save current conversation when component unmounts (tab switch)

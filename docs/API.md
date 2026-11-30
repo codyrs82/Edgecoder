@@ -500,6 +500,9 @@ Both routes share the auth rate limit (10 requests per minute per client IP).
 | `GET` | `/portal/api/conversations/:id/messages` | Get the latest 500 messages of a conversation, oldest first | session |
 | `PATCH` | `/portal/api/conversations/:id` | Rename: body `{ title }`, 1 to 200 characters (`400 invalid_title`) | session |
 | `DELETE` | `/portal/api/conversations/:id` | Delete a conversation | session |
+| `GET` | `/portal/api/conversations/index` | Desktop chat sync: every conversation of the account (id, title, `source` `chat`/`editor`/null for web chats, times), up to 5,000, with `complete` | session |
+| `PUT` | `/portal/api/conversations/:id/sync` | Desktop chat sync: create the conversation if needed (`source`, `title?`, `meta?`, `createdAtMs?`) and upsert `messages` by `messageId` (`role`, `content`, `createdAtMs`, `updatedAtMs`, `inProgress?`, `extra?` for tool events). A write applies only when its `updatedAtMs` is newer (last writer wins per message). At most 100 messages per call, 200,000 characters of content and 256,000 of `extra` per message, 5,000 messages per conversation (`413`). Another account's conversation is `404`. Returns `{ applied, skipped, updatedAtMs }` | session |
+| `GET` | `/portal/api/conversations/:id/sync` | Desktop chat sync: the conversation (with `meta`) and its messages with `extra`, oldest first, 500 per page; pass `next` back as `?afterMs=&afterId=` | session |
 | `POST` | `/portal/api/chat` | Send a chat message (submits task). `message` is at most 32,000 characters (`413 message_too_long`). Only the latest 40 messages, up to 120,000 characters, are sent as context. Rate limit: 20 per minute per user, shared with creating conversations (`429 rate_limited`). | session |
 
 ### Reviews

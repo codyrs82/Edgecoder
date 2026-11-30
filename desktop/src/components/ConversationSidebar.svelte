@@ -23,6 +23,7 @@
   import { menu } from "../lib/menu";
   import { notify } from "../lib/toast";
   import { tick, type Snippet } from "svelte";
+  import { chatListVersion } from "../lib/projects";
 
   interface Props {
     open: boolean;
@@ -113,6 +114,16 @@
       renamingId = null;
       confirmDeleteId = null;
     }
+  });
+
+  // Chats pulled from your account (chat-cloud.ts) show without reopening the list.
+  let seenVersion = -1;
+  $effect(() => {
+    const v = $chatListVersion;
+    if (seenVersion >= 0 && v !== seenVersion && open && !loading) {
+      void listConversationsBySource("chat").then((c) => (conversations = c)).catch(() => {});
+    }
+    seenVersion = v;
   });
 
   async function loadConversations() {

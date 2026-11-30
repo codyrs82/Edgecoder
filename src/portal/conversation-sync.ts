@@ -1,0 +1,260 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+// Desktop chat sync (site-docs/guide/ide-integration.md, "Where chats are kept"): the desktop app's Chat and Code conversations are written
+// through to the signed-in account, so the web app (and later iOS) reads the same history and a
+// reinstall, restart or new Mac restores it. The portal is the source of truth for each message
+// list. Messages are upserted by id; a write applies only when its updatedAtMs is newer than the
+// stored one (last writer wins, per message). Content, tool events and the chat's project are
+// sealed at rest like web chat (chat-crypto.ts, PORTAL_CHAT_KEY).
+
+import type { Pool, PoolClient } from "pg";
+import { messageAad, titleAad, type ChatCipher } from "./chat-crypto.js";
+
+/** Longest message content the sync accepts, in characters (the desktop truncates first). */
+export const SYNC_MESSAGE_MAX_CHARS = 200_000;
+/** Longest sealed-extra JSON per message (tool events, turn id, changed files, usage), in characters. */
+export const SYNC_EXTRA_MAX_CHARS = 256_000;
+/** Messages per sync request. */
+export const SYNC_BATCH_MAX = 100;
+/** Messages a synced conversation may hold. */
+export const SYNC_CONVERSATION_MAX_MESSAGES = 5_000;
+/** Conversations the index lists. */
+export const SYNC_INDEX_MAX = 5_000;
+/** Messages per pull page. */
+export const SYNC_PULL_PAGE = 500;
+/** A client clock ahead of the server by more than this is clamped (its writes can't win forever). */
+export const SYNC_CLOCK_SKEW_MS = 60_000;
+/** Request body limit for the sync route (a batch with tool events). */
+export const SYNC_BODY_LIMIT_BYTES = 4 * 1024 * 1024;
+
+export type SyncSource = "chat" | "editor";
+
+export interface SyncMessageInput {
+  messageId: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  /** Still streaming when it was sent (the turn hadn't ended). */
+  inProgress?: boolean;
+  /** Tool events, turn id, changed files, usage, notice: opaque JSON the desktop reads back. */
+  extra?: Record<string, unknown> | null;
+}
+
+export interface SyncConversationInput {
+  conversationId: string;
+  userId: string;
+  title?: string;
+  source: SyncSource;
+  createdAtMs?: number;
+  /** The chat's project folder and permission mode (sealed). */
+  meta?: Record<string, unknown> | null;
+  messages: SyncMessageInput[];
+}
+
+export interface SyncedMessage {
+  messageId: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  inProgress: boolean;
+  extra: Record<string, unknown> | null;
+}
+
+export interface SyncedConversationHead {
+  conversationId: string;
+  title: string;
+  /** null: a conversation the web app made (not synced from the desktop). */
+  source: SyncSource | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type SyncResult =
+  | { ok: true; created: boolean; applied: string[]; skipped: string[]; updatedAtMs: number }
+  | { ok: false; error: "not_found" | "conversation_full" };
+
+export const CONVERSATION_SYNC_SCHEMA_SQL = `
+ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS source TEXT;
+ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS meta TEXT;
+ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT;
+ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS in_progress BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS extra TEXT;
+`;
+
+/** New columns for desktop chat sync (all nullable or defaulted; no table rewrite). Owner approval needed. */
+export async function migrateConversationSync(pool: Pick<Pool, "query">): Promise<void> {
+  await pool.query(CONVERSATION_SYNC_SCHEMA_SQL);
+}
+
+export function extraAad(conversationId: string, messageId: string): string {
+  return `${messageAad(conversationId, messageId)}:extra`;
+}
+export function metaAad(conversationId: string): string {
+  return `${titleAad(conversationId)}:meta`;
+}
+
+/** A client time no later than the server's clock plus the allowed skew. */
+export function clampClientTime(ms: number, nowMs: number): number {
+  return Math.max(0, Math.min(Math.floor(ms), nowMs + SYNC_CLOCK_SKEW_MS));
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export class ConversationSyncStore {
+  constructor(private readonly pool: Pool, private readonly cipher: ChatCipher) {}
+
+  private async tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query("BEGIN");
+      const out = await fn(c);
+      await c.query("COMMIT");
+      return out;
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+
+  /**
+   * Create the conversation for `userId` if it doesn't exist, then upsert its messages. A
+   * conversation owned by someone else is "not_found" (nothing is said about it). A message id
+   * that exists in another conversation is skipped, as is a write older than the stored one.
+   */
+  async sync(input: SyncConversationInput, nowMs = Date.now()): Promise<SyncResult> {
+    return this.tx(async (c) => {
+      const id = input.conversationId;
+      const createdAt = clampClientTime(input.createdAtMs ?? nowMs, nowMs);
+      const ins = await c.query(
+        `INSERT INTO portal_conversations (conversation_id, user_id, title, created_at_ms, updated_at_ms, source, meta)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (conversation_id) DO NOTHING RETURNING conversation_id`,
+        [
+          id, input.userId, this.cipher.seal(input.title ?? "New chat", titleAad(id)), createdAt, nowMs, input.source,
+          input.meta ? this.cipher.seal(JSON.stringify(input.meta), metaAad(id)) : null,
+        ],
+      );
+      const created = ins.rowCount === 1;
+      // Lock the row: concurrent syncs of one chat apply one after the other.
+      const owner = await c.query(`SELECT user_id FROM portal_conversations WHERE conversation_id = $1 FOR UPDATE`, [id]);
+      if (owner.rows[0]?.user_id !== input.userId) return { ok: false as const, error: "not_found" as const };
+      if (!created && input.messages.length > 0) {
+        const n = await c.query(`SELECT COUNT(*)::int AS n FROM portal_messages WHERE conversation_id = $1`, [id]);
+        if (Number(n.rows[0]?.n ?? 0) + input.messages.length > SYNC_CONVERSATION_MAX_MESSAGES) {
+          // Only new ids count against the limit; updates to existing ones are always fine.
+          const known = await c.query(`SELECT COUNT(*)::int AS n FROM portal_messages WHERE conversation_id = $1 AND message_id = ANY($2::text[])`, [id, input.messages.map((m) => m.messageId)]);
+          if (Number(n.rows[0]?.n ?? 0) + input.messages.length - Number(known.rows[0]?.n ?? 0) > SYNC_CONVERSATION_MAX_MESSAGES) {
+            return { ok: false as const, error: "conversation_full" as const };
+          }
+        }
+      }
+      const applied: string[] = [];
+      const skipped: string[] = [];
+      for (const m of input.messages) {
+        const updatedAt = clampClientTime(m.updatedAtMs, nowMs);
+        const r = await c.query(
+          `INSERT INTO portal_messages (message_id, conversation_id, role, content, created_at_ms, updated_at_ms, in_progress, extra)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (message_id) DO UPDATE SET content = EXCLUDED.content, updated_at_ms = EXCLUDED.updated_at_ms, in_progress = EXCLUDED.in_progress, extra = EXCLUDED.extra
+           WHERE portal_messages.conversation_id = EXCLUDED.conversation_id
+             AND COALESCE(portal_messages.updated_at_ms, portal_messages.created_at_ms) < EXCLUDED.updated_at_ms
+           RETURNING message_id`,
+          [
+            m.messageId, id, m.role, this.cipher.seal(m.content, messageAad(id, m.messageId)), clampClientTime(m.createdAtMs, nowMs), updatedAt, m.inProgress === true,
+            m.extra ? this.cipher.seal(JSON.stringify(m.extra), extraAad(id, m.messageId)) : null,
+          ],
+        );
+        (r.rowCount === 1 ? applied : skipped).push(m.messageId);
+      }
+      const sets: string[] = ["updated_at_ms = $2"];
+      const params: unknown[] = [id, nowMs];
+      if (input.title !== undefined) { params.push(this.cipher.seal(input.title, titleAad(id))); sets.push(`title = $${params.length}`); }
+      if (input.meta !== undefined) { params.push(input.meta ? this.cipher.seal(JSON.stringify(input.meta), metaAad(id)) : null); sets.push(`meta = $${params.length}`); }
+      params.push(input.source);
+      sets.push(`source = COALESCE(source, $${params.length})`);
+      // Only a change moves the conversation's time (what other devices pull by).
+      if (!created && (applied.length > 0 || input.title !== undefined || input.meta !== undefined)) await c.query(`UPDATE portal_conversations SET ${sets.join(", ")} WHERE conversation_id = $1`, params);
+      return { ok: true as const, created, applied, skipped, updatedAtMs: nowMs };
+    });
+  }
+
+  /** Every conversation of `userId` (newest first, up to SYNC_INDEX_MAX): what a desktop pulls. */
+  async index(userId: string, limit = SYNC_INDEX_MAX): Promise<{ conversations: SyncedConversationHead[]; complete: boolean }> {
+    const max = Math.max(1, Math.min(Math.floor(limit), SYNC_INDEX_MAX));
+    const r = await this.pool.query(
+      `SELECT conversation_id, title, source, created_at_ms, updated_at_ms FROM portal_conversations
+       WHERE user_id = $1 ORDER BY updated_at_ms DESC LIMIT $2`,
+      [userId, max + 1],
+    );
+    const rows = r.rows.slice(0, max);
+    return {
+      complete: r.rows.length <= max,
+      conversations: rows.map((row) => ({
+        conversationId: row.conversation_id,
+        title: this.cipher.openOrPlaceholder(row.title, titleAad(row.conversation_id)),
+        source: row.source === "chat" || row.source === "editor" ? row.source : null,
+        createdAtMs: Number(row.created_at_ms),
+        updatedAtMs: Number(row.updated_at_ms),
+      })),
+    };
+  }
+
+  /**
+   * One conversation with its messages, oldest first, a page at a time (keyset on created time
+   * and id: pass `next` back as `after`). Null when `userId` doesn't own it.
+   */
+  async pull(
+    userId: string,
+    conversationId: string,
+    after?: { createdAtMs: number; messageId: string },
+    limit = SYNC_PULL_PAGE,
+  ): Promise<{ conversation: SyncedConversationHead & { meta: Record<string, unknown> | null }; messages: SyncedMessage[]; next: { createdAtMs: number; messageId: string } | null } | null> {
+    const head = await this.pool.query(
+      `SELECT conversation_id, user_id, title, source, meta, created_at_ms, updated_at_ms FROM portal_conversations WHERE conversation_id = $1`,
+      [conversationId],
+    );
+    const h = head.rows[0];
+    if (!h || h.user_id !== userId) return null;
+    const max = Math.max(1, Math.min(Math.floor(limit), SYNC_PULL_PAGE));
+    const from = after ?? { createdAtMs: -1, messageId: "" };
+    const r = await this.pool.query(
+      `SELECT message_id, role, content, created_at_ms, updated_at_ms, in_progress, extra FROM portal_messages
+       WHERE conversation_id = $1 AND (created_at_ms, message_id) > ($2::bigint, $3::text)
+       ORDER BY created_at_ms, message_id LIMIT $4`,
+      [conversationId, from.createdAtMs, from.messageId, max],
+    );
+    const messages: SyncedMessage[] = r.rows.map((row) => ({
+      messageId: row.message_id,
+      role: row.role,
+      content: this.cipher.openOrPlaceholder(row.content, messageAad(conversationId, row.message_id)),
+      createdAtMs: Number(row.created_at_ms),
+      updatedAtMs: Number(row.updated_at_ms ?? row.created_at_ms),
+      inProgress: row.in_progress === true,
+      extra: row.extra ? parseJsonObject(this.cipher.openOrPlaceholder(row.extra, extraAad(conversationId, row.message_id))) : null,
+    }));
+    const last = r.rows.at(-1);
+    return {
+      conversation: {
+        conversationId,
+        title: this.cipher.openOrPlaceholder(h.title, titleAad(conversationId)),
+        source: h.source === "chat" || h.source === "editor" ? h.source : null,
+        meta: h.meta ? parseJsonObject(this.cipher.openOrPlaceholder(h.meta, metaAad(conversationId))) : null,
+        createdAtMs: Number(h.created_at_ms),
+        updatedAtMs: Number(h.updated_at_ms),
+      },
+      messages,
+      next: r.rows.length < max || !last ? null : { createdAtMs: Number(last.created_at_ms), messageId: last.message_id },
+    };
+  }
+}
