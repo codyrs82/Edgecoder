@@ -6,6 +6,8 @@ struct DrawerRow: Identifiable, Equatable {
     let title: String
     let subtitle: String?
     let date: Date?
+    /// SF Symbol before the title (Code: "cloud" or "laptopcomputer"); nil for none.
+    var icon: String? = nil
 }
 
 /// A titled group of rows ("Today", "Yesterday", ...).

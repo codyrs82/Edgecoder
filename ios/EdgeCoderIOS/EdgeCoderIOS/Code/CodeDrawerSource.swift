@@ -75,7 +75,8 @@ final class CodeDrawerSource: DrawerDataSource {
                             id: rowId(agentId: m.agentId, sessionId: s.sessionId),
                             title: s.title,
                             subtitle: m.online ? s.statusLine : "Offline",
-                            date: s.updatedAtMs > 0 ? s.updatedAt : nil
+                            date: s.updatedAtMs > 0 ? s.updatedAt : nil,
+                            icon: m.isCloud ? "cloud" : "laptopcomputer"
                         )
                     }
                 if !rows.isEmpty {

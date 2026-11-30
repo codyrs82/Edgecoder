@@ -51,6 +51,8 @@ export interface CodeRelayAgentDeps {
   agentId: string;
   mode: CodeRelayMode;
   machineName: string;
+  /** True on a hosted (cloud) machine: snapshots say so and the apps show a cloud icon. */
+  cloud?: boolean;
   /** The account the coordinator says owns this machine (null until registered, or with no owner). */
   account: () => string | null;
   provider: CodeProviderClient;
@@ -115,7 +117,8 @@ export class CodeRelayAgent {
         account,
         generatedAtMs: snap.generatedAtMs,
         projects: snap.projects ?? [],
-        sessions: snap.sessions ?? []
+        sessions: snap.sessions ?? [],
+        ...(this.deps.cloud ? { hosting: "cloud" as const } : {})
       };
       // Changes only: the generation time is not part of the comparison.
       const text = JSON.stringify({ ...out, generatedAtMs: 0 });

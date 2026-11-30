@@ -46,13 +46,13 @@ struct NetworkInfo: Equatable {
     }
 }
 
-/// The network badge (the portal's shared badge, #409): "mainnet" with the accent, a test network in yellow.
+/// The network badge (the portal's shared badge, #409): shown only for a test network, in yellow. Mainnet is the norm and gets no badge.
 struct NetworkBadge: View {
     let network: String?
     var compact = false
 
     var body: some View {
-        if let network {
+        if let network, NetworkInfo(network).isTest {
             let info = NetworkInfo(network)
             HStack(spacing: 5) {
                 Circle().fill(info.isTest ? Theme.yellow : Theme.accent).frame(width: 6, height: 6)

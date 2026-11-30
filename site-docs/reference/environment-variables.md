@@ -420,6 +420,7 @@ Validated by `workerConfigSchema` (`src/config/worker.ts`). Intervals are in ms.
 | `AGENT_ASK_MSAT_PER_CREDIT` | unset | Lowest price this agent works for, in msat per credit. Unset follows the coordinator's reference price. |
 | `PEER_DIRECT_WORK_ITEMS` | built-in sample | Work offered to direct peers, separated by `\|\|`. |
 | `EDGECODER_BLE` | on | `0` turns the BLE mesh off (macOS). |
+| `EDGECODER_HOSTING` | unset | `cloud` marks this agent as a cloud machine: its code sessions show a cloud icon instead of a computer. |
 | `BLE_TEST_ENABLED` | unset | `true` runs the BLE task test while the coordinator is reachable (dev only). |
 | `EDGECODER_CONFIG_DIR` | per platform | Directory for the worker's keys and trust file. |
 | `EDGECODER_LOG_DIR` | per platform | Directory for the worker's logs. |

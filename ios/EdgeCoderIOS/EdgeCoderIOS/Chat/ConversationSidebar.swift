@@ -139,26 +139,35 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
         let button = Button {
             onSelect(row.id)
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(row.title)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if let icon = row.icon {
+                    Image(systemName: icon)
                         .font(.body)
-                        .foregroundColor(Theme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 8)
-                    if let date = row.date {
-                        Text(Self.relativeTime(date))
-                            .font(.caption2)
-                            .foregroundColor(Theme.textMuted)
-                    }
-                }
-                if let subtitle = row.subtitle {
-                    Text(subtitle)
-                        .font(.caption)
                         .foregroundColor(Theme.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .frame(width: 22)
+                        .accessibilityLabel(icon == "cloud" ? "Cloud" : "Your computer")
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(row.title)
+                            .font(.body)
+                            .foregroundColor(Theme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 8)
+                        if let date = row.date {
+                            Text(Self.relativeTime(date))
+                                .font(.caption2)
+                                .foregroundColor(Theme.textMuted)
+                        }
+                    }
+                    if let subtitle = row.subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundColor(Theme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
             }
             .padding(.vertical, 6)

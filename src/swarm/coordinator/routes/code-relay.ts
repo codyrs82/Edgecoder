@@ -33,7 +33,8 @@ const snapshotSchema = z
     generatedAtMs: z.number().int().nonnegative(),
     // Projects are named by an opaque id and folder names only: nothing else is kept.
     projects: z.array(z.object({ projectId: projectIdSchema, name: z.string().max(255), parent: z.string().max(255), branch: z.string().max(255).optional() }).strict()).max(MAX_CODE_PROJECTS),
-    sessions: z.array(z.object({ id: z.string().uuid(), projectId: projectIdSchema, title: z.string().max(200), projectName: z.string().max(255) }).passthrough()).max(MAX_CODE_SESSIONS)
+    sessions: z.array(z.object({ id: z.string().uuid(), projectId: projectIdSchema, title: z.string().max(200), projectName: z.string().max(255) }).passthrough()).max(MAX_CODE_SESSIONS),
+    hosting: z.literal("cloud").optional()
   })
   .strict();
 

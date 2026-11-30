@@ -334,7 +334,7 @@
 <div class="sp wl">
   <div class="wl-head">
     <h1>Wallet</h1>
-    <span class="net-badge {net.tone}" title="Which Bitcoin network this coordinator settles on"><span class="dot"></span>{wallet || invoice ? net.label : "Checking network…"}</span>
+    {#if !(wallet || invoice) || net.test}<span class="net-badge {net.tone}" title="Which Bitcoin network this coordinator settles on"><span class="dot"></span>{wallet || invoice ? net.label : "Checking network…"}</span>{/if}
   </div>
   <p class="sp-lead">cSats pay for compute on the network. 1 cSat = 1 sat. Models on this computer and on your own machines are free.</p>
 
@@ -449,7 +449,7 @@
           {#if topupError}<p class="sp-err" role="alert">{topupError}</p>{/if}
           {#if net.test && wallet}<p class="wl-test"><TriangleAlert size={14} /> This coordinator runs on {net.short}. Pay with a {net.short} wallet; these sats have no value.{wallet.network === "signet" ? ` ${testNetworkNote(wallet.network)}` : ""}</p>{/if}
         {:else if step === "invoice" && invoice}
-          <h2 class="wl-h" id="wl-funds-title">Scan to pay <span class="wl-pill">{networkInfo(invoice.network).test ? `${networkInfo(invoice.network).short} · test sats` : "Lightning · mainnet"}</span></h2>
+          <h2 class="wl-h" id="wl-funds-title">Scan to pay <span class="wl-pill">{networkInfo(invoice.network).test ? `${networkInfo(invoice.network).short} · test sats` : "Lightning"}</span></h2>
           <p class="wl-faint">Pay {fmtSats(invoice.amountSats)} sats{fmtUsd(invoice.amountSats, btcUsd) ? ` (${fmtUsd(invoice.amountSats, btcUsd)})` : ""}. You get {fmtNum(invoice.cSats, 3)} cSats{invoice.feeSats > 0 ? ` after the ${fmtSats(invoice.feeSats)} sat purchase fee.` : "; there is no purchase fee."}</p>
           <div class="wl-inv">
             {#if qr}

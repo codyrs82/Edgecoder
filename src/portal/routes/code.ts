@@ -25,6 +25,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import { CODE_COMMAND_BODY_LIMIT, CODE_CONTROL_ACTIONS, codeControlRequestSchema, type CodeSnapshot } from "../../common/code-relay.js";
+import { CLOUD_AGENT_ID } from "../cloud-bots/types.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -49,6 +50,8 @@ export interface CodeMachineView {
   controls: "off" | "view" | "on";
   projects: Array<{ projectId: string; name: string; parent: string; branch?: string }>;
   sessions: Array<{ sessionId: string; projectId: string; title: string; status: "idle" | "running" | "waiting"; updatedAtMs: number; pendingApprovals: number; startedFrom: "phone" | "mac"; mode?: string }>;
+  /** Where the sessions run: the hosted cloud machine, or one of the owner's computers. */
+  hosting: "cloud" | "machine";
   updatedAtMs: number;
 }
 
@@ -95,6 +98,7 @@ export function codeMachineView(agentId: string, m: CoordinatorCodeMachine | und
     name: str(s?.machineName, 80) || agentId,
     online: !!m?.connected,
     controls: s ? (s.controls === "on" ? "on" : "view") : "off",
+    hosting: agentId === CLOUD_AGENT_ID || s?.hosting === "cloud" ? "cloud" : "machine",
     projects,
     sessions,
     updatedAtMs: num(m?.reportedAtMs ?? s?.generatedAtMs ?? m?.lastSeenMs ?? 0),

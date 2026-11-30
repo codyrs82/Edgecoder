@@ -7,7 +7,7 @@ enum CodeRoute: Hashable {
     case diff(agentId: String, sessionId: String, turnId: String)
 }
 
-/// Code mode: your computers -> a computer's projects and sessions -> a session (-> a turn's diff).
+/// Code mode: a start screen (sessions are in the drawer) -> a session (-> a turn's diff).
 struct CodeHomeView: View {
     @ObservedObject var store: CodeStore
     @Binding var path: [CodeRoute]
@@ -17,7 +17,7 @@ struct CodeHomeView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            CodeMachineListView(store: store, showsExplanation: showsExplanation)
+            CodeMachineListView(store: store, showsExplanation: showsExplanation, onNew: { showNewSession = true })
                 .navigationDestination(for: CodeRoute.self) { route in
                     switch route {
                     case .machine(let agentId):
@@ -31,7 +31,7 @@ struct CodeHomeView: View {
         }
         .sheet(isPresented: $showNewSession) {
             NewCodeSessionSheet(store: store, preferredAgent: currentAgent) { agentId, sessionId in
-                path = [.machine(agentId), .session(agentId: agentId, sessionId: sessionId)]
+                path = [.session(agentId: agentId, sessionId: sessionId)]
             }
         }
     }
@@ -54,6 +54,7 @@ struct CodeHomeView: View {
 struct CodeMachineListView: View {
     @ObservedObject var store: CodeStore
     var showsExplanation = true
+    var onNew: () -> Void = {}
 
     var body: some View {
         Group {
@@ -63,27 +64,36 @@ struct CodeMachineListView: View {
             } else if store.machines.isEmpty {
                 emptyState
             } else {
-                List {
-                    if let error = store.error {
-                        CodeErrorBanner(text: error) { Task { await store.refresh() } }
-                            .listRowBackground(Color.clear)
-                    }
-                    Section {
-                        ForEach(store.machines) { m in
-                            if m.canRead {
-                                NavigationLink(value: CodeRoute.machine(m.agentId)) { CodeMachineRow(machine: m) }
-                            } else {
-                                CodeMachineRow(machine: m)
-                            }
+                // Sessions are in the list on the left; this side starts a new one.
+                ScrollView {
+                    VStack(spacing: 14) {
+                        if let error = store.error {
+                            CodeErrorBanner(text: error) { Task { await store.refresh() } }
                         }
-                    } header: {
-                        Text("Your computers")
-                    } footer: {
-                        Text("Sessions run on the computer; your phone sends messages and approvals.")
+                        Image(systemName: "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 34, weight: .regular))
+                            .foregroundColor(Theme.textMuted)
+                            .accessibilityHidden(true)
+                        Text("Pick a session, or start a new one.")
+                            .font(.callout)
+                            .foregroundColor(Theme.textSecondary)
+                            .multilineTextAlignment(.center)
+                        Button(action: onNew) {
+                            Label("New session", systemImage: "plus")
+                                .font(.callout.weight(.semibold))
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 10)
+                                .background(Capsule().fill(Theme.bgElevated))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(Theme.textPrimary)
+                        .accessibilityIdentifier("codeNewSession")
                     }
+                    .padding(.horizontal, 32)
+                    .padding(.top, 120)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
             }
         }
         .background(Theme.bgBase)
@@ -271,7 +281,7 @@ struct CodeMachineView: View {
         .refreshable { await store.refresh() }
         .sheet(item: $newSessionProject) { p in
             NewCodeSessionSheet(store: store, preferredAgent: agentId, preferredProject: p.projectId) { a, s in
-                path = [.machine(a), .session(agentId: a, sessionId: s)]
+                path = [.session(agentId: a, sessionId: s)]
             }
         }
     }

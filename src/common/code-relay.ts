@@ -81,6 +81,8 @@ export interface CodeSnapshot {
   generatedAtMs: number;
   projects: CodeProject[];
   sessions: CodeSessionSummary[];
+  /** Where the sessions run: "cloud" for a hosted machine; left out for the owner's own computer. */
+  hosting?: "cloud";
 }
 
 // ---- Images with a message (the web's paste, drop and attach) ----

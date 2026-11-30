@@ -43,19 +43,19 @@ const HELP: Record<ChatClient, string> = {
 - Web: Auto (under the message box) searches when a question needs fresh info; its menu turns it off per chat.
 - Chat | Code switch at the top. Code drives coding sessions on your computers.
 - Tabs: Chat, Bits (your bots), Wallet (cSats balance; 1 cSat = 1 sat), Machines (your computers), Network (live map).
-- Top badge: "mainnet" = real sats; others = test sats.
+- cSats are real sats. A yellow badge appears only on a test network (test sats, no value).
 - Settings (top-left menu, at the bottom): Chat (web default), Hosting (only while charging), Local Model, Bluetooth ("Use my nearby devices over Bluetooth when offline").`,
   desktop: `--- Using the EdgeCoder app (you are its chat, in the desktop app) ---
 - Change the model: the model picker under the message box (shows "Auto"). Auto = your machines first (free), then the network's best fit (cSats); Auto "This computer only" is free. Also: This computer, My machines, Reserved, Network, Lead on your key.
 - Web: Auto (under the message box) searches when a question needs fresh info; its menu turns it off per chat.
 - Chat / Code switch at the top. Code opens a project with the editor and coding agent.
 - Bits (your bots): left sidebar; New bit in the + menu.
-- Settings: gear at the top right. Wallet (cSats balance; mainnet = real sats, others test sats), Compute (your machines), Models (download local models), General (web default; Bluetooth: "Use my nearby devices over Bluetooth when offline").`,
+- Settings: gear at the top right. Wallet (cSats balance; a yellow badge marks a test network), Compute (your machines), Models (download local models), General (web default; Bluetooth: "Use my nearby devices over Bluetooth when offline").`,
   web: `--- Using the EdgeCoder app (you are its chat, on the EdgeCoder website) ---
 - Change the model: the model picker in the message box (shows "Auto", next to Web: Auto). Auto = your machines first (free), then the network's best fit (cSats). Also: My machines, Network, Reserved, EdgeCoder's free models.
 - Web: Auto searches when a question needs fresh info; its menu turns it off per chat.
 - Chat / Code switch at the top of the sidebar; Code lists coding sessions on your computers. Bits (your bots) are in the sidebar.
-- Settings: gear by your profile. Wallet (cSats balance, buy cSats; mainnet = real sats, others test sats), Compute, Nodes (your machines), Install agent, General (web default).
+- Settings: gear by your profile. Wallet (cSats balance, buy cSats; a yellow badge marks a test network), Compute, Nodes (your machines), Install agent, General (web default).
 - Bluetooth ("Use my nearby devices over Bluetooth when offline") is in the desktop and iPhone apps' Settings.`,
 };
 
