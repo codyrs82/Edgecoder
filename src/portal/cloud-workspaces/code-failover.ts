@@ -98,7 +98,7 @@ export class CodeFailover {
   private readonly running = new Map<string, Promise<void>>();
   /** Per-conversation facts that rarely change (synced, e2e), for a minute. */
   private readonly convCache = new Map<string, { atMs: number; owner: string | null; e2e: boolean }>();
-  private readonly accountCache = new Map<string, { atMs: number; verified: boolean; funded: boolean }>();
+  private readonly accountCache = new Map<string, { atMs: number; verified: boolean; funded: boolean; github: boolean }>();
 
   constructor(private readonly d: CodeFailoverDeps) {
     this.now = d.now ?? Date.now;
@@ -168,10 +168,11 @@ export class CodeFailover {
     return v;
   }
 
-  private async eligible(userId: string): Promise<{ verified: boolean; funded: boolean }> {
+  private async eligible(userId: string): Promise<{ verified: boolean; funded: boolean; github: boolean }> {
     const hit = this.accountCache.get(userId);
     if (hit && this.now() - hit.atMs < 60_000) return hit;
-    const v = await this.d.account(userId).catch(() => ({ verified: false, funded: false }));
+    const [a, token] = await Promise.all([this.d.account(userId).catch(() => ({ verified: false, funded: false })), this.d.githubToken(userId).catch(() => null)]);
+    const v = { ...a, github: !!token };
     this.accountCache.set(userId, { atMs: this.now(), ...v });
     if (this.accountCache.size > 5_000) this.accountCache.delete(this.accountCache.keys().next().value!);
     return v;
@@ -187,7 +188,8 @@ export class CodeFailover {
       verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
     });
     if (quick) return quick;
-    const [c, token, acct] = await Promise.all([this.conv(key), this.d.githubToken(userId).catch(() => null), this.eligible(userId)]);
+    const [c, acct] = await Promise.all([this.conv(key), this.eligible(userId)]);
+    const token = acct.github;
     const mgr = this.d.manager!;
     const [spent, counts, live] = await Promise.all([mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key)]);
     return codeBlock({
