@@ -86,7 +86,16 @@ function harness(access: FrontierAccess, opts: { steps?: number; now?: () => num
     answered.push(got);
     for (let i = 0; i < (opts.steps ?? 1); i++) got.push((await chat(ask(opts.text))).content);
   };
-  const m = new BotManager({ runner, file: join(mkdtempSync(join(tmp, "b-")), "bots.json"), approvals: new Map(), now: opts.now, frontierSpentToday: (id) => access.spend.todayFor(botSpendKey(id)) });
+  const m = new BotManager({
+    runner,
+    file: join(mkdtempSync(join(tmp, "b-")), "bots.json"),
+    approvals: new Map(),
+    now: opts.now,
+    frontierSpentToday: (id) => access.spend.todayFor(botSpendKey(id)),
+    // Bits with `repository` would really `git clone` github.com/<repo> (and shutdown waits for it):
+    // a slow runner made afterEach time out. No network in these tests.
+    ensureRepo: async () => ({ path: mkdtempSync(join(tmp, "r-")), message: "ok" }),
+  });
   managers.push(m);
   return { m, answered };
 }
