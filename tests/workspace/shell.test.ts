@@ -16,7 +16,8 @@ const owner = { uid: 2000, gid: 2000 };
 const opts = { root: "/workspace/repo", owner, proxy: "http://127.0.0.1:3128", packages: true };
 const has = (paths: string[]) => (p: string) => paths.includes(p);
 
-describe("the sandboxed shell's command line (Phase 2b)", () => {
+// The workspace runs on Linux: paths and the sandbox are Linux ones.
+describe.skipIf(process.platform === "win32")("the sandboxed shell's command line (Phase 2b)", () => {
   it("drops to the ws user with no privileges, then bubblewrap with no network", () => {
     const argv = shellArgv(opts, "npm test", "/tmp/ws-1", "none", has(["/workspace/repo/.git", "/workspace/repo/.github", "/workspace/repo/node_modules"]));
     expect(argv.slice(0, 8)).toEqual(["/usr/bin/setpriv", "--reuid=2000", "--regid=2000", "--clear-groups", "--no-new-privs", "--inh-caps=-all", "--bounding-set=-all", "/usr/bin/bwrap"]);
@@ -59,7 +60,7 @@ describe("the sandboxed shell's command line (Phase 2b)", () => {
   });
 });
 
-describe("the executor's /v1/shell", () => {
+describe.skipIf(process.platform === "win32")("the executor's /v1/shell", () => {
   const SECRET = "q".repeat(43);
   let base = "";
   let close = () => undefined as void;
