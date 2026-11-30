@@ -11,6 +11,9 @@ RUN npm ci
 
 COPY tsconfig.json vitest.config.ts ./
 COPY src ./src
+# The build copies the shared design tokens into dist/portal/assets (as in deploy/docker/Dockerfile.server).
+COPY scripts/copy-portal-assets.mjs ./scripts/
+COPY packages/tokens/dist/tokens.css ./packages/tokens/dist/
 COPY tests ./tests
 
 RUN npm run build
