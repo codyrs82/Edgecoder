@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// What the drawer or header asks the chat screen to do.
@@ -26,9 +27,12 @@ struct ChatTabView: View {
     @State private var openedListOnLaunch = false
     @AccessibilityFocusState private var menuButtonFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.selectAppTab) private var selectAppTab
 
     init(conversationStore: ConversationStore) {
-        _chatSource = StateObject(wrappedValue: ChatDrawerSource(store: conversationStore))
+        _chatSource = StateObject(wrappedValue: DrawerFixture.isEnabled
+            ? ChatDrawerSource(conversations: Just(DrawerFixture.conversations).eraseToAnyPublisher())
+            : ChatDrawerSource(store: conversationStore))
         let codeStore = CodeStore()
         _codeStore = StateObject(wrappedValue: codeStore)
         _codeSource = StateObject(wrappedValue: CodeDrawerSource(store: codeStore))
@@ -65,6 +69,8 @@ struct ChatTabView: View {
             if args.contains("-drawerHidden") { DispatchQueue.main.async { drawer.close() } }
             // -chatFixture: Chat mode on a sample conversation.
             if ChatFixture.isEnabled { mode = .chat }
+            // -drawerFixture: the drawer out over sample chats.
+            if DrawerFixture.isEnabled { mode = .chat; drawer.open() }
             // -codeFixture [-codeScreen projects|session|diff]: Code mode on canned data.
             if CodeFixture.isEnabled {
                 mode = .code
@@ -158,6 +164,9 @@ struct ChatTabView: View {
         case .chat:
             ConversationSidebar(
                 source: chatSource,
+                navItems: navItems,
+                onNav: navigate,
+                onClose: closeAction,
                 onSelect: { id in
                     chatCommand = .select(id)
                     drawer.didSelect()
@@ -171,6 +180,9 @@ struct ChatTabView: View {
         case .code:
             ConversationSidebar(
                 source: codeSource,
+                navItems: navItems,
+                onNav: navigate,
+                onClose: closeAction,
                 onSelect: { id in
                     if let r = CodeDrawerSource.parse(id) {
                         codePath = [.session(agentId: r.agentId, sessionId: r.sessionId)]
@@ -186,8 +198,37 @@ struct ChatTabView: View {
         }
     }
 
-    /// Settings (and who is signed in) at the bottom of the drawer, where the old header's person
-    /// button used to lead.
+    /// The overlay drawer covers the whole screen, so it carries its own close button.
+    private var closeAction: (() -> Void)? {
+        guard !drawer.isPersistent else { return nil }
+        return {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) { drawer.close() }
+        }
+    }
+
+    /// Quick links at the top of the drawer: the other workspace mode, then the other tabs.
+    private var navItems: [DrawerNavItem] {
+        let other = mode == .chat
+            ? DrawerNavItem(id: "mode.code", title: "Code", systemImage: "chevron.left.forwardslash.chevron.right")
+            : DrawerNavItem(id: "mode.chat", title: "Chats", systemImage: AppTab.chat.systemImage)
+        let tabs = AppTab.allCases.filter { $0 != .chat }.map {
+            DrawerNavItem(id: "tab.\($0.rawValue)", title: $0.title, systemImage: $0.systemImage)
+        }
+        return [other] + tabs
+    }
+
+    private func navigate(_ id: String) {
+        switch id {
+        case "mode.code": mode = .code
+        case "mode.chat": mode = .chat
+        default:
+            guard id.hasPrefix("tab."), let tab = AppTab(rawValue: String(id.dropFirst(4))) else { return }
+            selectAppTab(tab)
+            drawer.didSelect()
+        }
+    }
+
+    /// Settings (and who is signed in) at the bottom of the drawer, beside the "New" button.
     private var drawerFooter: some View {
         Button {
             showSettings = true
@@ -200,13 +241,13 @@ struct ChatTabView: View {
                     .overlay(
                         Group {
                             if let initials = Self.initials(sessionStore.user?.email) {
-                                Text(initials).font(.subheadline.weight(.semibold)).foregroundColor(Theme.textPrimary)
+                                Text(initials).font(.footnote.weight(.semibold)).foregroundColor(Theme.textPrimary)
                             } else {
-                                Image(systemName: "person").foregroundColor(Theme.textSecondary)
+                                Image(systemName: "person").font(.footnote.weight(.semibold)).foregroundColor(Theme.textSecondary)
                             }
                         }
                     )
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Settings")
@@ -218,15 +259,13 @@ struct ChatTabView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "gearshape")
-                    .foregroundColor(Theme.textMuted)
-                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 4)
+            .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("drawerSettings")
     }
 

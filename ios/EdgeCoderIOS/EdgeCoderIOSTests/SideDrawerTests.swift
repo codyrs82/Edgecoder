@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import XCTest
 
 /// PR4: the side drawer's state, the Chat drawer source, and the Chat | Code mode.
@@ -82,7 +83,7 @@ final class SideDrawerTests: XCTestCase {
             convo("An editor file", hoursAgo: 2, source: .editor),
         ])
         let sections = src.sections(matching: "")
-        XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday", "Previous 7 Days", "Previous 30 Days", "Older"])
+        XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday", "Earlier"])
         XCTAssertEqual(sections.flatMap(\.rows).map(\.title),
                        ["Fix the build", "Yesterday chat", "Earlier this week", "Last month", "Old one"],
                        "chat conversations only, newest first")
@@ -139,5 +140,30 @@ final class SideDrawerTests: XCTestCase {
         XCTAssertEqual(WorkspaceMode.load(from: defaults), .chat)
         defaults.set("bogus", forKey: WorkspaceMode.storageKey)
         XCTAssertEqual(WorkspaceMode.load(from: defaults), .chat)
+    }
+
+    // MARK: - Tab rail
+
+    func testSideRailOnlyWhenTheSystemChromeSitsInOneSideColumn() {
+        // Folded iPhone Duo outer screen: clock and tabs in an 84 pt column on the right.
+        XCTAssertEqual(TabRailLayout.sideColumn(insets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84), verticalSizeClass: .regular), 84)
+        // Portrait phone: bottom tab bar.
+        XCTAssertNil(TabRailLayout.sideColumn(insets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0), verticalSizeClass: .regular))
+        // Landscape phone: insets on both sides, compact height.
+        XCTAssertNil(TabRailLayout.sideColumn(insets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62), verticalSizeClass: .compact))
+        XCTAssertNil(TabRailLayout.sideColumn(insets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62), verticalSizeClass: .regular))
+    }
+
+    func testRecencyGroupsAreTodayYesterdayEarlier() {
+        let cal = Calendar(identifier: .gregorian)
+        let rows = [
+            DrawerRow(id: "a", title: "a", subtitle: nil, date: now.addingTimeInterval(-60)),
+            DrawerRow(id: "b", title: "b", subtitle: nil, date: now.addingTimeInterval(-86_400)),
+            DrawerRow(id: "c", title: "c", subtitle: nil, date: now.addingTimeInterval(-86_400 * 40)),
+            DrawerRow(id: "d", title: "d", subtitle: nil, date: nil),
+        ]
+        let sections = DrawerRecency.sections(rows, now: now, calendar: cal)
+        XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday", "Earlier"])
+        XCTAssertEqual(sections.last?.rows.map(\.id), ["c", "d"])
     }
 }

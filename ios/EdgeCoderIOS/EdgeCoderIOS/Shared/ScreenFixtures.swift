@@ -1,5 +1,37 @@
 import Foundation
 
+/// Sample chats for screenshots of the drawer: launch a Debug build with `-drawerFixture` and the
+/// Chat tab opens with the drawer out over these (no sign-in, nothing read or saved). Add
+/// `-chatFixture` to have a conversation behind it. Release builds never use it.
+enum DrawerFixture {
+    static var isEnabled: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-drawerFixture")
+        #else
+        return false
+        #endif
+    }
+
+    static var conversations: [Conversation] {
+        let samples: [(String, String, Double)] = [
+            ("Fix the flaky BLE pairing test", "The timeout is too short on older phones; raise it to 8 s.", 0.5),
+            ("Summarize today's coordinator logs", "Three agents reconnected after the deploy; no errors since 9:40.", 3),
+            ("How do I change my model?", "Tap the model chip under the message box and pick one.", 26),
+            ("Read this and substantiate the claims", "The claims in the episode are not supported by the sources.", 30),
+            ("Write a Swift actor for the upload queue", "Here is an actor that serializes the uploads.", 24 * 4),
+            ("Compare GLM and DeepSeek for code", "DeepSeek is faster on short edits; GLM handles long files better.", 24 * 9),
+            ("Plan the mainnet launch checklist", "Seed by hand, then open the faucet for test accounts.", 24 * 20),
+        ]
+        return samples.map { title, reply, hoursAgo in
+            var c = Conversation(source: .chat)
+            c.addMessage(role: .user, content: title)
+            c.addMessage(role: .assistant, content: reply)
+            c.updatedAt = Date().addingTimeInterval(-hoursAgo * 3600)
+            return c
+        }
+    }
+}
+
 /// A sample chat for screenshots: launch a Debug build with `-chatFixture` and the Chat tab opens on
 /// this conversation (no sign-in, nothing saved). Release builds never use it.
 enum ChatFixture {

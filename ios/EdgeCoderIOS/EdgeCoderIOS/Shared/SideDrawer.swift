@@ -4,7 +4,7 @@ import UIKit
 /// Open/closed state for the side drawer.
 ///
 /// On a compact-width window (every iPhone, an iPad in narrow split-screen) the drawer slides over
-/// the content and closes when a row is picked. On a regular-width iPad window it is a persistent
+/// the content, covering all of it, and closes when a row is picked. On a regular-width iPad window it is a persistent
 /// sidebar beside the content; the hamburger hides or shows it and picking a row leaves it open.
 @MainActor
 final class SideDrawerState: ObservableObject {
@@ -36,8 +36,8 @@ final class SideDrawerState: ObservableObject {
     }
 }
 
-/// A drawer that slides in from the left over `content` (dimmed backdrop; tap it, drag the drawer
-/// left, or VoiceOver's escape gesture to close; swipe from the left edge to open). On a
+/// A drawer that slides in from the left and covers `content` edge to edge (its close button, a
+/// drag to the left, or VoiceOver's escape gesture close it; swipe from the left edge to open). On a
 /// regular-width window it shows as a sidebar next to the content instead.
 struct SideDrawer<Content: View, Drawer: View>: View {
     @ObservedObject var state: SideDrawerState
@@ -76,7 +76,8 @@ struct SideDrawer<Content: View, Drawer: View>: View {
     }
 
     private func drawerWidth(_ available: CGFloat) -> CGFloat {
-        regular ? min(320, available * 0.4) : min(320, available * 0.84)
+        // A phone gets the whole width: a clean full-height list with nothing half-covered beside it.
+        regular ? min(320, available * 0.4) : available
     }
 
     // MARK: - Regular width: persistent sidebar
@@ -138,11 +139,7 @@ struct SideDrawer<Content: View, Drawer: View>: View {
                 drawer()
                     .frame(width: width)
                     .frame(maxHeight: .infinity)
-                    .background(Theme.bgSurface.ignoresSafeArea(edges: .vertical))
-                    .overlay(alignment: .trailing) {
-                        Rectangle().fill(Theme.border).frame(width: 0.5)
-                    }
-                    .shadow(color: .black.opacity(0.25 * progress), radius: 12, x: 2)
+                    .background(Theme.bgBase.ignoresSafeArea(edges: .vertical))
                     .offset(x: reduceMotion && dragX == 0 ? 0 : offset * sign)
                     .opacity(reduceMotion ? (open ? 1 : progress) : 1)
                     .gesture(closeGesture(width: width, sign: sign))

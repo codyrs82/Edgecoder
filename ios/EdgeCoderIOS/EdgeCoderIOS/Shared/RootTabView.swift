@@ -10,39 +10,53 @@ struct RootTabView: View {
     @State private var selectedTab: AppTab = .chat
     @State private var showLoginSheet = false
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The window's safe-area insets, to tell whether the system chrome sits in a side column.
+    @State private var windowInsets = EdgeInsets()
+
+    private var sideColumn: CGFloat? {
+        TabRailLayout.sideColumn(insets: windowInsets, verticalSizeClass: verticalSizeClass)
+    }
+
     var body: some View {
+        let rail = sideColumn
         TabView(selection: $selectedTab) {
             ChatTabView(conversationStore: conversationStore)
-                .tag(AppTab.chat)
-                .tabItem {
-                    Label("Chat", systemImage: "bubble.left.and.bubble.right")
-                }
+                .tabItemFor(.chat, hidingBar: rail != nil)
 
             BotsView()
-                .tag(AppTab.bots)
-                .tabItem {
-                    Label("Bits", systemImage: "person.2.wave.2")
-                }
+                .tabItemFor(.bots, hidingBar: rail != nil)
 
             NavigationStack {
                 WalletView()
             }
-                .tag(AppTab.wallet)
-                .tabItem {
-                    Label("Wallet", systemImage: "wallet.pass")
-                }
+                .tabItemFor(.wallet, hidingBar: rail != nil)
 
             MachinesView()
-                .tag(AppTab.machines)
-                .tabItem {
-                    Label("Machines", systemImage: "server.rack")
-                }
+                .tabItemFor(.machines, hidingBar: rail != nil)
 
             NetworkView()
-                .tag(AppTab.network)
-                .tabItem {
-                    Label("Network", systemImage: "point.3.connected.trianglepath.dotted")
-                }
+                .tabItemFor(.network, hidingBar: rail != nil)
+        }
+        .environment(\.selectAppTab) { tab in selectedTab = tab }
+        .background(
+            GeometryReader { g in
+                Color.clear
+                    .onAppear { windowInsets = g.safeAreaInsets }
+                    .onChange(of: g.safeAreaInsets) { _, insets in windowInsets = insets }
+            }
+            .ignoresSafeArea(.keyboard)
+        )
+        // Our rail sits in the side column the system leaves for its chrome, below the clock.
+        .overlay {
+            if let rail {
+                Color.clear
+                    .overlay(alignment: windowInsets.trailing >= windowInsets.leading ? .bottomTrailing : .bottomLeading) {
+                        AppTabRail(selection: $selectedTab, width: rail)
+                            .padding(.bottom, windowInsets.bottom + 12)
+                    }
+                    .ignoresSafeArea()
+            }
         }
         .tint(Theme.accent)
         .task {
@@ -54,7 +68,7 @@ struct RootTabView: View {
             #if DEBUG
             // Screenshots of the Chat tab without signing in: launch with -skipSignIn.
             if BitsFixture.isEnabled { selectedTab = .bots; return }
-            if ProcessInfo.processInfo.arguments.contains("-skipSignIn") || CodeFixture.isEnabled || ChatFixture.isEnabled { return }
+            if ProcessInfo.processInfo.arguments.contains("-skipSignIn") || CodeFixture.isEnabled || ChatFixture.isEnabled || DrawerFixture.isEnabled { return }
             #endif
             await purchasePolicy.refreshStorefront()
             if swarmRuntime.isLocalCoordinator {
@@ -100,12 +114,14 @@ struct RootTabView: View {
     }
 }
 
-private enum AppTab {
-    case chat
-    case bots
-    case wallet
-    case machines
-    case network
+private extension View {
+    /// Tags a tab and labels it in the system tab bar; hides that bar when our side rail replaces it.
+    func tabItemFor(_ tab: AppTab, hidingBar: Bool) -> some View {
+        self
+            .toolbar(hidingBar ? .hidden : .automatic, for: .tabBar)
+            .tag(tab)
+            .tabItem { Label(tab.title, systemImage: tab.systemImage) }
+    }
 }
 
 // MARK: - Login Sheet (replaces Auth tab)
