@@ -46,7 +46,8 @@ export function registerConversationRoutes(app: FastifyInstance, { store, getCur
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
     const user = await getCurrentUser(req as any);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
-    const conversations = await store.listConversations(user.userId);
+    const { archived } = (req.query ?? {}) as { archived?: string };
+    const conversations = await store.listConversations(user.userId, 50, { archived: archived === "1" || archived === "true" });
     return reply.send({ conversations });
   });
 
@@ -78,12 +79,20 @@ export function registerConversationRoutes(app: FastifyInstance, { store, getCur
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const { id } = req.params as { id: string };
     if ((await store.getConversationOwner(id)) !== user.userId) return reply.code(404).send({ error: "not_found" });
-    // The real title is end-to-end encrypted: only the app can rename it (docs/chat-e2e.md).
-    if (await store.isE2EConversation?.(id)) return reply.code(409).send({ error: "e2e_chat" });
-    const parsed = z.object({ title: z.string().min(1).max(CONVERSATION_TITLE_MAX_CHARS) }).safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: "invalid_title", maxChars: CONVERSATION_TITLE_MAX_CHARS });
+    // Rename ({ title }), archive/restore ({ archived }), or both in one request.
+    const parsed = z
+      .object({ title: z.string().trim().min(1).max(CONVERSATION_TITLE_MAX_CHARS).optional(), archived: z.boolean().optional() })
+      .refine((b) => b.title !== undefined || b.archived !== undefined)
+      .safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const titleSent = (req.body as { title?: unknown } | undefined)?.title !== undefined;
+      return reply.code(400).send(titleSent ? { error: "invalid_title", maxChars: CONVERSATION_TITLE_MAX_CHARS } : { error: "invalid_update" });
+    }
+    // The real title is end-to-end encrypted: only the app can rename it (docs/chat-e2e.md). Archiving needs no plaintext.
+    if (parsed.data.title !== undefined && (await store.isE2EConversation?.(id))) return reply.code(409).send({ error: "e2e_chat" });
     const body = parsed.data;
-    await store.renameConversation(id, body.title);
+    if (body.title !== undefined) await store.renameConversation(id, body.title);
+    if (body.archived !== undefined) await store.setConversationArchived(id, body.archived);
     return reply.send({ ok: true });
   });
 

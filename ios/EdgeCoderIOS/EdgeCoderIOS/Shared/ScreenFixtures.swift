@@ -22,13 +22,18 @@ enum DrawerFixture {
             ("Compare GLM and DeepSeek for code", "DeepSeek is faster on short edits; GLM handles long files better.", 24 * 9),
             ("Plan the mainnet launch checklist", "Seed by hand, then open the faucet for test accounts.", 24 * 20),
         ]
-        return samples.map { title, reply, hoursAgo in
+        var list = samples.map { title, reply, hoursAgo in
             var c = Conversation(source: .chat)
             c.addMessage(role: .user, content: title)
             c.addMessage(role: .assistant, content: reply)
             c.updatedAt = Date().addingTimeInterval(-hoursAgo * 3600)
             return c
         }
+        // A Code chat synced from the desktop (marked in the list).
+        var code = ChatFixture.codeConversation
+        code.updatedAt = Date().addingTimeInterval(-1.5 * 3600)
+        list.insert(code, at: 1)
+        return list
     }
 }
 
@@ -44,6 +49,10 @@ enum ChatFixture {
     }
 
     static var conversation: Conversation {
+        #if DEBUG
+        // -chatCode: a Code chat synced from the desktop (tool calls, a turn still running there).
+        if ProcessInfo.processInfo.arguments.contains("-chatCode") { return codeConversation }
+        #endif
         var c = Conversation(source: .chat)
         c.addMessage(role: .user, content: "How do I change the model this chat uses?")
         c.addMessage(
@@ -57,6 +66,32 @@ enum ChatFixture {
             content: "Yes. Web: Auto searches when a question needs fresh information and cites its sources. Turn it off for one chat from the Web chip, or for every chat in Settings > Chat.",
             footer: "llama-3.1-8b · network · 2 cSats"
         )
+        return c
+    }
+
+    /// A desktop Code chat as a pull brings it (GET /portal/api/conversations/:id/sync).
+    static var codeConversation: Conversation {
+        let now = Date()
+        func msg(_ id: String, _ role: ChatMessage.Role, _ text: String, minutesAgo: Double) -> ChatMessage {
+            ChatMessage(id: id, role: role, content: text, timestamp: now.addingTimeInterval(-minutesAgo * 60))
+        }
+        var reply = msg("fx-code-2", .assistant, "The pairing test waits 3 s for the peer, which older phones miss. I raised the timeout to 8 s and the test passes ten runs in a row.", minutesAgo: 88)
+        reply.toolEvents = [
+            SyncToolEvent(type: "tool_call", id: "t1", tool: "read_file", detail: "ios/EdgeCoderIOSTests/BLEPairTests.swift"),
+            SyncToolEvent(type: "shell_request", id: "t2", command: "xcodebuild test -scheme EdgeCoderIOSTests"),
+            SyncToolEvent(type: "diff", id: "t3", file: "ios/EdgeCoderIOSTests/BLEPairTests.swift"),
+        ]
+        var running = msg("fx-code-4", .assistant, "Running the whole suite now to check nothing else depends on the old timeout.", minutesAgo: 86)
+        running.toolEvents = [SyncToolEvent(type: "shell_request", id: "t4", command: "npm test")]
+        running.inProgress = true
+        var c = Conversation(id: "fx-code-chat", title: "Fix the flaky pairing test", source: .editor, createdAt: now.addingTimeInterval(-90 * 60), updatedAt: now.addingTimeInterval(-86 * 60), messages: [
+            msg("fx-code-1", .user, "The BLE pairing test fails about one run in five. Find out why and fix it.", minutesAgo: 90),
+            reply,
+            msg("fx-code-3", .user, "Good. Does anything else use that timeout?", minutesAgo: 87),
+            running,
+        ])
+        c.synced = true
+        c.projectRoot = "/Users/you/Edgecoder"
         return c
     }
 

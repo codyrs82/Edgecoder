@@ -4,6 +4,7 @@ struct ChatView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @EnvironmentObject private var chatRouter: ChatRouter
     @EnvironmentObject private var sessionStore: SessionStore
+    @EnvironmentObject private var conversationSync: ConversationSync
 
     /// Requests from the drawer and header (ChatTabView): open a chat, start a new one.
     @Binding var command: ChatCommand?
@@ -37,7 +38,11 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if conversation.messages.isEmpty && !isStreaming {
-                            emptyState
+                            if conversation.synced == true {
+                                syncedLoadingState
+                            } else {
+                                emptyState
+                            }
                         }
 
                         ForEach(conversation.messages) { msg in
@@ -103,8 +108,12 @@ struct ChatView: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: scrollState.atBottom)
             }
 
-            // Input bar
-            inputBar
+            // Input bar (a desktop Code chat only shows its history here)
+            if conversation.source == .editor {
+                codeChatNote
+            } else {
+                inputBar
+            }
         }
         .overlay(alignment: .top) {
             if !conversation.messages.isEmpty {
@@ -123,6 +132,23 @@ struct ChatView: View {
         }
         .onChange(of: conversation.id) { _, id in
             activeConversationId = id
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .edgeCoderConversationSynced)) { note in
+            // A pull changed the open chat: show the merged copy (not mid-reply; it saves after).
+            guard let id = note.object as? String, id == conversation.id, !isStreaming else { return }
+            if let loaded = conversationStore.load(id: id) {
+                conversation = loaded
+            } else {
+                // Deleted on another device.
+                conversation = Conversation(source: .chat)
+            }
+        }
+        .onChange(of: conversationSync.userId) { _, _ in
+            // Another account (or signed out): never keep showing a chat that isn't theirs.
+            guard !ChatFixture.isEnabled, !isStreaming else { return }
+            if let owner = conversationStore.owners[conversation.id], owner != conversationSync.userId {
+                conversation = Conversation(source: .chat)
+            }
         }
         .onChange(of: command) { _, cmd in
             guard let cmd else { return }
@@ -187,6 +213,39 @@ struct ChatView: View {
             Spacer()
         }
         .frame(minHeight: 300)
+    }
+
+    /// A synced chat whose messages are still on the portal.
+    private var syncedLoadingState: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            if conversationSync.fetching.contains(conversation.id) {
+                ProgressView()
+            }
+            Text(conversationSync.fetching.contains(conversation.id) ? "Loading from your account\u{2026}" : "No messages yet.")
+                .font(.footnote)
+                .foregroundColor(Theme.textMuted)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, minHeight: 300)
+    }
+
+    /// In place of the message box for a desktop Code chat: it runs tools on your computer.
+    private var codeChatNote: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "laptopcomputer")
+                .font(.footnote)
+                .accessibilityHidden(true)
+            Text("Code chats continue on your computer.")
+                .font(.footnote)
+        }
+        .foregroundColor(Theme.textMuted)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(ComposerBackdrop())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("codeChatNote")
     }
 
     // MARK: - Input Bar
@@ -351,6 +410,10 @@ struct ChatView: View {
             let convId: String
             if let id = conversation.portalConversationId {
                 convId = id
+            } else if let id = await conversationSync.ensureRemote(conversation, pendingMessageId: conversation.messages.last(where: { $0.role == .user })?.id) {
+                // Synced: the portal runs the chat under its own id, so every device sees the turn.
+                convId = id
+                conversation.portalConversationId = id
             } else {
                 convId = try await PortalChatClient.shared.createConversation(title: String(text.prefix(60)))
                 conversation.portalConversationId = convId
@@ -499,6 +562,9 @@ struct ChatView: View {
             conversation = loaded
             streamingContent = ""
             isStreaming = false
+            if loaded.synced == true {
+                Task { await conversationSync.pullOne(id) }
+            }
         }
     }
 
@@ -513,12 +579,15 @@ struct ChatView: View {
             }
             return
         }
-        if let lastId = conversationStore.lastId(source: .chat),
+        // Never another account's chat (or a claimed one while signed out).
+        let owners = conversationStore.owners
+        let mine: (String) -> Bool = { id in owners[id] == nil || owners[id] == conversationSync.userId }
+        if let lastId = conversationStore.lastId(source: .chat), mine(lastId),
            let loaded = conversationStore.load(id: lastId) {
             conversation = loaded
         } else {
             let recent = conversationStore.list(source: .chat)
-            if let first = recent.first,
+            if let first = recent.first(where: { mine($0.id) }),
                let loaded = conversationStore.load(id: first.id) {
                 conversation = loaded
             }

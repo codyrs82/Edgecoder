@@ -6,7 +6,9 @@ struct EdgeCoderIOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var sessionStore = SessionStore()
     @StateObject private var swarmRuntime = SwarmRuntimeController.shared
-    @StateObject private var conversationStore = ConversationStore()
+    @StateObject private var conversationStore: ConversationStore
+    /// Chat sync with your account (the desktop's Chat and Code history; chats made here go up).
+    @StateObject private var conversationSync: ConversationSync
     @StateObject private var chatRouter = ChatRouter(
         modelManager: SwarmRuntimeController.shared.modelManager,
         swarmRuntime: SwarmRuntimeController.shared,
@@ -18,6 +20,10 @@ struct EdgeCoderIOSApp: App {
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.defaultValue.rawValue
 
     init() {
+        let store = ConversationStore()
+        _conversationStore = StateObject(wrappedValue: store)
+        // Screenshot fixtures never read or write the account's chats.
+        _conversationSync = StateObject(wrappedValue: ConversationSync(store: store, enabled: !DrawerFixture.isEnabled && !ChatFixture.isEnabled))
         // Register background tasks for BLE mesh and inference
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: "io.edgecoder.ble-mesh",
@@ -43,6 +49,7 @@ struct EdgeCoderIOSApp: App {
                 .environmentObject(sessionStore)
                 .environmentObject(swarmRuntime)
                 .environmentObject(conversationStore)
+                .environmentObject(conversationSync)
                 .environmentObject(chatRouter)
                 .environmentObject(purchasePolicy)
                 .environmentObject(networkStatus)

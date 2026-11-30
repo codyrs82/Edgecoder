@@ -19,6 +19,12 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var webFooter: String?
     /// "Web search needs cSats" (once per chat) when the reply answered without the web.
     var webNote: String?
+    /// Chat sync: when it last changed (ms), when a pull or an edit set it; else its timestamp.
+    var updatedAtMs: Int64?
+    /// Synced from the desktop while its turn was still running there.
+    var inProgress: Bool?
+    /// Synced from the desktop: the reply's tool calls (shown collapsed).
+    var toolEvents: [SyncToolEvent]?
 
     enum Role: String, Codable {
         case user
@@ -34,6 +40,39 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         self.footer = footer
         self.failure = failure
         self.cutShort = cutShort
+    }
+
+    /// A message with a given id and time (one pulled from your account).
+    init(id: String, role: Role, content: String, timestamp: Date) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.timestamp = timestamp
+    }
+
+    /// The same message under another id (the portal's, for a turn it wrote itself).
+    func withId(_ newId: String) -> ChatMessage {
+        var m = ChatMessage(id: newId, role: role, content: content, timestamp: timestamp)
+        m.footer = footer
+        m.failure = failure
+        m.cutShort = cutShort
+        m.webSources = webSources
+        m.webFooter = webFooter
+        m.webNote = webNote
+        m.updatedAtMs = updatedAtMs
+        m.inProgress = inProgress
+        m.toolEvents = toolEvents
+        return m
+    }
+
+    /// A newer copy from the portal, keeping what only this phone shows (its footer and sources).
+    func keepingLocalNotes(of local: ChatMessage) -> ChatMessage {
+        var m = self
+        if m.footer == nil { m.footer = local.footer }
+        if m.webSources == nil { m.webSources = local.webSources }
+        if m.webFooter == nil { m.webFooter = local.webFooter }
+        if m.webNote == nil { m.webNote = local.webNote }
+        return m
     }
 }
 
@@ -73,6 +112,10 @@ struct Conversation: Codable, Identifiable, Equatable {
     var webMode: String?
     /// The `webOff` reasons already noted under a reply in this chat (each is noted once).
     var webNotedReasons: [String]?
+    /// Listed from your account (chat sync): a chat from the desktop or one this phone pushed.
+    var synced: Bool?
+    /// A desktop chat's project folder (its Code view works there).
+    var projectRoot: String?
 
     enum Source: String, Codable {
         case chat
@@ -86,6 +129,16 @@ struct Conversation: Codable, Identifiable, Equatable {
         self.source = source
         self.createdAt = Date()
         self.updatedAt = Date()
+    }
+
+    /// A chat pulled from your account.
+    init(id: String, title: String, source: Source, createdAt: Date, updatedAt: Date, messages: [ChatMessage]) {
+        self.id = id
+        self.title = title
+        self.messages = messages
+        self.source = source
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
     }
 
     mutating func addMessage(role: ChatMessage.Role, content: String, footer: String? = nil, failure: ChatFailureInfo? = nil, cutShort: Bool? = nil) {

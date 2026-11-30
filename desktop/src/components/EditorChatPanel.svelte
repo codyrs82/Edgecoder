@@ -7,6 +7,7 @@
   import { menu } from "../lib/menu";
   import { onMount, onDestroy, untrack } from "svelte";
   import ChatProjectHeader from "./ChatProjectHeader.svelte";
+  import ProjectChooser from "./ProjectChooser.svelte";
   import NoProjectPrompt from "./NoProjectPrompt.svelte";
   import { chatsChanged, lastChatFor, projectName, setLastChatFor } from "../lib/projects";
   import ChatMessage from "./ChatMessage.svelte";
@@ -74,6 +75,8 @@
     onNewProject?: () => void;
     onOpenFolder?: () => void;
     onClone?: () => void;
+    /** No project: create a fresh scratch folder and open it (the chat moves to it). */
+    onScratch?: () => void;
     /** Settings → Integrations (GitHub). */
     onConnectGitHub?: () => void;
     /** Show uncommitted changes (Source Control). */
@@ -86,7 +89,7 @@
   }
   let {
     projectRoot = null, onApplyCode, getFileContext, onFilesChanged, onOpenPath, onPreview, wide = false, gitRefreshKey = 0,
-    onPickProject, onNewProject, onOpenFolder, onClone, onConnectGitHub, onReviewChanges, workspaceOpen = false, onToggleWorkspace, onConversationChange,
+    onPickProject, onNewProject, onOpenFolder, onClone, onScratch, onConnectGitHub, onReviewChanges, workspaceOpen = false, onToggleWorkspace, onConversationChange,
   }: Props = $props();
 
   let streamingToolEvents: ToolEvent[] = $state([]);
@@ -107,13 +110,20 @@
     return c;
   }
   let conversation: Conversation = $state(freshConversation(untrack(() => projectRoot)));
+  /**
+   * A plain New chat waits for its project (ProjectChooser): until one is picked the chat has none,
+   * whatever is open in the workspace, and can't send or run tools.
+   */
+  let choosing = $state(false);
+  /** The project this chat works in: the open one, unless the chat is still choosing. */
+  const chatRoot = $derived(choosing ? null : projectRoot);
   /** Each load that replaces the conversation takes a number; a slower, older one is dropped. */
   let loadSeq = 0;
   $effect(() => {
     onConversationChange?.(conversation.id);
   });
   /** This chat's permission mode (kept with the chat; new chats start in Settings' default). */
-  const mode = $derived<EngineMode>(chatMode(conversation.permissionMode, autoApplySetting(conversation.projectRoot ?? projectRoot)));
+  const mode = $derived<EngineMode>(chatMode(conversation.permissionMode, autoApplySetting(conversation.projectRoot ?? chatRoot)));
   function setMode(m: EngineMode) {
     conversation.permissionMode = m;
     conversation = conversation;
@@ -212,6 +222,9 @@
   async function followProject(root: string | null) {
     if ((conversation.projectRoot ?? null) === root) return;
     if (conversation.messages.length === 0 && !isStreaming) {
+      // A chat choosing its project stays unset if the project closes.
+      if (choosing && !root) return;
+      choosing = false;
       if (root) conversation.projectRoot = root;
       else delete conversation.projectRoot;
       conversation = conversation;
@@ -230,10 +243,13 @@
     if (seq !== loadSeq) return;
     if (isStreaming && abortController) abortController.abort();
     conversation = loaded && (loaded.projectRoot ?? null) === root ? loaded : freshConversation(root);
+    choosing = false;
     streamingContent = "";
   }
   let streamingContent = $state("");
   let isStreaming = $state(false);
+  /** The empty chat's folder chip can change its project; after the first message it's fixed. */
+  const canChoose = $derived(conversation.messages.length === 0 && !isStreaming);
   /** The reply that was cut off mid-turn when this chat was last open (none while one streams). */
   const interrupted = $derived(isStreaming ? null : interruptedReply(conversation));
   function continueInterrupted() {
@@ -390,7 +406,7 @@
   /** The picker lists this project's chats (or, with none open, the ones without a project). */
   async function refreshConversationList() {
     const all = await listConversationsBySource("editor");
-    recentConversations = all.filter((c) => (c.projectRoot ?? null) === (projectRoot ?? null));
+    recentConversations = all.filter((c) => (c.projectRoot ?? null) === (chatRoot ?? null));
   }
 
   function scrollToBottom() {
@@ -402,7 +418,7 @@
    * `force`: now (`/compact`, the context meter); otherwise only a paid model's chat past its budget.
    */
   async function compactNow(force: boolean): Promise<boolean> {
-    if (usePortalChat || !projectRoot || compacting) return false;
+    if (usePortalChat || !chatRoot || compacting) return false;
     const sent = historyForModel(conversation);
     const choice = get(computeChoice);
     if (!force && (!isPaidChoice(choice) || estimateTokens(sent.messages) <= compactPaidTokensSetting() * PRE_SEND_SHARE)) return false;
@@ -451,9 +467,10 @@
     // Without the agent (portal / plain chat) text files go inline and images/PDFs as a note.
     const inlineText = attachments.length ? [text, attachmentsText(attachments, NO_VISION)].filter(Boolean).join("\n\n") : text;
     if (isStreaming) return;
-    // Coding chats belong to a project; with none open the prompt to pick one shows instead.
-    if (!projectRoot) return;
-    if (!conversation.projectRoot) conversation.projectRoot = projectRoot;
+    // Coding chats belong to a project; with none chosen the prompt to pick one shows instead.
+    const root = chatRoot;
+    if (!root) return;
+    if (!conversation.projectRoot) conversation.projectRoot = root;
 
     const titled = conversation.title !== "New chat";
     // A reply cut off earlier keeps what it had, marked interrupted.
@@ -511,7 +528,7 @@
         await Promise.race([mirror.sync(conversation, { mode: sentMode, model: get(computeChoice) }), new Promise((r) => setTimeout(r, 3000))]);
         await streamIdeChat(
           apiMessages,
-          projectRoot,
+          root,
           (event: IdeStreamEvent) => {
             onHelperEvent(event);
             const { turn, filesChanged } = applyAgentEvent(
@@ -630,12 +647,13 @@
     if (choice === "switch" && suggest) computeChoice.set(suggest.id);
   }
 
-  /** A new chat in the open project. */
-  export async function newChat() {
+  /** A new chat: in the open project, or (`choose`) with the project chooser unset. */
+  export async function newChat(choose = false) {
     ++loadSeq;
     if (isStreaming && abortController) abortController.abort();
     if (conversation.messages.length > 0) await persist();
-    conversation = freshConversation(projectRoot);
+    choosing = choose;
+    conversation = freshConversation(choose ? null : projectRoot);
     streamingContent = "";
     isStreaming = false;
     abortController = null;
@@ -649,12 +667,32 @@
     if (conversation.messages.length > 0) await persist();
     const loaded = await loadConversationFromDb(id);
     if (seq !== loadSeq || !loaded) return;
+    choosing = false;
     conversation = loaded;
     streamingContent = "";
     isStreaming = false;
     abortController = null;
     showPicker = false;
     if (loaded.projectRoot) setLastChatFor(loaded.projectRoot, loaded.id);
+  }
+
+  /**
+   * A project was opened for this chat (the chooser, Open folder, a scratch folder): an empty chat
+   * takes it, even when it's the project already open.
+   */
+  export function projectChosen(root: string) {
+    if (!canChoose) return;
+    choosing = false;
+    if (conversation.projectRoot !== root) {
+      conversation.projectRoot = root;
+      conversation = conversation;
+    }
+  }
+
+  /** The chooser picked a recent project. */
+  function pickProject(root: string) {
+    if (root === projectRoot) projectChosen(root);
+    else onPickProject?.(root);
   }
 
   async function switchConversation(id: string) {
@@ -710,19 +748,31 @@
       <ChevronDown size={12} />
     </button>
     <span class="header-actions">
-      {#if projectRoot && onToggleWorkspace}
+      {#if chatRoot && onToggleWorkspace}
         <IconButton variant="raised" aria-pressed={workspaceOpen} onclick={onToggleWorkspace} tip={workspaceOpen ? "Hide files and editor" : "Show files and editor"} label="Files and editor">
           <PanelRight size={16} />
         </IconButton>
       {/if}
-      <IconButton variant="raised" onclick={newChat} disabled={!projectRoot} tip={projectRoot ? "New chat in this project" : "Pick a project first"} label="New coding chat">
+      <IconButton variant="raised" onclick={() => void newChat()} disabled={!projectRoot} tip={projectRoot ? "New chat in this project" : "Pick a project first"} label="New coding chat">
         <Plus size={16} />
       </IconButton>
     </span>
   </div>
-  {#if projectRoot}
-    <ChatProjectHeader {projectRoot} refreshKey={gitRefreshKey} onChanged={onFilesChanged} {onReviewChanges} {onConnectGitHub} />
+  {#if chatRoot}
+    {#if canChoose}
+      <ChatProjectHeader projectRoot={chatRoot} refreshKey={gitRefreshKey} onChanged={onFilesChanged} {onReviewChanges} {onConnectGitHub}>
+        {#snippet chooser()}{@render projectChip()}{/snippet}
+      </ChatProjectHeader>
+    {:else}
+      <ChatProjectHeader projectRoot={chatRoot} refreshKey={gitRefreshKey} onChanged={onFilesChanged} {onReviewChanges} {onConnectGitHub} />
+    {/if}
+  {:else if choosing}
+    <div class="choose-row" role="group" aria-label="Project">{@render projectChip()}</div>
   {/if}
+
+  {#snippet projectChip()}
+    <ProjectChooser root={chatRoot} onPick={pickProject} {onScratch} {onOpenFolder} {onClone} />
+  {/snippet}
 
   {#if showPicker}
     <!-- The same keyboard menu as the conversation list (#161): arrows, Home/End, Escape, click away. -->
@@ -745,7 +795,7 @@
           <span class="picker-time">{formatTime(convo.updatedAt)}</span>
         </button>
       {:else}
-        <div class="picker-empty" role="menuitem" aria-disabled="true">{projectRoot ? "No other chats in this project" : "No chats without a project"}</div>
+        <div class="picker-empty" role="menuitem" aria-disabled="true">{chatRoot ? "No other chats in this project" : "No chats without a project"}</div>
       {/each}
     </div>
   {/if}
@@ -764,10 +814,10 @@
   <div class="messages-scroll" bind:this={scrollContainer} use:follower.action tabindex="0" role="region" aria-label="Conversation">
     {#if conversation.messages.length === 0 && !isStreaming}
       <div class="empty-state">
-        {#if !projectRoot}
-          <NoProjectPrompt onPick={(r) => onPickProject?.(r)} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} />
+        {#if !chatRoot}
+          <NoProjectPrompt onPick={pickProject} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} onScratch={onScratch && (() => onScratch?.())} />
         {:else}
-          <p>Ask for a change in {projectName(projectRoot)}. Mode: <strong>{modeOption(mode).title}</strong>.</p>
+          <p>Ask for a change in {projectName(chatRoot)}. Mode: <strong>{modeOption(mode).title}</strong>.</p>
           <p class="hint">Type @ to add a file · <DocLink path="guide/ide-integration">How coding chats work</DocLink></p>
         {/if}
       </div>
@@ -791,7 +841,7 @@
           {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
         {/each}
         {#if interrupted}
-          <InterruptedReply onContinue={continueInterrupted} disabled={!projectRoot} />
+          <InterruptedReply onContinue={continueInterrupted} disabled={!chatRoot} />
         {/if}
         {#if isStreaming && (streamingContent || streamingToolEvents.length > 0)}
           <ChatMessage
@@ -814,11 +864,11 @@
         {/if}
       </div>
     {/if}
-    {#if projectRoot}<QuoteSelection scope={scrollContainer} onQuote={(b) => void chatInput?.insertQuote(b)} />{/if}
+    {#if chatRoot}<QuoteSelection scope={scrollContainer} onQuote={(b) => void chatInput?.insertQuote(b)} />{/if}
     <JumpToLatest visible={!follow.atBottom && (conversation.messages.length > 0 || isStreaming)} unseen={follow.unseen} onJump={follower.jump} />
   </div>
 
-  {#if projectRoot && helperTree.items.length}
+  {#if chatRoot && helperTree.items.length}
     <div class="helper-tree">
       <TentacleTree
         tree={helperTree}
@@ -833,7 +883,7 @@
   {/if}
 
   <div class="panel-input">
-    {#if !projectRoot}
+    {#if !chatRoot}
       {#if conversation.messages.length > 0}
         <NoProjectPrompt compact onPick={(r) => onPickProject?.(r)} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} />
       {/if}
@@ -841,7 +891,7 @@
       <ChatInput
         bind:this={chatInput}
         onSend={handleSend}
-        placeholder="Ask about {projectName(projectRoot)}… (@ to add a file)"
+        placeholder="Ask about {projectName(chatRoot)}… (@ to add a file)"
         streaming={isStreaming}
         onStop={stop}
         attach={{ vision: usePortalChat ? NO_VISION : visionFor($computeChoice), who: "This model" }}
@@ -852,7 +902,7 @@
           {#if !usePortalChat}
             <ContextMeter tokens={contextSize} busy={compacting} note={compactNote} disabled={isStreaming} onCompact={compactConversation} />
             <HelpersPicker {helpers} onChange={setHelpers} />
-            <PermissionModePicker {mode} onChange={setMode} allowFull project={conversation.projectRoot ?? projectRoot ?? null} />
+            <PermissionModePicker {mode} onChange={setMode} allowFull project={conversation.projectRoot ?? chatRoot ?? null} />
           {/if}
         {/snippet}
       </ChatInput>
@@ -863,6 +913,7 @@
 
 <style>
   .helper-tree { padding: 0 12px; max-height: 40vh; overflow-y: auto; }
+  .choose-row { display: flex; align-items: center; min-height: 36px; padding: 0 12px 0 16px; flex-shrink: 0; }
   .editor-chat-panel {
     display: flex;
     flex-direction: column;

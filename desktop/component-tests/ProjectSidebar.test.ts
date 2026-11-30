@@ -61,10 +61,11 @@ describe("ProjectSidebar", () => {
     expect(p.onNewChat).toHaveBeenCalledWith("/Users/me/EdgeCoder/api");
   });
 
-  it("has the New actions, and New chat waits for a project", async () => {
-    const p = props({ currentProject: null, activeChatId: null });
+  it("has the New actions; New chat opens a chat that chooses its project (none preselected)", async () => {
+    const p = props({ currentProject: "/Users/me/EdgeCoder/api", activeChatId: null });
     render(ProjectSidebar, p);
-    expect((screen.getByRole("button", { name: "New chat" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(p.onNewChat).toHaveBeenCalledWith(null);
     await fireEvent.click(screen.getByRole("button", { name: "New project" }));
     await fireEvent.click(screen.getByRole("button", { name: "Clone from GitHub" }));
     await fireEvent.click(screen.getByRole("button", { name: "Open folder" }));

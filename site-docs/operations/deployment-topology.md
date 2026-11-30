@@ -87,7 +87,7 @@ docker compose up ide-provider
 
 - **Image**: not published to a registry yet; build `deploy/docker/Dockerfile.agent` (see docs/packages.md)
 - **Default mode**: `all-in-one` (unified agent)
-- **Includes**: Node.js 22, Ollama support
+- **Includes**: Node.js 26, Ollama support
 
 ## Scaled Deployment (Multi-Coordinator Federation)
 

@@ -54,7 +54,7 @@ Bluetooth to a nearby device the user allowed, before falling back to the bit's 
   own screen, which saves the key the exchange proved. An impostor gets one 1-in-a-million guess per
   attempt. Limits: 60 s per pairing, 3 a minute per device, 4 open at once, and pair ids are never
   reused. A device advertises `pair: 2` in its identity when it supports this. Without it, the device
-  can be allowed with no code. Vectors: `tests/security/fixtures/ble-pair-code-vectors.json`.
+  can't be allowed until it updates. Vectors: `tests/security/fixtures/ble-pair-code-vectors.json`.
 - **Sealing** (`edgecoder-ble-seal/v1`): an ephemeral key plus the requester's seal key against the
   pinned responder key, HKDF-SHA256 to a request key and a reply key, AES-256-GCM with the request
   id and requester id as associated data. Only the pinned device can open the request, and only a

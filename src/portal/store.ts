@@ -105,6 +105,8 @@ export type PortalConversation = {
   title: string;
   createdAtMs: number;
   updatedAtMs: number;
+  /** When the user archived it; null while it is in the main list. */
+  archivedAtMs: number | null;
 };
 
 export type PortalMessage = {
@@ -407,6 +409,8 @@ export class PortalStore {
     // Consent to share chat context to improve EdgeCoder (opt-in, default off; chat stays encrypted either way).
     await this.pool.query(`ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS share_chat_for_improvement BOOLEAN NOT NULL DEFAULT FALSE`);
     await this.pool.query(`ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS share_chat_updated_at_ms BIGINT`);
+    // Archived chats leave the main sidebar list but are kept (nullable; NULL = not archived).
+    await this.pool.query(`ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS archived_at_ms BIGINT`);
     await this.pool.query(`CREATE INDEX IF NOT EXISTS portal_node_enrollments_token_idx ON portal_node_enrollments (registration_token_hash)`);
     await this.migrateInviteCodes();
     await this.migratePayoutDestinations();
@@ -2364,12 +2368,13 @@ export class PortalStore {
     );
   }
 
-  async listConversations(userId: string, limit = 50): Promise<PortalConversation[]> {
+  /** A user's chats, newest first. Archived chats are left out unless `archived` is true (then only they are listed). */
+  async listConversations(userId: string, limit = 50, opts: { archived?: boolean } = {}): Promise<PortalConversation[]> {
     const result = await this.pool.query(
-      `SELECT conversation_id, user_id, title, created_at_ms, updated_at_ms, e2e_title
-       FROM portal_conversations WHERE user_id = $1
+      `SELECT conversation_id, user_id, title, created_at_ms, updated_at_ms, e2e_title, archived_at_ms
+       FROM portal_conversations WHERE user_id = $1 AND (archived_at_ms IS NOT NULL) = $3
        ORDER BY updated_at_ms DESC LIMIT $2`,
-      [userId, limit]
+      [userId, limit, opts.archived === true]
     );
     return result.rows.map((r) => ({
       conversationId: r.conversation_id,
@@ -2377,8 +2382,17 @@ export class PortalStore {
       // End-to-end encrypted (docs/chat-e2e.md): the portal has only a placeholder.
       title: r.e2e_title ? CHAT_E2E_TITLE : this.chatCipher.openOrPlaceholder(r.title, titleAad(r.conversation_id)),
       createdAtMs: Number(r.created_at_ms),
-      updatedAtMs: Number(r.updated_at_ms)
+      updatedAtMs: Number(r.updated_at_ms),
+      archivedAtMs: r.archived_at_ms == null ? null : Number(r.archived_at_ms)
     }));
+  }
+
+  /** Archive (true) or restore (false) a chat. Does not touch updated_at_ms, so a restored chat keeps its place. */
+  async setConversationArchived(conversationId: string, archived: boolean): Promise<void> {
+    await this.pool.query(
+      `UPDATE portal_conversations SET archived_at_ms = $1 WHERE conversation_id = $2`,
+      [archived ? Date.now() : null, conversationId]
+    );
   }
 
   /** The user_id that owns a conversation, or null if it does not exist. Used for authz checks. */
