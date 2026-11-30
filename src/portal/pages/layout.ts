@@ -132,14 +132,32 @@ export function portalAuthedPageHtml(input: {
         }
         .conv-item:hover { background: var(--bg-elevated); color: var(--text); }
         .conv-item.active { background: var(--bg-elevated); color: var(--text); }
-        .conv-delete {
+        .conv-more {
           position: absolute; right: 4px; top: 50%; transform: translateY(-50%); min-height: 0; padding: 2px 6px;
-          opacity: 0; background: none; border: none; cursor: pointer; color: var(--text-secondary); font-size: 14px;
+          opacity: 0; background: none; border: none; cursor: pointer; color: var(--text-secondary); font-size: 14px; line-height: 1;
           transition: opacity var(--transition-fast), color var(--transition-fast);
         }
-        .conv-item:hover .conv-delete, .conv-delete:focus-visible { opacity: 0.6; }
-        .conv-delete:hover { opacity: 1 !important; color: var(--danger); background: none; }
+        .conv-item:hover .conv-more, .conv-item.menu-open .conv-more, .conv-more:focus-visible { opacity: 0.7; }
+        .conv-more:hover { opacity: 1 !important; color: var(--text); background: none; }
+        @media (hover: none) { .conv-more { opacity: 0.6; } }
+        .conv-item.menu-open { background: var(--bg-elevated); color: var(--text); }
+        .conv-rename-input { width: 100%; font: inherit; font-size: 13px; padding: 1px 4px; min-height: 0; margin: -2px 0; }
         .conv-empty { padding: 6px 10px; font-size: 12px; color: var(--muted); }
+        .conv-archive-toggle { width: 100%; min-height: 0; margin-top: 6px; padding: 6px 10px; background: none; border: none; text-align: left; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; border-radius: var(--radius-sm); }
+        .conv-archive-toggle:hover { color: var(--text); background: var(--bg-elevated); }
+        .conv-menu {
+          position: fixed; z-index: 90; min-width: 168px;
+          background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+          box-shadow: var(--shadow-2); padding: 5px;
+        }
+        .conv-menu[hidden] { display: none; }
+        .conv-menu button[role="menuitem"] {
+          display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; min-height: 0;
+          background: none; border: none; border-radius: var(--radius-sm); color: var(--text-secondary); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+        }
+        .conv-menu button[role="menuitem"]:hover, .conv-menu button[role="menuitem"]:focus-visible { background: var(--bg-elevated); color: var(--text); outline: none; }
+        .conv-menu button[role="menuitem"].danger { color: var(--danger); }
+        .conv-menu hr { border: none; border-top: 1px solid var(--card-border); margin: 5px 2px; }
         .nav-link {
           position: relative; display: flex; align-items: center; gap: 10px;
           padding: 8px 10px; margin: 1px 0; border-radius: 10px;
@@ -564,7 +582,8 @@ export function portalAuthedPageHtml(input: {
               var id = escapeHtml(c.conversationId), title = escapeHtml(c.title || "New chat");
               var cls = "conv-item" + (c.conversationId === activeId ? " active" : "");
               if (opts.links) return '<a class="' + cls + '" href="/portal/chat?c=' + encodeURIComponent(c.conversationId) + '" title="' + title + '">' + title + "</a>";
-              return '<div class="' + cls + '" data-id="' + id + '" title="' + title + '">' + title + '<button type="button" class="conv-delete" data-delete-id="' + id + '" title="Delete" aria-label="Delete chat">&times;</button></div>';
+              // Right-click the row, or use the ⋯ button, for Rename / Archive / Delete (chat page).
+              return '<div class="' + cls + '" data-id="' + id + '" title="' + title + '"><span class="conv-title">' + title + '</span><button type="button" class="conv-more" data-menu-id="' + id + '" title="Options" aria-label="Chat options" aria-haspopup="menu">&ctdot;</button></div>';
             }).join("");
           }).join("");
         }
@@ -581,7 +600,7 @@ export function portalAuthedPageHtml(input: {
           });
           input.addEventListener("keydown", function(e) { if (e.key === "Escape") { e.stopPropagation(); btn.click(); btn.focus(); } });
           document.getElementById("convList").addEventListener("click", function(e) {
-            if (e.target.closest && e.target.closest(".conv-item") && !e.target.closest(".conv-delete") && window.closeMobileNav) window.closeMobileNav();
+            if (e.target.closest && e.target.closest(".conv-item") && !e.target.closest(".conv-more") && !e.target.closest(".conv-rename-input") && window.closeMobileNav) window.closeMobileNav();
           });
           ${onChat ? "// The chat page renders the list and handles search and New chat itself." : `
           var all = [];
