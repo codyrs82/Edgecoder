@@ -28,7 +28,7 @@ export const BOT_ASKS_PAGE_JS = `
             (forRun ? '<button type="button" class="sm" data-allow-run="' + escapeHtml(p.callId) + '" title="' + escapeHtml("Also runs " + forRun + " without asking until this run ends") + '">Allow for this run</button>' : "") +
             '<button type="button" class="sm danger" data-deny="' + escapeHtml(p.callId) + '">Deny</button>' +
             (forRun ? '<span class="on-mac">' + escapeHtml("Allow for this run also runs " + forRun + " without asking until this run ends.") + "</span>" : "")
-          : '<span class="on-mac">Approve on your machine' + (online() ? "" : " (it's offline)") + "</span>";
+          : '<span class="on-mac">Approve on your machine' + (online() ? "" : " when it's back") + "</span>";
         return '<div class="ask-card" role="group" aria-label="' + escapeHtml(b.name + " asks: " + q) + '"><div class="ask-q">' + escapeHtml(b.name + " asks: " + q) + "</div>" + (p.detail ? "<code>" + escapeHtml(p.detail) + "</code>" : "") + '<div class="ask-choices">' + choices + "</div></div>";
       }).join("");
     }

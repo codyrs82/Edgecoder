@@ -82,6 +82,24 @@ error's own words (up to 200 characters); hover it for the full text.
 Desktop bits' settings and history stay on the machine (`~/.edgecoder/bots.json` and
 `~/.edgecoder/bots/<id>/`).
 
+**When your Mac is away.** A desktop bit's status never says "offline". While its machine is
+online it shows its usual status. When the machine stops reporting, the status reads one of:
+
+| Status | Meaning |
+| --- | --- |
+| Waiting for MAW-MB-02 — continues in the cloud in 6 min | The grace period (10 minutes from the machine's last report). Messages you send now are kept. |
+| Running in the cloud | The bit carries on on EdgeCoder's servers: it answers messages and does its scheduled runs. |
+| Waiting for MAW-MB-02: *reason* | It can't continue in the cloud, for example "this folder isn't on GitHub" or "connect GitHub to continue in the cloud". |
+
+In the cloud, a bit works like a cloud bit: GitHub through its API on the folder's GitHub repository
+(signed in with your GitHub account), web search, no shell and no files. It can't see changes on
+the Mac that aren't pushed. Pull requests it opens use `edgecoder/cloud/…` branches. Its runs are
+billed in cSats like a cloud bit's (at most 100 cSats a day). When the machine is back, the cloud
+stops, and the app adds what the bit said in the cloud to its conversation under "Continued in the
+cloud while this Mac was away". This is rolling out; until it's on for your account the status reads
+"Waiting for MAW-MB-02: open EdgeCoder on it to continue". Details:
+[docs/cloud-workspaces.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md).
+
 ## Cloud bits
 
 A cloud bit runs on EdgeCoder's servers. Create one from the web or the iOS app with **Runs on:

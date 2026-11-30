@@ -143,7 +143,11 @@ export class GithubTools {
   /** PRs and comments made this run (for the run's summary). */
   readonly made: Array<{ url: string; number?: number; title?: string }> = [];
 
-  constructor(private readonly http: GithubHttp, readonly repo: string) {
+  /** New branches start with this (a desktop bit's failover shadow: "edgecoder/cloud/", docs/cloud-workspaces.md). */
+  private readonly branchPrefix: string;
+
+  constructor(private readonly http: GithubHttp, readonly repo: string, opts: { branchPrefix?: string } = {}) {
+    this.branchPrefix = opts.branchPrefix && opts.branchPrefix.startsWith(BRANCH_PREFIX) ? opts.branchPrefix : BRANCH_PREFIX;
     const { owner, name } = splitRepo(repo);
     this.base = `/repos/${seg(owner)}/${seg(name)}`;
   }
@@ -241,7 +245,7 @@ export class GithubTools {
     if (!title) throw new Error("github_open_pull_request needs a title.");
     let branch = String(a.branch ?? "").trim();
     if (!/^[A-Za-z0-9._/-]{1,100}$/.test(branch) || branch.includes("..") || branch.endsWith(".lock") || branch.endsWith("/")) throw new Error("Use a simple branch name (letters, digits, . _ - /).");
-    if (!branch.startsWith(BRANCH_PREFIX)) branch = `${BRANCH_PREFIX}${branch}`;
+    if (!branch.startsWith(this.branchPrefix)) branch = `${this.branchPrefix}${branch.startsWith(BRANCH_PREFIX) ? branch.slice(BRANCH_PREFIX.length) : branch}`;
     const files = Array.isArray(a.files) ? a.files : [];
     if (!files.length || files.length > MAX_EDIT_FILES) throw new Error(`Give 1 to ${MAX_EDIT_FILES} files as [{path, content}].`);
     let bytes = 0;

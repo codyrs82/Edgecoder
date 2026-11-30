@@ -1,0 +1,250 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+/**
+ * Cloud failover, the pure parts (docs/cloud-workspaces.md): what a bit's or Code session's status
+ * says, whether it can continue in the cloud, when it fails over, and the lease that keeps one
+ * runner at a time. The service (service.ts) stores and acts on these; clients only show
+ * `runner.text`. Nothing here ever says "offline".
+ */
+
+import { GITHUB_REPO_RE } from "../cloud-bots/types.js";
+
+/** How long a Mac may be away before its work continues in the cloud (CLOUD_FAILOVER_GRACE_MINUTES). */
+export const DEFAULT_GRACE_MS = 10 * 60_000;
+/** A cloud lease lasts this long unless renewed (the sweep renews it every 30 s while the Mac is away). */
+export const LEASE_TTL_MS = 3 * 60_000;
+/** A Mac hold never lasts longer than this, whatever a command says. */
+export const MAX_HOLD_MS = 15 * 60_000;
+
+export type RunnerState = "machine" | "cloud" | "grace" | "waiting";
+
+/** Why a bit (or session) can't continue in the cloud, checked in this order. */
+export type FailoverBlock =
+  | "server_off"
+  | "account_off"
+  | "paused"
+  | "needs_folder"
+  | "view_only"
+  | "no_github"
+  | "no_token"
+  | "github_off"
+  | "budget"
+  | "code_later";
+
+export const BLOCK_TEXT: Record<FailoverBlock, string> = {
+  server_off: "open EdgeCoder on it to continue",
+  account_off: "cloud failover is off",
+  paused: "paused",
+  needs_folder: "it needs a folder",
+  view_only: "it shares bits read-only",
+  no_github: "this folder isn't on GitHub",
+  no_token: "connect GitHub to continue in the cloud",
+  github_off: "cloud GitHub isn't set up on this server",
+  budget: "today's cloud budget is spent",
+  code_later: "open EdgeCoder on it to continue",
+};
+
+export interface RunnerStatus {
+  state: RunnerState;
+  /** The one line clients show (never "offline"). */
+  text: string;
+  /** The Mac's last report (clients add "last heard …" as secondary detail). */
+  lastHeardMs: number | null;
+  /** grace: when the cloud takes over. */
+  failoverAtMs?: number;
+  reason?: FailoverBlock;
+  /** Messages from the web go to the cloud (state cloud or grace). */
+  canMessage: boolean;
+}
+
+/** owner/repo from "owner/repo", "https://github.com/owner/repo(.git)" or "git@github.com:owner/repo(.git)"; null otherwise. */
+export function githubRepoOf(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (!v) return null;
+  if (GITHUB_REPO_RE.test(v)) return v;
+  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(v);
+  return m && GITHUB_REPO_RE.test(m[1]) ? m[1] : null;
+}
+
+export interface BlockInput {
+  serverEnabled: boolean;
+  accountEnabled: boolean;
+  /** The bot summary's fields that matter (from the Mac's last report). */
+  bot: { enabled: boolean; status?: string; repository?: string; remote?: string; setup?: unknown };
+  machineControls: "on" | "view";
+  hasGithubConnection: boolean;
+  secretsEnabled: boolean;
+  /** Today's cloud spend for this bit has reached its daily budget. */
+  budgetSpent?: boolean;
+}
+
+/** Why this bit can't fail over, or null when it can. */
+export function failoverBlock(i: BlockInput): FailoverBlock | null {
+  if (!i.serverEnabled) return "server_off";
+  if (!i.accountEnabled) return "account_off";
+  if (!i.bot.enabled || i.bot.status === "paused") return "paused";
+  if (i.bot.setup || i.bot.status === "needs_folder") return "needs_folder";
+  if (i.machineControls !== "on") return "view_only";
+  if (!githubRepoOf(i.bot.repository) && !githubRepoOf(i.bot.remote)) return "no_github";
+  if (!i.hasGithubConnection) return "no_token";
+  if (!i.secretsEnabled) return "github_off";
+  if (i.budgetSpent) return "budget";
+  return null;
+}
+
+export interface StatusInput {
+  machineName: string;
+  online: boolean;
+  lastHeardMs: number | null;
+  nowMs: number;
+  graceMs: number;
+  /** Why it can't fail over (null: it can). */
+  block: FailoverBlock | null;
+  /** A cloud runner holds the lease now. */
+  cloudLease: boolean;
+}
+
+const minutesLeft = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
+
+/** The one status line (see the table in docs/cloud-workspaces.md). */
+export function runnerStatus(i: StatusInput): RunnerStatus {
+  const name = i.machineName || "your Mac";
+  const lastHeardMs = i.lastHeardMs ?? null;
+  // While the cloud holds the lease (also while handing back to a Mac that just came online).
+  if (i.cloudLease) return { state: "cloud", text: "Running in the cloud", lastHeardMs, canMessage: true };
+  if (i.online) return { state: "machine", text: `On ${name}`, lastHeardMs, canMessage: false };
+  if (i.block) return { state: "waiting", text: `Waiting for ${name}: ${BLOCK_TEXT[i.block]}`, lastHeardMs, reason: i.block, canMessage: false };
+  const failoverAtMs = (lastHeardMs ?? i.nowMs) + i.graceMs;
+  if (i.nowMs < failoverAtMs) {
+    return { state: "grace", text: `Waiting for ${name} — continues in the cloud in ${minutesLeft(failoverAtMs - i.nowMs)} min`, lastHeardMs, failoverAtMs, canMessage: true };
+  }
+  // Past the grace period with nothing due yet: the cloud is on duty.
+  return { state: "cloud", text: "Running in the cloud", lastHeardMs, canMessage: true };
+}
+
+/** A Code session's status: the same words; sessions can't fail over until Phase 2. */
+export function sessionRunnerStatus(i: { machineName: string; online: boolean; lastHeardMs: number | null; nowMs: number }): RunnerStatus {
+  return runnerStatus({ ...i, graceMs: DEFAULT_GRACE_MS, block: "code_later", cloudLease: false });
+}
+
+export interface DueInput {
+  nowMs: number;
+  lastHeardMs: number | null;
+  graceMs: number;
+  /** The next run the Mac reported (or the lease's own next due time after the cloud ran one). */
+  nextDueMs?: number | null;
+  /** Someone sent it a message the cloud hasn't answered. */
+  pendingMessage: boolean;
+}
+
+/** Whether the cloud should take over now: away past the grace period, with work due. */
+export function failoverDue(i: DueInput): boolean {
+  const awaySince = i.lastHeardMs ?? 0;
+  if (i.nowMs < awaySince + i.graceMs) return false;
+  if (i.pendingMessage) return true;
+  return typeof i.nextDueMs === "number" && i.nextDueMs <= i.nowMs;
+}
+
+// ---- The lease ----
+
+export interface Lease {
+  holder: "cloud";
+  epoch: number;
+  sinceMs: number;
+  untilMs: number;
+  shadowBotId: string;
+  machineName: string;
+  /** The next scheduled run the cloud should do (moved on as it runs them); null: none. */
+  nextDueMs: number | null;
+  /** Handing back to the Mac: a hold was sent at this time. */
+  holdSentAtMs?: number;
+}
+
+export interface FailoverAccountState {
+  v: 1;
+  /** The account's own switch (on unless turned off). */
+  enabled: boolean;
+  /** The last epoch handed out (each new lease is one more). */
+  epoch: number;
+  leases: Record<string, Lease>;
+}
+
+export function emptyAccountState(): FailoverAccountState {
+  return { v: 1, enabled: true, epoch: 0, leases: {} };
+}
+
+/** A stored row as a state (anything malformed starts empty). */
+export function parseAccountState(raw: unknown): FailoverAccountState {
+  const s = raw && typeof raw === "object" ? (raw as Partial<FailoverAccountState>) : {};
+  const leases: Record<string, Lease> = {};
+  if (s.leases && typeof s.leases === "object") {
+    for (const [k, l] of Object.entries(s.leases)) {
+      if (l && typeof l === "object" && (l as Lease).holder === "cloud" && Number.isFinite((l as Lease).epoch) && typeof (l as Lease).shadowBotId === "string") leases[k] = l as Lease;
+    }
+  }
+  return { v: 1, enabled: s.enabled !== false, epoch: Number.isFinite(s.epoch) ? Number(s.epoch) : 0, leases };
+}
+
+export const leaseKey = (agentId: string, botId: string) => `${agentId}/${botId}`;
+
+export function leaseLive(lease: Lease | undefined, nowMs: number): boolean {
+  return !!lease && lease.untilMs > nowMs;
+}
+
+/**
+ * The cloud takes (or renews) the lease for one bit. A live lease is renewed with the same epoch; an
+ * expired or missing one is taken with a new epoch. Returns the new state (the input isn't changed).
+ */
+export function acquireLease(
+  state: FailoverAccountState,
+  key: string,
+  input: { nowMs: number; ttlMs?: number; shadowBotId: string; machineName: string; nextDueMs: number | null },
+): { state: FailoverAccountState; lease: Lease; fresh: boolean } {
+  const ttl = input.ttlMs ?? LEASE_TTL_MS;
+  const cur = state.leases[key];
+  if (cur && leaseLive(cur, input.nowMs)) {
+    const lease = { ...cur, untilMs: input.nowMs + ttl };
+    return { state: { ...state, leases: { ...state.leases, [key]: lease } }, lease, fresh: false };
+  }
+  const epoch = state.epoch + 1;
+  const lease: Lease = { holder: "cloud", epoch, sinceMs: input.nowMs, untilMs: input.nowMs + ttl, shadowBotId: input.shadowBotId, machineName: input.machineName, nextDueMs: input.nextDueMs };
+  return { state: { ...state, epoch, leases: { ...state.leases, [key]: lease } }, lease, fresh: true };
+}
+
+/** Changes a lease in place of the state (only when it's still the same epoch). */
+export function updateLease(state: FailoverAccountState, key: string, epoch: number, patch: Partial<Omit<Lease, "holder" | "epoch">>): FailoverAccountState {
+  const cur = state.leases[key];
+  if (!cur || cur.epoch !== epoch) return state;
+  return { ...state, leases: { ...state.leases, [key]: { ...cur, ...patch } } };
+}
+
+/** Lets the lease go (only that epoch: a newer lease isn't released by an old handback). */
+export function releaseLease(state: FailoverAccountState, key: string, epoch: number): FailoverAccountState {
+  const cur = state.leases[key];
+  if (!cur || cur.epoch !== epoch) return state;
+  const leases = { ...state.leases };
+  delete leases[key];
+  return { ...state, leases };
+}
+
+/**
+ * The next due time after the cloud ran the one due at `dueMs`: an "every N" schedule moves on by N
+ * (past now), a check-in by its interval, other schedules (daily, cron) by a day; a start or a
+ * follow-up happens once.
+ */
+export function nextDueAfter(input: { kind: string; dueMs: number; nowMs: number; everyMs?: number | null; heartbeatMinutes?: number | null }): number | null {
+  const step =
+    input.kind === "schedule"
+      ? input.everyMs && input.everyMs > 0
+        ? input.everyMs
+        : 24 * 60 * 60_000
+      : input.kind === "heartbeat"
+        ? Math.max(5, input.heartbeatMinutes ?? 60) * 60_000
+        : 0;
+  if (!step) return null;
+  let next = input.dueMs + step;
+  if (next <= input.nowMs) next += Math.ceil((input.nowMs - next + 1) / step) * step;
+  return next;
+}

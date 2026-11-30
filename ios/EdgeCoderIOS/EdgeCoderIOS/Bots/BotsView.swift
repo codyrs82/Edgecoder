@@ -79,7 +79,7 @@ struct BotsView: View {
                             HStack(spacing: 6) {
                                 Circle().fill(m.online ? Theme.green : Theme.textMuted).frame(width: 7, height: 7)
                                 Text(m.machineName)
-                                Text(m.online ? (m.controls == "on" ? "online" : "online · view only") : "offline")
+                                Text(m.online ? (m.controls == "on" ? "online" : "online · view only") : "away")
                                     .foregroundColor(Theme.textMuted)
                             }
                             .botSectionHeader()
@@ -164,6 +164,8 @@ private struct BotRow: View {
 
     /// Paused, running and waiting show first; otherwise the last run's summary.
     private var preview: String {
+        // Away from its Mac: "Running in the cloud" or "Waiting for <Mac> …" (never "offline").
+        if let r = bot.runner, r.isAway { return r.text }
         let status = BotsFormat.status(bot)
         let summary = bot.lastRun?.summary.flatMap { $0.isEmpty ? nil : $0 }
         if bot.isPaused || bot.isRunning || (bot.pending?.isEmpty == false) || summary == nil {
@@ -219,6 +221,7 @@ struct BotDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var bot: BotSummary?
     @State private var machine: BotMachine?
+    @State private var runner: BotRunner?
     @State private var draft = ""
     @State private var sending = false
     @State private var waitingReply = false
@@ -247,6 +250,8 @@ struct BotDetailView: View {
     private var basePath: String { "/portal/api/bots/\(agentId)/\(botId)" }
     private var isCloud: Bool { agentId == BotTarget.cloudId }
     private var canControl: Bool { isCloud ? (machine?.canControl ?? true) : machine?.canControl == true }
+    /// Its Mac is away and it continues in the cloud (now or after the grace period): messages go there.
+    private var cloudMessages: Bool { !isCloud && machine?.online == false && runner?.canMessage == true }
 
     var body: some View {
       ScrollViewReader { proxy in
@@ -296,7 +301,7 @@ struct BotDetailView: View {
                         }
                         .disabled(sending)
                     } else {
-                        Text(machine?.online == false ? "Machine offline: read only." : "View only: control this bit on its machine.")
+                        Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its machine")." : "View only: control this bit on its machine.")
                             .font(.footnote).foregroundColor(Theme.textSecondary)
                     }
                 }
@@ -428,7 +433,7 @@ struct BotDetailView: View {
             Text("The bit and its messages are removed. This can't be undone.")
         }
         .safeAreaInset(edge: .bottom) {
-            if canControl {
+            if canControl || cloudMessages {
                 VStack(alignment: .leading, spacing: 4) {
                     if let note {
                         Text(note.text).font(.caption).foregroundColor(note.ok ? Theme.green : Theme.red)
@@ -436,7 +441,7 @@ struct BotDetailView: View {
                     }
                     ComposerPill(
                         text: $draft,
-                        placeholder: "Ask \(title)",
+                        placeholder: cloudMessages ? "Ask \(title) (in the cloud)" : "Ask \(title)",
                         focused: $draftFocused,
                         canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending,
                         onSend: {
@@ -465,6 +470,7 @@ struct BotDetailView: View {
             let r: BotDetailResponse = try await APIClient.shared.request(baseURL: portal, path: basePath)
             bot = r.bot
             machine = r.machine
+            runner = r.runner
             loadError = ""
         } catch {
             loadError = BotsFormat.commandError((error as? APIClientError).flatMap { if case .serverError(let s) = $0 { return s } else { return nil } }, message: error.localizedDescription)
@@ -509,7 +515,8 @@ struct BotDetailView: View {
         }
         if action == "message" { waitingReply = true }
         defer { waitingReply = false }
-        var finished = commandId == nil
+        // A message to the cloud for an away Mac is answered inline; only the reply is waited for.
+        var finished = commandId == nil || inlineResult != nil
         for i in 0..<20 {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if Task.isCancelled { break }
@@ -682,7 +689,7 @@ private struct NewBotSheet: View {
                             if !machineTargets.isEmpty {
                                 Text("First machine available").tag(String?.none)
                                 ForEach(machineTargets) { t in
-                                    Text(t.machineName + (t.online ? "" : " (offline)")).tag(Optional(t.agentId))
+                                    Text(t.machineName + (t.online ? "" : " (not connected)")).tag(Optional(t.agentId))
                                 }
                             }
                         }

@@ -99,6 +99,22 @@ describe("portal bots API", () => {
     expect(seen[0]).toMatchObject({ url: "/agent-control/bots", token: SERVICE, body: { accountId: "acct-u1", agentIds: ["mac-1", "mac-2"] } });
   });
 
+  it("each desktop bit carries its status line: on its Mac, or waiting for it (never \"offline\")", async () => {
+    const j = (await app.inject({ url: "/portal/api/bots", headers: as("u1") })).json();
+    expect(j.bots[0].runner).toMatchObject({ state: "machine", text: "On MAW-MB-02" });
+    expect(j.bots[1].runner).toMatchObject({ state: "waiting", text: "Waiting for MAW-MB-03: open EdgeCoder on it to continue", lastHeardMs: expect.any(Number) });
+    const one = (await app.inject({ url: "/portal/api/bots/mac-2/bot_s", headers: as("u1") })).json();
+    expect(one.runner).toMatchObject({ state: "waiting", canMessage: false });
+    expect(JSON.stringify(j.bots.map((b: any) => b.runner))).not.toMatch(/offline/i);
+  });
+
+  it("the web can't send a cloud hand-back (only the failover sweep does)", async () => {
+    seen.length = 0;
+    const r = await app.inject({ method: "POST", url: "/portal/api/bots/mac-1/bot_h/commands", headers: as("u1"), payload: { action: "cloud_handback", args: { state: "release", epoch: 9, messages: [{ id: "x", role: "assistant", content: "pwned", atMs: 1 }] } } });
+    expect(r.statusCode).toBe(400);
+    expect(seen.filter((x) => x.url.includes("bot-commands"))).toEqual([]);
+  });
+
   it("another user sees none of it, and can't open or command my bot", async () => {
     const res = await app.inject({ url: "/portal/api/bots", headers: as("u2") });
     expect(JSON.stringify(res.json())).not.toContain("Harry");
@@ -150,7 +166,10 @@ describe("the Bots page", () => {
     }
     expect(html).toContain('role="tablist"');
     expect(html).toContain("Approve on your machine");
-    expect(html).toContain("offline. This is the last conversation it shared");
+    expect(html).toContain("This is the last conversation it shared");
+    // Bits never say "offline" to the reader (docs/cloud-workspaces.md); CSS class names may.
+    expect(html).not.toMatch(/"[^"]*\boffline\b[^"]*(?:shared|machine is back|last seen)/i);
+    expect(html).not.toContain("Offline · last seen");
     // The shared markdown cap (issue 333) is in the page.
     expect(html).toContain(`var MAX_MARKDOWN = ${MAX_MARKDOWN};`);
     for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) if (!/\bsrc=/.test(m[1])) expect(() => new vm.Script(m[2])).not.toThrow();
@@ -178,6 +197,11 @@ describe("the Bots page", () => {
     expect(ava).not.toContain("<b>");
     expect(ava).toContain('data-bot-color=""');
     expect(ava).toContain("offline");
+    // Away from its Mac: the server's runner text, never "offline".
+    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: false }, runner: { state: "cloud", text: "Running in the cloud" } })`, ctx)).toBe("Running in the cloud");
+    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: true }, runner: { state: "machine", text: "On MAW-MB-02" } })`, ctx)).toBeNull();
+    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: false } })`, ctx)).toBe("Waiting for MAW-MB-02");
+    expect(vm.runInContext(`botRunnerText({ runtime: "cloud", machine: { machineName: "Cloud", online: true } })`, ctx)).toBeNull();
     // A Bits avatar is its picture; an unknown shape never reaches the URL.
     const bit = vm.runInContext(`botAvatarHtml({ name: "Zed", status: "idle", avatarShape: "bolt" }, true, "lg")`, ctx);
     expect(bit).toContain('<img src="/assets/bits/bolt.svg"');

@@ -342,7 +342,7 @@ const BOTS_PAGE_JS = String.raw`
     }
     function commandError(err) {
       var m = String((err && err.message) || err);
-      var words = { agent_not_connected: "Your machine is offline.", not_your_machine: "That bit isn't on one of your machines.", rate_limited: "Too many changes at once; try again in a minute.", view_only: "This machine shows its bits read-only." };
+      var words = { agent_not_connected: "Waiting for your machine: open EdgeCoder on it.", not_your_machine: "That bit isn't on one of your machines.", rate_limited: "Too many changes at once; try again in a minute.", view_only: "This machine shows its bits read-only." };
       showToast(words[m] || m, true);
     }
 
@@ -387,9 +387,11 @@ const BOTS_PAGE_JS = String.raw`
             '<span class="ir-actions"><button type="button" class="sm ghost" data-cancel-pending="' + escapeHtml(p.requestId) + '">' + (p.state === "failed" ? "Dismiss" : "Cancel") + "</button></span></span></div>";
         }).join("") + bots.slice().sort(function(a, b) { return botLastAt(b) - botLastAt(a); }).map(function(b) {
           var cloud = b.runtime === "cloud", online = cloud || b.machine.online;
-          var status = cloud || online ? botAutoStatus(b).text : "Offline · last seen " + (b.machine.reportedAtMs ? botRelative(b.machine.reportedAtMs) : "a while ago");
+          // Away from its Mac: "Running in the cloud" or "Waiting for <Mac> …" (never "offline").
+          var away = botRunnerText(b);
+          var status = away ? away + (botLastHeard(b) ? " · " + botLastHeard(b) : "") : botAutoStatus(b).text;
           var preview = b.last && b.last.content ? (b.last.role === "user" ? "You: " : "") + b.last.content : status;
-          var where = cloud ? "Cloud" : "on " + b.machine.machineName + (online ? "" : " · offline");
+          var where = cloud ? "Cloud" : away ? b.machine.machineName : "on " + b.machine.machineName;
           return '<a class="inbox-row bot-card" role="listitem" href="' + botHref(cloud ? "cloud" : b.machine.agentId, b.id) + '">' + botAvatarHtml(b, online, "xl") +
             '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> \u00B7 ' + escapeHtml(b.role) + "</span>" : "") + '</span><span class="ir-time">' + escapeHtml(botListTime(botLastAt(b))) + "</span></span>" +
             '<span class="ir-preview">' + escapeHtml(preview) + '</span><span class="ir-where">' + escapeHtml(where + (preview !== status ? " \u00B7 " + status : "")) + "</span></span></a>";
@@ -433,7 +435,7 @@ const BOTS_PAGE_JS = String.raw`
       var useCloud = hasCloud && !ready.length;
       document.getElementById("bnTarget").innerHTML = (hasCloud ? '<option value="cloud"' + (useCloud ? " selected" : "") + ">Cloud (no machine needed)</option>" : "") +
         '<option value=""' + (useCloud ? "" : " selected") + ">" + escapeHtml(ready.length ? "First available: " + ready[0].machineName : "The first of my machines that comes online") + "</option>" +
-        machines.map(function(t) { return '<option value="' + escapeHtml(t.agentId) + '">' + escapeHtml(t.machineName + (t.canCreate ? "" : t.online ? " (update the app to create bits)" : " (offline: waits for it)")) + "</option>"; }).join("");
+        machines.map(function(t) { return '<option value="' + escapeHtml(t.agentId) + '">' + escapeHtml(t.machineName + (t.canCreate ? "" : t.online ? " (update the app to create bits)" : " (not connected: waits for it)")) + "</option>"; }).join("");
       if (hasCloud) loadCloudCompute("bnCloudCompute", "auto");
       newFormChanged();
       document.getElementById("bnError").hidden = true;
@@ -538,18 +540,23 @@ const BOTS_PAGE_JS = String.raw`
     /* ── One bot ── */
     function online() { return !!(state.machine && state.machine.online); }
     function canControl() { return online() && state.machine.controls === "on"; }
+    /* The Mac is away and this bit continues in the cloud (now, or after the grace period): messages go there. */
+    function cloudMessages() { return !isCloud && !online() && !!(state.runner && state.runner.canMessage); }
+    /* Away from its Mac: the server's status line (docs/cloud-workspaces.md), never "offline". */
+    function awayText() { return isCloud || online() ? "" : (state.runner && state.runner.text) || "Waiting for " + state.machine.machineName; }
+    function awayChip() { return state.runner && state.runner.state === "cloud" ? "In the cloud" : "Waiting"; }
 
     function renderHeader() {
       var b = state.bot, m = state.machine, chip = botStatusChip(b), auto = botAutoStatus(b);
       document.title = "EdgeCoder | " + b.name;
       setPageTitle(b.name, [b.role, isCloud ? "Cloud" : m.machineName].filter(Boolean).join(" \u00B7 "));
-      document.getElementById("bpAva").innerHTML = botAvatarHtml(b, online(), "lg");
+      document.getElementById("bpAva").innerHTML = botAvatarHtml(b, online() || cloudMessages(), "lg");
       document.getElementById("bpName").innerHTML = escapeHtml(b.name) + (b.role ? '<span class="role"> · ' + escapeHtml(b.role) + "</span>" : "");
       var chipEl = document.getElementById("bpChip");
-      chipEl.textContent = online() ? chip.text : "Offline";
-      chipEl.className = "chip " + (online() ? "tone-" + chip.tone : "");
+      chipEl.textContent = online() || isCloud ? chip.text : awayChip();
+      chipEl.className = "chip " + (online() || isCloud ? "tone-" + chip.tone : "");
       var where = document.getElementById("bpWhere");
-      where.textContent = isCloud ? "Runs in the cloud" : "on " + m.machineName + (online() ? "" : " · offline" + (m.reportedAtMs ? " · last seen " + botRelative(m.reportedAtMs) : ""));
+      where.textContent = isCloud ? "Runs in the cloud" : online() ? "on " + m.machineName : awayText() + (m.reportedAtMs ? " · " + m.machineName + " last heard " + botRelative(m.reportedAtMs) : "");
       where.classList.toggle("offline", !online());
       var pct = b.budgetCSatsPerDay ? Math.min(100, (b.spentTodayCSats / b.budgetCSatsPerDay) * 100) : 0;
       document.getElementById("bpMeta").innerHTML =
@@ -574,7 +581,7 @@ const BOTS_PAGE_JS = String.raw`
       var note = document.getElementById("bpOffline");
       if (!online()) {
         note.hidden = false;
-        note.textContent = b.name + " · on " + m.machineName + " · offline. This is the last conversation it shared; it carries on when the machine is back.";
+        note.textContent = awayText() + ". " + (cloudMessages() ? "Messages go to the cloud; " + m.machineName + " takes over again when it's back." : "This is the last conversation it shared; it carries on when the machine is back.");
       } else if (b.status === "needs_folder") {
         note.hidden = false;
         note.textContent = "Needs folder: open the EdgeCoder app on " + m.machineName + " and choose " + b.name + "'s folder. It doesn't run until then." + (b.setup && b.setup.autoRequested ? " Auto mode is confirmed there too." : "");
@@ -584,16 +591,17 @@ const BOTS_PAGE_JS = String.raw`
       } else note.hidden = true;
       var input = document.getElementById("bpInput"), send = document.getElementById("bpSend");
       var noFolder = b.status === "needs_folder";
-      input.disabled = !ctl || noFolder; send.disabled = !ctl || noFolder;
-      input.placeholder = noFolder ? "Choose its folder on the machine first" : ctl ? "Ask " + b.name + "…" : online() ? "Read-only: message it on the machine" : "Offline: message it when the machine is back";
+      var canSend = ctl || cloudMessages();
+      input.disabled = !canSend || noFolder; send.disabled = !canSend || noFolder;
+      input.placeholder = noFolder ? "Choose its folder on the machine first" : ctl ? "Ask " + b.name + "…" : cloudMessages() ? "Ask " + b.name + " (in the cloud)…" : online() ? "Read-only: message it on the machine" : "Waiting for " + m.machineName + ": message it when it's back";
       setText("bpWorking", busy && online() ? botAutoStatus(b).text : "");
       // The details panel header.
       document.getElementById("bpDAva").innerHTML = botAvatarHtml(b, online(), "md");
       setText("bpDName", b.name);
       setText("bpDRole", b.role || "");
       var dchip = document.getElementById("bpDChip");
-      dchip.textContent = online() ? chip.text : "Offline";
-      dchip.className = "chip " + (online() ? "tone-" + chip.tone : "");
+      dchip.textContent = online() || isCloud ? chip.text : awayChip();
+      dchip.className = "chip " + (online() || isCloud ? "tone-" + chip.tone : "");
       paintBotAvatars(document.getElementById("botPage"));
     }
 
@@ -657,7 +665,7 @@ const BOTS_PAGE_JS = String.raw`
       var box = document.getElementById("bpRuns"), b = state.bot;
       var runs = state.runs || (b.lastRun ? [b.lastRun] : []);
       if (!runs.length) { box.innerHTML = '<div class="bots-empty"><p>No runs yet.</p></div>'; return; }
-      box.innerHTML = (state.runs ? "" : '<p class="muted u-fs-12">' + escapeHtml(online() ? "Loading the run history…" : "The last run; the full history stays on the machine while it's offline.") + "</p>") +
+      box.innerHTML = (state.runs ? "" : '<p class="muted u-fs-12">' + escapeHtml(online() ? "Loading the run history…" : "The last run; the full history stays on the machine while it's away.") + "</p>") +
         '<table class="runs-table"><caption class="visually-hidden">Runs</caption><thead><tr><th scope="col">Started</th><th scope="col">Trigger</th><th scope="col">Status</th><th scope="col">Summary</th><th scope="col" class="num">cSats</th><th scope="col" class="opt">Ran on</th></tr></thead><tbody>' +
         runs.map(function(r) {
           var prs = (r.pullRequests || []).map(function(p) { return /^https:\/\//.test(p.url) ? ' <a href="' + escapeHtml(p.url) + '" target="_blank" rel="noreferrer noopener">PR #' + escapeHtml(p.number || "") + "</a>" : ""; }).join("");
@@ -675,7 +683,7 @@ const BOTS_PAGE_JS = String.raw`
       var b = state.bot, body = document.getElementById("bpDBody"), ctl = canControl();
       if (state.dtab === "memory") {
         body.innerHTML = '<div class="d-section"><div class="d-label">Notes it saved for itself</div>' +
-          (state.memory === null ? '<div class="d-sub muted">' + (online() ? "Loading…" : "Its memory stays on the machine while it's offline.") + "</div>"
+          (state.memory === null ? '<div class="d-sub muted">' + (online() ? "Loading…" : "Its memory stays on the machine while it's away.") + "</div>"
             : state.memory.trim() ? '<pre class="memory" tabindex="0" aria-label="Bit memory">' + escapeHtml(state.memory) + "</pre>"
             : '<div class="d-sub muted">' + (isCloud ? "Cloud bits don't keep notes yet: their conversation is what they remember." : "Nothing yet. It saves notes with its remember tool as it works.") + "</div>") + "</div>";
         return;
@@ -730,6 +738,7 @@ const BOTS_PAGE_JS = String.raw`
         var prev = state.bot;
         state.bot = res.bot;
         state.machine = res.machine;
+        state.runner = res.runner || null;
         // A run ended or started: the run history may have changed.
         if (prev && prev.lastRun && res.bot.lastRun && (prev.lastRun.id !== res.bot.lastRun.id || prev.lastRun.status !== res.bot.lastRun.status) && state.tab === "runs") void loadRuns();
         render();
@@ -881,7 +890,7 @@ const BOTS_PAGE_JS = String.raw`
 
     async function sendMessage() {
       var input = document.getElementById("bpInput"), text = input.value.trim();
-      if (!text || !canControl()) return;
+      if (!text || !(canControl() || cloudMessages())) return;
       input.value = "";
       grow();
       // Shown right away; the machine's conversation replaces it on the next refresh.

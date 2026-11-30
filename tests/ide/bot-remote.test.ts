@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BotManager, type BotRunner } from "../../src/apps/ide/bots.js";
-import { botsSnapshot, registerRemoteBotRoutes, runRemoteBotCommand } from "../../src/apps/ide/bot-remote.js";
+import { botsSnapshot, githubRemoteFromConfig, registerRemoteBotRoutes, runRemoteBotCommand } from "../../src/apps/ide/bot-remote.js";
 import { MAX_SNAPSHOT_BYTES, SNAPSHOT_MESSAGE_CHARS, SNAPSHOT_TAIL_MESSAGES } from "../../src/common/bot-relay.js";
 
 /*
@@ -146,5 +146,66 @@ describe("commands from the web", () => {
     const snap = await app.inject({ method: "GET", url: "/v1/ide/bots/remote/snapshot?machine=MAW-MB-02&controls=on" });
     expect(snap.json().bots[0]).toMatchObject({ name: "R", enabled: true });
     await app.close();
+  });
+});
+
+describe("cloud failover hand-back (docs/cloud-workspaces.md)", () => {
+  it("hold keeps the bit's own runs waiting; release adds the cloud's messages once and lets it go on", async () => {
+    let now = 1_800_000_000_000;
+    let runs = 0;
+    const m = new BotManager({
+      runner: async (ctx) => {
+        runs++;
+        ctx.sendEvent({ type: "text", content: "Ran." });
+      },
+      file: join(dir(), "bots.json"),
+      approvals: new Map(),
+      now: () => now,
+    });
+    managers.push(m);
+    const bot = m.create({ name: "Harry", projectRoot: dir(), enabled: true, schedule: "every 5 minutes" });
+    m.tick(now); // sets the next run
+    const hold = runRemoteBotCommand(m, bot.id, { action: "cloud_handback", args: { state: "hold", epoch: 3, untilMs: now + 10 * 60_000, messages: [] } }, "on");
+    expect(hold).toMatchObject({ status: "done", data: { held: true } });
+    expect(m.get(bot.id).held).toBe("cloud");
+    now += 6 * 60_000;
+    expect(m.tick(now)).toEqual([]); // the cloud is finishing this slot
+    expect(runs).toBe(0);
+    // A hold can't be longer than 15 minutes, whatever it says.
+    runRemoteBotCommand(m, bot.id, { action: "cloud_handback", args: { state: "hold", epoch: 3, untilMs: now + 24 * 3_600_000, messages: [] } }, "on");
+    now += 16 * 60_000;
+    expect(m.get(bot.id).held).toBeUndefined();
+
+    runRemoteBotCommand(m, bot.id, { action: "cloud_handback", args: { state: "hold", epoch: 3, untilMs: now + 60_000, messages: [] } }, "on");
+    const messages = [
+      { id: "cm-1", role: "user" as const, content: "Is CI green?", atMs: now - 5_000 },
+      { id: "cm-2", role: "assistant" as const, content: "CI is green.", atMs: now - 1_000 },
+    ];
+    const release = runRemoteBotCommand(m, bot.id, { action: "cloud_handback", args: { state: "release", epoch: 3, messages } }, "on");
+    expect(release).toMatchObject({ status: "done", data: { imported: 2 } });
+    expect(m.get(bot.id).held).toBeUndefined();
+    const conv = m.messages(bot.id);
+    expect(conv.map((x) => x.content)).toEqual(["Continued in the cloud while this Mac was away", "Is CI green?", "CI is green."]);
+    expect(conv[2].id).toBe("cloud-cm-2");
+    // A resend of the same failover adds nothing.
+    expect(runRemoteBotCommand(m, bot.id, { action: "cloud_handback", args: { state: "release", epoch: 3, messages } }, "on")).toMatchObject({ data: { imported: 0 } });
+    expect(m.messages(bot.id)).toHaveLength(3);
+    // Read-only Macs don't take it (the portal only fails over bits on Macs with control on).
+    expect(runRemoteBotCommand(m, bot.id, { action: "cloud_handback", args: { state: "hold", epoch: 4, messages: [] } }, "view").error).toBe("view_only");
+  });
+
+  it("the snapshot names a folder's GitHub origin as owner/repo, never the URL", async () => {
+    const m = manager();
+    const root = dir();
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, ".git", "config"), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://x-access-token:ghs_secret@github.com/acme/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n');
+    m.create({ name: "R", projectRoot: root, enabled: false });
+    const s = botsSnapshot(m, "mac", "on");
+    expect(s.features).toContain("cloud_handback");
+    expect(s.bots[0].remote).toBe("acme/app");
+    expect(JSON.stringify(s)).not.toContain("ghs_secret");
+    expect(githubRemoteFromConfig('[remote "origin"]\n\turl = git@gitlab.com:acme/app.git\n')).toBeNull();
+    expect(githubRemoteFromConfig('[remote "upstream"]\n\turl = git@github.com:acme/app.git\n')).toBeNull();
+    expect(githubRemoteFromConfig('[remote "origin"]\n\turl = git@github.com:acme/app.git\n')).toBe("acme/app");
   });
 });

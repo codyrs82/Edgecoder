@@ -197,13 +197,14 @@ export class CloudBotService {
   }
 
   async list(userId: string) {
-    const bots = await this.d.store.listBots(userId);
+    // Failover shadows of desktop bits (cloud-failover/service.ts) show as their desktop bit, not here.
+    const bots = (await this.d.store.listBots(userId)).filter((b) => !b.config.failover);
     return Promise.all(bots.map(async (b) => ({ ...(await this.summary(b, { tail: false })), machine: CLOUD_MACHINE })));
   }
 
   async detail(userId: string, botId: string): Promise<Answer> {
     const bot = await this.d.store.getBot(userId, botId);
-    if (!bot) return { status: 404, body: { error: "no_such_bot" } };
+    if (!bot || bot.config.failover) return { status: 404, body: { error: "no_such_bot" } };
     return { status: 200, body: { bot: await this.summary(bot, { tail: true }), machine: { ...CLOUD_MACHINE, reportedAtMs: this.now() } } };
   }
 
@@ -225,7 +226,7 @@ export class CloudBotService {
     const nowMs = this.now();
     if (!this.creates.take(userId, nowMs)) return { status: 429, body: { error: "rate_limited", message: "Too many new bits; try again later." } };
     const max = this.d.maxBotsPerAccount ?? 20;
-    if ((await this.d.store.countBots(userId)) >= max) return { status: 429, body: { error: "too_many_bots", message: `An account can have at most ${max} cloud bits.` } };
+    if ((await this.d.store.listBots(userId)).filter((x) => !x.config.failover).length >= max) return { status: 429, body: { error: "too_many_bots", message: `An account can have at most ${max} cloud bits.` } };
     const token = this.sealToken(botId, b.github?.token);
     if (token.error) return token.error;
     const config: CloudBotConfig = {
@@ -280,7 +281,7 @@ export class CloudBotService {
         : this.refused("invalid_command", "Unknown action.");
     }
     const bot = await this.d.store.getBot(userId, botId);
-    if (!bot) return { status: 404, body: { error: "no_such_bot" } };
+    if (!bot || bot.config.failover) return { status: 404, body: { error: "no_such_bot" } };
     const nowMs = this.now();
     const store = this.d.store;
     switch (action as CloudAction) {

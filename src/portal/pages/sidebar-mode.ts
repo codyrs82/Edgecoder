@@ -102,8 +102,8 @@ export function sidebarModeJs(fixed: SidebarMode | null): string {
               var wait = r.s.status === "waiting" ? '<span class="waiting">Waiting for you</span> · ' : r.s.status === "running" ? "Working · " : "";
               var ago = codeNavAgo(r.s.updatedAtMs);
               return '<a class="conv-item code-nav-item' + (active ? " active" : "") + '" href="' + href + '"' + (active ? ' aria-current="page"' : "") +
-                ' title="' + escapeHtml(title + " · runs on " + r.m.name + (r.m.online ? "" : " (offline)")) + '">' + SIDEBAR_MODE_ICON +
-                '<span class="code-nav-text"><span class="code-nav-title">' + escapeHtml(title) + '</span><span class="code-nav-sub">' + wait + escapeHtml(r.m.name + (r.m.online ? "" : " · offline") + (ago ? " · " + ago : "")) + "</span></span></a>";
+                ' title="' + escapeHtml(title + " · " + (r.m.online ? "runs on " + r.m.name : (r.m.runner && r.m.runner.text) || "Waiting for " + r.m.name)) + '">' + SIDEBAR_MODE_ICON +
+                '<span class="code-nav-text"><span class="code-nav-title">' + escapeHtml(title) + '</span><span class="code-nav-sub">' + wait + escapeHtml((r.m.online ? r.m.name : "Waiting for " + r.m.name) + (ago ? " · " + ago : "")) + "</span></span></a>";
             }).join("");
           }).join("");
         }

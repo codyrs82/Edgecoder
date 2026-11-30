@@ -639,9 +639,11 @@ export function portalAuthedPageHtml(input: {
             var here = new URLSearchParams(location.search);
             list.innerHTML = bots.length ? bots.map(function(b) {
               var active = location.pathname === "/portal/bots" && here.get("m") === b.machine.agentId && here.get("b") === b.id;
-              var sub = (b.machine.online ? botStatusChip(b).text : "offline") + " · " + b.machine.machineName;
-              return '<a class="bot-nav-item' + (active ? " active" : "") + '" href="' + botHref(b.machine.agentId, b.id) + '"' + (active ? ' aria-current="page"' : "") + ' title="' + escapeHtml(botTitle(b) + " · on " + b.machine.machineName + (b.machine.online ? "" : " · offline")) + '">' +
-                botAvatarHtml(b, b.machine.online) +
+              // Away from its Mac: "Running in the cloud" or "Waiting for <Mac> …" (never "offline").
+              var away = botRunnerText(b), heard = away ? botLastHeard(b) : "";
+              var sub = away || botStatusChip(b).text + " · " + b.machine.machineName;
+              return '<a class="bot-nav-item' + (active ? " active" : "") + '" href="' + botHref(b.machine.agentId, b.id) + '"' + (active ? ' aria-current="page"' : "") + ' title="' + escapeHtml(botTitle(b) + " · " + (away ? away + (heard ? " · " + b.machine.machineName + " " + heard : "") : "on " + b.machine.machineName)) + '">' +
+                botAvatarHtml(b, b.machine.online || (b.runner && b.runner.state === "cloud")) +
                 '<span class="bot-nav-text"><span class="bot-nav-name">' + escapeHtml(b.name) + '</span><span class="bot-nav-sub">' + escapeHtml(sub) + "</span></span></a>";
             }).join("") : '<div class="conv-empty">Bits on your desktop show here</div>';
             paintBotAvatars(list);

@@ -63,7 +63,7 @@ final class CodeModeTests: XCTestCase {
         let on = CodeMachine(agentId: "d", name: "D", online: true, controls: .on)
         XCTAssertEqual(CodeMachineCopy.status(off), "Off")
         XCTAssertEqual(CodeMachineCopy.status(view), "View only")
-        XCTAssertEqual(CodeMachineCopy.status(gone), "Offline")
+        XCTAssertEqual(CodeMachineCopy.status(gone), "Waiting for it")
         XCTAssertTrue(CodeMachineCopy.hint(off)!.contains("Code from your phone"))
         XCTAssertTrue(CodeMachineCopy.hint(view)!.contains("Code from your phone"))
         XCTAssertNil(CodeMachineCopy.hint(on))
@@ -203,7 +203,7 @@ final class CodeModeTests: XCTestCase {
         XCTAssertEqual(CodeError.from(code: "unknown_command", message: nil, status: 404), .expired)
         XCTAssertEqual(CodeError.from(code: nil, message: nil, status: 429), .rateLimited, "the status alone is enough")
 
-        XCTAssertTrue(CodeError.offline.sentence.contains("offline"))
+        XCTAssertTrue(CodeError.offline.sentence.hasPrefix("Waiting for that computer"))
         XCTAssertEqual(CodeError.relayOff.sentence, "Code from your phone looks off on this computer, or it just reconnected. Try again in a minute, or turn on 'Code from your phone' in the EdgeCoder desktop app.")
         XCTAssertTrue(CodeError.viewOnly.sentence.contains("View only"))
         XCTAssertTrue(CodeError.rateLimited.sentence.contains("Wait a few seconds"))
@@ -350,7 +350,12 @@ final class CodeModeTests: XCTestCase {
                             ])
         let all = CodeDrawerSource.sections([m], query: "")
         XCTAssertEqual(all.map(\.title), ["Laptop · app", "Laptop · Other project"])
-        XCTAssertEqual(all[0].rows[0].subtitle, "Offline")
+        XCTAssertEqual(all[0].rows[0].subtitle, "Waiting for Laptop", "never \"Offline\" (docs/cloud-workspaces.md)")
+        let fromPortal = CodeMachine(agentId: "a", name: "Laptop", online: false, controls: .on,
+                                     projects: [CodeProject(projectId: "p", name: "app")],
+                                     sessions: [CodeSessionSummary(sessionId: "s1", projectId: "p", title: "Fix login", updatedAtMs: 2)],
+                                     runnerText: "Waiting for Laptop: open EdgeCoder on it to continue")
+        XCTAssertEqual(CodeDrawerSource.sections([fromPortal], query: "")[0].rows[0].subtitle, "Waiting for Laptop: open EdgeCoder on it to continue")
         XCTAssertEqual(CodeDrawerSource.sections([m], query: "LOGIN").flatMap(\.rows).map(\.title), ["Fix login"])
         XCTAssertEqual(CodeDrawerSource.sections([m], query: "laptop").flatMap(\.rows).count, 2, "the computer's name matches too")
         XCTAssertTrue(CodeDrawerSource.sections([m], query: "zzz").isEmpty)

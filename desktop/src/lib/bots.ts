@@ -112,7 +112,8 @@ export interface Bot {
   runCount?: number;
   nextRun?: BotNextRun;
   /** A limit holding back the runs it starts on its own. */
-  held?: "run_cap" | "budget";
+  /** "cloud": the cloud is finishing a run it did while this Mac was away (docs/cloud-workspaces.md). */
+  held?: "run_cap" | "budget" | "cloud";
   /** Paused because its last runs kept hitting the same problem; your message or resuming clears it. */
   stuck?: { atMs: number; problem: string; runs: number };
   budgetCSatsPerDay: number | null;
@@ -408,6 +409,7 @@ export function autoStatus(bot: Pick<Bot, "status" | "enabled" | "nextRun" | "he
     const at = bot.nextRun?.atMs;
     return { text: at && at > now + 30_000 ? `Waiting for the network · retrying automatically in ${untilText(at, now)}` : "Waiting for the network · retrying automatically", tone: "muted" };
   }
+  if (bot.held === "cloud") return { text: "Finishing a run in the cloud", tone: "accent" };
   if (bot.status === "over_budget" || bot.held === "budget") return { text: "Budget spent · resumes tomorrow", tone: "warn" };
   if (bot.held === "run_cap") return { text: `Daily limit of ${bot.maxRunsPerDay ?? DEFAULT_MAX_RUNS_PER_DAY} runs reached · resumes tomorrow`, tone: "warn" };
   const n = bot.nextRun;
