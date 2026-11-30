@@ -3,7 +3,7 @@
 
 // End-to-end encryption for synced chats (docs/chat-e2e.md). The portal's part is storage only: the
 // account setting, each device's public key, and the account chat key wrapped per device and for
-// the recovery code. Nothing here can unwrap or decrypt anything: there is no key on this side.
+// the recovery code and for recovery passkeys (iOS 18+, WebAuthn PRF). Nothing here can unwrap or decrypt anything: there is no key on this side.
 // The shapes are checked (sizes, base64url, versions) so a bad client can't store junk.
 
 import type { Pool, PoolClient } from "pg";
@@ -41,6 +41,13 @@ export const fieldEnvelope = z.object({ v: z.literal(1), kid: id, n: nonce, c: b
 const keyCiphertext = z.string().length(64).regex(B64U);
 export const deviceWrap = z.object({ v: z.literal(1), kid: id, epk: p256, n: nonce, c: keyCiphertext }).strict();
 export const recoveryWrap = z.object({ v: z.literal(1), kid: id, n: nonce, c: keyCiphertext }).strict();
+/** A WebAuthn credential id, base64url (Apple's are 20 bytes; the spec allows up to 1023). */
+export const PASSKEY_CREDENTIAL_ID = /^[A-Za-z0-9_-]{16,342}$/;
+const credentialId = z.string().regex(PASSKEY_CREDENTIAL_ID);
+/** The chat key wrapped under a passkey's PRF output (iOS 18+): which passkey, which salt, the wrap. */
+export const passkeyWrap = z.object({ v: z.literal(1), kid: id, cid: credentialId, s: mac32, n: nonce, c: keyCiphertext }).strict();
+/** Recovery passkeys an account may have. */
+export const CHAT_E2E_MAX_PASSKEYS = 10;
 
 export const registerDeviceBody = z.object({ deviceId: id, publicKey: p256, label: z.string().min(1).max(80) }).strict();
 export const putKeyBody = z.object({
@@ -58,7 +65,13 @@ export const approveBody = z.object({
   certKeyId: id,
 }).strict();
 
+/** PUT /me/chat-e2e/passkeys/:credentialId: every wrap for that passkey (they replace the old ones), one salt. */
+export const putPasskeyBody = z.object({
+  wraps: z.array(z.object({ keyId: id, wrapped: passkeyWrap }).strict()).min(1).max(CHAT_E2E_MAX_KEYS),
+}).strict();
+
 export type RegisterDeviceInput = z.infer<typeof registerDeviceBody>;
+export type PutPasskeyInput = z.infer<typeof putPasskeyBody>;
 export type PutKeyInput = z.infer<typeof putKeyBody>;
 export type ApproveInput = z.infer<typeof approveBody>;
 
@@ -69,6 +82,16 @@ export interface ChatE2EStatus {
   offProof: string | null;
   keys: Array<{ keyId: string; commit: string; endorsedBy: string | null; endorsement: string | null; createdAtMs: number }>;
   devices: Array<{ deviceId: string; publicKey: string; label: string; status: "pending" | "active" | "revoked"; cert: string | null; certKeyId: string | null; createdAtMs: number }>;
+  wraps: Array<{ keyId: string; wrapped: unknown }>;
+  /** Recovery passkeys (iOS 18+) and the keys each one opens; their wraps come from GET /me/chat-e2e/passkeys. */
+  passkeys: Array<{ credentialId: string; keyIds: string[]; createdAtMs: number }>;
+}
+
+export interface ChatE2EPasskey {
+  credentialId: string;
+  /** base64url PRF salt to ask this passkey for (the same in every one of its wraps). */
+  salt: string;
+  createdAtMs: number;
   wraps: Array<{ keyId: string; wrapped: unknown }>;
 }
 
@@ -117,6 +140,24 @@ export async function migrateChatE2E(pool: Pick<Pool, "query">): Promise<void> {
 
 const RECOVERY = "recovery";
 const deviceRecipient = (deviceId: string) => `device:${deviceId}`;
+/** Passkey wraps share the wraps table (no schema change): recipient `passkey:<credential id>`. */
+const PASSKEY_PREFIX = "passkey:";
+const passkeyRecipient = (credentialId: string) => `${PASSKEY_PREFIX}${credentialId}`;
+
+interface PasskeyRow { key_id: string; recipient: string; wrapped: string; created_at_ms: string | number }
+
+function groupPasskeys(rows: PasskeyRow[]): ChatE2EPasskey[] {
+  const by = new Map<string, ChatE2EPasskey>();
+  for (const r of rows) {
+    const credentialId = r.recipient.slice(PASSKEY_PREFIX.length);
+    const wrapped = JSON.parse(r.wrapped) as { s?: unknown };
+    const p = by.get(credentialId) ?? { credentialId, salt: typeof wrapped.s === "string" ? wrapped.s : "", createdAtMs: Number(r.created_at_ms), wraps: [] };
+    p.createdAtMs = Math.min(p.createdAtMs, Number(r.created_at_ms));
+    p.wraps.push({ keyId: r.key_id, wrapped });
+    by.set(credentialId, p);
+  }
+  return [...by.values()];
+}
 
 export type ChatE2EError =
   | "no_key"            // turning on before a key exists
@@ -126,7 +167,9 @@ export type ChatE2EError =
   | "unknown_key"
   | "device_conflict"   // the device id is taken by another key, or was revoked
   | "too_many_devices"
-  | "too_many_keys";
+  | "too_many_keys"
+  | "too_many_passkeys"
+  | "bad_passkey_wrap"; // wraps naming another passkey, mixing salts, or repeating a key
 
 export class ChatE2EStore {
   constructor(private readonly pool: Pool) {}
@@ -152,13 +195,14 @@ export class ChatE2EStore {
   }
 
   async status(userId: string, deviceId?: string): Promise<ChatE2EStatus> {
-    const [u, keys, devices, wraps] = await Promise.all([
+    const [u, keys, devices, wraps, passkeys] = await Promise.all([
       this.pool.query(`SELECT chat_e2e, chat_e2e_key_id, chat_e2e_off_proof FROM portal_users WHERE user_id = $1`, [userId]),
       this.pool.query(`SELECT key_id, key_commit, endorser_key_id, endorsement, created_at_ms FROM portal_chat_e2e_keys WHERE user_id = $1 ORDER BY created_at_ms, key_id`, [userId]),
       this.pool.query(`SELECT device_id, public_key, label, status, cert, cert_key_id, created_at_ms FROM portal_chat_e2e_devices WHERE user_id = $1 ORDER BY created_at_ms, device_id`, [userId]),
       deviceId
         ? this.pool.query(`SELECT key_id, wrapped FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2 ORDER BY key_id`, [userId, deviceRecipient(deviceId)])
         : Promise.resolve({ rows: [] as Array<{ key_id: string; wrapped: string }> }),
+      this.passkeyRows(userId),
     ]);
     return {
       chatE2E: u.rows[0]?.chat_e2e === true,
@@ -167,7 +211,54 @@ export class ChatE2EStore {
       keys: keys.rows.map((k) => ({ keyId: k.key_id, commit: k.key_commit, endorsedBy: k.endorser_key_id ?? null, endorsement: k.endorsement ?? null, createdAtMs: Number(k.created_at_ms) })),
       devices: devices.rows.map((d) => ({ deviceId: d.device_id, publicKey: d.public_key, label: d.label, status: d.status, cert: d.cert ?? null, certKeyId: d.cert_key_id ?? null, createdAtMs: Number(d.created_at_ms) })),
       wraps: wraps.rows.map((w) => ({ keyId: w.key_id, wrapped: JSON.parse(w.wrapped) })),
+      passkeys: groupPasskeys(passkeys).map((p) => ({ credentialId: p.credentialId, keyIds: p.wraps.map((w) => w.keyId), createdAtMs: p.createdAtMs })),
     };
+  }
+
+  private async passkeyRows(userId: string): Promise<PasskeyRow[]> {
+    const r = await this.pool.query(
+      `SELECT key_id, recipient, wrapped, created_at_ms FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient LIKE 'passkey:%' ORDER BY recipient, key_id`,
+      [userId],
+    );
+    return r.rows as PasskeyRow[];
+  }
+
+  /** Recovery passkeys with their wraps (the owner's own account: what "Recover with passkey" opens). */
+  async passkeys(userId: string): Promise<ChatE2EPasskey[]> {
+    return groupPasskeys(await this.passkeyRows(userId));
+  }
+
+  /**
+   * Set up (or update) passkey recovery: every wrap for this passkey, replacing its old ones. The
+   * portal can't check them (they open only with the passkey); it checks they name this passkey,
+   * share one salt, and wrap keys the account has. Wraps for passkeys survive key rotations (they
+   * open the keys they were made for); a phone that holds the new key adds it with another PUT.
+   */
+  async putPasskey(userId: string, credentialId: string, p: PutPasskeyInput, nowMs = Date.now()): Promise<{ ok: true } | { ok: false; error: ChatE2EError }> {
+    const salts = new Set(p.wraps.map((w) => w.wrapped.s));
+    if (salts.size !== 1 || p.wraps.some((w) => w.wrapped.cid !== credentialId || w.wrapped.kid !== w.keyId) || new Set(p.wraps.map((w) => w.keyId)).size !== p.wraps.length) {
+      return { ok: false, error: "bad_passkey_wrap" };
+    }
+    return this.tx(async (c) => {
+      await c.query(`SELECT user_id FROM portal_users WHERE user_id = $1 FOR UPDATE`, [userId]);
+      const keys = new Set((await c.query(`SELECT key_id FROM portal_chat_e2e_keys WHERE user_id = $1`, [userId])).rows.map((r) => r.key_id as string));
+      if (p.wraps.some((w) => !keys.has(w.keyId))) return { ok: false as const, error: "unknown_key" as const };
+      const recipient = passkeyRecipient(credentialId);
+      const others = await c.query(
+        `SELECT COUNT(DISTINCT recipient)::int AS n FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient LIKE 'passkey:%' AND recipient <> $2`,
+        [userId, recipient],
+      );
+      if (Number(others.rows[0]?.n ?? 0) >= CHAT_E2E_MAX_PASSKEYS) return { ok: false as const, error: "too_many_passkeys" as const };
+      await c.query(`DELETE FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2`, [userId, recipient]);
+      for (const w of p.wraps) await this.putWrap(c, userId, w.keyId, recipient, w.wrapped, nowMs);
+      return { ok: true as const };
+    });
+  }
+
+  /** Passkey recovery removed for one passkey (its wraps deleted). False when there was none. */
+  async removePasskey(userId: string, credentialId: string): Promise<boolean> {
+    const r = await this.pool.query(`DELETE FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2`, [userId, passkeyRecipient(credentialId)]);
+    return (r.rowCount ?? 0) > 0;
   }
 
   /** On needs a key; off stores the device's proof (the portal can't check it; devices do). */
