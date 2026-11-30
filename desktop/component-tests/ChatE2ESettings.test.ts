@@ -5,12 +5,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 // recovery code once; a device waiting for approval shows its code and the recovery option.
 
 const e2e = vi.hoisted(() => {
-  const state = { on: false, phase: "off" as string };
+  const state = { on: false, phase: "off" as string, passkeys: undefined as undefined | Array<{ credentialId: string; keyIds: string[]; createdAtMs: number }> };
   return {
     state,
     chatE2E: {
       load: vi.fn(async () => {}),
-      refresh: vi.fn(async () => ({ chatE2E: state.on, devices: [] })),
+      refresh: vi.fn(async () => ({ chatE2E: state.on, currentKeyId: state.on ? "k_current0001" : null, devices: [], passkeys: state.passkeys })),
       get phase() { return state.phase; },
       deviceId: "d_me00000000",
       mySafetyCode: vi.fn(async () => "ABCD-EFGH-JKMN-PQRS"),
@@ -46,5 +46,18 @@ describe("Settings → End-to-end encryption", () => {
     expect((await screen.findByTestId("e2e-my-code")).textContent).toBe("ABCD-EFGH-JKMN-PQRS");
     expect(screen.queryByRole("switch")).toBeNull();
     expect((screen.getByRole("button", { name: "Use recovery code" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("recovery passkeys are shown, not made, here: they're added on the iPhone", async () => {
+    e2e.state.on = true;
+    e2e.state.phase = "ready";
+    e2e.state.passkeys = undefined; // a portal without the field
+    const first = render(ChatE2ESettings);
+    expect((await screen.findByTestId("e2e-passkeys")).textContent).toContain("Add one in the EdgeCoder iPhone app (iOS 18 or later)");
+    first.unmount();
+    e2e.state.passkeys = [{ credentialId: "Q".repeat(27), keyIds: ["k_old000000001"], createdAtMs: 1 }];
+    render(ChatE2ESettings);
+    await waitFor(() => expect(screen.getByTestId("e2e-passkeys").textContent).toContain("1 set up on iPhone. Open the iPhone app to cover your newest key."));
+    expect(screen.queryByRole("button", { name: /passkey/i })).toBeNull();
   });
 });

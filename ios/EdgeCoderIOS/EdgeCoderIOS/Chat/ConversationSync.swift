@@ -89,6 +89,9 @@ final class ConversationSync: ObservableObject {
     /// Pushed since the last index was read (not taken for deleted elsewhere).
     private var pushedSince = Set<String>()
     private var queue: SyncQueue
+    /// Opens end-to-end encrypted chats on a pull (ChatE2EClient; docs/chat-e2e.md). Nil, or what it
+    /// can't open: the portal's placeholders are kept, as before.
+    var e2eOpener: (@MainActor (_ userId: String, _ conversationId: String, SyncPulledHead, [SyncMessage]) async -> (SyncPulledHead, [SyncMessage]))?
 
     /// Chats waiting to be pushed, and deletes waiting to reach the portal (kept across launches).
     struct SyncQueue: Codable, Equatable {
@@ -385,7 +388,11 @@ final class ConversationSync: ObservableObject {
             guard let next = page.next else { break }
             after = next
         }
-        guard let head, userId == user else { return false }
+        guard var head, userId == user else { return false }
+        if let opener = e2eOpener, head.e2eTitle != nil || head.e2eMeta != nil || messages.contains(where: { $0.e2e != nil }) {
+            (head, messages) = await opener(user, id, head, messages)
+            guard userId == user else { return false }
+        }
         let local = store.load(id: id)
         if local == nil && head.source == nil { return false }
         let rec = store.record(id) ?? ConversationSyncRecord(conversationId: id, userId: user)

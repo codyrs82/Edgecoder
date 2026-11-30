@@ -14,6 +14,8 @@ enum ConversationSyncLogic {
     /// Pages of 500 messages; the portal keeps at most 5,000 per chat.
     static let maxPullPages = 20
     static let defaultTitle = "New Chat"
+    /// What the portal sends as an end-to-end encrypted message's text (src/portal/chat-e2e.ts CHAT_E2E_PLACEHOLDER).
+    static let e2ePlaceholder = "[End-to-end encrypted: open this chat in the EdgeCoder app on one of your devices]"
 
     static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded(.down)) }
     static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
@@ -256,7 +258,9 @@ enum ConversationSyncLogic {
                 continue
             }
             let mine = updatedAt(c.messages[i])
-            if s.updatedAtMs > mine, let theirs = fromSync(s) {
+            // An end-to-end encrypted message kept as the portal's placeholder is replaced once it opens here.
+            let opened = c.messages[i].content == e2ePlaceholder && s.e2e == nil && s.content != e2ePlaceholder
+            if s.updatedAtMs > mine || opened, let theirs = fromSync(s) {
                 c.messages[i] = theirs.keepingLocalNotes(of: c.messages[i])
                 changed = true
             }

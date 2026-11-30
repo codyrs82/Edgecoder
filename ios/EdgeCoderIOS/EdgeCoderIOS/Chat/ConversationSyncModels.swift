@@ -30,11 +30,40 @@ struct SyncCursor: Codable, Equatable {
 /// The conversation's head on a pull page, with its project and mode.
 struct SyncPulledHead: Decodable, Equatable {
     let conversationId: String
-    let title: String
+    var title: String
     let source: String?
     let createdAtMs: Int64
     let updatedAtMs: Int64
-    let meta: SyncMeta?
+    var meta: SyncMeta?
+    /// End-to-end encrypted title and meta (docs/chat-e2e.md); `title` is then "Encrypted chat".
+    var e2eTitle: ChatE2EEnvelope? = nil
+    var e2eMeta: ChatE2EEnvelope? = nil
+
+    enum CodingKeys: String, CodingKey { case conversationId, title, source, createdAtMs, updatedAtMs, meta, e2eTitle, e2eMeta }
+
+    init(conversationId: String, title: String, source: String?, createdAtMs: Int64, updatedAtMs: Int64, meta: SyncMeta?, e2eTitle: ChatE2EEnvelope? = nil, e2eMeta: ChatE2EEnvelope? = nil) {
+        self.conversationId = conversationId
+        self.title = title
+        self.source = source
+        self.createdAtMs = createdAtMs
+        self.updatedAtMs = updatedAtMs
+        self.meta = meta
+        self.e2eTitle = e2eTitle
+        self.e2eMeta = e2eMeta
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        conversationId = try c.decode(String.self, forKey: .conversationId)
+        title = try c.decode(String.self, forKey: .title)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        createdAtMs = try c.decode(Int64.self, forKey: .createdAtMs)
+        updatedAtMs = try c.decode(Int64.self, forKey: .updatedAtMs)
+        meta = try c.decodeIfPresent(SyncMeta.self, forKey: .meta)
+        // A shape this app doesn't know never fails the page.
+        e2eTitle = (try? c.decodeIfPresent(ChatE2EEnvelope.self, forKey: .e2eTitle)) ?? nil
+        e2eMeta = (try? c.decodeIfPresent(ChatE2EEnvelope.self, forKey: .e2eMeta)) ?? nil
+    }
 }
 
 /// The chat's project folder and permission mode (desktop chatMeta); anything else is ignored.
@@ -85,8 +114,10 @@ struct SyncMessage: Codable, Equatable {
     let updatedAtMs: Int64
     var inProgress: Bool?
     var extra: SyncExtra?
+    /// End-to-end encrypted content and extra (docs/chat-e2e.md), read only: this app never pushes one.
+    var e2e: ChatE2EEnvelope?
 
-    enum CodingKeys: String, CodingKey { case messageId, role, content, createdAtMs, updatedAtMs, inProgress, extra }
+    enum CodingKeys: String, CodingKey { case messageId, role, content, createdAtMs, updatedAtMs, inProgress, extra, e2e }
 
     init(messageId: String, role: String, content: String, createdAtMs: Int64, updatedAtMs: Int64, inProgress: Bool? = nil, extra: SyncExtra? = nil) {
         self.messageId = messageId
@@ -108,6 +139,7 @@ struct SyncMessage: Codable, Equatable {
         inProgress = try c.decodeIfPresent(Bool.self, forKey: .inProgress)
         // A shape this app doesn't know never fails the page.
         extra = (try? c.decodeIfPresent(SyncExtra.self, forKey: .extra)) ?? nil
+        e2e = (try? c.decodeIfPresent(ChatE2EEnvelope.self, forKey: .e2e)) ?? nil
     }
 
     func encode(to encoder: Encoder) throws {

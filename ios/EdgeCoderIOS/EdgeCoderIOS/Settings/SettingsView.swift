@@ -20,6 +20,12 @@ struct SettingsView: View {
                 VStack(spacing: 16) {
                     accountCard
                     chatCard
+                    if ChatE2EFeature.isAvailable, let userId = sessionStore.user?.userId {
+                        SettingsCard {
+                            SettingsCardHeader(icon: "lock.fill", title: "End-to-end encryption (preview)", color: Theme.accent)
+                            ChatE2ESection(userId: userId)
+                        }
+                    }
                     hostingCard
                     BluetoothOfflineCard(swarmRuntime: swarmRuntime, bleMesh: bleMesh)
                     modelCard

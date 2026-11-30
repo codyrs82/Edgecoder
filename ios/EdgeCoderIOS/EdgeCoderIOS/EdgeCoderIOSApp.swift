@@ -23,7 +23,16 @@ struct EdgeCoderIOSApp: App {
         let store = ConversationStore()
         _conversationStore = StateObject(wrappedValue: store)
         // Screenshot fixtures never read or write the account's chats.
-        _conversationSync = StateObject(wrappedValue: ConversationSync(store: store, enabled: !DrawerFixture.isEnabled && !ChatFixture.isEnabled))
+        let sync = ConversationSync(store: store, enabled: !DrawerFixture.isEnabled && !ChatFixture.isEnabled)
+        // End-to-end encrypted chats (docs/chat-e2e.md): opened on pull, behind the dev switch (off by default).
+        if ChatE2EFeature.isAvailable {
+            sync.e2eOpener = { userId, conversationId, head, messages in
+                let kids = Set(messages.compactMap { $0.e2e?.kid } + [head.e2eTitle?.kid, head.e2eMeta?.kid].compactMap { $0 })
+                await ChatE2EClient.shared.ensureLoaded(userId: userId, kids: kids)
+                return ChatE2EClient.shared.open(conversationId: conversationId, head: head, messages: messages)
+            }
+        }
+        _conversationSync = StateObject(wrappedValue: sync)
         // Register background tasks for BLE mesh and inference
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: "io.edgecoder.ble-mesh",

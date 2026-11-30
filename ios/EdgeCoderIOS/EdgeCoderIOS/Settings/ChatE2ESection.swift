@@ -1,0 +1,135 @@
+import SwiftUI
+
+/// Settings → End-to-end encryption (docs/chat-e2e.md), behind ChatE2EFeature (off by default).
+/// Approve this iPhone (matching codes) or recover it (recovery code, or a passkey on iOS 18+);
+/// approve other devices; set up passkey recovery. Turning E2E on or off stays on the desktop.
+struct ChatE2ESection: View {
+    let userId: String
+    @ObservedObject private var e2e = ChatE2EClient.shared
+    @State private var myCode: String?
+    @State private var pending: [ChatE2EClient.PendingDevice] = []
+    @State private var typedCode = ""
+    @State private var busy = false
+    @State private var note: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch e2e.phase {
+            case .off:
+                muted("Off for this account. Turn it on in the desktop app.")
+            case .needsApproval:
+                if let myCode {
+                    muted("This iPhone's code. Approve it on another device only if that shows the same code.")
+                    Text(myCode).font(.system(.body, design: .monospaced)).textSelection(.enabled).foregroundColor(Theme.textPrimary)
+                }
+                HStack {
+                    TextField("Recovery code", text: $typedCode)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .font(.system(.callout, design: .monospaced))
+                    Button("Use") { run { try await e2e.recover(code: typedCode); typedCode = "" } }
+                        .disabled(busy || typedCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if ChatE2EFeature.passkeyRecoverySupported, !(e2e.status?.passkeys ?? []).isEmpty {
+                    Button("Recover with passkey") { recoverWithPasskey() }.disabled(busy)
+                }
+            case .ready:
+                muted("This iPhone can read your encrypted chats.")
+                ForEach(pending) { d in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(d.label) wants access").font(.subheadline).foregroundColor(Theme.textPrimary)
+                            Text("Approve only if it shows \(d.code)").font(.caption.monospaced()).foregroundColor(Theme.textMuted)
+                        }
+                        Spacer()
+                        Button("Approve") { run { try await e2e.approve(deviceId: d.deviceId) } }.disabled(busy)
+                    }
+                }
+                if ChatE2EFeature.passkeyRecoverySupported { passkeyRows }
+            }
+            if let note { Text(note).font(.caption).foregroundColor(Theme.red) }
+        }
+        .task(id: userId) { await load() }
+    }
+
+    @ViewBuilder private var passkeyRows: some View {
+        let summaries = e2e.passkeySummaries
+        Divider().overlay(Theme.border)
+        Text("Recovery passkeys").font(.subheadline.weight(.medium)).foregroundColor(Theme.textPrimary)
+        ForEach(summaries, id: \.credentialId) { p in
+            HStack {
+                Text(p.coversCurrentKey ? "Passkey" : "Passkey (older chats only)").font(.caption).foregroundColor(Theme.textMuted)
+                Spacer()
+                Button("Remove", role: .destructive) { run { try await e2e.removePasskey(credentialId: p.credentialId) } }
+                    .font(.caption).disabled(busy)
+            }
+        }
+        Button(summaries.contains { !$0.coversCurrentKey } ? "Update passkey recovery" : "Set up passkey recovery") { setUpPasskey() }
+            .disabled(busy)
+    }
+
+    private func muted(_ s: String) -> some View {
+        Text(s).font(.caption).foregroundColor(Theme.textMuted)
+    }
+
+    private func load() async {
+        do {
+            try e2e.load(userId: userId)
+            try await e2e.refresh()
+            myCode = e2e.phase == .needsApproval ? try e2e.mySafetyCode() : nil
+            pending = e2e.pendingDevices()
+        } catch {
+            note = "Couldn't reach your account."
+        }
+    }
+
+    private func run(_ op: @escaping @MainActor () async throws -> Void) {
+        busy = true
+        note = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                try await op()
+                await load()
+            } catch {
+                let m = Self.message(error)
+                note = m.isEmpty ? nil : m
+            }
+        }
+    }
+
+    private func setUpPasskey() {
+        guard #available(iOS 18.0, *) else { return }
+        run {
+            let salt = ChatE2ECrypto.randomBytes(ChatE2ECrypto.prfBytes)
+            let out = try await PasskeyPRF.shared.evaluate(salt: salt)
+            try await e2e.setUpPasskey(credentialId: out.credentialID, prf: out.prf, salt: salt)
+        }
+    }
+
+    private func recoverWithPasskey() {
+        guard #available(iOS 18.0, *) else { return }
+        run {
+            let salts = try await e2e.passkeyRecoveryRequest()
+            let out = try await PasskeyPRF.shared.evaluate(saltsByCredential: salts)
+            try await e2e.recover(credentialId: out.credentialID, prf: out.prf)
+        }
+    }
+
+    static func message(_ error: Error) -> String {
+        switch error {
+        case ChatE2EError.badRecoveryCode: return "That recovery code didn't work."
+        case ChatE2EError.badPasskey, ChatE2EClientError.passkeyNotSetUp: return "That passkey isn't set up for recovery."
+        case ChatE2EClientError.passkeyCoversOlderKeysOnly: return "That opened older chats only. Approve this iPhone from another device."
+        default:
+            if #available(iOS 18.0, *), let f = error as? PasskeyPRF.Failure {
+                switch f {
+                case .unsupported: return "This passkey can't do this. It needs a passkey saved in iCloud Keychain."
+                case .cancelled: return ""
+                default: break
+                }
+            }
+            return "That didn't work. Try again."
+        }
+    }
+}

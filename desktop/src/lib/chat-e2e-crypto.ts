@@ -48,7 +48,7 @@ export interface ChatKey {
 }
 
 export class E2EError extends Error {
-  constructor(readonly reason: "decrypt_failed" | "bad_envelope" | "unknown_key" | "commit_mismatch" | "bad_recovery_code" | "bad_signature") {
+  constructor(readonly reason: "decrypt_failed" | "bad_envelope" | "unknown_key" | "commit_mismatch" | "bad_recovery_code" | "bad_passkey" | "bad_signature") {
     super(`chat_e2e:${reason}`);
   }
 }
@@ -296,6 +296,58 @@ export async function unwrapWithRecovery(env: Envelope, code: string, userId: st
     return await chatKeyFromRaw(env.kid, await open(await recoveryKey(code, userId, env.kid), env.n, env.c, `${LABEL}:recovery-wrap:${userId}:${env.kid}`));
   } catch (err) {
     if (err instanceof E2EError && err.reason === "decrypt_failed") throw new E2EError("bad_recovery_code");
+    throw err;
+  }
+}
+
+// ── passkey (WebAuthn PRF) recovery ──
+//
+// A passkey's PRF output (the WebAuthn `prf` extension, CTAP hmac-secret: 32 bytes that only that
+// passkey can produce for a given salt) is a key-encryption key for the chat key. Made and used on
+// iOS 18+ only (docs/chat-e2e.md, "Recovery"); the desktop and the web never ask a passkey for it.
+// This is the wire format and the source of the shared test vectors
+// (tests/security/fixtures/chat-e2e-vectors.json, checked by the iOS tests too):
+//   KEK = HKDF-SHA256(ikm = PRF output, salt = "<LABEL>:passkey-salt:<userId>", info = "<LABEL>:passkey-wrap:<kid>")
+//   AAD = "<LABEL>:passkey-wrap:<userId>:<credentialId>:<kid>"
+// AES-256-GCM like the recovery wrap: it authenticates, so the portal can't forge a key that opens.
+
+/** The chat key wrapped under one passkey's PRF output. `cid` and `s` say which passkey and salt to ask. */
+export interface PasskeyWrap {
+  v: 1;
+  kid: string;
+  /** base64url WebAuthn credential id. */
+  cid: string;
+  /** base64url 32-byte PRF salt (the `first` input given to the passkey). */
+  s: string;
+  n: string;
+  c: string;
+}
+
+/** Bytes of a PRF salt and of a PRF output. */
+export const PASSKEY_PRF_BYTES = 32;
+
+export const passkeyWrapAad = (userId: string, credentialId: string, kid: string) => `${LABEL}:passkey-wrap:${userId}:${credentialId}:${kid}`;
+
+async function passkeyKek(prf: Uint8Array, userId: string, kid: string): Promise<CryptoKey> {
+  if (prf.length !== PASSKEY_PRF_BYTES) throw new E2EError("bad_envelope");
+  return aesKey(await hkdf(prf, enc.encode(`${LABEL}:passkey-salt:${userId}`), `${LABEL}:passkey-wrap:${kid}`));
+}
+
+/** Wrap a chat key under the PRF output that the passkey `credentialId` gave for `salt`. */
+export async function wrapForPasskey(key: ChatKey, prf: Uint8Array, salt: Uint8Array, credentialId: string, userId: string): Promise<PasskeyWrap> {
+  if (salt.length !== PASSKEY_PRF_BYTES || !/^[A-Za-z0-9_-]+$/.test(credentialId)) throw new E2EError("bad_envelope");
+  const { n, c } = await seal(await passkeyKek(prf, userId, key.kid), key.raw, passkeyWrapAad(userId, credentialId, key.kid));
+  return { v: 1, kid: key.kid, cid: credentialId, s: b64u(salt), n, c };
+}
+
+/** Open a passkey wrap with the PRF output the passkey gave for `w.s`. Another passkey or salt: bad_passkey. */
+export async function unwrapWithPasskey(w: PasskeyWrap, prf: Uint8Array, userId: string): Promise<ChatKey> {
+  checkEnvelope(w);
+  if (typeof w.cid !== "string" || typeof w.s !== "string") throw new E2EError("bad_envelope");
+  try {
+    return await chatKeyFromRaw(w.kid, await open(await passkeyKek(prf, userId, w.kid), w.n, w.c, passkeyWrapAad(userId, w.cid, w.kid)));
+  } catch (err) {
+    if (err instanceof E2EError && err.reason === "decrypt_failed") throw new E2EError("bad_passkey");
     throw err;
   }
 }

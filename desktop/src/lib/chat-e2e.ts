@@ -25,6 +25,12 @@ export interface E2EStatusView {
   devices: Array<{ deviceId: string; publicKey: string; label: string; status: "pending" | "active" | "revoked"; cert: string | null; certKeyId: string | null; createdAtMs: number }>;
   /** Wraps addressed to the asking device. */
   wraps: Array<{ keyId: string; wrapped: DeviceWrap }>;
+  /**
+   * Recovery passkeys (set up on an iPhone with iOS 18+, WebAuthn PRF) and the key ids each opens.
+   * Shown only: this app can't use a passkey, and takes a key from the phone only through approval.
+   * Absent from portals older than this field.
+   */
+  passkeys?: Array<{ credentialId: string; keyIds: string[]; createdAtMs: number }>;
 }
 
 export interface E2EApi {

@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { approveBody, E2E_ID, putKeyBody, registerDeviceBody, type ChatE2EStore } from "../chat-e2e.js";
+import { approveBody, E2E_ID, PASSKEY_CREDENTIAL_ID, putKeyBody, putPasskeyBody, registerDeviceBody, type ChatE2EStore } from "../chat-e2e.js";
 
 /**
  * End-to-end encryption for synced chats (docs/chat-e2e.md): the account setting, devices and
@@ -16,6 +16,9 @@ import { approveBody, E2E_ID, putKeyBody, registerDeviceBody, type ChatE2EStore 
  *   POST   /me/chat-e2e/devices/:id/approve  -> wraps and certificate for a device
  *   DELETE /me/chat-e2e/devices/:id          -> revoke a device
  *   GET    /me/chat-e2e/recovery             -> the recovery-code wraps
+ *   GET    /me/chat-e2e/passkeys             -> recovery passkeys (credential id, PRF salt, wraps)
+ *   PUT    /me/chat-e2e/passkeys/:credentialId -> set up or update one passkey's wraps (iOS 18+)
+ *   DELETE /me/chat-e2e/passkeys/:credentialId -> remove passkey recovery for that passkey
  */
 export function registerChatE2ERoutes(
   app: FastifyInstance,
@@ -28,7 +31,7 @@ export function registerChatE2ERoutes(
     return { userId: user.userId, s: store.chatE2E };
   };
   const fail = (reply: any, error: string) =>
-    reply.code(error === "unknown_device" ? 404 : error === "too_many_devices" || error === "too_many_keys" ? 413 : 409).send({ error });
+    reply.code(error === "unknown_device" ? 404 : error === "too_many_devices" || error === "too_many_keys" || error === "too_many_passkeys" ? 413 : error === "bad_passkey_wrap" ? 400 : 409).send({ error });
 
   app.get("/me/chat-e2e", async (req, reply) => {
     const a = await auth(req, reply);
@@ -93,5 +96,32 @@ export function registerChatE2ERoutes(
     const a = await auth(req, reply);
     if (!a) return reply;
     return reply.send({ recovery: await a.s.recovery(a.userId) });
+  });
+
+  app.get("/me/chat-e2e/passkeys", async (req, reply) => {
+    const a = await auth(req, reply);
+    if (!a) return reply;
+    return reply.send({ passkeys: await a.s.passkeys(a.userId) });
+  });
+
+  app.put("/me/chat-e2e/passkeys/:credentialId", async (req, reply) => {
+    const a = await auth(req, reply);
+    if (!a) return reply;
+    const { credentialId } = req.params as { credentialId: string };
+    if (!PASSKEY_CREDENTIAL_ID.test(credentialId)) return reply.code(400).send({ error: "invalid_credential_id" });
+    const b = putPasskeyBody.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "invalid_body" });
+    const r = await a.s.putPasskey(a.userId, credentialId, b.data);
+    if (!r.ok) return fail(reply, r.error);
+    return reply.send({ ok: true });
+  });
+
+  app.delete("/me/chat-e2e/passkeys/:credentialId", async (req, reply) => {
+    const a = await auth(req, reply);
+    if (!a) return reply;
+    const { credentialId } = req.params as { credentialId: string };
+    if (!PASSKEY_CREDENTIAL_ID.test(credentialId)) return reply.code(400).send({ error: "invalid_credential_id" });
+    if (!(await a.s.removePasskey(a.userId, credentialId))) return reply.code(404).send({ error: "unknown_passkey" });
+    return reply.send({ ok: true });
   });
 }
