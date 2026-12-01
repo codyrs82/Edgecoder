@@ -47,9 +47,10 @@ final class APIClient {
         path: String,
         method: String = "GET",
         body: Encodable? = nil,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        query: [URLQueryItem] = []
     ) async throws -> T {
-        let url = baseURL.appending(path: path)
+        let url = query.isEmpty ? baseURL.appending(path: path) : baseURL.appending(path: path).appending(queryItems: query)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 15

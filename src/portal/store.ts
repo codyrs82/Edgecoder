@@ -1190,12 +1190,17 @@ export class PortalStore {
 
   /** The owner of a live key (and marks it used, at most once a minute). */
   async userForApiKeyHash(keyHash: string): Promise<string | null> {
-    const r = await this.pool.query(`SELECT key_id, user_id, last_used_ms FROM portal_api_keys WHERE key_hash = $1 AND revoked_at_ms IS NULL`, [keyHash]);
+    return (await this.apiKeyForHash(keyHash))?.userId ?? null;
+  }
+
+  /** The live key with this hash: its user, id and name (the Wallet's Activity names a key's spends by it). */
+  async apiKeyForHash(keyHash: string): Promise<{ userId: string; keyId: string; name: string } | null> {
+    const r = await this.pool.query(`SELECT key_id, user_id, name, last_used_ms FROM portal_api_keys WHERE key_hash = $1 AND revoked_at_ms IS NULL`, [keyHash]);
     const row = r.rows[0];
     if (!row) return null;
     const now = Date.now();
     if (!row.last_used_ms || now - Number(row.last_used_ms) > 60_000) await this.pool.query(`UPDATE portal_api_keys SET last_used_ms = $2 WHERE key_id = $1`, [row.key_id, now]);
-    return row.user_id as string;
+    return { userId: row.user_id as string, keyId: String(row.key_id), name: String(row.name ?? "") };
   }
 
   /** Revokes every live API key of a user (an agent rotating its key); returns how many. */

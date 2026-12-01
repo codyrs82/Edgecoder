@@ -226,4 +226,83 @@ final class PortalAPIParsingTests: XCTestCase {
         XCTAssertTrue(body?["agentId"] is NSNull)
         XCTAssertEqual((body?["bot"] as? [String: Any])?["name"] as? String, "Docs")
     }
+
+    // MARK: Wallet activity (docs/wallet-activity.md)
+
+    private let activityJSON = #"""
+    {"connected":true,"network":"bitcoin","cSats":3294.84,"recent":[],"fees":{"purchaseFeeBps":0,"networkFeeBps":500},
+     "topup":{"minSats":100,"maxSats":1000000},"launch":null,"classes":{"cpu":{"label":"CPU","cSatsPerSecondBaseTier":0.011},"gpu":{"label":"GPU","cSatsPerSecondBaseTier":0.2}},"models":[],"payouts":null,
+     "planCSats":1000,"boughtCSats":2294.84,"workspaceCSatsPerHour":48,
+     "items":[
+      {"id":"task:t1","kind":"model_call","type":"spend","cSats":9.421,"reason":"inference_reserve:t1","atMs":1700000000000,"rows":2,"taskId":"t1",
+       "setAsideCSats":36.449,"returnedCSats":27.028,"origin":{"kind":"chat","id":"c1","title":"BTIG proposal"},"model":"qwen3.5:9b","computeClass":"gpu",
+       "where":{"label":"lin-•••3f2a","own":false,"hardware":"GPU (gpu.a16)","region":"ord","city":"Chicago"},"promptTokens":1200,"outputTokens":300,"cachedPromptTokens":800,"durationMs":4200,"basis":"tokens"},
+      {"id":"task:t2","kind":"model_call","type":"spend","cSats":36.449,"reason":"inference_reserve:t2","atMs":1700000001000,"rows":1,"status":"in_progress","setAsideCSats":36.449,"origin":{"kind":"helper","id":"h1","title":"fix tests","parentId":"c2","encrypted":true}},
+      {"id":"tx:w","kind":"web_search","type":"spend","cSats":0.5,"reason":"tool:web_search","atMs":1700000002000,"rows":1,"origin":{"kind":"chat","id":"c1","title":"BTIG proposal"}},
+      {"id":"tx:e","kind":"entry","type":"earn","cSats":2,"reason":"compute_contribution:x","atMs":1700000003000,"rows":1},
+      {"id":"bad","kind":"model_call"}
+     ]}
+    """#
+
+    func testWalletOverviewDecodesActivityItemsAndPlan() throws {
+        let o = try JSONDecoder().decode(WalletOverview.self, from: Data(activityJSON.utf8))
+        XCTAssertEqual(o.activity?.count, 4, "an item that doesn't decode is skipped, not fatal")
+        XCTAssertEqual(o.planCSats, 1000)
+        XCTAssertEqual(o.boughtCSats, 2294.84)
+        XCTAssertEqual(o.workspaceCSatsPerHour, 48)
+        let call = o.activity![0]
+        XCTAssertEqual(WalletActivity.title(call), "Model call")
+        XCTAssertEqual(WalletActivity.secondary(call), "BTIG proposal · qwen3.5:9b · GPU")
+        XCTAssertEqual(WalletActivity.amount(call), "−9.421")
+        let d = Dictionary(uniqueKeysWithValues: WalletActivity.details(call))
+        XCTAssertEqual(d["Set aside"], "36.449 cSats")
+        XCTAssertEqual(d["Returned"], "27.028 cSats")
+        XCTAssertEqual(d["Ran on"], "lin-•••3f2a (Chicago)")
+        XCTAssertEqual(d["Priced"], "By tokens")
+        XCTAssertNotNil(d["Tokens"]?.range(of: "cached"))
+        XCTAssertEqual(WalletActivity.title(o.activity![2]), "Web search")
+    }
+
+    func testOlderPortalWithoutItemsFallsBack() throws {
+        let json = #"{"connected":false,"network":"signet","cSats":null,"recent":[],"fees":{"purchaseFeeBps":null,"networkFeeBps":null},"topup":{"minSats":100,"maxSats":1000000},"launch":null,"classes":{},"models":[],"payouts":null}"#
+        let o = try JSONDecoder().decode(WalletOverview.self, from: Data(json.utf8))
+        XCTAssertNil(o.activity)
+        XCTAssertNil(o.planCSats)
+    }
+
+    func testInProgressAndEncryptedHelper() throws {
+        let o = try JSONDecoder().decode(WalletOverview.self, from: Data(activityJSON.utf8))
+        let helper = o.activity![1]
+        XCTAssertEqual(WalletActivity.amount(helper), "in progress (set aside 36.45)")
+        // An encrypted chat's helper shows no task name and no chat title.
+        XCTAssertEqual(WalletActivity.originTitle(helper.origin), "Helper")
+        XCTAssertEqual(WalletActivity.kindLabel(helper.origin), "Helper of Encrypted chat")
+        XCTAssertEqual(WalletActivity.originTitle(.init(kind: "chat", id: "x", title: nil, machine: nil, parentId: nil, parentTitle: nil, encrypted: true)), "Encrypted chat")
+        XCTAssertEqual(WalletActivity.kindLabel(.init(kind: "code", id: "s", title: "T", machine: "Mac Studio", parentId: nil, parentTitle: nil, encrypted: nil)), "Code on Mac Studio")
+    }
+
+    func testGroupingAndEarningsFilter() throws {
+        let o = try JSONDecoder().decode(WalletOverview.self, from: Data(activityJSON.utf8))
+        let visible = WalletActivity.visible(o.activity!, earningsInApp: false)
+        XCTAssertEqual(visible.count, 3, "host earnings hidden when the build doesn't show them")
+        let groups = WalletActivity.groups(visible)
+        XCTAssertEqual(groups.first?.title, "BTIG proposal")
+        XCTAssertEqual(groups.first?.count, 2)
+        XCTAssertEqual(groups.first.map(WalletActivity.groupLine), "2 calls · 9.92 cSats")
+    }
+
+    func testUsagePeriodAndPlanHours() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_764_500_000)
+        let monthStart = WalletActivity.periodStart(plan: nil, now: now, calendar: cal)
+        XCTAssertEqual(cal.component(.day, from: monthStart), 1)
+        let plan = try JSONDecoder().decode(WalletPlanState.self, from: Data(#"{"enabled":true,"current":{"tier":"pro","cycle":"monthly","termEndMs":1765900000000}}"#.utf8))
+        let planStart = WalletActivity.periodStart(plan: plan, now: now, calendar: cal)
+        XCTAssertEqual(planStart.timeIntervalSince1970, cal.date(byAdding: .month, value: -1, to: Date(timeIntervalSince1970: 1_765_900_000))!.timeIntervalSince1970)
+        XCTAssertEqual(WalletActivity.hours(36, cSatsPerSecond: 0.01)!, 1, accuracy: 0.0001)
+        XCTAssertNil(WalletActivity.hours(36, cSatsPerSecond: nil))
+        let spend = try JSONDecoder().decode(WalletSpend.self, from: Data(#"{"sinceMs":1,"untilMs":2,"totalCSats":10,"categories":[{"key":"gpu","cSats":7,"pct":70,"count":3},{"key":"workspace","cSats":3,"pct":30,"count":1}]}"#.utf8))
+        XCTAssertEqual(spend.categories?.map { WalletActivity.categoryLabel($0.key) }, ["GPU", "Cloud workspace time"])
+    }
 }

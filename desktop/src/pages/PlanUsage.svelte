@@ -14,14 +14,15 @@
   import { open as openUrl } from "@tauri-apps/plugin-shell";
   import { Zap, Copy, Check, Clock, ExternalLink, Bitcoin, Coins, TriangleAlert, Wallet } from "@lucide/svelte";
   import {
-    computeOverview, computeBuy, computeIntent, portalWebUrl, getWalletOverview, withdrawToInvoice, getPaymentPaths, type PaymentPaths,
+    computeOverview, computeBuy, computeIntent, portalWebUrl, getWalletOverview, getWalletSpend, getPlanState, withdrawToInvoice, getPaymentPaths, type PaymentPaths,
     getPayoutDestination, savePayoutDestination, getWalletSendRequests, getOnchainAddress, getOnchainDeposits,
     type ComputeOverview, type WalletOverview, type PayoutDestinationView, type WalletSendRequest, type OnchainFunding, type OnchainPolicyView, type TwoFactorRequired,
   } from "../lib/api";
   import { scrollRegion } from "../lib/scroll-region";
   import { callsForCSats, FUND_EXAMPLE_CLASS, INSTALL_LINKS, testNetworkNote } from "../lib/onboarding";
   import { addressQr, invoiceQr, QR_DARK, QR_LIGHT, QR_QUIET } from "../lib/qr";
-  import { activityText, countdown, fmtMsat, fmtNum, fmtSats, fmtUsd, networkInfo, pct, purchasePreview, routingFeeNote } from "../lib/wallet-format";
+  import { countdown, fmtMsat, fmtNum, fmtSats, fmtUsd, networkInfo, pct, purchasePreview, routingFeeNote } from "../lib/wallet-format";
+  import { activityList, categoryLabel, groupByOrigin, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle, planCoverage, usagePeriodStart, type WalletSpendView } from "../lib/wallet-activity";
 
   type Invoice = { intentId: string; invoice: string; amountSats: number; cSats: number; feeSats: number; network: string; expiresInSeconds: number };
 
@@ -133,7 +134,39 @@
       : `The network fee comes out of your payout (at most ${fmtSats(o.payoutMaxFeeSats)} sats; the unused part is returned).`;
     return `BTC to your own bc1 address. Paid in a batch ${every(o.payoutIntervalMs)} once at least ${fmtSats(o.payoutMinSats)} sats are available. ${fee}`;
   }
-  let recent = $derived(local?.account?.recent ?? []);
+  // The Activity list (docs/wallet-activity.md): one item per thing, else the older ledger rows.
+  let activity = $derived(activityList(local?.account?.items ?? wallet?.items ?? null, local?.account?.recent ?? []));
+  let expanded = $state<string | null>(null);
+  const GROUP_KEY = "edgecoder-wallet-group-by-chat";
+  let groupByChat = $state((() => { try { return localStorage.getItem(GROUP_KEY) === "1"; } catch { return false; } })());
+  function setGroupByChat(on: boolean) {
+    groupByChat = on;
+    try { localStorage.setItem(GROUP_KEY, on ? "1" : "0"); } catch { /* per-viewer convenience only */ }
+  }
+  // Usage: the plan's period (or this month), 7 or 30 days.
+  type UsagePeriod = "period" | "7" | "30";
+  let usagePeriod = $state<UsagePeriod>("period");
+  let plan = $state<{ tier: string | null; termEndMs: number | null } | null>(null);
+  let periodStart = $derived(usagePeriodStart(plan));
+  let spend = $state<WalletSpendView | null>(null);
+  let spendError = $state("");
+  let groups = $derived(groupByOrigin(activity, usagePeriod === "period" ? periodStart.sinceMs : Date.now() - Number(usagePeriod) * 86_400_000));
+  async function loadSpend() {
+    spendError = "";
+    try {
+      spend = await getWalletSpend(usagePeriod === "period" ? { sinceMs: periodStart.sinceMs } : { days: Number(usagePeriod) });
+    } catch (e) {
+      spend = null;
+      spendError = (e as Error).message;
+    }
+  }
+  function setUsagePeriod(p: UsagePeriod) {
+    usagePeriod = p;
+    void loadSpend();
+  }
+  // Plan budget: the plan cSats left and what they cover per class at today's prices (no per-class caps).
+  let planLeft = $derived(typeof wallet?.planCSats === "number" ? wallet.planCSats : null);
+  let coverage = $derived(planLeft ? planCoverage(planLeft, local?.classes ?? null, wallet?.workspaceCSatsPerHour ?? null) : []);
   let policyLine = $derived.by(() => {
     if (!policy) return "Payout details are unavailable right now.";
     if (policy.lightningEnabled === false) return "Lightning payouts are not enabled on this coordinator yet.";
@@ -146,10 +179,12 @@
   const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   async function load() {
-    const [l, w] = await Promise.allSettled([computeOverview(), getWalletOverview()]);
+    const [l, w, p] = await Promise.allSettled([computeOverview(), getWalletOverview(), Promise.resolve().then(() => getPlanState())]);
     if (l.status === "fulfilled") local = l.value;
     if (w.status === "fulfilled") { wallet = w.value; walletError = ""; } else walletError = (w.reason as Error).message;
+    if (p.status === "fulfilled") plan = p.value;
     loading = false;
+    void loadSpend();
   }
   async function loadPayoutDestination() {
     try {
@@ -354,6 +389,9 @@
         <div class="wl-eyebrow" id="wl-balance-label"><Wallet size={14} /> On-demand balance (cSats)</div>
         <div class="wl-amount"><span class="big">{balance === null ? "–" : fmtNum(balance)}</span><span class="unit">cSats</span></div>
         <div class="wl-sub">{balance !== null && btcUsd ? `${fmtUsd(balance, btcUsd)} · BTC $${fmtSats(btcUsd)}${wallet?.rateStale ? " (rate is stale)" : ""}` : " "}</div>
+        {#if typeof wallet?.planCSats === "number" && typeof wallet?.boughtCSats === "number"}
+          <div class="wl-faint" data-testid="wallet-buckets">Plan {fmtNum(wallet.planCSats)} · Bought {fmtNum(wallet.boughtCSats)}</div>
+        {/if}
         <div class="wl-mini">
           <div><div class="k">Earned by your machines</div><div class="v">{pb ? `${fmtMsat(pb.earnedMsat)} sats` : earned === null ? "–" : `${fmtSats(earned)} sats`}</div>{#if routingNote}<div class="wl-faint">{routingNote}</div>{/if}</div>
           <div><div class="k">Available to withdraw</div><div class="v">{pb ? `${fmtMsat(pb.payableMsat)} sats` : "–"}</div></div>
@@ -502,23 +540,48 @@
       </section>
     </div>
 
-    <section class="wl-card" aria-labelledby="wl-where">
-      <h2 class="wl-h" id="wl-where">Where your sats go</h2>
-      <p class="wl-faint">Adding funds is {charged ? `${pct(feeBps)} on this coordinator` : "free"}. When you use compute on someone else's machine, {pct(10000 - netFeeBps)} goes to that machine's owner and EdgeCoder keeps {pct(netFeeBps)}. Nothing else is taken.</p>
-      <div class="wl-flow">
-        <div><div class="k">You pay</div><div class="v">{valid ? fmtSats(amount) : "–"} sats</div><div class="d">From any Lightning wallet</div></div>
-        <div><div class="k">Purchase fee · {charged ? pct(feeBps) : "free"}</div><div class="v">{valid ? fmtSats(previewed.fee) : "–"} sats</div><div class="d">{charged ? "Set by this coordinator and kept by it" : "Buying cSats costs nothing"}</div></div>
-        <div><div class="k">Your balance</div><div class="v">{valid ? fmtSats(previewed.get) : "–"} cSats</div><div class="d">Spent per token on model calls, per second on jobs</div></div>
+    <section class="wl-card" aria-labelledby="wl-usage-h" data-testid="wallet-usage">
+      <div class="wl-usage-head">
+        <h2 class="wl-h" id="wl-usage-h">Usage</h2>
+        <div class="wl-seg" role="radiogroup" aria-label="Usage period">
+          {#each [["period", periodStart.label], ["7", "7 days"], ["30", "30 days"]] as [k, label] (k)}
+            <button type="button" role="radio" aria-checked={usagePeriod === k} class:on={usagePeriod === k} onclick={() => setUsagePeriod(k as UsagePeriod)}>{label}</button>
+          {/each}
+        </div>
       </div>
-      <div class="wl-sub">When you spend cSats on someone else's machine</div>
-      <div class="wl-split" role="img" aria-label="{pct(10000 - netFeeBps)} to the machine's owner, {pct(netFeeBps)} kept by EdgeCoder">
-        <span class="owner" style:flex-grow={10000 - netFeeBps}></span><span class="net" style:flex-grow={netFeeBps}></span>
-      </div>
-      <div class="wl-legend">
-        <span><i class="owner"></i>{pct(10000 - netFeeBps)} to the machine's owner (the compute host)</span>
-        <span><i class="net"></i>{pct(netFeeBps)} kept by EdgeCoder (the network fee)</span>
-      </div>
+      {#if spendError}
+        <p class="wl-faint">{spendError}</p>
+      {:else if !spend}
+        <p class="wl-faint" role="status">Loading…</p>
+      {:else if !spend.categories || spend.categories.length === 0}
+        <p class="wl-faint">No spending in this period.</p>
+      {:else}
+        <div class="wl-usage-bar" role="img" aria-label={spend.categories.map((c) => `${categoryLabel(c.key)} ${c.pct}%`).join(", ")}>
+          {#each spend.categories as c (c.key)}<span class="cat-{c.key.replace('.', '-')}" style:flex-grow={Math.max(c.cSats, 0.0001)}></span>{/each}
+        </div>
+        <table class="wl-usage-table" aria-label="Spend by kind of compute">
+          <tbody>
+            {#each spend.categories as c (c.key)}
+              <tr><td><i class="wl-dot cat-{c.key.replace('.', '-')}"></i>{categoryLabel(c.key)}</td><td class="num">{fmtNum(c.pct, 1)}%</td><td class="num">{fmtNum(c.cSats, 3)} cSats</td></tr>
+            {/each}
+          </tbody>
+        </table>
+        <p class="wl-faint">{fmtNum(spend.totalCSats ?? 0, 3)} cSats in all.</p>
+      {/if}
     </section>
+
+    {#if planLeft !== null && planLeft > 0}
+      <section class="wl-card" aria-labelledby="wl-plan-h" data-testid="wallet-plan-budget">
+        <h2 class="wl-h" id="wl-plan-h">Plan budget</h2>
+        <p class="wl-plan-left">Left this month: <strong>{fmtNum(planLeft, 3)} cSats</strong></p>
+        {#if coverage.length}
+          <dl class="wl-break">
+            {#each coverage as c (c.key)}<div><dt>{c.label}</dt><dd>{hoursText(c.hours)}</dd></div>{/each}
+          </dl>
+          <p class="wl-faint">What the plan cSats left cover at today's prices, in one kind of compute.</p>
+        {/if}
+      </section>
+    {/if}
 
     {#if paths.directReservations || paths.nwc}
       <h2 class="wl-section" id="wallet-direct">Reservations &amp; commitments (pay directly)</h2>
@@ -678,22 +741,40 @@
     </div>
 
     <div class="sp-group">
-      <div class="sp-group-title">Activity</div>
+      <div class="sp-group-title wl-act-head">
+        <span>Activity</span>
+        <label class="wl-toggle"><input type="checkbox" checked={groupByChat} onchange={(e) => setGroupByChat((e.currentTarget as HTMLInputElement).checked)} /> Group by chat</label>
+      </div>
       <div class="sp-card sp-table-scroll" role="group" aria-label="Activity" use:scrollRegion>
-        {#if recent.length === 0}
+        {#if activity.length === 0}
           <div class="sp-row"><span class="sp-muted">Nothing yet. Buy cSats or connect a machine to get started.</span></div>
-        {:else}
+        {:else if groupByChat}
           <table>
             <tbody>
-              {#each recent as r (r.atMs + r.reason)}
-                <tr>
-                  <td>{activityText(r)}</td>
-                  <td class="sp-muted">{when(r.atMs)}</td>
-                  <td class="num" class:wl-pos={r.type === "earn"}>{r.type === "earn" ? "+" : "−"}{fmtNum(Math.abs(r.cSats), 3)}</td>
-                </tr>
+              {#each groups as g (g.key)}
+                <tr><td>{groupLine(g)}</td><td class="sp-muted">{when(g.items[0].atMs)}</td></tr>
               {/each}
             </tbody>
           </table>
+        {:else}
+          <ul class="wl-act" data-testid="wallet-activity">
+            {#each activity as it (it.id)}
+              {@const sub = itemSecondary(it)}
+              {@const open = expanded === it.id}
+              <li>
+                <button type="button" class="wl-act-row" aria-expanded={open} onclick={() => (expanded = open ? null : it.id)}>
+                  <span class="t"><span class="name">{itemTitle(it)}</span>{#if sub}<span class="sub">{sub}</span>{/if}</span>
+                  <span class="sp-muted when">{when(it.atMs)}</span>
+                  <span class="num" class:wl-pos={it.type === "earn" && it.status !== "in_progress"}>{itemAmount(it)}</span>
+                </button>
+                {#if open}
+                  <dl class="wl-act-detail">
+                    {#each itemDetails(it) as [k, v] (k)}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}
+                  </dl>
+                {/if}
+              </li>
+            {/each}
+          </ul>
         {/if}
       </div>
     </div>
@@ -716,8 +797,30 @@
 </div>
 
 <style>
+  .wl-usage-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .wl-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+  .wl-seg button { border: 0; border-radius: 0; background: transparent; padding: 3px 10px; font-size: 12px; }
+  .wl-seg button.on { background: var(--accent); color: var(--on-accent); }
+  .wl-usage-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; margin: 10px 0 8px; background: var(--border); }
+  .wl-usage-table { width: 100%; }
+  .wl-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .cat-cpu { background: var(--text-muted); } .cat-apple { background: var(--accent-secondary); } .cat-gpu { background: var(--green); } .cat-gpu-dc { background: var(--chart-1); }
+  .cat-cloud { background: var(--yellow); } .cat-workspace { background: var(--chart-2); } .cat-web { background: var(--chart-3); } .cat-other { background: var(--border-strong); }
+  .wl-plan-left { margin: 4px 0 8px; }
+  .wl-act-head { display: flex; justify-content: space-between; align-items: center; }
+  .wl-toggle { font-size: 12px; font-weight: 400; display: inline-flex; gap: 4px; align-items: center; text-transform: none; letter-spacing: 0; }
+  .wl-act { list-style: none; margin: 0; padding: 0; }
+  .wl-act li + li { border-top: 1px solid var(--border); }
+  .wl-act-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 8px 10px; }
+  .wl-act-row .t { display: flex; flex-direction: column; min-width: 0; }
+  .wl-act-row .sub { font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wl-act-row .when { font-size: 12px; }
+  .wl-act-detail { margin: 0 10px 10px; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 12px; }
+  .wl-act-detail div { display: contents; }
+  .wl-act-detail dt { color: var(--text-secondary); }
+  .wl-act-detail dd { margin: 0; overflow-wrap: anywhere; }
   .wl-fund-methods { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
-  .wl-fund { display: inline-flex; align-items: center; gap: 6px; height: var(--control-md, 28px); padding: 0 10px; border-radius: 999px; border: 1px solid var(--card-border, var(--border)); font-size: 12.5px; font-weight: 600; }
+  .wl-fund { display: inline-flex; align-items: center; gap: 6px; height: var(--control-md, 28px); padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12.5px; font-weight: 600; }
   .wl-fund.active { border-color: var(--brand, var(--accent)); }
   .wl-fund.soon { border-style: dashed; }
   button.wl-fund { background: transparent; color: inherit; cursor: pointer; }
@@ -791,18 +894,6 @@
   .wl-check.warn { background: color-mix(in srgb, var(--yellow) 10%, transparent); color: var(--yellow); }
   @keyframes wl-pop { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   .wl-done-big { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--text-primary); }
-  .wl-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 8px 0 12px; }
-  @media (max-width: 760px) { .wl-flow { grid-template-columns: minmax(0, 1fr); } }
-  .wl-flow > div { padding: 10px 12px; border: 0.5px solid var(--border); background: var(--bg-base); }
-  .wl-flow .k { font-size: 12px; color: var(--text-secondary); }
-  .wl-flow .v { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text-primary); }
-  .wl-flow .d { font-size: 12px; color: var(--text-secondary); }
-  .wl-split { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--bg-elevated); margin: 6px 0; }
-  .wl-split .owner { background: var(--green); }
-  .wl-split .net { background: var(--accent); }
-  .wl-legend { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-secondary); }
-  .wl-legend i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; margin-right: 6px; }
-  .wl-legend i.owner { background: var(--green); } .wl-legend i.net { background: var(--accent); }
   .wl-banner { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; margin: 0; font-size: 12.5px; color: var(--text-primary);
     border: 0.5px solid var(--yellow); }
   .wl-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }

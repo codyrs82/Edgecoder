@@ -12,6 +12,7 @@
  * editing for signed-in users.
  */
 
+import { cleanSpendOrigin } from "../../common/spend-origin.js";
 import { createChatCapacityDirectory, promptTokensOf, type ChatCapacityDirectory, type ChatNeed, type PickContext } from "../chat-capacity.js";
 import { clientRegionOf, coordinatorHost, type CoordinatorChoice } from "../../common/coordinator-choice.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -244,8 +245,12 @@ export function registerHostedRoutes(app: FastifyInstance, deps: HostedRoutesDep
   const authenticate = async (req: FastifyRequest) => {
     const key = apiKeyOf(req);
     if (!store || !key.startsWith(API_KEY_PREFIX)) return null;
-    const userId = await store.userForApiKeyHash(hashApiKey(key));
-    return userId ? { accountId: `acct-${userId}`, clientRegion: clientRegionOf(req.headers as Record<string, unknown>), trace: newCallTrace(), call: callSizeOf(req.body) } : null;
+    // The key's id and name name its spends in the Wallet's Activity (src/common/spend-origin.ts).
+    const named = typeof (store as { apiKeyForHash?: unknown }).apiKeyForHash === "function";
+    const found = named ? await store.apiKeyForHash(hashApiKey(key)) : null;
+    const userId = named ? found?.userId ?? null : await store.userForApiKeyHash(hashApiKey(key));
+    const origin = found ? cleanSpendOrigin({ kind: "api", id: found.keyId, title: found.name }) : undefined;
+    return userId ? { accountId: `acct-${userId}`, clientRegion: clientRegionOf(req.headers as Record<string, unknown>), trace: newCallTrace(), call: callSizeOf(req.body), ...(origin ? { origin } : {}) } : null;
   };
 
   // ── The endpoint ──

@@ -15,6 +15,7 @@
  * the mode applies inside the project still apply (undoable), and Full access skips the guard.
  */
 
+import type { SpendOrigin } from "../common/spend-origin.js";
 import type { ToolSchema } from "../apps/ide/agent-loop.js";
 import { isAboutEdgeCoderApp } from "../model/app-help.js";
 
@@ -338,6 +339,8 @@ export interface WebSessionDeps {
    * today's free caps; otherwise the call is paid as usual.
    */
   ownMachine?: boolean;
+  /** What spent it (src/common/spend-origin.ts): sent with each paid call for the account's own Activity. */
+  origin?: SpendOrigin;
 }
 
 const hostOf = (u: string) => {
@@ -399,7 +402,7 @@ export class WebToolSession {
   }
 
   private basis(): Record<string, unknown> {
-    return this.d.ownMachine ? { ownMachine: true } : {};
+    return { ...(this.d.ownMachine ? { ownMachine: true } : {}), ...(this.d.origin ? { origin: this.d.origin } : {}) };
   }
 
   /** Run web_search or read_page; the result is what the model reads (wrapped), or an error for it. */

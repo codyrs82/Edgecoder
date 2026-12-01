@@ -1,6 +1,7 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
+import { portalChatOrigin } from "../wallet-activity.js";
 import { writeSseHead } from "../../common/sse.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
@@ -346,7 +347,7 @@ export function registerChatApiRoutes(
       // A coordinator restarting for an update refuses before reserving anything: with another one to
       // ask, the refusal comes back at once and the loop sends the chat there (no wait on this one).
       const drainFailover = compute.target === "network" && known > 1 && tried.length < CHAT_MAX_COORDINATOR_ATTEMPTS;
-      pieces = networkBackend({ ...pinned, transport }, { ...networkTargetFor(compute), ...(choice ? { coordinatorChoice: choice } : {}), ...(drainFailover ? { drainFailover } : {}) })({ messages, ...(cacheKey ? { cacheKey } : {}) }, ac.signal);
+      pieces = networkBackend({ ...pinned, transport }, { ...networkTargetFor(compute), ...(choice ? { coordinatorChoice: choice } : {}), ...(drainFailover ? { drainFailover } : {}) })({ messages, ...(cacheKey ? { cacheKey } : {}), origin: portalChatOrigin(conversationId) }, ac.signal);
       // Wait for the first piece so a refusal (no machine, not enough cSats, lease ended) is a plain HTTP error.
       try {
         first = await pieces.next();
@@ -634,7 +635,7 @@ export function registerChatApiRoutes(
         modelCSats += Number.isFinite(e.cSats) ? e.cSats : 0;
       }
     };
-    const web = new WebToolSession({ call, emit: sendEvent, signal: ac.signal, ownMachine });
+    const web = new WebToolSession({ call, emit: sendEvent, signal: ac.signal, ownMachine, origin: portalChatOrigin(conversationId) });
     // What the agent loop did (portal_web_loop): model turns, the tools it called (names only),
     // whether the model ever answered with a tool call, and for the first model call whether the
     // tool definitions went with it and how it ended.
@@ -654,7 +655,7 @@ export function registerChatApiRoutes(
       },
       (cSats) => sendEvent({ type: "usage", cSats, where: computeLabel(compute) }),
       ac.signal,
-      { cacheKey: promptCacheKey("portal-chat", conversationId) },
+      { cacheKey: promptCacheKey("portal-chat", conversationId), origin: portalChatOrigin(conversationId) },
     );
     // Grounding (docs/web-tool.md): a question that needs fresh facts is searched once by the server
     // before the model's first turn (same web.run: same billing, caps and per-reply limits).

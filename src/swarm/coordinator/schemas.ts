@@ -15,6 +15,7 @@ import {
 } from "../../economy/compute-classes.js";
 import { agentReceiptClaimSchema } from "../../receipts/issue.js";
 import { isValidSnapshotRef } from "../snapshot-resolver.js";
+import { spendOriginSchema } from "../../common/spend-origin.js";
 // Imported for load order only: this module is set up after the app, as in coordinator.ts.
 import "./app.js";
 
@@ -245,6 +246,8 @@ export const taskSchema = z.object({
   prompt: z.string().min(1),
   /** What sent it, for the usage page (a connection, "EdgeCoder chat", ...). */
   source: z.string().max(80).optional(),
+  /** What spent it, on the buyer's own usage record only (src/common/spend-origin.ts). */
+  origin: spendOriginSchema.optional(),
   language: z.enum(["python", "javascript"]).default("python"),
   snapshotRef: z.string().min(1).refine(isValidSnapshotRef, {
     message: "snapshotRef must be a 40-char hex commit hash or an https:// tarball URL"

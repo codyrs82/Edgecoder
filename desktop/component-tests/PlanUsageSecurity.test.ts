@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   computeIntent: vi.fn(),
   portalWebUrl: vi.fn((p: string) => `https://portal.example${p}`),
   getWalletOverview: vi.fn(),
+  getWalletSpend: vi.fn(async () => ({ sinceMs: 0, untilMs: 0, totalCSats: 0, categories: [] })),
+  getPlanState: vi.fn(async () => null),
   withdrawToInvoice: vi.fn(),
   getPayoutDestination: vi.fn(),
   savePayoutDestination: vi.fn(),
