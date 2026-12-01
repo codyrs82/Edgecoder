@@ -35,6 +35,7 @@
  * conversation.json, and memory.md for bots without a repository (0600, directory 0700).
  */
 
+import { cleanSpendOrigin, type SpendOrigin } from "../../common/spend-origin.js";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -2748,7 +2749,7 @@ export function botComputeChat(
     },
     ctx.signal,
     // Prompt cache affinity: one key per bot (its system prompt and tools are the same every run).
-    { cacheKey: promptCacheKey("bit", ctx.bot.id) },
+    { cacheKey: promptCacheKey("bit", ctx.bot.id), origin: bitSpendOrigin(ctx.bot) },
   );
   // A pinned model has nowhere else to go.
   if (compute.policy !== "model") {
@@ -3043,4 +3044,9 @@ export function registerBotRoutes(app: FastifyInstance, bots: BotManager, deps: 
       return { ok: true, bot: bots.get(id) };
     }),
   );
+}
+
+/** A Bit's spends name the Bit in the Wallet's Activity (src/common/spend-origin.ts). */
+export function bitSpendOrigin(bot: { id: string; name?: string }): SpendOrigin | undefined {
+  return cleanSpendOrigin({ kind: "bit", id: bot.id, title: bot.name });
 }

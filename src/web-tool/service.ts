@@ -31,6 +31,7 @@
  * nothing (none, down, late, no results), the call takes the path above as if it hadn't been asked.
  */
 
+import type { SpendOrigin } from "../common/spend-origin.js";
 import { SEARCH_MAX_COUNT, braveSearch, cleanResults, type SearchResult } from "./brave.js";
 import { fetchPage, PageFetchError, type FetchedPage } from "./fetch-page.js";
 import type { LocalWebCapability } from "./local-web.js";
@@ -64,6 +65,8 @@ export interface WebCallBasis {
    * Local web (deps.local) is asked only for this agent; without it the call never leaves here.
    */
   requesterAgentId?: string;
+  /** What spent it (the chat or session; src/common/spend-origin.ts), for the account's own Activity. */
+  origin?: SpendOrigin;
 }
 
 /** Calls relayed to the account's own machines per account per hour (searches and reads together). */
@@ -91,6 +94,8 @@ export interface WebToolDeps {
   balance: (accountId: string) => Promise<number>;
   /** A free call ran (own machine): the account's free totals today. No cSats move. */
   recordFree?: (accountId: string, count: FreeWebCount) => void | Promise<void>;
+  /** A paid call ran: its usage record (the Activity names it and what spent it). `key` is the debit's idempotency key. */
+  recordPaid?: (accountId: string, call: { tool: "web_search" | "read_page"; cSats: number; key: string; origin?: SpendOrigin }) => void | Promise<void>;
   search?: (query: string, count: number) => Promise<SearchResult[]>;
   read?: (url: string) => Promise<FetchedPage>;
   /** Searches and page reads on the requesting device's machine (own-machine basis with a requester agent only). */
@@ -307,6 +312,7 @@ export class WebToolService {
     }
     try {
       const value = await run();
+      if (price > 0) await Promise.resolve(this.deps.recordPaid?.(accountId, { tool, cSats: price, key, ...(basis.origin ? { origin: basis.origin } : {}) })).catch(() => {});
       return { ok: true, value, cSats: price };
     } catch (err) {
       if (price > 0) await this.deps.refund(accountId, price, `tool:${tool}_refund`, `refund:${key}`).catch(() => {});

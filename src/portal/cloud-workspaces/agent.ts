@@ -12,6 +12,7 @@
  * iPhone answer); Accept edits and Auto make changes; Full access runs as Auto.
  */
 
+import type { SpendOrigin } from "../../common/spend-origin.js";
 import { randomUUID } from "node:crypto";
 import { backendChat, runAgentLoop, type ChatMessage, type ToolSchema } from "../../apps/ide/agent-loop.js";
 import type { IdeStreamEvent, ToolName } from "../../apps/ide/tool-types.js";
@@ -93,6 +94,8 @@ export interface TurnInput {
   cloudNative?: boolean;
   /** The session's prompt cache key (src/common/prompt-cache-key.ts): its calls go back to the host holding its prefix. */
   cacheKey?: string;
+  /** What spent it (the cloud Code session; src/common/spend-origin.ts), for the account's own Activity. */
+  origin?: SpendOrigin;
   /** After a fix, a failed command re-runs once on its own (docs/failure-digest.md); only in Auto, where commands run without asking. */
   fixRerun?: boolean;
 }
@@ -147,7 +150,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
   };
   try {
     await runAgentLoop({
-      chat: backendChat(backend, undefined, t.signal, { cacheKey: t.cacheKey }),
+      chat: backendChat(backend, undefined, t.signal, { cacheKey: t.cacheKey, ...(t.origin ? { origin: t.origin } : {}) }),
       systemPrompt: () => cloudSystemPrompt({ machineName: t.machineName, repo: t.repo, branch: t.branch, mode: t.mode, fullAccess: t.fullAccess, shell: !!t.shell, cloudNative: t.cloudNative }),
       messages: t.history as ChatMessage[],
       sendEvent: (e) => {

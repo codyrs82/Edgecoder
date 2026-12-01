@@ -22,6 +22,7 @@
  * - A workspace is made only for a turn, for verified, funded accounts, within the caps (logic.ts codeBlock).
  */
 
+import { cleanSpendOrigin } from "../../common/spend-origin.js";
 import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
 import type { CloudInference } from "../cloud-bots/runner.js";
@@ -521,6 +522,8 @@ export class CodeFailover {
       const backend = opened2.backend;
       outcome = await runCloudTurn({
         cacheKey: promptCacheKey("cloud-session", `${userId}:${key}`),
+        // The portal names the session from its own chats when the Activity is read (wallet-activity.ts).
+        origin: cleanSpendOrigin({ kind: "cloud-code", id: key }),
         history,
         mode: cloudMode(lease.mode),
         fullAccess: lease.mode === "full",

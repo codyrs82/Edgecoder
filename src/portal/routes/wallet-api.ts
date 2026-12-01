@@ -25,6 +25,7 @@
  * session (acct-<userId>); the client never names an account.
  */
 
+import { enrichActivityItems, type ActivityLookups } from "../wallet-activity.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { computeOverview } from "../../apps/ide/network-inference.js";
@@ -34,6 +35,8 @@ import { accountIdFor, portalCoordinatorTransport, portalNetworkDeps, type Compu
 export interface WalletApiDeps extends ComputeRoutesDeps {
   /** The portal's configured network (WALLET_DEFAULT_NETWORK), used only when the coordinator does not say. */
   fallbackNetwork: string;
+  /** The user's own chats and cloud workspaces, to name what spent each Activity item (wallet-activity.ts). */
+  activity?: ActivityLookups;
 }
 
 /** Portal action → coordinator route for the direct payment paths (flag-gated on the coordinator). */
@@ -63,6 +66,8 @@ export function walletOverviewView(input: {
   rates: Json | null;
   book: Json | null;
   payouts: Json | null;
+  /** The account's items after the portal named them (enrichActivityItems); else the coordinator's as sent. */
+  items?: unknown[] | null;
 }) {
   const acct = input.overview?.account ?? null;
   const epoch = (input.rates?.epoch ?? null) as Json | null;
@@ -78,6 +83,12 @@ export function walletOverviewView(input: {
     /** Of what was earned, the routing fees of calls the account's coordinators routed (ledger service). */
     routingFeeSats: num(acct?.routingFeeSats),
     recent: Array.isArray(acct?.recent) ? acct!.recent : [],
+    /**
+     * The Activity list, one item per thing (src/economy/activity-items.ts): a model call's set-aside
+     * and its return as one net cost, with what spent it, model, class, where and tokens. Null from
+     * older coordinators (the apps then show `recent`).
+     */
+    items: Array.isArray(input.items) ? input.items : Array.isArray(acct?.items) ? (acct!.items as unknown[]) : null,
     btcUsd: num(epoch?.btcUsd),
     rateAsOfMs: num(epoch?.createdAtMs),
     rateStale: input.rates?.stale === true,
@@ -115,7 +126,9 @@ export function registerWalletApiRoutes(app: FastifyInstance, deps: WalletApiDep
       t("GET", "/economy/market/book").then(ok).catch(() => null),
       t("GET", `/economy/payouts/${encodeURIComponent(accountId)}`).then(ok).catch(() => null)
     ]);
-    return reply.send(walletOverviewView({ fallbackNetwork: deps.fallbackNetwork, overview: overview as never, rates, book, payouts }));
+    const rawItems = (overview as { account?: Json } | null)?.account?.items;
+    const items = Array.isArray(rawItems) ? await enrichActivityItems(rawItems, user.userId, { conversations: deps.store ? (uid) => deps.store!.listConversations(uid, 200) : undefined, ...(deps.activity ?? {}) }).catch(() => rawItems) : null;
+    return reply.send(walletOverviewView({ fallbackNetwork: deps.fallbackNetwork, overview: overview as never, rates, book, payouts, items }));
   });
 
   // Direct payments (docs/design/noncustodial-payments.md): pass-through to the coordinator's

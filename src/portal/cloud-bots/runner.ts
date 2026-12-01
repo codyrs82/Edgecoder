@@ -16,6 +16,7 @@
  * that fails says so in the conversation.
  */
 
+import { cleanSpendOrigin } from "../../common/spend-origin.js";
 import { randomUUID } from "node:crypto";
 import { backendChat, runAgentLoop, type ChatMessage } from "../../apps/ide/agent-loop.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
@@ -306,6 +307,7 @@ export class CloudBotRunner {
           web = new WebToolSession({
             call,
             signal: ac.signal,
+            origin: cleanSpendOrigin({ kind: "bit", id: bot.id, title: bot.name }),
             allow: overBudget,
             emit: (e) => {
               if (e.type === "web") spent += e.addedCSats;
@@ -362,7 +364,7 @@ export class CloudBotRunner {
       };
 
       await runAgentLoop({
-        chat: backendChat(backend, undefined, ac.signal, { cacheKey: promptCacheKey("cloud-bit", bot.id) }),
+        chat: backendChat(backend, undefined, ac.signal, { cacheKey: promptCacheKey("cloud-bit", bot.id), origin: cleanSpendOrigin({ kind: "bit", id: bot.id, title: bot.name }) }),
         systemPrompt: () => cloudSystemPrompt(bot, { web: !!web, github: gh?.repo ?? null }),
         messages: modelHistory(items) as ChatMessage[],
         sendEvent: (e) => {
