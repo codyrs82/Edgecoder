@@ -153,8 +153,8 @@ export const portalConfigSchema = z.object({
   CLOUD_WORKSPACES_MAX_PER_ACCOUNT: envInt(2, { min: 1, max: 20 }),
   CLOUD_WORKSPACES_SESSION_CSATS_PER_DAY: envInt(100, { min: 1, max: 1_000_000 }),
   CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY: envInt(500, { min: 1, max: 10_000_000 }),
-  /** Workspace time, cSats per vCPU-minute of running machine (Fly shared-cpu-2x/2 GB plus a margin; see the docs). */
-  CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE: envNumber(0.2, { min: 0, max: 1_000 }),
+  /** Workspace time, cSats per vCPU-minute of running machine, charged to the wallet (Fly shared-cpu-2x/2 GB plus a margin; owner-approved 0.4; see the docs). */
+  CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE: envNumber(0.4, { min: 0, max: 1_000 }),
   /** Phase 2b: the sandboxed shell (bubblewrap) and package installs through the registry allowlist. */
   CLOUD_WORKSPACES_SHELL: envEnum(["on", "off"]).default("off"),
   /** The least balance (cSats) an account needs for a workspace. */

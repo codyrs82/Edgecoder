@@ -17,6 +17,8 @@ export const WORKSPACE_ROOTFS_GB = 10;
 /** The executor's port inside the machine (behind Fly's proxy on 443). */
 export const WORKSPACE_PORT = 8080;
 export const CLOUD_BRANCH_PREFIX = "edgecoder/cloud/";
+/** CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE's default (docs/cloud-workspaces.md, "Costs"). */
+export const DEFAULT_CSATS_PER_VCPU_MINUTE = 0.4;
 
 export interface WorkspaceConfig {
   enabled: boolean;
@@ -58,7 +60,8 @@ export function workspaceConfigFromEnv(env: Record<string, string | undefined> =
     maxPerAccount: int(env.CLOUD_WORKSPACES_MAX_PER_ACCOUNT, 2, 1, 20),
     sessionCSatsPerDay: int(env.CLOUD_WORKSPACES_SESSION_CSATS_PER_DAY, 100, 1, 1_000_000),
     accountCSatsPerDay: int(env.CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY, 500, 1, 10_000_000),
-    cSatsPerVcpuMinute: env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE !== undefined && Number.isFinite(rate) && rate >= 0 && rate <= 1_000 ? rate : 0.2,
+    // Owner-approved 2026-11-30: 0.4 (a running shared-cpu-2x workspace is 0.8 cSats a minute, 48 an hour).
+    cSatsPerVcpuMinute: env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE !== undefined && Number.isFinite(rate) && rate >= 0 && rate <= 1_000 ? rate : DEFAULT_CSATS_PER_VCPU_MINUTE,
     minBalanceCSats: int(env.CLOUD_WORKSPACES_MIN_BALANCE_CSATS, 100, 0, 10_000_000),
     shell: /^(on|true|1|yes)$/i.test(String(env.CLOUD_WORKSPACES_SHELL ?? "").trim()),
   };
@@ -79,6 +82,7 @@ export type CodeBlock =
   | "github_off"
   | "unverified"
   | "unfunded"
+  | "wallet_spent"
   | "budget"
   | "account_full"
   | "service_full";
@@ -95,6 +99,7 @@ export const CODE_BLOCK_TEXT: Record<CodeBlock, string> = {
   github_off: "cloud GitHub isn't set up on this server",
   unverified: "verify your email to continue in the cloud",
   unfunded: "add cSats to continue in the cloud",
+  wallet_spent: "your cSats balance is spent; add cSats to continue",
   budget: "today's cloud budget is spent",
   account_full: "your other sessions are using the cloud",
   service_full: "the cloud is full right now",
@@ -114,6 +119,8 @@ export interface CodeBlockInput {
   secretsEnabled: boolean;
   verified: boolean;
   funded: boolean;
+  /** A charge for workspace time found the wallet empty and no top-up has been seen since. */
+  walletSpent?: boolean;
   /** Today's spend of this session and the account, in cSats. */
   sessionSpentToday: number;
   accountSpentToday: number;
@@ -136,6 +143,7 @@ export function codeBlock(i: CodeBlockInput): CodeBlock | null {
   if (!i.hasGithubConnection) return "no_token";
   if (!i.secretsEnabled) return "github_off";
   if (!i.verified) return "unverified";
+  if (i.walletSpent) return "wallet_spent";
   if (!i.funded) return "unfunded";
   if (i.sessionSpentToday >= i.config.sessionCSatsPerDay || i.accountSpentToday >= i.config.accountCSatsPerDay) return "budget";
   if (!i.hasWorkspace && i.accountActive >= i.config.maxPerAccount) return "account_full";

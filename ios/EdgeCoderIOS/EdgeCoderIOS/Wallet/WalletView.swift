@@ -35,7 +35,7 @@ enum WalletFormat {
         let base = String(r.split(separator: ":").first ?? "")
         let map = [
             "credit_purchase": "Bought cSats", "inference_reserve": "Model call (set aside)", "inference": "Model call",
-            "task_submit": "Code job (set aside)", "task_submit_refund": "Unused set-aside returned", "compute_reservation": "Reserved a machine",
+            "task_submit": "Code job (set aside)", "task_submit_refund": "Unused set-aside returned", "compute_reservation": "Reserved a machine", "cloud_workspace": "Cloud workspace time",
             "reservation_refund": "Reservation time returned", "compute_contribution": "Earned running jobs", "payout": "Withdrawal",
             "payout_refund": "Withdrawal returned", "fee_pool_distribution": "Infrastructure host share",
         ]

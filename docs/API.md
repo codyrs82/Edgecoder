@@ -164,6 +164,20 @@ EdgeCoder's seeds bill network calls for outside coordinators (`src/ledger-servi
 | `POST` | `/admin/ledger-service/members/disable` | Stop a member's billing on every seed: `{ peerId, reason? }` | admin token |
 | `POST` | `/admin/ledger-service/members/enable` | Resume a member's billing: `{ peerId }` | admin token |
 
+#### Portal charges (seeds)
+
+`POST /ledger/v1/portal-charge` takes cSats from an account's wallet for something the portal runs itself; today only cloud workspace time (docs/cloud-workspaces.md, "Costs"). Served by every coordinator that holds the ledger (not one billing through `LEDGER_SERVICE_URL`: `503 ledger_not_here`), whatever `LEDGER_SERVICE_ENABLED` says.
+
+- **Auth**: the portal's signed request for this coordinator (`PORTAL_ACTION_SIGNING_KEY`, verified against the registry's `portalActionKeys` or `PORTAL_ACTION_VERIFY_KEYS`: audience, body hash, single-use nonce), naming the account in `x-edgecoder-account`, which must equal `accountId`. The legacy `x-portal-service-token` alone is refused (`401 portal_signature_required`); a different account is `403 account_mismatch`.
+- **Body**: `{ accountId, amountCSats, reason: "cloud_workspace", ref, idempotencyKey }`. `amountCSats` must be above 0 and at most 1,000 (`400 amount_too_large`); `ref` (the workspace id) and `idempotencyKey` (8 to 200 characters of `A-Za-z0-9_.:-`) are required. An account with no ledger rows at all is `404 unknown_account`.
+- **Idempotent** on (`accountId`, `idempotencyKey`): the spend row's tx id is derived from both, so a repeat answers `duplicate` with what the first call took, on any seed sharing the database.
+- **Short balance**: charged down to 0, never below (the time was already used, as a job's overflow is taken up to what the buyer holds). `200 { status, chargedCSats, requestedCSats, shortCSats, balanceCSats, txId }`, `status` one of `charged`, `partial` (some taken, the wallet is now empty), `empty` (nothing taken, nothing written) or `duplicate`. On `partial` or `empty` the portal suspends the workspace and the session says the balance is spent.
+- **Row**: an ordinary `spend` in `credit_transactions` with `reason = cloud_workspace` and `related_task_id = ref`; the wallet's activity shows it as "Cloud workspace time".
+
+| Method | Path | Description | Auth |
+|--------|------|-------------|------|
+| `POST` | `/ledger/v1/portal-charge` | Charge an account's wallet for portal-run work (cloud workspace time), idempotent on a key, charged down to 0 when short | portal-signed request (`x-edgecoder-account` = `accountId`) |
+
 ### BLE Credits
 
 | Method | Path | Description | Auth |

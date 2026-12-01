@@ -95,6 +95,8 @@ const HISTORY_MESSAGES = 40;
 const HISTORY_CHARS = 60_000;
 const TAIL_MESSAGES = 12;
 const CLOUD_CMD_PREFIX = "cloud-";
+/** A turn stopped (or not started) because a charge for workspace time found the wallet empty. */
+export const WALLET_SPENT_TEXT = "Your cSats balance is spent. Add cSats to continue in the cloud.";
 
 /** A cloud session's "project": its repository and branch, as a 16-hex id like the Mac's. */
 export function cloudProjectId(c: Pick<CloudSession, "repo" | "branch">): string {
@@ -185,6 +187,20 @@ export class CodeFailover {
     return v;
   }
 
+  /**
+   * A charge for workspace time found the wallet empty (billing.ts) and the balance isn't back yet.
+   * Checked against a fresh balance, so a top-up clears it at once.
+   */
+  private async walletSpent(userId: string): Promise<boolean> {
+    const billing = this.d.manager?.billing;
+    if (!billing || !(await billing.walletSpent(userId).catch(() => false))) return false;
+    const fresh = await this.d.account(userId).catch(() => null);
+    if (!fresh?.funded) return true;
+    this.accountCache.delete(userId);
+    await billing.clearWalletSpent(userId).catch(() => undefined);
+    return false;
+  }
+
   private async eligible(userId: string): Promise<{ verified: boolean; funded: boolean; github: boolean }> {
     const hit = this.accountCache.get(userId);
     if (hit && this.now() - hit.atMs < 60_000) return hit;
@@ -205,14 +221,14 @@ export class CodeFailover {
       verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
     });
     if (quick) return quick;
-    const [c, acct] = await Promise.all([this.conv(key), this.eligible(userId)]);
+    const [c, acct, walletSpent] = await Promise.all([this.conv(key), this.eligible(userId), this.walletSpent(userId)]);
     const token = acct.github;
     const mgr = this.d.manager!;
     const [spent, counts, live] = await Promise.all([mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key)]);
     return codeBlock({
       failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: projectRepo(project?.remote),
       synced: c.owner === userId, e2e: c.e2e, hasGithubConnection: !!token, secretsEnabled: this.d.secretsEnabled,
-      verified: acct.verified, funded: acct.funded, sessionSpentToday: spent.session, accountSpentToday: spent.account,
+      verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: spent.session, accountSpentToday: spent.account,
       accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: this.d.caps,
     });
   }
@@ -432,6 +448,8 @@ export class CodeFailover {
     try {
       const token = await this.d.githubToken(userId).catch(() => null);
       if (!token) throw new StopTurn("GitHub isn't connected on your account, so the cloud can't open the repository.");
+      // Before a workspace is made or started: a charge for workspace time found the wallet empty.
+      if (await this.walletSpent(userId)) throw new StopTurn(WALLET_SPENT_TEXT);
       const opened = await mgr.open({ userId, sessionKey: key, repo: lease.repo, branch: lease.branch, workBranch: lease.workBranch, leaseEpoch: epoch, token });
       if (!opened.ok) throw new StopTurn(opened.message);
       workspace = opened.workspace;
@@ -470,6 +488,12 @@ export class CodeFailover {
         }
         if (budgetLeft() <= 0) {
           stopped = "Today's cloud budget is spent.";
+          ac.abort();
+          throw new StopTurn(stopped);
+        }
+        // A charge for the workspace's time found the wallet empty (any portal machine's sweep).
+        if (await mgr.billing?.walletSpent(userId)) {
+          stopped = WALLET_SPENT_TEXT;
           ac.abort();
           throw new StopTurn(stopped);
         }
@@ -692,11 +716,11 @@ export class CodeFailover {
     if (!repo) return { status: 400, body: { error: "bad_repo", message: "Use a GitHub repository as owner/repo." } };
     const branch = input.branch?.trim() || null;
     if (branch && !/^(?!-)(?!.*\.\.)[A-Za-z0-9._\/-]{1,255}$/.test(branch)) return { status: 400, body: { error: "bad_branch", message: "That isn't a branch name." } };
-    const [acct, e2e] = await Promise.all([this.eligible(userId), this.d.conversations.accountE2E(userId).catch(() => true)]);
+    const [acct, e2e, walletSpent] = await Promise.all([this.eligible(userId), this.d.conversations.accountE2E(userId).catch(() => true), this.walletSpent(userId)]);
     const { state } = await this.load(userId);
     const block = codeBlock({
       failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo, synced: true, e2e, hasGithubConnection: acct.github,
-      secretsEnabled: this.d.secretsEnabled, verified: acct.verified, funded: acct.funded, sessionSpentToday: 0, accountSpentToday: (await this.d.manager!.spentToday(userId, "")).account,
+      secretsEnabled: this.d.secretsEnabled, verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: 0, accountSpentToday: (await this.d.manager!.spentToday(userId, "")).account,
       accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
     });
     if (block) return { status: 409, body: { error: block, message: `Can't start it in the cloud: ${CODE_BLOCK_TEXT[block]}.` } };

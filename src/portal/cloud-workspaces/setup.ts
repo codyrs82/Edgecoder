@@ -13,6 +13,7 @@ import type { CloudInference } from "../cloud-bots/runner.js";
 import { BotSecrets } from "../cloud-bots/secrets.js";
 import { failoverConfigFromEnv, type KeyedRows } from "../cloud-failover/service.js";
 import type { ConversationSyncStore } from "../conversation-sync.js";
+import { WorkspaceBilling, type ChargeTransport } from "./billing.js";
 import { CodeFailover, type ConversationAccess } from "./code-failover.js";
 import { FlyMachines } from "./fly.js";
 import { workspaceConfigFromEnv } from "./logic.js";
@@ -76,6 +77,8 @@ export function createCloudWorkspaces(deps: {
   githubToken: (userId: string) => Promise<string | null>;
   /** The account's cSats balance (fetchAccountBalances), null when unknown. */
   balance: (userId: string) => Promise<number | null>;
+  /** Charges to the seeds' ledger as the portal (POST /ledger/v1/portal-charge); null: time is metered, not charged. */
+  charge?: ChargeTransport | null;
   log: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
   env?: Record<string, string | undefined>;
 }): { manager: WorkspaceManager; codeFailover: CodeFailover } | null {
@@ -86,7 +89,8 @@ export function createCloudWorkspaces(deps: {
   const token = env.FLY_WORKSPACES_TOKEN?.trim();
   const fly = config.enabled && token ? new FlyMachines({ app: config.app, token }) : null;
   const log = { info: (o: object, m: string) => deps.log.info(o, m), warn: (o: object, m: string) => deps.log.warn(o, m) };
-  const manager = new WorkspaceManager({ config, store: new PgWorkspaceStore(deps.store.pool), fly, secrets, log });
+  const billing = deps.charge ? new WorkspaceBilling({ rows: deps.rows, charge: deps.charge, rate: config.cSatsPerVcpuMinute, log }) : null;
+  const manager = new WorkspaceManager({ config, store: new PgWorkspaceStore(deps.store.pool), fly, secrets, billing, log });
   const store = deps.store;
   const codeFailover = new CodeFailover({
     failover: failoverConfigFromEnv(env),

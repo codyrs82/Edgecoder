@@ -266,16 +266,35 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
 
 ### Costs
 
-- Billed in cSats to the owner, like cloud bits: model calls as today, plus workspace time at a
-  published rate per vCPU-minute (cost plus margin, from Fly's price for the size above).
-  Built: `CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE`, default **0.2**. Fly's shared-cpu-2x with 2 GB
-  is about $11.39 a month, $0.00013 per vCPU-minute, 0.13 cSats at 1 cSat = 1 sat and $100k/BTC;
-  0.2 adds about 50% for the rootfs, the proxy and the idle minutes before a suspend. A running
-  workspace costs 0.4 cSats a minute (24 an hour); suspended time is free. Running time is metered
-  by the sweep and counts with the turn's model spend towards the daily caps.
-  **Not yet debited**: workspace time is recorded per workspace (`cost_csats`, `day_csats`) and
-  enforced by the caps, but taking it from the wallet needs a coordinator ledger route for portal
-  charges (an economy change for owner approval). Model calls are billed by the coordinators as today.
+- Billed in cSats to the owner, like cloud bits: model calls as today (the coordinators bill them),
+  plus workspace time at a published rate per vCPU-minute, taken from the wallet.
+  `CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE`, default **0.4** (owner-approved 2026-11-30; 1 cSat = 1 sat):
+
+  | | per running hour |
+  | --- | --- |
+  | Fly, shared-cpu-2x with 2 GB | about $0.0156, 26 cSats at $59k/BTC, 39 at $40k |
+  | Price: 2 vCPUs × 0.4 × 60 | 48 cSats (0.8 a minute) |
+
+  That is about 80% over Fly's price at $59k/BTC (covering the rootfs, the proxy and the idle
+  minutes before a suspend), still above cost at $40k (48 vs 39), breaking even near $32.5k/BTC.
+  Suspended time is free.
+- How it is charged: the sweep meters running time into the workspace row (`running_ms`; with the
+  turn's model spend in `cost_csats` and `day_csats` for the daily caps). Every 5 running minutes,
+  and whatever is left when the workspace is suspended or destroyed, the portal charges that time
+  with `POST /ledger/v1/portal-charge` on a seed (docs/API.md, "Ledger"): reason `cloud_workspace`,
+  ref = the workspace id, so it shows as "Cloud workspace time" in the wallet's activity. Each charge
+  covers one window of running time and its idempotency key is `cloud_workspace:<workspace id>:<from>-<to>`
+  (ms of running time). The portal writes the window as pending in a keyed row
+  (`cloudwsbill:<user id>` in `portal_onboarding`; compare-and-set, so only one portal machine
+  claims it) before sending it, and folds the answer in after: a lost answer, a restart or a second
+  portal machine sends the same key again, and the ledger takes it once. Per workspace the row keeps
+  the running time charged through, the cSats charged and the cSats metered but not taken.
+- An empty wallet: the ledger charges what is left, down to 0 (the time was already used, as a
+  job's overflow is taken up to what the buyer holds), and never more. The rest is recorded as short
+  and not charged later. The portal then suspends the workspace, the running turn stops with "Your
+  cSats balance is spent. Add cSats to continue in the cloud.", and the session says "Waiting for
+  MAW-MB-02: your cSats balance is spent; add cSats to continue" until the balance is back above
+  `CLOUD_WORKSPACES_MIN_BALANCE_CSATS`.
 - Caps: per session (default 100 cSats a day), per account (default 500 cSats a day and 2 workspaces
   at once), and `CLOUD_WORKSPACES_MAX_TOTAL` across the service. At a cap the status says "Waiting
   for MAW-MB-02: today's cloud budget is spent".
@@ -320,6 +339,11 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
    - Shell commands ask in Manual and Accept edits (as on the Mac) and run in Auto (and Full access,
      which is Auto here); Plan has no shell. A turn whose commands changed files is committed and
      pushed like any other.
+   - Workspace time charged to the wallet (built; see Costs). Deploy order: the coordinators (seeds)
+     first, then the portal. An older seed answers `/ledger/v1/portal-charge` with 404 and an
+     unsigned call with 401; the portal keeps the charge pending and sends it again with the same
+     key, so nothing is lost while the seeds catch up. Workspaces alive at the portal deploy are
+     charged their running time from their start.
 4. **Phase 3**: bits use workspaces too (shell in the cloud), so a bit does the same work in both
    places.
 
@@ -347,8 +371,9 @@ is in `fly.portal.toml` as `off`, and `FLY_WORKSPACES_TOKEN` is set by the owner
 2. Grace period: 10 minutes, or shorter for a message (a person is waiting) than for a schedule?
 3. Phase 1 runs with the account's GitHub sign-in token (`repo` scope). Is that acceptable, or should
    failover use a GitHub App installation token scoped to one repository?
-4. Workspace price per vCPU-minute, and the default per-account daily cap. (Built with 0.2 cSats and
-   500 cSats a day as env defaults; see Costs.)
+4. Workspace price per vCPU-minute, and the default per-account daily cap. (Decided: 0.4 cSats,
+   owner-approved 2026-11-30, and 500 cSats a day as env defaults; see Costs.)
 5. Should a returning Mac pull `edgecoder/cloud/*` automatically when its checkout is clean?
    (Built: never automatic, as for bits.)
 6. Debiting workspace time from the wallet needs a portal-charge route on the coordinators' ledger.
+   (Built: `POST /ledger/v1/portal-charge`; see Costs. Deploy the coordinators before the portal.)
