@@ -32,9 +32,11 @@
   import PermissionModePicker from "./PermissionModePicker.svelte";
   import HelpersPicker from "./HelpersPicker.svelte";
   import TentacleTree from "./TentacleTree.svelte";
+  import BackgroundTasks from "./BackgroundTasks.svelte";
+  import { applyTasksEvent, emptyTasks, parseTasks, type BackgroundTask, type TaskList } from "../lib/background-tasks";
   import { effectiveHelpers, type ChatHelpers } from "../lib/helpers";
   import { applyTentacleEvent, emptyTentacles, isActive as helperActive, type TentacleState } from "../lib/tentacles";
-  import { tentacleCancel, tentacleMerge, type SessionEvent } from "../lib/api";
+  import { listTasks, stopTask, taskDetail, tentacleCancel, tentacleMerge, type SessionEvent } from "../lib/api";
   import { followSession, getSession, sessionApprove, sessionCancel, syncCodeChat } from "../lib/api";
   import { backfillCodeChats, CodeChatMirror, mergeEntries } from "../lib/code-chat-mirror";
   import PlanApproval from "./PlanApproval.svelte";
@@ -163,8 +165,34 @@
     if (conversation.id !== helperTreeFor) {
       helperTreeFor = conversation.id;
       helperTree = emptyTentacles();
+      taskList = emptyTasks();
+      void refreshTasks();
     }
   });
+  /** The chat's background tasks (the "N running tasks" link): its stream's `tasks` events. */
+  let taskList = $state<TaskList>(emptyTasks());
+  async function refreshTasks() {
+    const id = conversation.id;
+    try {
+      const r = await listTasks(id);
+      if (conversation.id === id) taskList = parseTasks(r.tasks, r.now);
+    } catch {
+      // an older provider, or nothing ran here yet: keep what the stream said
+    }
+  }
+  async function stopBackgroundTask(t: BackgroundTask) {
+    // A web call can't stop alone: it stops the reply, like the Stop button.
+    if (t.stop === "turn") return stop();
+    try {
+      await stopTask(conversation.id, t.id);
+    } catch {
+      // the next tasks event corrects the list
+    }
+    await refreshTasks();
+  }
+  async function taskTranscript(t: BackgroundTask) {
+    return (await taskDetail(conversation.id, t.id)).log;
+  }
   function onHelperEvent(event: IdeStreamEvent) {
     const e = event as unknown as SessionEvent;
     if (typeof e.type !== "string" || !e.type.startsWith("tentacle_")) return;
@@ -589,6 +617,7 @@
           root,
           (event: IdeStreamEvent) => {
             onHelperEvent(event);
+            if ((event as { type: string }).type === "tasks") taskList = applyTasksEvent(taskList, event as { type: string });
             const { turn, filesChanged } = applyAgentEvent(
               { text: streamingContent, toolEvents: streamingToolEvents, turnId: streamingTurnId, changedFiles: streamingChanged, usage: streamingUsage, costNotes: streamingCostNotes },
               event,
@@ -621,6 +650,7 @@
         );
       }
       await stopAutosave();
+      void refreshTasks();
       finishTurn(streamingContent, !usePortalChat && sentMode === "plan");
       await persist();
       await refreshConversationList();
@@ -971,6 +1001,7 @@
         <NoProjectPrompt compact onPick={(r) => onPickProject?.(r)} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} />
       {/if}
     {:else}
+      {#if !usePortalChat}<BackgroundTasks list={taskList} onStop={stopBackgroundTask} loadTranscript={taskTranscript} />{/if}
       <ChatInput
         bind:this={chatInput}
         onSend={handleSend}

@@ -67,6 +67,8 @@
   import { startConnectivity } from "./lib/connectivity-app";
   import { connectivity } from "./lib/connectivity";
   import OfflineBar from "./components/OfflineBar.svelte";
+  import BackgroundTasks from "./components/BackgroundTasks.svelte";
+  import { emptyTasks, type TaskList } from "./lib/background-tasks";
 
   let activeTab = $state<"chat" | "editor">("chat");
   let settingsOpen = $state(false);
@@ -150,6 +152,8 @@
   let chatView: ChatView | undefined = $state(undefined);
   /** The Chat view's context meter (compaction.ts); null for a portal chat. */
   let chatContext = $state<{ tokens: number; compacting: boolean; note: string | null } | null>(null);
+  // The Chat view reply's background tasks (the "N running tasks" link above the composer).
+  let chatTasks = $state<TaskList>(emptyTasks());
   /** The Chat view's permission mode (its picker sits in this page's composer). */
   let chatPermissionMode = $state<EngineMode>(defaultPermissionMode());
   let chatInput: ChatInput | undefined = $state(undefined);
@@ -872,8 +876,9 @@
           </div>
         {/if}
         <div class="chat-main" class:hidden={!!activeBot || !!activeCloudBot}>
-          <ChatView bind:this={chatView} {webStatus} onWebChange={(choice) => (chatWeb = choice)} onWebStale={() => webRecheck++} onModeChange={(m) => (chatPermissionMode = m)} onFocusComposer={() => chatInput?.focus()} onHeaderChange={(h) => (chatHeader = h)} onOpenInEditor={handleOpenInEditor} {projectRoot} onRepoConnected={(r) => void repoConnected(r)} onStreamingChange={(v) => (chatStreaming = v)} onOpenPath={openInEditor} onPreview={previewInEditor} onQuote={(b) => void chatInput?.insertQuote(b)} onContextChange={(c) => (chatContext = c)} />
+          <ChatView bind:this={chatView} {webStatus} onWebChange={(choice) => (chatWeb = choice)} onWebStale={() => webRecheck++} onModeChange={(m) => (chatPermissionMode = m)} onFocusComposer={() => chatInput?.focus()} onHeaderChange={(h) => (chatHeader = h)} onOpenInEditor={handleOpenInEditor} {projectRoot} onRepoConnected={(r) => void repoConnected(r)} onStreamingChange={(v) => (chatStreaming = v)} onOpenPath={openInEditor} onPreview={previewInEditor} onQuote={(b) => void chatInput?.insertQuote(b)} onContextChange={(c) => (chatContext = c)} onTasksChange={(l) => (chatTasks = l)} />
           <div class="composer">
+            <BackgroundTasks list={chatTasks} onStop={(t) => chatView?.stopBackgroundTask(t)} />
             <ChatInput bind:this={chatInput} onSend={handleSend} streaming={chatStreaming} onStop={() => chatView?.stop()} attach={{ vision: projectRoot ? visionFor($computeChoice) : NO_VISION, who: "This model" }} mentions={projectRoot ? (q) => mentionSuggestions(q, (x) => fsFind(x, 8)) : undefined}>
               {#snippet controls()}
                 <ComputePicker selected={$computeChoice} onSelect={(id) => computeChoice.set(id)} onOpenSettings={openSettings} />

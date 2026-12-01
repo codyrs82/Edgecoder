@@ -4,6 +4,8 @@
 // virtual "Cloud" machine (agentId cloud-workspaces) and driven with the same commands the web and
 // the iPhone use. Changes go to an edgecoder/cloud/* branch, pulled with the existing Pull flow.
 
+import { parseTasks, type TaskList } from "./background-tasks";
+
 /** The virtual machine the portal lists cloud sessions under. */
 export const CLOUD_SESSIONS_AGENT_ID = "cloud-workspaces";
 export const CLOUD_BRANCH_PREFIX = "edgecoder/cloud/";
@@ -178,6 +180,8 @@ export interface CloudSnapshot {
   running: { turnId: string; text: string } | null;
   pending: Array<{ callId: string; tool: string; detail?: string; approvable?: boolean }>;
   tail: CloudTailItem[];
+  /** Background tasks (the cloud turn), checked, and the portal's clock skew. */
+  tasks: TaskList;
 }
 
 /** The snapshot's parts this view uses, checked. */
@@ -192,6 +196,7 @@ export function parseCloudSnapshot(raw: unknown): CloudSnapshot | null {
     running: r.running && typeof r.running === "object" ? { turnId: String(r.running.turnId ?? ""), text: String(r.running.text ?? "") } : null,
     pending: (Array.isArray(r.pending) ? r.pending : []).filter((p) => p && typeof p.callId === "string").map((p) => ({ callId: p.callId, tool: String(p.tool ?? ""), ...(p.detail ? { detail: String(p.detail) } : {}), approvable: p.approvable !== false })),
     tail,
+    tasks: parseTasks((r as { tasks?: unknown }).tasks, (r as { now?: unknown }).now),
   };
 }
 
@@ -214,3 +219,4 @@ export function localCheckoutFor(repo: string | null, roots: string[], remoteOf:
   const ordered = current ? [current, ...roots.filter((r) => r !== current)] : roots;
   return ordered.find((r) => repoOfRemote(remoteOf(r))?.toLowerCase() === want) ?? null;
 }
+

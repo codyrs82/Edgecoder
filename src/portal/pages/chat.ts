@@ -13,6 +13,7 @@ import { CHAT_FAILURES_BROWSER_LIB } from "../../common/chat-failures.js";
 import { WEB_TOGGLE_CSS, WEB_TOGGLE_SCRIPT } from "./web-toggle.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
 import { CONV_MENU_JS } from "./conv-menu.js";
+import { BG_TASKS_CSS, BG_TASKS_JS, bgTasksHtml } from "./background-tasks.js";
 
 /** No bytes at all for this long (the server sends a heartbeat every 15 s): the request is dead. */
 export const CHAT_IDLE_TIMEOUT_MS = 45_000;
@@ -114,7 +115,7 @@ app.get("/portal/chat", async (_req, reply) => {
       .chat-empty { padding:18vh 0 40px; text-align:center; }
       .chat-empty-icon { display:inline-flex; width:52px; height:52px; border-radius:50%; background:var(--bg-surface); border:1px solid color-mix(in srgb, var(--text) 10%, transparent); align-items:center; justify-content:center; color:var(--brand-2); margin-bottom:14px; }
       .chat-empty .chat-empty-title { margin:0 0 6px; font-size:22px; color:var(--text); }
-${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicator { width:100%; max-width:780px; margin:0 auto; display:flex; align-items:center; gap:8px; padding:4px 24px; color:var(--brand-2); font-size:13px; }
+${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .stream-indicator { width:100%; max-width:780px; margin:0 auto; display:flex; align-items:center; gap:8px; padding:4px 24px; color:var(--brand-2); font-size:13px; }
     </style>
     <div class="chat-layout floating-view">
       <!-- Conversations (New chat, Search, recent chats) live in the shell's sidebar. -->
@@ -134,6 +135,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
         </div>
         <div class="chat-input-area composer">
           <div class="chat-input-wrap composer-inner">
+            ${bgTasksHtml("chat")}
             <div class="img-tray" id="chatImgs" aria-label="Images"></div><div class="img-note" id="chatImgNote" role="status"></div>
             <div class="chat-input-row composer-pill" id="chatInputRow">
               <button type="button" class="img-attach pill-plus" id="chatAttach" aria-label="Attach images" title="Attach images (or paste or drop them)">${icon("plus", 18)}</button><input type="file" id="chatFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -174,6 +176,9 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
     var showArchived = false;
     var abortController = null;
     var isStreaming = false;
+    ${BG_TASKS_JS}
+    // A web call can't stop alone: its stop stops the reply (what arrived so far stays).
+    var chatTasks = bgTasks({ prefix: "chat", onStop: function() { if (abortController) abortController.abort(); return Promise.resolve(); } });
     var selectedModel = null;      // default path only: a model on the coordinator (no compute)
     var selectedCompute = null;    // { target, model, computeClass?, reservationId?, label } or null for the default path
     var modelPickerOpen = false;
@@ -581,6 +586,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       var webOff = null;           // the web wasn't offered for this reply (no cSats): noted once per chat
       var ac = new AbortController();
       abortController = ac;
+      chatTasks.set([]);
       // Never an endless "Thinking...": no bytes for CHAT_IDLE_TIMEOUT_MS (heartbeats count), or no
       // answer text after CHAT_FIRST_REPLY_TIMEOUT_MS, stops the request and offers Retry.
       var timedOut = null;
@@ -672,6 +678,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
                   assistantBubble.insertBefore(warnBanner, assistantBody);
                 }
                 if (parsed.webOff) { webOff = parsed.webOff; refreshWebStatus(); }
+                // The reply's background tasks (its web calls), whole each time: the link above the composer.
+                if (Array.isArray(parsed.tasks)) chatTasks.set(parsed.tasks, parsed.now);
                 if (parsed.error) fail(parsed.error, { code: parsed.code, httpStatus: parsed.httpStatus });
                 if (parsed.done) {
                   gotDone = true;
@@ -717,6 +725,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}      .stream-indicato
       chatFollow.tick();
       chatFollow.end();
       abortController = null;
+      chatTasks.set([]);
       indicator.classList.add("hidden");
 
       // Auto-rename if title is still "New chat"

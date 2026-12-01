@@ -438,6 +438,11 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     }
     if (m?.connected && !m.snapshot) return reply.code(409).send({ error: "relay_off", message: "Code from your phone is off on this Mac." });
     if (m?.connected && m.snapshot?.controls !== "on") return reply.code(409).send({ error: "view_only", message: "This Mac shows its sessions on the phone but takes no commands." });
+    if (parsed.data.action === "stop_task") {
+      const a = parsed.data.args as { sessionId: string };
+      const session = Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === a.sessionId) : undefined;
+      if (session && session.tasks !== true) return reply.code(409).send({ error: "update_mac", message: "Update the EdgeCoder app on this Mac to stop tasks from here." });
+    }
     let sendArgs: Record<string, unknown> = parsed.data.args;
     if (parsed.data.action === "settings" || parsed.data.action === "approve") {
       const a = parsed.data.args as { sessionId: string; mode?: string; confirmFull?: true; scope?: string };

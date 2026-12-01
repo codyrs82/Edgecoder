@@ -17,6 +17,7 @@ import { SANDBOX_UNAVAILABLE, sandboxDenial, sandboxInvocation } from "./sandbox
 import { cloudFetchMessage, displayPath, findPathVariant, isCloudFetchError, notFoundMessage } from "./path-hints.js";
 import { gitExecEnv, githubTokenCredentialEnv, hardenedGitArgs, hardenedGitEnv } from "./git-safe.js";
 import { findGh, ghCredentialConfig } from "./git-setup.js";
+import { trackShell } from "./running-shells.js";
 import { GitHubToolError, SOURCE_LABEL, githubApiCall, originUrl, parseGitHubRemote, type CredentialDeps, type GitHubTokenSource } from "./github-auth.js";
 
 // ---------------------------------------------------------------------------
@@ -33,6 +34,9 @@ export interface ToolResult {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
+/** What a command stopped from the background tasks sheet reports (the model reads it). */
+export const SHELL_STOPPED_NOTE = "The user stopped this command.";
+
 // #4: run_shell policy
 // ---------------------------------------------------------------------------
 
@@ -563,7 +567,7 @@ export class ToolExecutor {
   async execute(
     tool: ToolName,
     args: Record<string, unknown>,
-    opts: { approved?: boolean; sandbox?: boolean } = {},
+    opts: { approved?: boolean; sandbox?: boolean; callId?: string } = {},
   ): Promise<ToolResult> {
     try {
       switch (tool) {
@@ -581,7 +585,7 @@ export class ToolExecutor {
         case "edit_file":
           return await this.editFile(args, opts.approved === true);
         case "run_shell":
-          return await this.runShell(args, opts.approved === true, opts.sandbox === true);
+          return await this.runShell(args, opts.approved === true, opts.sandbox === true, opts.callId);
         case "git_status":
           return this.gitStatus();
         case "git_diff":
@@ -848,7 +852,7 @@ export class ToolExecutor {
   // run_shell
   // -----------------------------------------------------------------------
 
-  private async runShell(args: Record<string, unknown>, approved = false, sandbox = false): Promise<ToolResult> {
+  private async runShell(args: Record<string, unknown>, approved = false, sandbox = false, callId?: string): Promise<ToolResult> {
     // Exactly the string the approval card showed; no coercion of arrays or objects.
     if (typeof args.command !== "string") return { error: "run_shell rejected: command must be a string" };
     const command = args.command;
@@ -893,12 +897,32 @@ export class ToolExecutor {
       let stdout = "";
       let stderr = "";
       let killed = false;
+      let stopped = false;
       let settled = false;
 
       const timer = setTimeout(() => {
         killed = true;
         proc.kill("SIGKILL");
       }, timeout);
+      // The background tasks sheet's stop (running-shells.ts): this command only, the turn goes on.
+      // SIGTERM, SIGKILL after 3 s; a child of `sh -c` still holding the output pipes can't keep
+      // the turn waiting: after a short grace the command counts as ended with what it printed.
+      let afterStop: ReturnType<typeof setTimeout>[] = [];
+      const untrack = callId
+        ? trackShell(callId, () => {
+            stopped = true;
+            proc.kill("SIGTERM");
+            afterStop = [
+              setTimeout(() => proc.kill("SIGKILL"), 3_000),
+              setTimeout(() => {
+                proc.stdout?.destroy();
+                proc.stderr?.destroy();
+                finish(null);
+              }, 1_000),
+            ];
+            for (const t of afterStop) t.unref?.();
+          })
+        : () => {};
 
       proc.stdout?.on("data", (chunk: Buffer) => {
         stdout += chunk.toString("utf-8");
@@ -911,14 +935,20 @@ export class ToolExecutor {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        for (const t of afterStop) clearTimeout(t);
+        untrack();
         resolvePromise({ error: `run_shell failed: ${error.message}` });
       });
 
-      proc.on("close", (code) => {
+      proc.on("close", (code) => finish(code));
+
+      function finish(code: number | null): void {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        const exitCode = killed ? 137 : (code ?? 1);
+        for (const t of afterStop) clearTimeout(t);
+        untrack();
+        const exitCode = killed ? 137 : stopped ? (code ?? 143) : (code ?? 1);
         const denied = boxed ? sandboxDenial(stdout, stderr, exitCode) : null;
         resolvePromise({
           result: JSON.stringify({
@@ -926,11 +956,11 @@ export class ToolExecutor {
             stderr: stderr.trimEnd(),
             exit_code: exitCode,
             // Said outright: a killed command otherwise looks like any other failure (exit 137).
-            ...(killed ? { timed_out: true, note: shellTimeoutMessage(timeout) } : {}),
+            ...(killed ? { timed_out: true, note: shellTimeoutMessage(timeout) } : stopped ? { stopped: true, note: SHELL_STOPPED_NOTE } : {}),
             ...(boxed ? { sandboxed: true, ...(denied ? { sandbox_denied: denied } : {}) } : {}),
           }),
         });
-      });
+      }
     });
   }
 

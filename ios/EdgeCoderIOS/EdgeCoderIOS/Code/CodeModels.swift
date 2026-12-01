@@ -473,8 +473,10 @@ struct CodeSessionInfo: Decodable, Equatable {
     let remoteModes: Bool
     /// What this session runs without asking ("npm test commands").
     let allowances: [String]
+    /// This Mac (or the cloud) lists background tasks and stops one from here ("stop_task").
+    let stopsTasks: Bool
 
-    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances }
+    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, "")
@@ -494,6 +496,7 @@ struct CodeSessionInfo: Decodable, Equatable {
         remoteModes = c.lenient(.remoteModes, false)
         let list: [String] = c.lenientList(.allowances)
         allowances = list.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        stopsTasks = c.lenient(.tasks, false)
     }
 
     var modeLabel: String { CodeMode.label(for: mode, remoteModes: remoteModes) }
@@ -526,8 +529,10 @@ struct CodeSessionSnapshot: Decodable, Equatable {
     let pending: [CodeApproval]
     let queue: [CodeQueuedMessage]
     let tail: [CodeMessage]
+    /// Background tasks (the "N running tasks" link); empty from an older Mac.
+    let tasks: BackgroundTasks
 
-    enum CodingKeys: String, CodingKey { case session, seq, running, pending, queue, tail }
+    enum CodingKeys: String, CodingKey { case session, seq, running, pending, queue, tail, tasks, now }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         session = try c.decode(CodeSessionInfo.self, forKey: .session)
@@ -536,6 +541,7 @@ struct CodeSessionSnapshot: Decodable, Equatable {
         pending = c.lenientList(.pending)
         queue = c.lenientList(.queue)
         tail = c.lenientList(.tail)
+        tasks = BackgroundTasks(tasks: c.lenientList(.tasks), serverNow: c.lenient(.now))
     }
 
     var status: CodeSessionStatus {

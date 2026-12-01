@@ -220,6 +220,10 @@ describe("web grounding (portal)", () => {
       expect(res.body).toContain('"status":"Searching the web…"');
       expect(res.body).toContain('"url":"https://cisa.example/kev"');
       expect(res.body).not.toContain("real-time access");
+      // The search is a background task of the reply (the "N running tasks" link), finished by the end.
+      const taskChunks = res.body.split("\n").filter((l) => l.startsWith("data: ") && l.includes('"tasks":')).map((l) => JSON.parse(l.slice(6)) as { tasks: Array<Record<string, unknown>>; now: number });
+      expect(taskChunks[0].tasks).toEqual([expect.objectContaining({ kind: "web", state: "running", stop: "turn", title: `Search: ${Q}` })]);
+      expect(taskChunks.at(-1)!.tasks).toEqual([expect.objectContaining({ kind: "web", state: "finished", cSats: 0.5 })]);
       const stored = added.find((m) => m.role === "assistant")!;
       expect(stored.content).toMatch(/^The top one is CVE-2026-1 \[1\]\./);
       expect(stored.content).toContain("https://cisa.example/kev");

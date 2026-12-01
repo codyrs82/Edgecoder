@@ -21,6 +21,11 @@ struct ChatView: View {
     @State private var streamProgress: StreamProgress?
     @State private var showModelPicker = false
     @State private var streamStatus = ""
+    /// The reply's background tasks (the "N running tasks" link above the composer) and its sheet.
+    @State private var replyTasks = BackgroundTasks.empty
+    @State private var showTasks = false
+    /// The reply being sent: a web task's stop stops it.
+    @State private var replyTask: Task<Void, Never>?
     /// Files on the composer (Attach file, Photo library, Take photo, or shared from another app).
     @State private var attachments: [ChatAttachment] = []
     /// Files still being read (a PDF's or an image's text).
@@ -323,6 +328,7 @@ struct ChatView: View {
                 .padding(.horizontal, 6)
                 .accessibilityIdentifier("attachError")
             }
+            BackgroundTasksLink(tasks: replyTasks) { showTasks = true }
             ComposerPill(
                 text: $inputText,
                 placeholder: "Message\u{2026}",
@@ -341,6 +347,11 @@ struct ChatView: View {
         .padding(.top, 6)
         .padding(.bottom, 8)
         .background(ComposerBackdrop())
+        .sheet(isPresented: $showTasks) {
+            // A web call can't stop alone: its stop stops the reply (what arrived so far stays).
+            BackgroundTasksSheet(tasks: replyTasks, onStop: { _ in replyTask?.cancel() })
+                .presentationDetents([.medium, .large])
+        }
     }
 
     /// The composer's "+" menu: files and photos, the model and web search (a new chat is the
@@ -516,9 +527,10 @@ struct ChatView: View {
         streamingContent = ""
         streamProgress = nil
         streamStatus = ""
+        replyTasks = .empty
         follow.replyStarted()
 
-        Task {
+        replyTask = Task {
             if ChatFixture.streamsDemo {
                 await streamDemoReply()
             } else if usesPortal {
@@ -531,7 +543,9 @@ struct ChatView: View {
             streamingContent = ""
             streamProgress = nil
             streamStatus = ""
+            replyTasks = .empty
             isStreaming = false
+            replyTask = nil
         }
     }
 
@@ -606,6 +620,8 @@ struct ChatView: View {
                     streamProgress = p
                 case .webOff(let reason, let message):
                     webOff = (reason, message)
+                case .tasks(let list):
+                    replyTasks = list
                 case .warning(let w):
                     streamStatus = w
                 case .error(let message, let code, let httpStatus):

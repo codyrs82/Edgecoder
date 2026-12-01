@@ -190,6 +190,8 @@ targets:
       - path: EdgeCoderIOS/Chat/WorkspaceMode.swift
       # PR5 Code mode: portal/Mac answers, errors, diffs, the drawer's Code list.
       - path: EdgeCoderIOS/Code/CodeModels.swift
+      # Background tasks: the "N running tasks" link and sheet (decoding and labels).
+      - path: EdgeCoderIOS/Shared/BackgroundTasks.swift
       - path: EdgeCoderIOS/Code/CodeAPI.swift
       - path: EdgeCoderIOS/Code/CodeCloud.swift
       - path: EdgeCoderIOS/Code/CodeFixture.swift

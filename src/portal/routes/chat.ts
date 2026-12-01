@@ -26,6 +26,7 @@ import { modelCallsTools } from "../../web-tool/model-support.js";
 import { portalCoordinatorTransport } from "./compute.js";
 import { cancelOnClose } from "../cancel-on-close.js";
 import { swarmModelsFromInference } from "../network-models.js";
+import { TaskBoard } from "../../common/background-tasks.js";
 import { askEveryCoordinator, drainingAnswer, getCoordinatorJson, mergeLocalModels, networkModelsFromEvery } from "../coordinator-fanout.js";
 
 const logger = moduleLogger("portal-chat");
@@ -619,7 +620,14 @@ export function registerChatApiRoutes(
     let modelCSats = 0;
     let fullContent = "";
     let failedText = "";
+    // The reply's background tasks (its web searches and page reads; src/common/background-tasks.ts):
+    // each change is a `tasks` chunk with the whole list, for the "N running tasks" link.
+    const tasks = new TaskBoard();
+    const noteTask = (e: { type: string; [k: string]: unknown }) => {
+      if (tasks.apply(e)) out.send({ tasks: tasks.list(), now: Date.now() });
+    };
     const sendEvent = (e: IdeStreamEvent) => {
+      noteTask(e);
       if (e.type === "text") {
         if (/^(\n\n)?Error contacting model: /.test(e.content)) {
           failedText = e.content.replace(/^\n\n/, "").replace(/^Error contacting model: /, "");
@@ -689,6 +697,7 @@ export function registerChatApiRoutes(
     }
     req.log.info({ userId, compute: { target: compute.target, model: "model" in compute ? compute.model : null }, ...loop, failed: Boolean(failedText), aborted: ac.signal.aborted }, "portal_web_loop");
     if (ac.signal.aborted) return reply;
+    noteTask({ type: "turn_end", stopped: false });
     const usage = web.usage();
     const sources = citedSources(fullContent, usage.sources);
     const cSatsSpent = Number((modelCSats + usage.cSats).toFixed(6));

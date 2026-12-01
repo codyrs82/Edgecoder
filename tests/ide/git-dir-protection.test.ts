@@ -133,7 +133,7 @@ describe("agent writes into .git are refused", () => {
     await run("run_shell", { command: "ls" });
     expect(asked).toEqual([".gitattributes", ".Git/config", "undefined"]);
     // The auto-approved edit is not reported to the executor as user-approved.
-    expect(seen[0]).toEqual({ approved: false });
+    expect(seen[0]).toEqual({ approved: false, callId: expect.stringMatching(/^tc_/) });
     expect(protectedToolPath("src/a.ts")).toBeNull();
   });
 });

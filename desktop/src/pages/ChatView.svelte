@@ -49,6 +49,8 @@
   import { CHAT_PULLED_EVENT, refreshChat } from "../lib/chat-cloud-app";
   import { CONTINUE_MESSAGE, createAutosaver, interruptedReply, settleInterrupted, snapshotWithPartial, urgentEvent, type Autosaver } from "../lib/turn-autosave";
   import { NEEDS_CSATS_NOTE, chatWebMode, webAutoStore, webOffered, webUsageOf, type WebStatus, type WebUsage } from "../lib/web-tool";
+  import { applyTasksEvent, emptyTasks, parseTasks, type BackgroundTask, type TaskList } from "../lib/background-tasks";
+  import { stopTask } from "../lib/api";
 
   interface Props {
     onOpenInEditor?: (code: string, language: string) => void;
@@ -76,8 +78,22 @@
     onWebStale?: () => void;
     /** The context meter beside the composer's model picker (compaction.ts); null when compacting isn't available (portal chat). */
     onContextChange?: (c: { tokens: number; compacting: boolean; note: string | null } | null) => void;
+    /** The reply's background tasks (its commands and web calls), for the "N running tasks" link above the composer. */
+    onTasksChange?: (list: TaskList) => void;
   }
-  let { onOpenInEditor, projectRoot = null, onStreamingChange, onOpenPath, onPreview, onRepoConnected, onHeaderChange, onQuote, onModeChange, onFocusComposer, webStatus = null, onWebChange, onWebStale, onContextChange }: Props = $props();
+  let { onOpenInEditor, projectRoot = null, onStreamingChange, onOpenPath, onPreview, onRepoConnected, onHeaderChange, onQuote, onModeChange, onFocusComposer, webStatus = null, onWebChange, onWebStale, onContextChange, onTasksChange }: Props = $props();
+  /** The reply's background tasks: the stream's `tasks` events (the IDE's, or the portal's `tasks` chunks). */
+  let taskList: TaskList = emptyTasks();
+  function setTasks(list: TaskList) {
+    taskList = list;
+    onTasksChange?.(list);
+  }
+  /** A task's stop from the sheet: a web call stops the reply; a command stops alone (task-routes.ts, by the turn's id). */
+  export async function stopBackgroundTask(t: BackgroundTask) {
+    if (t.stop === "turn") return stop();
+    if (!streamingTurnId) return;
+    await stopTask(streamingTurnId, t.id).catch(() => undefined);
+  }
 
   let connectRepoBox: ConnectRepo | undefined = $state(undefined);
   /** The open project's folder name and branch, for the header. */
@@ -388,6 +404,7 @@
     streamingContent = "";
     streamProgress = undefined;
     meshWarning = null;
+    setTasks(emptyTasks());
     abortController = new AbortController();
     startAutosave();
     // Sent while the local service starts or restarts: wait for it (the notice above says so), up
@@ -421,6 +438,7 @@
         streamingUsage = undefined;
         streamingChanged = [];
         const onEvent = (event: IdeStreamEvent) => {
+          if ((event as { type: string }).type === "tasks") setTasks(applyTasksEvent(taskList, event as { type: string }));
           const next = applyAgentEvent(
             { text: streamingContent, toolEvents: streamingToolEvents, turnId: streamingTurnId, changedFiles: streamingChanged, usage: streamingUsage, web: streamingWeb, activity: streamingActivity, costNotes: streamingCostNotes },
             event,
@@ -498,6 +516,7 @@
                   if (u) streamingWeb = u;
                 },
                 onWebOff: (off) => (streamingWebOff = off.reason),
+                onTasks: (tasks, now) => setTasks(parseTasks(tasks, now)),
               }
             : undefined,
         );

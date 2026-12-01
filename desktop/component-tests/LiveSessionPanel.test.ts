@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   sessionTentacles: vi.fn(async () => ({ config: { enabled: false }, spentCSats: 0, tentacles: [] })),
   tentacleCancel: vi.fn(async () => ({ cancelled: true })),
   tentacleMerge: vi.fn(async () => ({})),
+  stopTask: vi.fn(async () => ({ stopped: true })),
+  taskDetail: vi.fn(async () => ({ task: {}, log: [{ at: 1, text: "edit_file src/a.ts" }], now: 1 })),
 }));
 vi.mock("../src/lib/api", () => api);
 
@@ -123,5 +125,27 @@ describe("LiveSessionPanel scroll and compaction", () => {
       Object.defineProperty(Element.prototype, "scrollHeight", sh);
       Object.defineProperty(Element.prototype, "clientHeight", ch);
     }
+  });
+
+  it("shows the session's running tasks above the message box; a task's stop goes to the provider", async () => {
+    render(LiveSessionPanel, { sessionId: "s1" });
+    expect(await screen.findByText("Added it.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /running task/ })).toBeNull();
+    emit({ seq: 7, type: "tasks", now: Date.now(), tasks: [
+      { id: "tc_1", kind: "shell", title: "npm test", startedAt: Date.now() - 3_000, state: "running", stop: "task" },
+      { id: "t1234567", kind: "agent", title: "Write the tests", startedAt: Date.now(), state: "running", stop: "task", transcript: true },
+    ] });
+    await fireEvent.click(await screen.findByRole("button", { name: "2 running tasks" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "View transcript" }));
+    expect(await screen.findByText(/edit_file src\/a\.ts/)).toBeTruthy();
+    expect(api.taskDetail).toHaveBeenCalledWith("s1", "t1234567");
+    await fireEvent.click(screen.getByRole("button", { name: "‹ Back" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Stop npm test" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(api.stopTask).toHaveBeenCalledWith("s1", "tc_1"));
+    // The list empties: the link goes.
+    emit({ seq: 8, type: "tasks", now: Date.now(), tasks: [] });
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /running task/ })).toBeNull());
   });
 });

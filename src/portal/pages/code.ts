@@ -10,6 +10,7 @@ import { CLIENT_SAFE_MARKDOWN_JS } from "./safe-markdown.js";
 import { CODE_COMMON_JS } from "./code-common.js";
 import { CODE_LIST_JS } from "./code-list.js";
 import { CODE_SESSION_JS } from "./code-session.js";
+import { BG_TASKS_CSS, BG_TASKS_JS, bgTasksHtml } from "./background-tasks.js";
 import { CODE_DIFF_JS } from "./code-diff.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
 
@@ -72,7 +73,7 @@ export function registerCodePage(app: FastifyInstance): void {
       .cs-row-title { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .cs-row-sub { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       dialog.code-new { width:min(520px, calc(100vw - 32px)); border:1px solid var(--border-strong); border-radius:var(--radius-md); background:var(--bg-surface); color:var(--text); padding:0; }
-      dialog.code-new::backdrop { background:var(--scrim); }
+      dialog.code-new::backdrop { background:var(--scrim); }${BG_TASKS_CSS}
       .code-new form { padding:18px 20px; display:flex; flex-direction:column; gap:12px; }
       .code-new label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--text-secondary); }
       .code-new .foot { display:flex; justify-content:flex-end; gap:8px; }
@@ -160,6 +161,7 @@ ${IMAGE_ATTACH_CSS}      @media (max-width:700px) {
         </div>
         <div class="composer">
           <div class="composer-inner">
+            ${bgTasksHtml("cs")}
             <div class="summary-chips"><span class="accent-status" id="csWorking" role="status"></span><span id="csSummary"></span></div>
             <div class="cs-imgs"><div class="img-tray" id="csImgs" aria-label="Images to send"></div></div>
             <div class="composer-pill" id="csPill">
@@ -188,6 +190,7 @@ ${IMAGE_ATTACH_CSS}      @media (max-width:700px) {
     ${CODE_DIFF_JS}
     ${IMAGE_ATTACH_JS}
     ${CODE_LIST_JS}
+    ${BG_TASKS_JS}
     ${CODE_SESSION_JS}
     (async function() {
       try { await requireAuth(); } catch (_e) { return; }

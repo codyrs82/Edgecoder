@@ -27,6 +27,7 @@
 import { cleanSpendOrigin } from "../../common/spend-origin.js";
 import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
+import { taskTitle, type BackgroundTask } from "../../common/background-tasks.js";
 import type { CloudInference } from "../cloud-bots/runner.js";
 import { failoverDue, LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
 import { FAILOVER_KEY_PREFIX, type FailoverConfig, type KeyedRows } from "../cloud-failover/service.js";
@@ -40,6 +41,18 @@ import type { CloudSession } from "../cloud-failover/logic.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { WorkspaceManager } from "./manager.js";
 import type { WorkspaceRow } from "./store.js";
+
+/** The cloud turn as a background task: "Cloud", stopped with the turn's Stop. */
+export function cloudTurnTask(turn: { id: string; startedAtMs: number; activity?: string }, stopping: boolean): BackgroundTask {
+  return {
+    id: turn.id,
+    kind: "cloud",
+    title: taskTitle(turn.activity ? `Cloud workspace: ${turn.activity}` : "Cloud workspace turn"),
+    startedAt: turn.startedAtMs,
+    state: "running",
+    ...(stopping ? {} : { stop: "turn" as const }),
+  };
+}
 
 /** A machine's Code view as the portal builds it (routes/code.ts codeMachineView), the fields used here. */
 export interface CodeMachineLike {
@@ -325,6 +338,13 @@ export class CodeFailover {
         if (lease) await this.patchLease(userId, key, lease.epoch, { cancel: true });
         return { status: 202, body: { commandId: id("done") } };
       }
+      case "stop_task": {
+        // The one background task here is the cloud turn: stopping it is the turn's Stop.
+        const turn = lease?.turn && lease.turn.untilMs > this.now() ? lease.turn : null;
+        if (!turn || turn.id !== args.taskId) return { status: 409, body: { error: "no_task", message: "That task isn't running." } };
+        await this.patchLease(userId, key, lease!.epoch, { cancel: true });
+        return { status: 202, body: { commandId: id("done") } };
+      }
       default:
         return { status: 409, body: { error: "in_cloud", message: "This session is running in the cloud; change it on the Mac when it's back." } };
     }
@@ -366,13 +386,16 @@ export class CodeFailover {
     const turn = lease?.turn && lease.turn.untilMs > nowMs ? lease.turn : null;
     const waiting = lease?.approval && lease.approval.answer === undefined ? lease.approval : null;
     return {
-      session: { id: s.sessionId, title: s.title, projectId: s.projectId, model: "auto", mode: cloudMode(s.mode), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs, cloud: true },
+      session: { id: s.sessionId, title: s.title, projectId: s.projectId, model: "auto", mode: cloudMode(s.mode), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs, cloud: true, tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
       seq: nowMs,
       running: turn ? { turnId: turn.id, text: turn.activity ? `${turn.activity}…` : "", steps: [] } : null,
       pending: waiting ? [{ callId: waiting.callId, tool: waiting.tool, detail: waiting.detail, approvable: true }] : [],
       queue: [],
       tail,
       machineName: m.name,
+      // Background tasks (src/common/background-tasks.ts): the turn running in the cloud workspace.
+      tasks: turn ? [cloudTurnTask(turn, lease?.cancel === true)] : [],
+      now: nowMs,
     };
   }
 
