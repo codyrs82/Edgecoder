@@ -15,7 +15,7 @@
  * turn runs or waits, every 6 s otherwise, and slowly while the tab is hidden.
  */
 export const CODE_SESSION_JS = String.raw`
-    var cs = { follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
+    var cs = { tasks: null, follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
 
     /* The Mac takes it, or the cloud does while it's away (the session's runner says it can take a message). */
     function canDrive() { return !!(cs.machine && cs.machine.controls === "on" && (cs.machine.online || (cs.summary && cs.summary.runner && cs.summary.runner.canMessage))); }
@@ -198,11 +198,13 @@ export const CODE_SESSION_JS = String.raw`
       allMessages().forEach(function(m) { if (m.turnId && !m.undone && m.changedFiles && m.changedFiles.length) { latest = m.turnId; m.changedFiles.forEach(function(f) { if (!files[f]) { files[f] = 1; n++; } }); } });
       document.getElementById("csSummary").innerHTML = n ? '<button type="button" class="summary-chip" data-show-changes="' + escapeHtml(latest) + '">' + CODE_ICONS.file + "<span>Changes</span><span class=\"n\">\u00B7 " + escapeHtml(n === 1 ? "1 file" : n + " files") + "</span></button>" : "";
     }
-    function render() { renderHead(); renderNote(); renderThread(); renderSummary(); renderComposer(); }
+    /* The "N running tasks" link above the composer (pages/background-tasks.ts): the snapshot's tasks. */
+    function renderTasks() { if (cs.tasks) cs.tasks.set(cs.snap && canDrive() ? cs.snap.tasks || [] : [], cs.snap && cs.snap.now); }
+    function render() { renderHead(); renderNote(); renderThread(); renderSummary(); renderComposer(); renderTasks(); }
 
     /* What changed decides what's redrawn (polls that bring nothing new leave the page alone, selection included). */
     function paint() {
-      var sig = JSON.stringify([cs.snap, cs.older.length, cs.more, cs.busy, cs.error, cs.machine && [cs.machine.online, cs.machine.controls, cs.machine.name], cs.summary]);
+      var sig = JSON.stringify([cs.snap && Object.assign({}, cs.snap, { now: 0 }), cs.older.length, cs.more, cs.busy, cs.error, cs.machine && [cs.machine.online, cs.machine.controls, cs.machine.name], cs.summary]);
       if (sig === cs.sig) return;
       cs.sig = sig;
       render();
@@ -364,6 +366,12 @@ export const CODE_SESSION_JS = String.raw`
       fullDialog.addEventListener("close", function() {
         if (fullDialog.returnValue === "full") act("Mode: Full access", "settings", { mode: "full", confirmFull: true });
         else { cs.sig = ""; paint(); }
+      });
+      // A task's stop goes to the Mac (or the cloud) like Stop; a helper's transcript lines come with the snapshot.
+      cs.tasks = bgTasks({
+        prefix: "cs",
+        onStop: function(t) { return act("Stopping", "stop_task", { taskId: t.id }); },
+        loadLog: function(t) { return Promise.resolve(t.log || []); },
       });
       var input = document.getElementById("csInput");
       cs.imgs = imageAttach({ input: input, drop: document.querySelector("#codeSession .composer"), tray: document.getElementById("csImgs"), button: document.getElementById("csAttach"), file: document.getElementById("csFile") });

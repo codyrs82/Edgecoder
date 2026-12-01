@@ -118,8 +118,8 @@ export interface RemoteSessionSnapshot {
   pending: RemotePendingApproval[];
   queue: Array<{ id: string; text: string; by: ClientKind; label?: string; at: number }>;
   tail: RemoteMessage[];
-  /** Background tasks, running and recently finished (titles with the project's paths taken out). */
-  tasks?: BackgroundTask[];
+  /** Background tasks, running and recently finished (titles with the project's paths taken out); a helper's with its newest transcript lines. */
+  tasks?: Array<BackgroundTask & { log?: Array<{ at: number; text: string }> }>;
   /** The Mac's clock when the snapshot was made (elapsed times are corrected for skew with it). */
   now?: number;
 }
@@ -264,6 +264,9 @@ function tooLongToApprove(p: { tool: string; args: Record<string, unknown> }): b
   return p.tool === "run_shell" && Buffer.byteLength(typeof p.args.command === "string" ? p.args.command : "") > MAX_APPROVABLE_COMMAND_BYTES;
 }
 
+/** A helper's transcript lines a snapshot carries (the newest). */
+const TASK_LOG_LINES = 12;
+
 function scrubTask(t: BackgroundTask, root: string): BackgroundTask {
   return { ...t, title: scrubPaths(t.title, root) };
 }
@@ -281,7 +284,7 @@ export function remoteSessionSnapshot(hub: SessionHub, s: SessionData, salt: str
     pending: snap.pending.map((p) => pendingOf(p, root, hub.remoteMayApprove(s.id, p.id))),
     queue: snap.queue.map((q) => ({ id: q.id, text: scrubPaths(cap(q.text, 2_000), root), by: q.by, ...(q.label ? { label: q.label.slice(0, 80) } : {}), at: q.at })),
     tail: keep ? s.transcript.slice(-keep).map((e) => messageOf(e, root, pendingIds, chars)) : [],
-    tasks: snap.tasks.map((t) => scrubTask(t, root)),
+    tasks: snap.tasks.map((t) => (t.kind === "agent" ? { ...scrubTask(t, root), log: hub.task(s.id, t.id).log.slice(-TASK_LOG_LINES).map((l) => ({ at: l.at, text: scrubPaths(cap(l.text, 300), root) })) } : scrubTask(t, root))),
     now: Date.now(),
   });
   for (const [keep, chars] of [[SNAPSHOT_TAIL_MESSAGES, SNAPSHOT_MESSAGE_CHARS], [6, 2_000], [3, 1_000], [1, 500], [0, 200]] as const) {
