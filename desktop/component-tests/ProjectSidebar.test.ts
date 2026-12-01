@@ -213,22 +213,31 @@ describe("ProjectSidebar: a missing project folder", () => {
   });
 });
 
-describe("ProjectSidebar: sessions in the cloud", () => {
-  it("lists cloud sessions with their runner line, opens one, and + starts a new one", async () => {
+describe("ProjectSidebar: the account's sessions", () => {
+  it("lists every session in one Sessions list, newest first, with no machine names or Cloud; opens one, and + starts a new one", async () => {
+    const onSelectRemoteSession = vi.fn();
     const onSelectCloudSession = vi.fn();
     const onNewCloudSession = vi.fn();
     const cloudSessions = [
       { sessionId: "s1", title: "Fix CI", status: "running" as const, updatedAtMs: 2, pendingApprovals: 0, repo: "acme/app", branch: null },
       { sessionId: "s2", title: "Docs", status: "idle" as const, updatedAtMs: 1, pendingApprovals: 0, repo: "acme/site", branch: null, runner: { state: "cloud", text: "In the cloud" } },
     ];
-    render(ProjectSidebar, props({ cloudSessions, activeCloudSessionId: "s2", onSelectCloudSession, onNewCloudSession }));
-    const list = await screen.findByRole("list", { name: "Sessions in the cloud" });
-    expect(within(list).getByText("Running in the cloud")).toBeTruthy();
-    expect(within(list).getByText("In the cloud")).toBeTruthy();
-    expect(list.textContent?.toLowerCase()).not.toContain("offline");
+    const studio = {
+      agentId: "mac-2", name: "MAW-MB-02", online: false, controls: "on" as const, lastSeenMs: 1,
+      sessions: [{ agentId: "mac-2", sessionId: "r1", title: "Refactor sync", projectName: "Edgecoder", status: "idle" as const, updatedAtMs: 3, pendingApprovals: 0, runner: "Continues in the cloud in 2 min" }],
+    };
+    render(ProjectSidebar, props({ cloudSessions, activeCloudSessionId: "s2", onSelectCloudSession, onNewCloudSession, otherMachines: [studio], onSelectRemoteSession }));
+    const list = await screen.findByRole("list", { name: "Sessions" });
+    expect([...list.querySelectorAll(".chat-title")].map((e) => e.textContent)).toEqual(["Refactor sync", "Fix CI", "Docs"]);
+    expect(within(list).getByText("Edgecoder · Continues in the cloud in 2 min")).toBeTruthy();
+    expect(within(list).getByText("app · Working…")).toBeTruthy();
+    expect(within(list).getByText("site · Idle")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/MAW-MB-02|\bOn \w|offline/i);
     await fireEvent.click(within(list).getByText("Fix CI"));
     expect(onSelectCloudSession).toHaveBeenCalledWith(cloudSessions[0]);
-    await fireEvent.click(screen.getByRole("button", { name: "New session in the cloud" }));
+    await fireEvent.click(within(list).getByText("Refactor sync"));
+    expect(onSelectRemoteSession).toHaveBeenCalledWith(studio, studio.sessions[0]);
+    await fireEvent.click(screen.getByRole("button", { name: "New session" }));
     expect(onNewCloudSession).toHaveBeenCalled();
   });
 });

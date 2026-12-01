@@ -3,8 +3,9 @@ import Foundation
 
 /// A bit a Mac's desktop app reported to your account itself (GET /portal/api/bots `desktopBits`,
 /// src/portal/desktop-bits.ts): the Mac sidebar's row (name, role, avatar, status, its one line,
-/// its time), never instructions or folders. Listed "On <Mac>" and read-only, as on the web: you
-/// talk to it on its Mac. Lenient: a field an older or newer portal leaves out never fails the list.
+/// its time), never instructions or folders. Listed with the account's other bits (never under a
+/// machine's name) and opened here read-only: messages reach it when its desktop app is connected.
+/// Lenient: a field an older or newer portal leaves out never fails the list.
 struct DesktopBit: Decodable, Equatable, Identifiable {
     let id: String
     let name: String
@@ -16,9 +17,8 @@ struct DesktopBit: Decodable, Equatable, Identifiable {
     let statusLine: String
     let atMs: Double?
     let deviceId: String
-    let machineName: String
 
-    init(id: String, name: String, role: String = "", color: String? = nil, avatarShape: String? = nil, status: String = "idle", statusLine: String = "", atMs: Double? = nil, deviceId: String, machineName: String) {
+    init(id: String, name: String, role: String = "", color: String? = nil, avatarShape: String? = nil, status: String = "idle", statusLine: String = "", atMs: Double? = nil, deviceId: String) {
         self.id = id
         self.name = name
         self.role = role
@@ -28,10 +28,9 @@ struct DesktopBit: Decodable, Equatable, Identifiable {
         self.statusLine = statusLine
         self.atMs = atMs
         self.deviceId = deviceId
-        self.machineName = machineName
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, role, color, avatarShape, status, statusLine, atMs, deviceId, machineName }
+    enum CodingKeys: String, CodingKey { case id, name, role, color, avatarShape, status, statusLine, atMs, deviceId }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,8 +43,6 @@ struct DesktopBit: Decodable, Equatable, Identifiable {
         statusLine = (try? c.decodeIfPresent(String.self, forKey: .statusLine)) ?? ""
         atMs = (try? c.decodeIfPresent(Double.self, forKey: .atMs))
         deviceId = (try? c.decodeIfPresent(String.self, forKey: .deviceId)) ?? ""
-        let machine = ((try? c.decodeIfPresent(String.self, forKey: .machineName)) ?? "").trimmingCharacters(in: .whitespaces)
-        machineName = machine.isEmpty ? "Your Mac" : machine
     }
 
     /// The asset catalog image for its Bits avatar, or nil for a classic shape.
@@ -60,14 +57,15 @@ struct DesktopBit: Decodable, Equatable, Identifiable {
 
 /// One bit in the drawer's Bits list, the same row as the web's sidebar and the Mac's
 /// (src/portal/pages/sidebar-bits.ts, desktop ConversationSidebar.svelte): avatar, "Name · role",
-/// its time, one line, a Cloud pill for cloud bits, "On <Mac> · " first for a bit on a Mac.
+/// its time, one line. A bit is an account item: no machine name and no Cloud pill (cloud is the
+/// default; where it runs is routed behind the scenes).
 struct AccountBitRow: Identifiable, Equatable {
     enum Kind: Equatable {
         case cloud
-        /// Relayed by that machine's hosting agent: opens here.
+        /// Relayed by a computer's hosting agent: opens here with its controls.
         case machine(agentId: String)
-        /// Reported by its Mac's desktop app only: read-only here (opened on its Mac).
-        case reported
+        /// Reported by its desktop app only: opens here read-only.
+        case reported(DesktopBit)
     }
 
     let id: String
@@ -77,14 +75,19 @@ struct AccountBitRow: Identifiable, Equatable {
     let role: String
     let color: String?
     let imageName: String?
-    /// The one line under the name ("On Mac Studio · Paused · Stopped after 40 steps").
+    /// The one line under the name ("Paused · Stopped after 40 steps").
     let line: String
     let at: Date?
     let warn: Bool
     let running: Bool
 
     var isCloud: Bool { kind == .cloud }
-    /// Where its page lives: "cloud" or the machine's agent id; nil for a bit only its Mac can open.
+    /// Reported by its desktop app only (opens read-only).
+    var reported: DesktopBit? {
+        if case .reported(let d) = kind { return d }
+        return nil
+    }
+    /// Where its page lives: "cloud" or the relaying agent's id; nil for a reported bit.
     var agentId: String? {
         switch kind {
         case .cloud: return BotTarget.cloudId
@@ -151,42 +154,22 @@ enum AccountBits {
             if b.isCloud {
                 out.append(AccountBitRow(id: "cloud/\(b.botId)", botId: b.botId, kind: .cloud, name: b.name, role: b.role ?? "", color: b.color, imageName: b.bitAvatarImageName, line: line(b), at: at, warn: attentionStatuses.contains(b.status), running: b.isRunning))
             } else if let agent = b.machine?.agentId ?? b.agentId {
-                let mac = b.machine?.machineName ?? ""
-                let l = line(b)
-                out.append(AccountBitRow(id: "\(agent)/\(b.botId)", botId: b.botId, kind: .machine(agentId: agent), name: b.name, role: b.role ?? "", color: b.color, imageName: b.bitAvatarImageName, line: mac.isEmpty ? l : "On \(mac) · \(l)", at: at, warn: attentionStatuses.contains(b.status), running: b.isRunning))
+                out.append(AccountBitRow(id: "\(agent)/\(b.botId)", botId: b.botId, kind: .machine(agentId: agent), name: b.name, role: b.role ?? "", color: b.color, imageName: b.bitAvatarImageName, line: line(b), at: at, warn: attentionStatuses.contains(b.status), running: b.isRunning))
             } else {
                 continue
             }
             seen.insert(b.botId)
         }
+        // A bit two desktops reported is one row: the portal sends the newest report first.
         for d in r.desktopBits ?? [] where !seen.contains(d.id) {
             seen.insert(d.id)
-            out.append(AccountBitRow(id: "mac:\(d.deviceId)/\(d.id)", botId: d.id, kind: .reported, name: d.name, role: d.role, color: d.color, imageName: d.bitAvatarImageName, line: "On \(d.machineName) · \(d.line)", at: date(d.atMs), warn: d.needsAttention, running: d.status == "running"))
+            out.append(AccountBitRow(id: "desktop/\(d.id)", botId: d.id, kind: .reported(d), name: d.name, role: d.role, color: d.color, imageName: d.bitAvatarImageName, line: d.line, at: date(d.atMs), warn: d.needsAttention, running: d.status == "running"))
         }
         // Stable: equal times keep the order above.
         return out.enumerated().sorted { a, b in
             let ta = a.element.at?.timeIntervalSince1970 ?? 0, tb = b.element.at?.timeIntervalSince1970 ?? 0
             return ta != tb ? ta > tb : a.offset < b.offset
         }.map(\.element)
-    }
-
-    /// The Bits screen's "On <Mac>" sections: reported bits no relay lists, by Mac, in the order
-    /// the portal sends them (each Mac's newest report first), bits newest first.
-    static func macSections(_ r: BotsListResponse) -> [(id: String, machineName: String, bits: [DesktopBit])] {
-        let relayed = Set(r.bots.map(\.botId))
-        var order: [String] = []
-        var groups: [String: (machineName: String, bits: [DesktopBit])] = [:]
-        var seen = Set<String>()
-        for d in r.desktopBits ?? [] where !relayed.contains(d.id) && !seen.contains(d.id) {
-            seen.insert(d.id)
-            let key = d.deviceId.isEmpty ? d.machineName : d.deviceId
-            if groups[key] == nil { order.append(key); groups[key] = (d.machineName, []) }
-            groups[key]?.bits.append(d)
-        }
-        return order.compactMap { key in
-            guard let g = groups[key] else { return nil }
-            return (key, g.machineName, g.bits.sorted { ($0.atMs ?? 0) > ($1.atMs ?? 0) })
-        }
     }
 }
 
@@ -243,4 +226,6 @@ final class BitsRouter: ObservableObject {
 
     @Published var openNew = false
     @Published var open: Route?
+    /// A bit only its desktop app reports (read-only).
+    @Published var openReported: DesktopBit?
 }

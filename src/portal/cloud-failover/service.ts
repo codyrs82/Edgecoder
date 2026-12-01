@@ -353,7 +353,7 @@ export class CloudFailover {
       await this.d.cloudStore.addMessage({ botId: shadow.id, userId, role: x.role as CloudMessage["role"], content: String(x.content ?? "").slice(0, 20_000), runId: null, meta: { seeded: true }, createdAtMs: x.atMs });
     }
     const last = fresh.length ? fresh[fresh.length - 1].atMs : through;
-    await this.d.cloudStore.addMessage({ botId: shadow.id, userId, role: "event", content: `Continuing in the cloud while ${m.machineName} is away. Changes on ${m.machineName} that aren't on GitHub aren't visible here.`, runId: null, meta: { failover: true }, createdAtMs: Math.max(nowMs, last + 1) });
+    await this.d.cloudStore.addMessage({ botId: shadow.id, userId, role: "event", content: "Continuing in the cloud while its desktop app is away. Changes on that computer that aren't on GitHub aren't visible here.", runId: null, meta: { failover: true }, createdAtMs: Math.max(nowMs, last + 1) });
     if (last > through && shadow.config.failover) {
       await this.d.cloudStore.updateBot(userId, shadow.id, { config: { ...shadow.config, failover: { ...shadow.config.failover, seededThroughMs: last } } }, nowMs);
     }

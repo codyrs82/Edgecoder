@@ -3,7 +3,8 @@ import XCTest
 
 /// The iPhone lists the same chats and bits as the web and the Mac (owner, 2026-12-01): chats made
 /// on the web (no source), on a Mac and here, once each; archive, rename and delete reach the one
-/// chat on the account; the drawer groups like the web; bits a Mac reports show "On <Mac>".
+/// chat on the account; the drawer groups like the web; bits are account items in one list, never
+/// labelled with or grouped by the machine that runs them.
 @MainActor
 final class CrossDeviceSyncTests: XCTestCase {
     private let user = "user-a"
@@ -258,30 +259,32 @@ final class CrossDeviceSyncTests: XCTestCase {
            {"id":"d-simp","name":"Cyber SIMP","role":"Coder","color":"#0090ff","status":"paused","statusLine":"Paused · Stopped after 40 steps","atMs":9000,"deviceId":"dev-studio","machineName":"Mac Studio","reportedAtMs":9500},
            {"id":"d-harry","name":"Harry","role":"Developer","status":"needs_approval","atMs":5000,"deviceId":"dev-studio","machineName":"Mac Studio"},
            {"id":"r-sally","name":"Sally again","status":"idle","deviceId":"dev-other","machineName":"MacBook"},
-           {"id":"d-odd","name":"Odd","deviceId":"dev-x","machineName":"","futureField":{"x":1}}
+           {"id":"d-odd","name":"Odd","deviceId":"dev-x","machineName":"","futureField":{"x":1}},
+           {"id":"d-simp","name":"Cyber SIMP (older report)","status":"idle","atMs":100,"deviceId":"dev-old","machineName":"Old Mac"}
          ],
          "canCreate":true}
         """#
         let r = try JSONDecoder().decode(BotsListResponse.self, from: Data(json.utf8))
-        XCTAssertEqual(r.desktopBits?.count, 4, "a field the app doesn't know never fails the list")
+        XCTAssertEqual(r.desktopBits?.count, 5, "a field the app doesn't know never fails the list")
         let rows = AccountBits.rows(r)
-        XCTAssertEqual(rows.map(\.name), ["Cyber SIMP", "Harry", "Sally", "Rick James", "Odd"], "newest first, each bit once")
-        XCTAssertEqual(rows[0].line, "On Mac Studio · Paused · Stopped after 40 steps")
-        XCTAssertEqual(rows[0].kind, .reported)
-        XCTAssertNil(rows[0].agentId, "read-only: opened on its Mac")
-        XCTAssertEqual(rows[1].line, "On Mac Studio · Needs approval")
+        XCTAssertEqual(rows.map(\.name), ["Cyber SIMP", "Harry", "Sally", "Rick James", "Odd"],
+                       "newest first, each bit once (a relayed bit wins; two desktops reporting one bit: the newest report)")
+        XCTAssertEqual(rows[0].line, "Paused · Stopped after 40 steps")
+        XCTAssertNotNil(rows[0].reported, "reported only: opens in the app read-only")
+        XCTAssertNil(rows[0].agentId)
+        XCTAssertEqual(rows[1].line, "Needs approval")
         XCTAssertTrue(rows[1].warn)
-        XCTAssertEqual(rows[2].line, "On MacBook Pro · Paused · Stopped after 40 steps")
+        XCTAssertEqual(rows[2].line, "Paused · Stopped after 40 steps")
         XCTAssertEqual(rows[2].agentId, "agent-mbp")
+        XCTAssertNil(rows[2].reported)
         XCTAssertTrue(rows[3].isCloud)
         XCTAssertEqual(rows[3].line, "Idle")
         XCTAssertEqual(rows[3].agentId, "cloud")
-        XCTAssertEqual(rows[4].line, "On Your Mac · Idle")
-
-        // The Bits screen: an "On <Mac>" section per Mac under Cloud, newest first; relayed ones stay under their machine.
-        let macs = AccountBits.macSections(r)
-        XCTAssertEqual(macs.map(\.machineName), ["Mac Studio", "Your Mac"])
-        XCTAssertEqual(macs[0].bits.map(\.name), ["Cyber SIMP", "Harry"])
+        XCTAssertEqual(rows[4].line, "Idle")
+        // No machine name anywhere in a row.
+        for row in rows {
+            for mac in ["Mac Studio", "MacBook", "Old Mac", "Your Mac", "On "] { XCTAssertFalse(row.line.contains(mac), row.line) }
+        }
     }
 
     func testAccountBitsStoreKeepsTheLastListWhenALoadFails() async {

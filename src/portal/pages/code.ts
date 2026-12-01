@@ -19,8 +19,8 @@ import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
  * web twin of the iPhone app's Code mode, through the same relay ("Code from your phone",
  * src/common/code-relay.ts; the portal routes are routes/code.ts):
  *
- *   /portal/code                         each Mac with its trusted projects and shared sessions
- *                                        (newest first), and New session
+ *   /portal/code                         the account's sessions in one list (newest first), and
+ *                                        New session (never grouped by, or naming, a machine)
  *   /portal/code/:agentId/:sessionId     one session: the conversation, tool steps, file changes,
  *                                        approvals and plan approval, a composer, Stop, Undo, mode
  *
@@ -49,7 +49,7 @@ export function registerCodePage(app: FastifyInstance): void {
       .content-stack { padding:0 !important; }
       .code-wrap { max-width:860px; margin:0 auto; padding:calc(var(--topbar-h) + 8px) 24px 40px; }
       .code-toolbar { display:flex; gap:12px; align-items:center; justify-content:space-between; margin-bottom:14px; }
-      .code-toolbar p { margin:0; font-size:13px; color:var(--muted); line-height:1.5; }
+      .code-toolbar p { flex:1; margin:0; font-size:13px; color:var(--muted); line-height:1.5; }
       .code-empty { text-align:center; padding:56px 16px; color:var(--muted); }
       .code-empty .empty-icon { width:52px; height:52px; margin:0 auto 12px; border-radius:var(--radius-md); border:1px solid var(--card-border); display:flex; align-items:center; justify-content:center; }
       .code-empty h3 { color:var(--text-secondary); margin:0 0 8px; font-size:16px; }
@@ -117,18 +117,19 @@ ${IMAGE_ATTACH_CSS}      @media (max-width:700px) {
     </style>
     <section id="codeList" aria-labelledby="codeListHeading" hidden>
       <div class="code-wrap">
-        <h2 id="codeListHeading" class="visually-hidden">Your Macs</h2>
+        <h2 id="codeListHeading" class="visually-hidden">Your sessions</h2>
         <div class="code-toolbar">
-          <p>Sessions on your Macs. <a href="${DOCS_SITE_URL}/guide/ios-app#code-on-edgecoder-io" target="_blank" rel="noreferrer">How it works</a></p>
+          <p>Your sessions. <a href="${DOCS_SITE_URL}/guide/ios-app#code-on-edgecoder-io" target="_blank" rel="noreferrer">How it works</a></p>
+          <button type="button" class="sm primary" id="codeNewBtn" hidden>${icons.plus}<span>New session</span></button>
           <button type="button" class="round-btn sm" id="codeRefresh" aria-label="Refresh" title="Refresh">${icons.refresh}</button>
         </div>
-        <div id="codeMachines"><div class="loading-state"><span class="loading-spinner sm"></span> Loading your Macs…</div></div>
+        <div id="codeMachines"><div class="loading-state"><span class="loading-spinner sm"></span> Loading your sessions…</div></div>
       </div>
       <dialog class="code-new" id="cnDialog" aria-labelledby="cnTitle">
         <form id="cnForm" method="dialog">
           <h3 id="cnTitle" class="u-m-0">New session</h3>
           <p class="muted u-fs-12 u-m-0" id="cnWhere"></p>
-          <label id="cnProjectRow">Project<select name="projectId" id="cnProject" required></select></label>
+          <label id="cnProjectRow">Start from<select name="projectId" id="cnProject" required></select></label>
           <label id="cnRepoRow" hidden>GitHub repository<input name="repo" id="cnRepo" placeholder="owner/repo" maxlength="200" autocomplete="off" spellcheck="false" /></label>
           <label id="cnBranchRow" hidden>Branch (optional)<input name="branch" id="cnBranch" placeholder="the default branch" maxlength="255" autocomplete="off" spellcheck="false" /></label>
           <label>Title (optional)<input name="title" maxlength="120" autocomplete="off" /></label>

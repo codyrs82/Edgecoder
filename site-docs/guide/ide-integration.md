@@ -46,16 +46,17 @@ delete fails, the chat stays and an error says so.
   the Code view (the web's Chat list leaves them out too). With end-to-end encryption on, chats
   made on the web stay on the web.
 - **Bits:** the app reports its bits (name, role, status line and time; never instructions or
-  folders) to your account, so edgecoder.io's sidebar lists them as **On &lt;this Mac&gt;**, and the app
-  lists your other machines' bits the same way (they open on the web). The iPhone and iPad list the
-  same chats and bits (pulled when the app opens or comes back to the foreground, when the chat list
-  opens, and on pull to refresh).
+  folders) to your account, so every app lists the same bits. A bit is one item on your account:
+  it's listed once, whichever machine runs it, and no list names a machine. Open one in any app to
+  read its conversation and message it; the message reaches whichever desktop app runs it, or the
+  cloud while none is connected. The iPhone and iPad list the same chats and bits (pulled when the
+  app opens or comes back to the foreground, when the chat list opens, and on pull to refresh).
 - **Sidebar:** the same on the web, the Mac and the iPhone: the Chat / Code switch, New chat,
   Search, Bits (with **+**), your chats by date and **Archived chats**. Overview, Reviews, Compute
   and Connect your tools are in Settings and the account menu.
-- **Code sessions on your other Macs** show in the Code sidebar under **On &lt;Mac name&gt;** (Live, or
-  when it was last seen). Open one to read it and send it messages; it keeps running on its own
-  Mac. A Mac is listed for the account its agent is linked to. If you signed in to the app as a
+- **Code sessions** from all your machines and the cloud show in one Code list, newest first,
+  without machine names. Open one to read it and send it messages; where it runs is handled behind
+  the scenes. A Mac's sessions are listed for the account its agent is linked to. If you signed in to the app as a
   different account than the one this Mac's agent was set up with, the Code sidebar says so;
   **Link to this account** moves it (remove it from the other account's Settings › Nodes first).
 - What is synced: the messages, their tool calls and results (each tool event is cut to 16 KB, so

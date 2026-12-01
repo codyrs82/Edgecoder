@@ -72,9 +72,9 @@
       ? snap.pending.length > 0
         ? "Waiting for your approval"
         : snap.running
-          ? snap.running.text || "Running in the cloud"
+          ? snap.running.text || "Working…"
           : snap.session.queued > 0
-            ? "Starting in the cloud…"
+            ? "Starting…"
             : cloudStatusText({ ...session, status: "idle", pendingApprovals: 0 })
       : cloudStatusText(session),
   );

@@ -1,8 +1,8 @@
 import Combine
 import Foundation
 
-/// The drawer's Code list: the sessions on your computers, one section per computer and project,
-/// newest first. A row's id is "agentId/sessionId" (see `parse`).
+/// The drawer's Code list: the account's sessions, one section per project, newest first (no
+/// computer names; routing to the computer that runs one happens behind the scenes). A row's id is "agentId/sessionId" (see `parse`).
 @MainActor
 final class CodeDrawerSource: DrawerDataSource {
     @Published private(set) var machines: [CodeMachine] = []
@@ -50,40 +50,33 @@ final class CodeDrawerSource: DrawerDataSource {
         return (agent, session)
     }
 
-    /// One section per computer and project ("MacBook Pro · Edgecoder"). Computers keep the
-    /// portal's order; inside one, the project with the newest session comes first; sessions are
-    /// newest first. A blank query lists everything; otherwise session, project or computer names
-    /// containing it (case-insensitive).
+    /// One section per project ("Edgecoder"), the project with the newest session first; sessions
+    /// newest first. Sessions are account items: never grouped by or labelled with the computer that
+    /// runs them (the same project on two computers is one section). A blank query lists
+    /// everything; otherwise session or project names containing it (case-insensitive).
     static func sections(_ machines: [CodeMachine], query: String) -> [DrawerSection] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var out: [DrawerSection] = []
+        var groups: [String: (name: String, rows: [(at: Double, row: DrawerRow)])] = [:]
         for m in machines {
-            let byProject = Dictionary(grouping: m.sessions, by: \.projectId)
-            let groups: [(projectId: String, name: String, sessions: [CodeSessionSummary])] = byProject.map { pid, sessions in
-                (pid, m.project(pid)?.name ?? "Other project", sessions.sorted { $0.updatedAtMs > $1.updatedAtMs })
-            }
-            .sorted { a, b in
-                let ta = a.sessions.first?.updatedAtMs ?? 0, tb = b.sessions.first?.updatedAtMs ?? 0
-                return ta != tb ? ta > tb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
-            for g in groups {
-                let heading = "\(m.name) · \(g.name)"
-                let rows = g.sessions
-                    .filter { q.isEmpty || $0.title.lowercased().contains(q) || heading.lowercased().contains(q) }
-                    .map { s in
-                        DrawerRow(
-                            id: rowId(agentId: m.agentId, sessionId: s.sessionId),
-                            title: s.title,
-                            subtitle: m.online ? s.statusLine : m.awayText,
-                            date: s.updatedAtMs > 0 ? s.updatedAt : nil,
-                            icon: m.isCloud ? "cloud" : "laptopcomputer"
-                        )
-                    }
-                if !rows.isEmpty {
-                    out.append(DrawerSection(id: "\(m.agentId)/\(g.projectId)", title: heading, rows: rows))
-                }
+            for s in m.sessions {
+                let name = m.project(s.projectId)?.name ?? "Other project"
+                guard q.isEmpty || s.title.lowercased().contains(q) || name.lowercased().contains(q) else { continue }
+                let key = name.lowercased()
+                let row = DrawerRow(
+                    id: rowId(agentId: m.agentId, sessionId: s.sessionId),
+                    title: s.title,
+                    subtitle: m.online ? s.statusLine : m.awayText,
+                    date: s.updatedAtMs > 0 ? s.updatedAt : nil
+                )
+                groups[key, default: (name, [])].rows.append((s.updatedAtMs, row))
             }
         }
-        return out
+        return groups
+            .map { key, g in (key: key, name: g.name, rows: g.rows.sorted { $0.at > $1.at }) }
+            .sorted { a, b in
+                let ta = a.rows.first?.at ?? 0, tb = b.rows.first?.at ?? 0
+                return ta != tb ? ta > tb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+            .map { DrawerSection(id: "project/\($0.key)", title: $0.name, rows: $0.rows.map(\.row)) }
     }
 }

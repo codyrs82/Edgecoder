@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The drawer's Bits section, between the Chat | Code switch and the chats (the web's and the
 /// Mac's sidebar): a "Bits" heading with +, then every bit on the account, newest first, in the
-/// Bits screen's row style. A cloud or relayed bit opens on the Bits tab; a bit only its Mac
-/// reported opens the Bits tab's list (you talk to it on its Mac).
+/// Bits screen's row style. Every bit opens in the app on the Bits tab (one reported only by its
+/// desktop app opens read-only), never in the browser.
 struct DrawerBitsSection: View {
     @ObservedObject var store: AccountBitsStore
     var gutter: CGFloat = 20
@@ -67,7 +67,7 @@ struct DrawerBitsSection: View {
                 ForEach(store.rows) { row in
                     Button { onOpen(row) } label: { AccountBitRowView(row: row, avatarSize: 40) }
                         .buttonStyle(.plain)
-                        .accessibilityHint(row.kind == .reported ? "On its Mac; opens your bits" : "Opens this bit")
+                        .accessibilityHint("Opens this bit")
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 0, leading: gutter, bottom: 0, trailing: gutter))
@@ -89,7 +89,6 @@ struct AccountBitRowView: View {
             preview: row.line,
             previewColor: row.warn ? Theme.yellow : Theme.textSecondary,
             time: row.at.map { InboxRow<EmptyView>.timeLabel($0) },
-            tag: row.isCloud ? "Cloud" : nil,
             avatarSize: avatarSize
         ) {
             BitAvatar(name: row.name, imageName: row.imageName, color: row.color)

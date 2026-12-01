@@ -64,7 +64,7 @@ export function sidebarModeJs(fixed: SidebarMode | null): string {
           });
           return mode;
         })();
-        /* Code mode: sessions on your Macs, grouped by project (newest first), each with its Mac. */
+        /* Code mode: the account's sessions, grouped by project name (newest first). Where a session runs is never shown. */
         var codeNavMachines = null;
         function codeNavAgo(ms) {
           var s = Math.max(0, Math.round((Date.now() - (ms || 0)) / 1000));
@@ -77,14 +77,17 @@ export function sidebarModeJs(fixed: SidebarMode | null): string {
         function codeNavHtml(machines, q, activePath) {
           var sharing = machines.filter(function(m) { return m.controls === "on" || m.controls === "view"; });
           if (!sharing.length) return '<div class="conv-empty code-nav-hint">No sessions yet</div>';
-          var groups = {}, order = [];
+          var groups = {}, order = [], seenSession = {};
           sharing.forEach(function(m) {
             (m.sessions || []).forEach(function(s) {
+              // One row per session, whichever machine (or the cloud) reports it.
+              if (seenSession[s.sessionId]) return;
+              seenSession[s.sessionId] = true;
               var p = (m.projects || []).find(function(x) { return x.projectId === s.projectId; });
               var name = (p && p.name) || "Project";
-              var hay = (s.title + " " + name + " " + m.name).toLowerCase();
+              var hay = (s.title + " " + name).toLowerCase();
               if (q && hay.indexOf(q) === -1) return;
-              var key = m.agentId + "\u0000" + s.projectId;
+              var key = name.toLowerCase();
               if (!groups[key]) { groups[key] = { name: name, rows: [], newest: 0 }; order.push(key); }
               groups[key].rows.push({ m: m, s: s });
               groups[key].newest = Math.max(groups[key].newest, s.updatedAtMs || 0);
@@ -102,8 +105,8 @@ export function sidebarModeJs(fixed: SidebarMode | null): string {
               var wait = r.s.status === "waiting" ? '<span class="waiting">Waiting for you</span> · ' : r.s.status === "running" ? "Working · " : "";
               var ago = codeNavAgo(r.s.updatedAtMs);
               return '<a class="conv-item code-nav-item' + (active ? " active" : "") + '" href="' + href + '"' + (active ? ' aria-current="page"' : "") +
-                ' title="' + escapeHtml(title + " · " + (r.m.online ? "runs on " + r.m.name : (r.m.runner && r.m.runner.text) || "Waiting for " + r.m.name)) + '">' + SIDEBAR_MODE_ICON +
-                '<span class="code-nav-text"><span class="code-nav-title">' + escapeHtml(title) + '</span><span class="code-nav-sub">' + wait + escapeHtml((r.m.online ? r.m.name : "Waiting for " + r.m.name) + (ago ? " · " + ago : "")) + "</span></span></a>";
+                ' title="' + escapeHtml(title) + '">' + SIDEBAR_MODE_ICON +
+                '<span class="code-nav-text"><span class="code-nav-title">' + escapeHtml(title) + '</span><span class="code-nav-sub">' + wait + escapeHtml(ago || "") + "</span></span></a>";
             }).join("");
           }).join("");
         }

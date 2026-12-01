@@ -4,11 +4,12 @@
 /**
  * The sidebar's Bits section (pages/layout.ts), row for row like the desktop app's
  * (desktop/src/components/ConversationSidebar.svelte, sleek/InboxRow.svelte): a large round avatar,
- * "Name · role", the time on the right, and one line under it, with a "Cloud" pill for cloud bits.
- * A bit on a Mac says "On <Mac> · " first (on the web every Mac is somewhere else).
+ * "Name · role", the time on the right, and one line under it. A bit is an account item: one row per
+ * bit, never a machine's name or a "Cloud" label (where it runs is behind the scenes).
  *
  * Bits come from GET /portal/api/bots: cloud bits, the bits a Mac's hosting agent relays, and the
- * bits a desktop app reports itself (`desktopBits`, src/portal/desktop-bits.ts; read-only here).
+ * bits a desktop app reports itself (`desktopBits`, src/portal/desktop-bits.ts), merged by bit id
+ * (botAccountRows in bot-helpers.ts). A reported-only bit opens in the Bits page, read-only.
  * The + opens the Bits page's New bit form. Runs after CLIENT_BOT_HELPERS_JS (bot-helpers.ts).
  */
 
@@ -35,7 +36,6 @@ export const SIDEBAR_BITS_CSS = `
         .bot-nav-time { flex: none; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
         .bot-nav-sub { font-size: 12px; color: var(--text-secondary); }
         .bot-nav-sub.warn { color: var(--yellow); }
-        .cloud-chip { display: inline-block; font-size: 10px; font-weight: 600; line-height: 1.4; padding: 0 5px; margin-right: 4px; border-radius: 999px; border: 1px solid var(--border-strong); color: inherit; }
         .bot-nav-item .bot-ava { width: 40px; height: 40px; font-size: 17px; }
         .bot-nav-item .bot-ava .bot-dot { width: 11px; height: 11px; }
 `;
@@ -67,22 +67,20 @@ export const SIDEBAR_BITS_JS = String.raw`
           var r = b.lastRun;
           return (r && (r.endedAtMs || r.startedAtMs)) || (b.last && b.last.atMs) || 0;
         }
-        /** One row: avatar, "Name · role", time, and the line (with the Cloud pill, or "On <Mac> · "). */
+        /** One row: avatar, "Name · role", time, and the line (no machine's name, no "Cloud" label). */
         function botNavRowHtml(b, href, active) {
           var cloud = b.runtime === "cloud";
-          var mac = cloud ? "" : (b.machine && b.machine.machineName) || b.machineName || "";
-          var line = botSidebarLine(b);
-          var sub = (mac ? "On " + mac + " · " : "") + line;
+          var sub = botSidebarLine(b);
           var warn = /^(needs_approval|over_budget|out_of_csats|needs_folder)$/.test(b.status || "");
           var at = botSidebarTime(b);
           var live = cloud || (b.machine ? b.machine.online || (b.runner && b.runner.state === "cloud") : false);
-          var tip = botTitle(b) + ": " + (cloud ? "runs in the cloud · " : "") + sub;
+          var tip = botTitle(b) + ": " + sub;
           var tag = href ? "a" : "div";
           return "<" + tag + ' class="bot-nav-item' + (active ? " active" : "") + '"' + (href ? ' href="' + href + '"' : "") + (active ? ' aria-current="page"' : "") + ' title="' + escapeHtml(tip) + '">' +
             botAvatarHtml(b, live) +
             '<span class="bot-nav-text"><span class="bot-nav-top"><span class="bot-nav-name">' + escapeHtml(b.name) + (b.role ? '<span class="bot-nav-role"> · ' + escapeHtml(b.role) + "</span>" : "") + "</span>" +
             (at ? '<span class="bot-nav-time" title="' + escapeHtml(new Date(at).toLocaleString()) + '">' + escapeHtml(botListTime(at)) + "</span>" : "") + "</span>" +
-            '<span class="bot-nav-sub' + (warn ? " warn" : "") + '">' + (cloud ? '<span class="cloud-chip">Cloud</span>' : "") + escapeHtml(sub) + "</span></span></" + tag + ">";
+            '<span class="bot-nav-sub' + (warn ? " warn" : "") + '">' + escapeHtml(sub) + "</span></span></" + tag + ">";
         }
         async function loadBotsNav() {
           var list = document.getElementById("botNavList");
@@ -95,16 +93,12 @@ export const SIDEBAR_BITS_JS = String.raw`
             var add = document.getElementById("bitsAddBtn");
             if (add) add.hidden = !res.canCreate;
             var here = new URLSearchParams(location.search);
-            var rows = bots.map(function(b) {
-              var agent = b.runtime === "cloud" ? "cloud" : b.machine.agentId;
-              var active = location.pathname === "/portal/bots" && here.get("m") === agent && here.get("b") === b.id;
-              return { at: botSidebarTime(b), html: botNavRowHtml(b, botHref(agent, b.id), active) };
-            }).concat(reported.map(function(b) {
-              // Reported by its desktop app only: opened on that Mac; the Bits page lists it.
-              return { at: botSidebarTime(b), html: botNavRowHtml(b, "/portal/bots", false) };
-            }));
-            rows.sort(function(a, b) { return b.at - a.at; });
-            list.innerHTML = rows.length ? rows.map(function(r) { return r.html; }).join("") : '<div class="conv-empty">Bits on your desktop show here</div>';
+            // One row per bit (the same bit from two machines is one row); a reported-only bit opens read-only in the page.
+            var rows = botAccountRows(bots, reported).map(function(r) {
+              var active = location.pathname === "/portal/bots" && here.get("b") === r.bot.id && (r.reported ? !here.get("m") : here.get("m") === r.agentId);
+              return { at: r.at, html: botNavRowHtml(r.bot, r.href, active) };
+            });
+            list.innerHTML = rows.length ? rows.map(function(r) { return r.html; }).join("") : '<div class="conv-empty">Your bits show here</div>';
             paintBotAvatars(list);
           } catch { /* signed out, or no machines yet */ }
         }

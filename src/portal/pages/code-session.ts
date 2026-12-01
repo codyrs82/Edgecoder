@@ -19,7 +19,14 @@ export const CODE_SESSION_JS = String.raw`
 
     /* The Mac takes it, or the cloud does while it's away (the session's runner says it can take a message). */
     function canDrive() { return !!(cs.machine && cs.machine.controls === "on" && (cs.machine.online || (cs.summary && cs.summary.runner && cs.summary.runner.canMessage))); }
-    function whereText() { var r = (cs.summary && cs.summary.runner) || cs.machine.runner; return cs.machine.online ? cs.machine.name : (r && r.text) || "Waiting for " + cs.machine.name; }
+    /* A small neutral word when a desktop app is attached; nothing while it runs in the cloud. Never a machine's name. */
+    function whereText() {
+      if (isCloudSessions(cs.machine)) return "";
+      if (cs.machine.online) return "Desktop connected";
+      var r = (cs.summary && cs.summary.runner) || cs.machine.runner;
+      if (r && r.state === "cloud") return "";
+      return (r && r.text) || "Waiting for its desktop app";
+    }
     function sessionStatus() {
       if (cs.snap) return cs.snap.pending.length ? "waiting" : (cs.snap.running || cs.snap.session.running) ? "running" : "idle";
       return cs.summary ? cs.summary.status : "idle";
@@ -131,7 +138,7 @@ export const CODE_SESSION_JS = String.raw`
       var choices;
       var forSession = p.approvable && p.allowSession && newerMac();
       var note = !p.approvable ? p.message || "Approve it on the Mac." : forSession ? "Allow covers this call only. Allow for this session also runs " + p.allowSession + " without asking until the session ends." : "Allows this call only. Always-allow rules are set on the Mac.";
-      if (!canDrive()) choices = '<span class="on-mac">Answer on your Mac' + (cs.machine && cs.machine.online ? "" : " when it's back") + "</span>";
+      if (!canDrive()) choices = '<span class="on-mac">Answer in the desktop app' + (cs.machine && cs.machine.online ? "" : " when it's back") + "</span>";
       else choices = (p.approvable ? '<button type="button" class="primary sm" data-approve="' + escapeHtml(p.callId) + '">Allow</button>' : "") +
         (forSession ? '<button type="button" class="sm" data-allow-session="' + escapeHtml(p.callId) + '" title="' + escapeHtml("Also runs " + p.allowSession + " without asking until this session ends") + '">Allow for this session</button>' : "") +
         '<button type="button" class="sm danger" data-deny="' + escapeHtml(p.callId) + '">Deny</button>' +
@@ -141,7 +148,7 @@ export const CODE_SESSION_JS = String.raw`
     }
     // A chat's per-reply cost check: Keep going (approve) or Stop (deny); Switch is on the Mac.
     function costCheckHtml(p) {
-      var choices = !canDrive() ? '<span class="on-mac">Answer on your Mac</span>'
+      var choices = !canDrive() ? '<span class="on-mac">Answer in the desktop app</span>'
         : '<button type="button" class="primary sm" data-approve="' + escapeHtml(p.callId) + '">Keep going</button><button type="button" class="sm danger" data-deny="' + escapeHtml(p.callId) + '">Stop</button><span class="on-mac">Switching to a cheaper model is on the Mac.</span>';
       return '<div class="ask-card" role="group" aria-label="Keep going?"><div class="ask-q">Keep going?</div><div class="ask-tool">' + escapeHtml(p.detail) + '</div><div class="ask-choices">' + choices + "</div></div>";
     }
@@ -154,7 +161,7 @@ export const CODE_SESSION_JS = String.raw`
       var s = cs.snap ? cs.snap.session : null;
       var title = (s && s.title) || (cs.summary && cs.summary.title) || "Session";
       document.getElementById("csTitle").textContent = title;
-      setPageTitle(title, [s ? s.projectName : cs.summary && cs.summary.projectName, cs.machine ? cs.machine.name : ""].filter(Boolean).join(" · "));
+      setPageTitle(title, [s ? s.projectName : cs.summary && cs.summary.projectName].filter(Boolean).join(" · "));
       document.title = "EdgeCoder | " + title;
       var chip = codeStatusChip(sessionStatus());
       var c = document.getElementById("csChip");
@@ -202,7 +209,7 @@ export const CODE_SESSION_JS = String.raw`
     }
     function renderNote() {
       var note = codeMachineNote(cs.machine, true) || cs.error;
-      if (cs.machine && !cs.summary && !cs.snap && !note) note = "This session isn't shared from " + cs.machine.name + " any more. Sessions show here when they were started from your phone or the web, or shared in the EdgeCoder app.";
+      if (cs.machine && !cs.summary && !cs.snap && !note) note = "This session isn't shared any more. Sessions show here when they were started from your phone or the web, or shared in the EdgeCoder app.";
       var el = document.getElementById("csNote");
       el.textContent = note || "";
       el.hidden = !note;
@@ -212,19 +219,19 @@ export const CODE_SESSION_JS = String.raw`
       var drive = canDrive() && !!cs.snap;
       input.disabled = !drive;
       send.disabled = !drive || cs.busy;
-      input.placeholder = !drive ? "Answer on your Mac" : isActive() ? "Queue a message…" : "Message your Mac…";
+      input.placeholder = !drive ? "Answer in the desktop app" : isActive() ? "Queue a message…" : "Message…";
       // Images need a Mac whose app takes them (it says so in the session summary).
       var imgs = drive && cs.snap.session.images === true;
       document.getElementById("csAttach").hidden = !drive;
       if (cs.imgs) cs.imgs.setEnabled(imgs && !cs.busy, drive && !imgs ? "Update the EdgeCoder app on this Mac to send it images." : "");
-      document.getElementById("csWorking").textContent = cs.busy ? "Sending…" : sessionStatus() === "running" ? "Working on your Mac…" : sessionStatus() === "waiting" ? "Waiting for your approval" : "";
+      document.getElementById("csWorking").textContent = cs.busy ? "Sending…" : sessionStatus() === "running" ? "Working…" : sessionStatus() === "waiting" ? "Waiting for your approval" : "";
     }
     function renderThread() {
       var box = document.getElementById("csMessages"), live = document.getElementById("csLive"), scroll = document.getElementById("csScroll");
       var atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120;
       var before = scroll.scrollHeight;
       if (!cs.snap) {
-        box.innerHTML = cs.summary || cs.machine ? '<div class="code-wait muted">' + escapeHtml(canDrive() && !cs.error ? (cs.machine && cs.machine.online ? "Asking your Mac…" : "Loading…") : "The conversation shows here once its Mac or the cloud has it.") + "</div>" : "";
+        box.innerHTML = cs.summary || cs.machine ? '<div class="code-wait muted">' + escapeHtml(canDrive() && !cs.error ? (cs.machine && cs.machine.online ? "Loading…" : "Loading…") : "The conversation shows here once its Mac or the cloud has it.") + "</div>" : "";
         live.innerHTML = "";
         document.getElementById("csOlder").hidden = true;
         return;
@@ -374,7 +381,7 @@ export const CODE_SESSION_JS = String.raw`
     async function loadChanges(turnId, details) {
       if (cs.changes[turnId]) return;
       var body = details.querySelector(".chg-body");
-      body.innerHTML = '<div class="muted u-fs-12"><span class="loading-spinner sm"></span> Asking your Mac…</div>';
+      body.innerHTML = '<div class="muted u-fs-12"><span class="loading-spinner sm"></span> Loading…</div>';
       try {
         cs.changes[turnId] = codeChangesHtml(await codeCommand(cs.agentId, "changes", { sessionId: cs.sessionId, turnId: turnId }));
       } catch (err) {

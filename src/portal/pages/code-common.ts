@@ -93,18 +93,19 @@ export const CODE_COMMON_JS = String.raw`
       for (var i = 0; i < all.length; i++) if (all[i][0] === mode) return all[i][1];
       return mode || "";
     }
-    /* Why a machine can't be read or driven from here, in plain words (null: it can). */
+    /* Why a session can't be read or driven from here, in plain words (null: it can). Never names a machine:
+       where a session runs is behind the scenes (it runs in the cloud when no desktop app is attached). */
     function codeMachineNote(m, inSession) {
-      if (!m) return "This Mac isn't one of yours, or it was removed from your account.";
+      if (!m) return "This session isn't on your account any more.";
       if (isCloudSessions(m)) return null;
       // Never "offline": the server's status line for it (docs/cloud-workspaces.md), with when it was last heard.
       if (!m.online) {
-        var line = (m.runner && m.runner.text) || "Waiting for " + m.name;
         if (m.runner && m.runner.state === "cloud") return null;
+        var line = (m.runner && m.runner.text) || "Waiting for its desktop app";
         return line + (m.updatedAtMs ? " (last heard " + codeAgo(m.updatedAtMs) + ")" : "") + (inSession ? "." : "; what's below is from its last report.");
       }
-      if (m.controls === "off") return "Code from your phone is off on " + m.name + ". On the Mac, open the EdgeCoder app, then Settings, Code from your phone, and choose On.";
-      if (m.controls === "view") return m.name + " shares its sessions as View only. To read and reply here, set Code from your phone to On in the EdgeCoder app's Settings.";
+      if (m.controls === "off") return "Code from your phone is off in the EdgeCoder desktop app running " + (inSession ? "this session" : "some sessions") + ". In the app, open Settings, Code from your phone, and choose On.";
+      if (m.controls === "view") return (inSession ? "This session is" : "Some sessions are") + " shared View only. To read and reply here, set Code from your phone to On in the EdgeCoder desktop app's Settings.";
       return null;
     }
 `;

@@ -190,7 +190,7 @@ describe("Code sessions in the cloud: the lease", () => {
     expect((await t.state()).code).toBeUndefined();
     const status = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
     expect(status.state).toBe("grace");
-    expect(status.text).toMatch(/continues in the cloud in 1 min/);
+    expect(status.text).toBe("Continues in the cloud in 1 min");
 
     t.tick(2 * MIN);
     await t.failover.sweep();
@@ -201,7 +201,7 @@ describe("Code sessions in the cloud: the lease", () => {
     const msgs = t.messages();
     expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "user", "system", "assistant"]);
     expect(msgs[2].extra).toMatchObject({ ranIn: "cloud", via: "iphone" });
-    expect(msgs[3].content).toBe("Continuing in the cloud while MAW-MB-02 is away, from origin/feature-x. MAW-MB-02 had 2 commits and uncommitted changes that aren't on GitHub, so they aren't here.");
+    expect(msgs[3].content).toBe("Continuing in the cloud while its desktop app is away, from origin/feature-x. Its computer had 2 commits and uncommitted changes that aren't on GitHub, so they aren't here.");
     expect(msgs[4]).toMatchObject({ role: "assistant", content: "Made the header blue in src/header.css." });
     expect(msgs[4].extra).toMatchObject({ ranIn: "cloud", usage: { cSats: 2 } });
     expect(t.log).toEqual(expect.arrayContaining(["fly:create", "exec:/v1/clone", "exec:/v1/write", "exec:/v1/git/commit", "exec:/v1/git/push"]));
@@ -294,12 +294,12 @@ describe("Code sessions in the cloud: who can", () => {
     const t = setup({ e2e: true });
     expect(await t.send("hi")).toBeNull();
     const st = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
-    expect(st).toMatchObject({ state: "waiting", text: "Waiting for MAW-MB-02: this chat is end-to-end encrypted" });
+    expect(st).toMatchObject({ state: "waiting", text: "Waiting for its desktop app: this chat is end-to-end encrypted" });
   });
 
   it("verified and funded accounts only", async () => {
-    expect((await setup({ verified: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: verify your email to continue in the cloud");
-    expect((await setup({ funded: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: add cSats to continue in the cloud");
+    expect((await setup({ verified: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for its desktop app: verify your email to continue in the cloud");
+    expect((await setup({ funded: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for its desktop app: add cSats to continue in the cloud");
   });
 
   it("a charge for workspace time found the wallet empty: the session says so until the balance is back", async () => {
@@ -308,7 +308,7 @@ describe("Code sessions in the cloud: who can", () => {
     const billing = t.manager.billing!;
     await billing.settle({ id: "ws_x", userId: "u1", runningMs: 5 * MIN });
     expect(await billing.walletSpent("u1")).toBe(true);
-    expect((await t.failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: your cSats balance is spent; add cSats to continue");
+    expect((await t.failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for its desktop app: your cSats balance is spent; add cSats to continue");
     expect((await t.failover.createCloudSession("u1", { repo: "acme/site" })).body.error).toBe("wallet_spent");
     funded = true; // topped up
     expect((await t.failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).not.toMatch(/balance is spent/);
@@ -339,7 +339,7 @@ describe("Code sessions in the cloud: who can", () => {
   it("a folder that isn't on GitHub can't fail over", async () => {
     const t = setup();
     const m = machine({ projects: [{ projectId: "0123456789abcdef", branch: "main" }] });
-    expect((await t.failover.statuses("u1", [m])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: this folder isn't on GitHub");
+    expect((await t.failover.statuses("u1", [m])).get(SESSION)!.text).toBe("Waiting for its desktop app: this folder isn't on GitHub");
   });
 
   it("an online Mac gets its commands as before", async () => {

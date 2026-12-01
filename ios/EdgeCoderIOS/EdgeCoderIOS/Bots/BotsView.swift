@@ -7,8 +7,11 @@ struct BotsView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @State private var machines: [BotMachine] = []
     @State private var bots: [BotSummary] = []
-    /// Bits a Mac's desktop app reported (no relay lists them): "On <Mac>", read-only, as on the web.
-    @State private var macSections: [(id: String, machineName: String, bits: [DesktopBit])] = []
+    /// Every bit on the account in one list, newest first (AccountBits.rows): cloud, relayed and
+    /// reported alike, never grouped by or labelled with a machine.
+    @State private var rows: [AccountBitRow] = []
+    /// A bit only its desktop app reports, opened read-only.
+    @State private var openReported: DesktopBit?
     @EnvironmentObject private var bitsRouter: BitsRouter
     /// A bit opened from the drawer's Bits list.
     @State private var routed: BitsRouter.Route?
@@ -24,7 +27,6 @@ struct BotsView: View {
     @State private var fixtureDetail = false
 
     private var portal: URL { APIClient.shared.config.portalBaseURL }
-    private var cloudBots: [BotSummary] { bots.filter(\.isCloud) }
     /// Signed in (or the Debug screenshot fixture, which needs no account).
     private var signedIn: Bool { sessionStore.isAuthenticated || BitsFixture.isEnabled }
 
@@ -35,7 +37,7 @@ struct BotsView: View {
                     Text("Sign in to see your bits.").foregroundColor(Theme.textSecondary)
                 } else if !error.isEmpty {
                     Text(error).foregroundColor(Theme.red)
-                } else if loaded && bots.isEmpty && macSections.isEmpty {
+                } else if loaded && rows.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("No bits yet").font(.headline).foregroundColor(Theme.textPrimary)
                         Text("Tap + to create one.").font(.footnote).foregroundColor(Theme.textSecondary)
@@ -54,52 +56,19 @@ struct BotsView: View {
                         }
                     }
                 }
-                if !cloudBots.isEmpty {
-                    Section {
-                        ForEach(cloudBots) { b in
+                Section {
+                    ForEach(rows) { row in
+                        if let d = row.reported {
+                            Button { openReported = d } label: { ReportedBitRow(bit: d) }
+                                .buttonStyle(.plain)
+                                .botRowStyle()
+                        } else if let agent = row.agentId, let b = bots.first(where: { $0.botId == row.botId }) {
                             NavigationLink {
-                                BotDetailView(agentId: BotTarget.cloudId, botId: b.botId, title: b.name) { Task { await load() } }
+                                BotDetailView(agentId: agent, botId: b.botId, title: b.name) { Task { await load() } }
                             } label: {
                                 BotRow(bot: b)
                             }
                             .botRowStyle()
-                        }
-                    } header: {
-                        Label("Cloud", systemImage: "cloud").botSectionHeader()
-                    }
-                }
-                // The account's Macs that report their bits themselves (desktop 1.4.98+): the same rows
-                // as the web's Bits page and sidebar. Read-only here: you talk to them on that Mac.
-                ForEach(macSections, id: \.id) { mac in
-                    Section {
-                        ForEach(mac.bits) { b in
-                            ReportedBitRow(bit: b)
-                                .botRowStyle()
-                        }
-                    } header: {
-                        Label("On \(mac.machineName)", systemImage: "laptopcomputer").botSectionHeader()
-                    }
-                }
-                ForEach(machines.filter { $0.agentId != BotTarget.cloudId }) { m in
-                    let mine = bots.filter { !$0.isCloud && $0.machine?.agentId == m.agentId }
-                    if !mine.isEmpty {
-                        Section {
-                            ForEach(mine) { b in
-                                NavigationLink {
-                                    BotDetailView(agentId: m.agentId, botId: b.botId, title: b.name) { Task { await load() } }
-                                } label: {
-                                    BotRow(bot: b)
-                                }
-                                .botRowStyle()
-                            }
-                        } header: {
-                            HStack(spacing: 6) {
-                                Circle().fill(m.online ? Theme.green : Theme.textMuted).frame(width: 7, height: 7)
-                                Text(m.machineName)
-                                Text(m.online ? (m.controls == "on" ? "online" : "online · view only") : "away")
-                                    .foregroundColor(Theme.textMuted)
-                            }
-                            .botSectionHeader()
                         }
                     }
                 }
@@ -117,6 +86,7 @@ struct BotsView: View {
                     }
                 }
             }
+            .sheet(item: $openReported) { d in ReportedBitSheet(bit: d) }
             .sheet(isPresented: $showNew) {
                 NewBotSheet(cloudTarget: cloudTarget, machineTargets: machineTargets, cloudGitHub: cloudGitHub) { Task { await load() } }
             }
@@ -128,6 +98,7 @@ struct BotsView: View {
             .onAppear { takeRoute() }
             .onChange(of: bitsRouter.openNew) { _, _ in takeRoute() }
             .onChange(of: bitsRouter.open) { _, _ in takeRoute() }
+            .onChange(of: bitsRouter.openReported) { _, _ in takeRoute() }
             .navigationDestination(isPresented: $fixtureDetail) {
                 BotDetailView(agentId: BotTarget.cloudId, botId: "b-brief", title: "Daily Briefing")
             }
@@ -148,24 +119,28 @@ struct BotsView: View {
             bitsRouter.open = nil
             routed = r
         }
+        if let d = bitsRouter.openReported {
+            bitsRouter.openReported = nil
+            openReported = d
+        }
     }
 
     private func load() async {
         if BitsFixture.isEnabled, let r = BitsFixture.list {
             machines = r.machines; bots = r.bots; pending = r.pending ?? []
-            macSections = AccountBits.macSections(r)
+            rows = AccountBits.rows(r)
             cloudTarget = r.cloudTarget; machineTargets = r.machineTargets; cloudGitHub = r.cloudGitHub
             loaded = true
             return
         }
-        guard sessionStore.isAuthenticated else { machines = []; bots = []; macSections = []; pending = []; cloudTarget = nil; machineTargets = []; return }
+        guard sessionStore.isAuthenticated else { machines = []; bots = []; rows = []; pending = []; cloudTarget = nil; machineTargets = []; return }
         loading = true
         defer { loading = false; loaded = true }
         do {
             let r: BotsListResponse = try await APIClient.shared.request(baseURL: portal, path: "/portal/api/bots")
-            machines = r.machines.sorted { ($0.online ? 0 : 1, $0.machineName) < ($1.online ? 0 : 1, $1.machineName) }
+            machines = r.machines
             bots = r.bots
-            macSections = AccountBits.macSections(r)
+            rows = AccountBits.rows(r)
             pending = r.pending ?? []
             cloudTarget = r.cloudTarget
             machineTargets = r.machineTargets
@@ -204,7 +179,7 @@ private struct BotRow: View {
 
     /// Paused, running and waiting show first; otherwise the last run's summary.
     private var preview: String {
-        // Away from its Mac: "Running in the cloud" or "Waiting for <Mac> …" (never "offline").
+        // Away from its computer: the portal's words ("Running in the cloud", "Waiting for its desktop app: …"; never "offline", never a machine's name).
         if let r = bot.runner, r.isAway { return r.text }
         let status = BotsFormat.status(bot)
         let summary = bot.lastRun?.summary.flatMap { $0.isEmpty ? nil : $0 }
@@ -221,8 +196,7 @@ private struct BotRow: View {
             preview: preview,
             previewColor: bot.isPaused ? Theme.yellow : Theme.textSecondary,
             time: lastAt.map { InboxRow<EmptyView>.timeLabel($0) },
-            badge: bot.pending.flatMap { $0.isEmpty ? nil : "\($0.count) to approve" },
-            tag: bot.isCloud ? "Cloud" : nil
+            badge: bot.pending.flatMap { $0.isEmpty ? nil : "\($0.count) to approve" }
         ) {
             BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
                 .overlay(alignment: .bottomTrailing) {
@@ -232,7 +206,6 @@ private struct BotRow: View {
                     }
                 }
         }
-        .accessibilityValue(bot.isCloud ? "Cloud" : "")
     }
 }
 
@@ -256,7 +229,49 @@ private struct ReportedBitRow: View {
                     }
                 }
         }
-        .accessibilityValue("On \(bit.machineName); open it on that Mac")
+        .accessibilityHint("Opens this bit")
+    }
+}
+
+/// A bit only its desktop app reports, opened in the app (never the browser): what its desktop
+/// last said. Messages reach it once its desktop app is connected (the relay then lists it).
+private struct ReportedBitSheet: View {
+    let bit: DesktopBit
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                HStack(spacing: 12) {
+                    BitAvatar(name: bit.name, imageName: bit.bitAvatarImageName, color: bit.color)
+                        .frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(bit.name).font(.headline).foregroundColor(Theme.textPrimary)
+                        if !bit.role.isEmpty { Text(bit.role).font(.subheadline).foregroundColor(Theme.textSecondary) }
+                    }
+                }
+                .listRowBackground(Color.clear)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(bit.line).foregroundColor(bit.needsAttention ? Theme.yellow : Theme.textPrimary)
+                    if let at = bit.atMs {
+                        Text(InboxRow<EmptyView>.timeLabel(Date(timeIntervalSince1970: at / 1000)))
+                            .font(.caption).foregroundColor(Theme.textMuted)
+                    }
+                }
+                .listRowBackground(Color.clear)
+                Text("Messages reach it when its desktop app is connected.")
+                    .font(.footnote).foregroundColor(Theme.textSecondary)
+                    .listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Theme.bgBase)
+            .navigationTitle(bit.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
     }
 }
 
@@ -317,11 +332,11 @@ struct BotDetailView: View {
     /// Its Mac is away and it continues in the cloud (now or after the grace period): messages go there.
     private var cloudMessages: Bool { !isCloud && machine?.online == false && runner?.canMessage == true }
 
-    /// Under the name in the title pill: Cloud, its Mac's runner line while away (never "offline"), or its machine.
+    /// Under the name in the title pill: its role; while its computer is away, the portal's runner
+    /// line (never "offline", never a machine's name). Cloud is the default, so it says nothing.
     private var titleSubtitle: String? {
-        if isCloud { return "Cloud" }
-        if let r = runner ?? bot?.runner, r.isAway { return r.text }
-        return machine?.machineName ?? bot?.machine?.machineName
+        if !isCloud, let r = runner ?? bot?.runner, r.isAway { return r.text }
+        return bot?.role.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The working row's text while a run goes (or a reply is awaited).
@@ -483,7 +498,7 @@ struct BotDetailView: View {
                 .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 8)
                 .background(ComposerBackdrop())
             } else if bot != nil {
-                Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its machine")." : "View only: message this bit on its machine.")
+                Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its desktop app")." : "View only: message this bit in the desktop app.")
                     .font(.footnote).foregroundColor(Theme.textSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
@@ -744,7 +759,7 @@ private struct BitSettingsSheet: View {
                                 .disabled(busy || bot.isPaused)
                         }
                     } else {
-                        Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its machine")." : "View only: control this bit on its machine.")
+                        Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its desktop app")." : "View only: control this bit in the desktop app.")
                             .font(.footnote).foregroundColor(Theme.textSecondary)
                     }
                 } footer: {
@@ -754,7 +769,9 @@ private struct BitSettingsSheet: View {
                 }
 
                 Section("Runs") {
-                    LabeledContent("Runs on", value: isCloud ? "Cloud" : (machine?.machineName ?? bot.machine?.machineName ?? "Your machine"))
+                    // Where it runs is an attribute, not an identity: a small neutral note only while
+                    // a desktop app is connected (cloud is the default; no machine names here).
+                    if !isCloud, machine?.online == true { LabeledContent("Connected", value: "Desktop") }
                     if let folder = bot.folderName, !folder.isEmpty { LabeledContent("Folder", value: folder) }
                     if let c = bot.cloud {
                         LabeledContent("Model", value: c.modelLabel)
@@ -803,7 +820,7 @@ private struct BitSettingsSheet: View {
                     } header: {
                         Text("GitHub")
                     } footer: {
-                        Text(isCloud ? "" : "Change its repository and triggers on its machine.")
+                        Text(isCloud ? "" : "Change its repository and triggers in the desktop app.")
                     }
                 }
 

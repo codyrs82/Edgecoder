@@ -1,9 +1,9 @@
 // The account's Code sessions on its other machines (GET /portal/api/code/machines,
-// src/portal/routes/code.ts): the Code sidebar lists them under "On <Mac>" beside this Mac's own,
-// as the web's Code page and the iPhone's Code tab do. Opening one follows it through the same
-// portal relay the web and the iPhone use (POST /portal/api/code/:agentId/commands, then
-// GET /portal/api/code/commands/:commandId). Sessions are machine-independent: a machine that is
-// away shows "Last seen …", never "Offline".
+// src/portal/routes/code.ts): the Code sidebar lists them in one Sessions list with the cloud's,
+// as the web's Code page and the iPhone's Code tab do. A session is an account item: no row or
+// header names the machine it runs on (owner, 2026-12-01); at most "Desktop connected". Opening one
+// follows it through the same portal relay the web and the iPhone use (POST
+// /portal/api/code/:agentId/commands, then GET /portal/api/code/commands/:commandId). Never "Offline".
 //
 // The portal lists a machine for the account its agent is enrolled to. When this Mac's agent is
 // enrolled to another account than the one signed in here, this Mac's sessions are missing from the
@@ -22,6 +22,8 @@ export interface RemoteCodeSession {
   status: "idle" | "running" | "waiting";
   updatedAtMs: number;
   pendingApprovals: number;
+  /** The portal's status line while its desktop is away ("Continues in the cloud in 2 min"; never a machine name). */
+  runner?: string;
 }
 
 export interface RemoteCodeMachine {
@@ -44,7 +46,7 @@ interface MachinesAnswer {
     hosting?: unknown;
     updatedAtMs?: unknown;
     projects?: Array<{ projectId?: unknown; name?: unknown }>;
-    sessions?: Array<{ sessionId?: unknown; projectId?: unknown; title?: unknown; status?: unknown; updatedAtMs?: unknown; pendingApprovals?: unknown }>;
+    sessions?: Array<{ sessionId?: unknown; projectId?: unknown; title?: unknown; status?: unknown; updatedAtMs?: unknown; pendingApprovals?: unknown; runner?: { state?: unknown; text?: unknown } }>;
   }>;
 }
 
@@ -71,6 +73,7 @@ export function otherMachines(answer: MachinesAnswer | null | undefined, thisAge
         status: s.status === "running" || s.status === "waiting" ? s.status : "idle",
         updatedAtMs: num(s.updatedAtMs),
         pendingApprovals: num(s.pendingApprovals),
+        ...(m.online !== true && s.runner && s.runner.state !== "machine" && str(s.runner.text) ? { runner: str(s.runner.text).slice(0, 120) } : {}),
       }))
       .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
     if (sessions.length === 0) continue;
@@ -95,17 +98,31 @@ export function ago(ms: number, now = Date.now()): string {
   return `${Math.floor(s / 86_400)}d ago`;
 }
 
-/** The machine's line: Live, or when it was last seen (never "Offline"). */
-export function machineLine(m: Pick<RemoteCodeMachine, "online" | "lastSeenMs">, now = Date.now()): string {
-  if (m.online) return "Live";
-  return m.lastSeenMs ? `Last seen ${ago(m.lastSeenMs, now)}` : "Away";
+/** Where it runs, neutrally: "Desktop connected", else nothing to name (never a machine, never "Offline"). */
+export function machineLine(m: Pick<RemoteCodeMachine, "online">): string {
+  return m.online ? "Desktop connected" : "Messages run when its desktop app is back";
 }
 
-/** A session's line: what it's doing, else its last activity. */
+/** A session's line: what it's doing, else the portal's line while its desktop is away, else its last activity. */
 export function sessionLine(s: RemoteCodeSession, now = Date.now()): string {
   if (s.pendingApprovals > 0 || s.status === "waiting") return "Waiting for approval";
   if (s.status === "running") return "Working…";
+  if (s.runner) return s.runner;
   return s.updatedAtMs ? `Idle · ${ago(s.updatedAtMs, now)}` : "Idle";
+}
+
+/** A session in the sidebar's one list, with the machine that carries it (for opening it; never shown). */
+export interface AccountSessionRow {
+  key: string;
+  machine: RemoteCodeMachine;
+  session: RemoteCodeSession;
+}
+
+/** Every other machine's sessions in one list, newest first (no grouping by machine). */
+export function accountSessions(machines: RemoteCodeMachine[]): AccountSessionRow[] {
+  return machines
+    .flatMap((machine) => machine.sessions.map((session) => ({ key: `${machine.agentId}/${session.sessionId}`, machine, session })))
+    .sort((a, b) => b.session.updatedAtMs - a.session.updatedAtMs);
 }
 
 /**

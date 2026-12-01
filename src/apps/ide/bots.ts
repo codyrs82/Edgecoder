@@ -723,9 +723,12 @@ export function toolCallSummary(names: string[]): string {
   return `Ran ${words.length > 3 ? `${words.slice(0, 3).join(", ")} and ${words.length - 3} more` : words.join(", ")}`;
 }
 
+/** The note a failed model call ends its reply with (agent-loop.ts, context-budget.ts pathsLine): not a summary. */
+export const PATHS_NOTE_RE = /^\(?Files used so far\b/;
+
 /** A run's one-line summary: its last paragraph of prose (raw tool-call JSON reads as "Ran git status"). */
 export function summarize(text: string): string {
-  const all = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const all = text.split(/\n\s*\n/).map((p) => p.trim()).filter((p) => p && !PATHS_NOTE_RE.test(p));
   const paras = all.filter((p) => !toolCallNames(p));
   if (!paras.length) {
     const names = all.flatMap((p) => toolCallNames(p) ?? []);

@@ -114,8 +114,8 @@ export type CodeBlock =
   | "service_full";
 
 export const CODE_BLOCK_TEXT: Record<CodeBlock, string> = {
-  server_off: "open EdgeCoder on it to continue",
-  workspaces_off: "open EdgeCoder on it to continue",
+  server_off: "open it to continue",
+  workspaces_off: "open it to continue",
   account_off: "cloud failover is off",
   view_only: "it shares sessions read-only",
   no_github: "this folder isn't on GitHub",
@@ -214,10 +214,10 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** The first cloud message: where it continues from, and what didn't follow from the Mac. */
 export function continuingText(i: { machineName: string; branch: string | null; ahead?: number; dirty?: boolean; mode?: unknown }): string {
   const from = i.branch ? `origin/${i.branch}` : "the default branch";
-  const parts = [`Continuing in the cloud while ${i.machineName} is away, from ${from}.`];
+  const parts = [`Continuing in the cloud while its desktop app is away, from ${from}.`];
   const ahead = Math.max(0, Math.floor(i.ahead ?? 0));
   const missing = [ahead > 0 ? plural(ahead, "commit") : "", i.dirty ? "uncommitted changes" : ""].filter(Boolean);
-  if (missing.length) parts.push(`${i.machineName} had ${missing.join(" and ")} that aren't on GitHub, so they aren't here.`);
+  if (missing.length) parts.push(`Its computer had ${missing.join(" and ")} that aren't on GitHub, so they aren't here.`);
   if (i.mode === "full") parts.push(`${FULL_ACCESS_NOTE}.`);
   return parts.join(" ");
 }

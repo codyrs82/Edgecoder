@@ -122,7 +122,7 @@ describe("the Code page's browser helpers", () => {
     expect(changes).toContain("2 more files changed");
   });
 
-  it("says plainly why a Mac can't be driven, with how to turn Code from your phone on", () => {
+  it("says plainly why a session can't be driven, with how to turn Code from your phone on, never naming a machine", () => {
     const ctx = helpers();
     const note = (m: unknown) => {
       ctx.m = m;
@@ -130,17 +130,18 @@ describe("the Code page's browser helpers", () => {
     };
     const base = { name: "MAW-MB-02", online: true, controls: "on", updatedAtMs: Date.now() };
     expect(note(base)).toBeNull();
-    expect(note({ ...base, controls: "off" })).toContain("Code from your phone is off on MAW-MB-02");
+    expect(note({ ...base, controls: "off" })).toContain("Code from your phone is off in the EdgeCoder desktop app");
     expect(note({ ...base, controls: "off" })).toContain("Settings, Code from your phone, and choose On");
     expect(note({ ...base, controls: "view" })).toContain("View only");
     // Never "offline": the server's status line (docs/cloud-workspaces.md); Code from your phone being off isn't a blocker.
-    expect(note({ ...base, online: false })).toContain("Waiting for MAW-MB-02 (last heard");
-    expect(note({ ...base, online: false, runner: { state: "waiting", text: "Waiting for MAW-MB-02: this folder isn't on GitHub" } })).toContain("Waiting for MAW-MB-02: this folder isn't on GitHub (last heard");
+    expect(note({ ...base, online: false })).toContain("Waiting for its desktop app (last heard");
+    expect(note({ ...base, online: false, runner: { state: "waiting", text: "Waiting for its desktop app: this folder isn't on GitHub" } })).toContain("Waiting for its desktop app: this folder isn't on GitHub (last heard");
+    for (const m of [base, { ...base, controls: "off" }, { ...base, controls: "view" }, { ...base, online: false }]) expect(String(note(m))).not.toContain("MAW-MB-02");
     expect(note({ ...base, online: false, controls: "off" })).not.toContain("Settings, Code from your phone");
     expect(note({ ...base, online: false, runner: { state: "cloud", text: "Running in the cloud" } })).toBeNull();
     expect(note({ ...base, agentId: "cloud-workspaces" })).toBeNull();
     expect(note({ ...base, online: false })).not.toMatch(/offline/i);
-    expect(note(null)).toContain("isn't one of yours");
+    expect(note(null)).toContain("isn't on your account");
     expect(vm.runInContext(`codeErrorText(codeErr("relay_off"))`, ctx)).toContain("Code from your phone is off");
     expect(vm.runInContext(`codeErrorText(codeErr("agent_not_connected"))`, ctx)).toContain("Waiting for your Mac");
   });
@@ -172,7 +173,7 @@ describe("the sidebar's Code mode list", () => {
     { agentId: "mac-2", name: "Laptop", online: false, controls: "off", projects: [], sessions: [{ sessionId: "hidden", projectId: "p9", title: "Not shared", status: "idle", updatedAtMs: 9000 }] },
   ];
 
-  it("groups sessions by project, newest first, each with the remote-computer icon and its Mac; escapes what the Mac sends", () => {
+  it("groups sessions by project, newest first, with the remote-computer icon and never a machine's name; escapes what the Mac sends", () => {
     const { ctx } = sidebarCtx(null);
     vm.runInContext(sidebarModeJs("code"), ctx);
     ctx.machines = machines;
@@ -182,15 +183,15 @@ describe("the sidebar's Code mode list", () => {
     expect(html).not.toContain("Not shared");
     expect(html).not.toContain("<b>New</b>");
     expect(html).toContain("&lt;b&gt;New&lt;/b&gt; work");
-    expect(html).toContain("Studio &lt;Mac&gt;");
+    expect(html).not.toContain("Studio");
     expect(html).toContain('<span class="waiting">Waiting for you</span>');
     expect(html).toContain('href="/portal/code/mac-1/s-mid" aria-current="page"');
     expect(html.match(/<rect x="2" y="3" width="20" height="14"/g)).toHaveLength(3);
-    // Search matches the title, the project or the Mac.
+    // Search matches the title or the project (not the machine).
     const site: string = vm.runInContext(`codeNavHtml(machines, "site", "")`, ctx);
     expect(site).toContain("&lt;b&gt;New");
     expect(site).not.toContain("Old work");
-    expect(vm.runInContext(`codeNavHtml(machines, "studio", "")`, ctx)).toContain("Old work");
+    expect(vm.runInContext(`codeNavHtml(machines, "studio", "")`, ctx)).toContain("No matching sessions");
     expect(vm.runInContext(`codeNavHtml(machines, "nothing like it", "")`, ctx)).toContain("No matching sessions");
   });
 

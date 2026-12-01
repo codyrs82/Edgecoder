@@ -31,23 +31,23 @@
   const tail = $derived(snap?.tail ?? []);
   const messages = $derived([...tail, ...local.filter((m) => !tail.some((t) => t.role === "user" && t.content === m.content))]);
   const statusLine = $derived(
-    snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machineLine(machine)) : sessionLine(session),
+    snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
   );
 
   function errorText(err: unknown): string {
     const e = (err ?? {}) as { code?: string; status?: number; message?: string };
     switch (e.code) {
       case "relay_off":
-        return `Turn on Code from your phone on ${machine.name} to follow it from here.`;
+        return "Turn on Code from your phone in its desktop app to follow it from here.";
       case "view_only":
-        return `${machine.name} shows its sessions here but takes no messages. Change it on that Mac.`;
+        return "Its desktop app shares this session read-only.";
       case "not_your_machine":
-        return `${machine.name} isn't on the account signed in here.`;
+        return "Its desktop app isn't on the account signed in here.";
       case "agent_not_connected":
       case "timeout":
-        return `${machine.name} isn't answering right now. It picks up when it's back.`;
+        return "Its desktop app isn't answering right now. It picks up when it's back.";
       case "not_authenticated":
-        return "Sign in to EdgeCoder to follow your other Macs' sessions.";
+        return "Sign in to EdgeCoder to follow your sessions.";
     }
     if (e.status === 0) return "Can't reach EdgeCoder right now. Check your connection.";
     return e.message || "That didn't go through. Try again.";
@@ -124,21 +124,21 @@
   }
 </script>
 
-<section class="machine-session" aria-label="{session.title}, a session on {machine.name}" data-testid="machine-session">
+<section class="machine-session" aria-label={session.title} data-testid="machine-session">
   <header class="ms-head">
     <Laptop size={18} aria-hidden="true" />
     <div class="ms-who">
       <h2>{snap?.session.title || session.title}</h2>
-      <p class="ms-sub">On {machine.name}{session.projectName ? ` · ${session.projectName}` : ""} · <span role="status">{statusLine}</span></p>
+      <p class="ms-sub">{session.projectName ? `${session.projectName} · ` : ""}<span role="status">{statusLine}</span></p>
     </div>
     {#if working && canSend}
-      <button class="ms-stop" type="button" onclick={() => void stop()} title="Stop the turn running on {machine.name}"><Square size={12} /> Stop</button>
+      <button class="ms-stop" type="button" onclick={() => void stop()} title="Stop the turn"><Square size={12} /> Stop</button>
     {/if}
   </header>
 
   <div class="ms-thread" aria-live="polite">
     {#if !snap && !loadError}
-      <p class="ms-empty">Loading the session from {machine.name}…</p>
+      <p class="ms-empty">Loading the session…</p>
     {:else if messages.length === 0 && snap}
       <p class="ms-empty">No messages yet.</p>
     {/if}
@@ -169,7 +169,7 @@
         <button type="button" class="primary" onclick={() => void answer(p.callId, true)}>Allow</button>
         <button type="button" onclick={() => void answer(p.callId, false)}>Deny</button>
       {:else}
-        <span class="ms-note">Answer it on {machine.name}.</span>
+        <span class="ms-note">Answer it in the desktop app.</span>
       {/if}
     </div>
   {/each}
@@ -178,12 +178,12 @@
   {#if sendError}<p class="ms-error" role="alert">{sendError}</p>{/if}
   {#if canSend}
     <form class="ms-composer" onsubmit={(e) => { e.preventDefault(); void send(); }}>
-      <label class="visually-hidden" for="machine-session-input">Message the session on {machine.name}</label>
-      <textarea id="machine-session-input" rows="2" bind:value={draft} placeholder="Message the session on {machine.name}…" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
+      <label class="visually-hidden" for="machine-session-input">Message the session</label>
+      <textarea id="machine-session-input" rows="2" bind:value={draft} placeholder="Message the session…" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
       <button class="btn" type="submit" disabled={sending || !draft.trim()}>Send</button>
     </form>
   {:else}
-    <p class="ms-empty ms-viewonly">{machine.name} shows its sessions here but takes no messages. Change it on that Mac.</p>
+    <p class="ms-empty ms-viewonly">Its desktop app shares this session read-only.</p>
   {/if}
 </section>
 

@@ -1,14 +1,16 @@
 // The account's bits beyond this Mac, and this Mac's report of its own (src/portal/desktop-bits.ts).
 //
-// The web's sidebar lists every bit on the account: cloud bits, bits a Mac's hosting agent relays,
-// and bits a desktop app reports itself. This app reports its bits to the account it is signed in
-// to (so the web shows them even when no hosting agent runs here), and lists the account's other
-// bits beside its own, so both sidebars show the same bits. Others' bits are read-only here: they
-// open on the web. Pure parts here; bots-store.ts runs them.
+// The web's sidebar lists every bit on the account: cloud bits, bits a desktop's hosting agent
+// relays, and bits a desktop app reports itself. This app reports its bits to the account it is
+// signed in to (so the web shows them even when no hosting agent runs here), and lists the account's
+// other bits beside its own, so every app shows the same bits. A bit is an account item: no row names
+// the machine it runs on (owner, 2026-12-01), and each bit is listed once. Another desktop's bit
+// opens here in the app (RemoteBitView.svelte), driven through the portal's relay. Pure parts here;
+// bots-store.ts runs them.
 import type { CloudBotSummary } from "./api";
-import { botStatusLine, type Bot } from "./bots";
+import { botStatusLine, readableSummary, type Bot } from "./bots";
 
-/** A bit on another of the account's machines (or reported by another desktop app). */
+/** A bit that runs through another desktop app of the account. */
 export interface RemoteBit {
   id: string;
   name: string;
@@ -16,18 +18,20 @@ export interface RemoteBit {
   color?: string;
   avatarShape?: string;
   status: string;
-  /** The line under its name (the Mac's own words when it reported them). */
+  enabled: boolean;
+  /** The line under its name (its desktop's own words when it reported them). */
   statusLine: string;
   atMs?: number;
-  machineName: string;
-  /** Its page on the web (opened in the browser). */
-  href: string;
+  /** The relay that drives it (its desktop's agent), when one lists it; absent for a bit only reported. */
+  agentId?: string;
+  /** Its desktop app is connected now (only for a relayed bit). */
+  connected: boolean;
 }
 
 /** What GET /portal/api/bots answers (the parts used here). */
 export interface AccountBitsResponse {
   bots?: Array<Record<string, unknown> & { id: string; runtime?: string }>;
-  desktopBits?: Array<{ id: string; name: string; role?: string; color?: string; avatarShape?: string; status: string; statusLine?: string; atMs?: number; deviceId: string; machineName: string }>;
+  desktopBits?: Array<{ id: string; name: string; role?: string; color?: string; avatarShape?: string; status: string; enabled?: boolean; statusLine?: string; atMs?: number; deviceId: string }>;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -41,16 +45,18 @@ function relayedLine(b: Record<string, unknown>): string {
   if (status === "needs_approval") return "Needs approval";
   if (status === "over_budget") return "Budget spent";
   if (status === "needs_folder") return "Needs folder";
-  if (status === "paused") return lastRun?.summary && lastRun.status !== "failed" ? `Paused · ${lastRun.summary}` : "Paused";
+  const summary = readableSummary(lastRun?.summary);
+  if (status === "paused") return summary && lastRun?.status !== "failed" ? `Paused · ${summary}` : "Paused";
   if (status === "error") return "Last run failed";
-  return lastRun?.summary || "Idle";
+  return summary || "Idle";
 }
 
 /**
- * The account's cloud bits, and its bits on other machines that aren't this Mac's own (`localIds`)
- * nor reported by this app (`deviceId`). `portal` is the portal's base URL for their web pages.
+ * The account's cloud bits, and its bits on its other desktops, each once: never one of this Mac's
+ * own (`localIds`, which win), nor this app's own report coming back (`deviceId`), and a bit both
+ * relayed and reported is the relayed one (it can be driven from here).
  */
-export function accountBits(res: AccountBitsResponse, localIds: Set<string>, deviceId: string, portal: string): { cloud: CloudBotSummary[]; remote: RemoteBit[] } {
+export function accountBits(res: AccountBitsResponse, localIds: Set<string>, deviceId: string): { cloud: CloudBotSummary[]; remote: RemoteBit[] } {
   const cloud: CloudBotSummary[] = [];
   const remote: RemoteBit[] = [];
   const seen = new Set(localIds);
@@ -61,21 +67,22 @@ export function accountBits(res: AccountBitsResponse, localIds: Set<string>, dev
     }
     if (seen.has(b.id)) continue;
     seen.add(b.id);
-    const machine = (b.machine ?? {}) as { agentId?: string; machineName?: string };
+    const machine = (b.machine ?? {}) as { agentId?: string; online?: boolean };
     const lastRun = (b.lastRun ?? null) as { startedAtMs?: number; endedAtMs?: number } | null;
     remote.push({
       id: b.id, name: str(b.name), role: str(b.role), color: str(b.color) || undefined, avatarShape: str(b.avatarShape) || undefined,
-      status: str(b.status) || "idle", statusLine: relayedLine(b), atMs: lastRun?.endedAtMs ?? lastRun?.startedAtMs ?? (b.last as { atMs?: number } | undefined)?.atMs,
-      machineName: str(machine.machineName) || "another machine",
-      href: `${portal}/portal/bots?m=${encodeURIComponent(str(machine.agentId))}&b=${encodeURIComponent(b.id)}`,
+      status: str(b.status) || "idle", enabled: b.enabled !== false, statusLine: relayedLine(b),
+      atMs: lastRun?.endedAtMs ?? lastRun?.startedAtMs ?? (b.last as { atMs?: number } | undefined)?.atMs,
+      ...(str(machine.agentId) ? { agentId: str(machine.agentId) } : {}),
+      connected: machine.online === true,
     });
   }
   for (const b of res.desktopBits ?? []) {
     if (b.deviceId === deviceId || seen.has(b.id)) continue;
     seen.add(b.id);
     remote.push({
-      id: b.id, name: b.name, role: b.role ?? "", color: b.color, avatarShape: b.avatarShape, status: b.status,
-      statusLine: b.statusLine ?? "", atMs: b.atMs, machineName: b.machineName || "another Mac", href: `${portal}/portal/bots`,
+      id: b.id, name: b.name, role: b.role ?? "", color: b.color, avatarShape: b.avatarShape, status: b.status, enabled: b.enabled !== false,
+      statusLine: readableSummary(b.statusLine ?? "") || (b.status === "paused" ? "Paused" : "Idle"), atMs: b.atMs, connected: false,
     });
   }
   return { cloud, remote };
@@ -101,10 +108,12 @@ const COLOR = /^#[0-9A-Fa-f]{3,8}$/;
 const SHAPE = /^[a-z0-9-]{1,40}$/;
 
 /** This Mac's bits as the portal keeps them: only what the sidebar row shows. */
-export function desktopBitsReport(bots: Bot[], machineName: string, deviceId: string, now = Date.now()) {
+export function desktopBitsReport(bots: Bot[], machineName: string, deviceId: string, now = Date.now(), agentId: string | null = null) {
   return {
     deviceId,
     machineName: machineName.slice(0, 80),
+    // This Mac's agent: the portal drops the report when that agent leaves the account.
+    ...(agentId && /^[A-Za-z0-9._:-]{1,128}$/.test(agentId) ? { agentId } : {}),
     bits: bots.slice(0, 50).map((b) => {
       const at = botRowTime(b);
       return {

@@ -101,8 +101,8 @@ describe("portal bots API", () => {
 
   it("each desktop bit carries its status line: on its Mac, or waiting for it (never \"offline\")", async () => {
     const j = (await app.inject({ url: "/portal/api/bots", headers: as("u1") })).json();
-    expect(j.bots[0].runner).toMatchObject({ state: "machine", text: "On MAW-MB-02" });
-    expect(j.bots[1].runner).toMatchObject({ state: "waiting", text: "Waiting for MAW-MB-03: open EdgeCoder on it to continue", lastHeardMs: expect.any(Number) });
+    expect(j.bots[0].runner).toMatchObject({ state: "machine", text: "Desktop connected" });
+    expect(j.bots[1].runner).toMatchObject({ state: "waiting", text: "Waiting for its desktop app: open it to continue", lastHeardMs: expect.any(Number) });
     const one = (await app.inject({ url: "/portal/api/bots/mac-2/bot_s", headers: as("u1") })).json();
     expect(one.runner).toMatchObject({ state: "waiting", canMessage: false });
     expect(JSON.stringify(j.bots.map((b: any) => b.runner))).not.toMatch(/offline/i);
@@ -197,11 +197,23 @@ describe("the Bots page", () => {
     expect(ava).not.toContain("<b>");
     expect(ava).toContain('data-bot-color=""');
     expect(ava).toContain("offline");
-    // Away from its Mac: the server's runner text, never "offline".
-    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: false }, runner: { state: "cloud", text: "Running in the cloud" } })`, ctx)).toBe("Running in the cloud");
-    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: true }, runner: { state: "machine", text: "On MAW-MB-02" } })`, ctx)).toBeNull();
-    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: false } })`, ctx)).toBe("Waiting for MAW-MB-02");
+    // Away from its desktop app: the server's neutral runner text, never "offline" and never a machine's name;
+    // nothing while a desktop app or the cloud runs it (cloud is the default, so it isn't labeled).
+    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: false }, runner: { state: "cloud", text: "Running in the cloud" } })`, ctx)).toBeNull();
+    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: true }, runner: { state: "machine", text: "Desktop connected" } })`, ctx)).toBeNull();
+    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: false }, runner: { state: "grace", text: "Continues in the cloud in 3 min" } })`, ctx)).toBe("Continues in the cloud in 3 min");
+    expect(vm.runInContext(`botRunnerText({ runtime: "desktop", machine: { machineName: "MAW-MB-02", online: false } })`, ctx)).toBe("Messages run when its desktop app is back");
     expect(vm.runInContext(`botRunnerText({ runtime: "cloud", machine: { machineName: "Cloud", online: true } })`, ctx)).toBeNull();
+    // One row per bit: the same bit relayed and reported is one row (the relayed copy, which opens fully).
+    const rows = vm.runInContext(`botAccountRows(
+      [{ id: "bot_h", name: "Harry", runtime: "desktop", machine: { agentId: "mac-1", machineName: "MAW-MB-02", online: true }, atMs: 5 }, { id: "bot_c", name: "Rick", runtime: "cloud", atMs: 9 }],
+      [{ id: "bot_h", name: "Harry", deviceId: "d1", machineName: "MAW-MB-02", atMs: 7 }, { id: "bot_t", name: "Trader", deviceId: "d1", machineName: "MAW-MB-02", atMs: 1 }])`, ctx);
+    expect(rows.map((r: { bot: { id: string } }) => r.bot.id)).toEqual(["bot_c", "bot_h", "bot_t"]);
+    expect(rows[1].href).toBe("/portal/bots?m=mac-1&b=bot_h");
+    expect(rows[2].href).toBe("/portal/bots?b=bot_t");
+    const reported = vm.runInContext(`botReportedHtml({ id: "bot_t", name: "Trader", role: "Stocks", status: "idle", statusLine: "Idle", machineName: "MAW-MB-02" })`, ctx);
+    expect(reported).toContain("Messages reach it when its desktop app is connected.");
+    expect(reported).not.toContain("MAW-MB-02");
     // A Bits avatar is its picture; an unknown shape never reaches the URL.
     const bit = vm.runInContext(`botAvatarHtml({ name: "Zed", status: "idle", avatarShape: "bolt" }, true, "lg")`, ctx);
     expect(bit).toContain('<img src="/assets/bits/bolt.svg"');

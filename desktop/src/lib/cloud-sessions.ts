@@ -79,8 +79,10 @@ export function cloudWorkBranch(sessionId: string): string {
 /** The status line under a cloud session: the portal's runner text, else what the session is doing. */
 export function cloudStatusText(s: Pick<CloudSessionSummary, "status" | "pendingApprovals" | "runner">): string {
   if (s.pendingApprovals > 0 || s.status === "waiting") return "Waiting for your approval";
-  if (s.status === "running") return "Running in the cloud";
-  return s.runner?.text || "In the cloud";
+  // Cloud is the default (owner, 2026-12-01): no "in the cloud" in a session's line.
+  if (s.status === "running") return "Working…";
+  const t = s.runner?.text ?? "";
+  return t && !/^(running )?in the cloud$/i.test(t) ? t : "Idle";
 }
 
 /** owner/repo, as the portal takes it (also from a GitHub URL pasted in the search box). */

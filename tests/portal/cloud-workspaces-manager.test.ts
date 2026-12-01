@@ -238,7 +238,7 @@ describe("cloud workspaces: rules", () => {
 
   it("says what didn't follow from the Mac, and what the hand-back brought", () => {
     expect(continuingText({ machineName: "MAW-MB-02", branch: "feature-x", ahead: 2, dirty: true })).toBe(
-      "Continuing in the cloud while MAW-MB-02 is away, from origin/feature-x. MAW-MB-02 had 2 commits and uncommitted changes that aren't on GitHub, so they aren't here.",
+      "Continuing in the cloud while its desktop app is away, from origin/feature-x. Its computer had 2 commits and uncommitted changes that aren't on GitHub, so they aren't here.",
     );
     expect(continuingText({ machineName: "M", branch: null, mode: "full" })).toContain("Full access runs as Auto in the cloud");
     expect(handbackText({ turns: 3, commits: 1, branch: "edgecoder/cloud/abc123" })).toBe("Continued in the cloud: 3 turns, 1 commit on edgecoder/cloud/abc123");

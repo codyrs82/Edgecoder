@@ -46,23 +46,23 @@ describe("status words", () => {
 
   it("on the Mac, in the grace period, in the cloud, and waiting with a reason", () => {
     expect(runnerStatus({ ...base, online: true })).toMatchObject({ state: "machine", canMessage: false });
-    expect(runnerStatus(base)).toEqual({ state: "grace", text: "Waiting for MAW-MB-02 — continues in the cloud in 6 min", lastHeardMs: T0, failoverAtMs: T0 + 10 * MIN, canMessage: true });
+    expect(runnerStatus(base)).toEqual({ state: "grace", text: "Continues in the cloud in 6 min", lastHeardMs: T0, failoverAtMs: T0 + 10 * MIN, canMessage: true });
     // Seconds round up: never "in 0 min".
     expect(runnerStatus({ ...base, nowMs: T0 + 10 * MIN - 1_000 }).text).toContain("in 1 min");
     expect(runnerStatus({ ...base, nowMs: T0 + 11 * MIN })).toMatchObject({ state: "cloud", text: "Running in the cloud", canMessage: true });
     expect(runnerStatus({ ...base, cloudLease: true, online: true })).toMatchObject({ state: "cloud", text: "Running in the cloud" });
-    expect(runnerStatus({ ...base, block: "no_github" })).toMatchObject({ state: "waiting", text: "Waiting for MAW-MB-02: this folder isn't on GitHub", reason: "no_github", canMessage: false });
-    expect(runnerStatus({ ...base, block: "server_off" }).text).toBe("Waiting for MAW-MB-02: open EdgeCoder on it to continue");
+    expect(runnerStatus({ ...base, block: "no_github" })).toMatchObject({ state: "waiting", text: "Waiting for its desktop app: this folder isn't on GitHub", reason: "no_github", canMessage: false });
+    expect(runnerStatus({ ...base, block: "server_off" }).text).toBe("Waiting for its desktop app: open it to continue");
   });
 
   it("a message from the web or the phone shortens the countdown to the message grace period", () => {
     const msg = { ...base, nowMs: T0 + 30_000, pendingMessage: true, messageGraceMs: 2 * MIN };
-    expect(runnerStatus(msg)).toMatchObject({ state: "grace", text: "Waiting for MAW-MB-02 — continues in the cloud in 2 min", failoverAtMs: T0 + 2 * MIN });
-    expect(runnerStatus({ ...msg, nowMs: T0 + 90_000 }).text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 1 min");
+    expect(runnerStatus(msg)).toMatchObject({ state: "grace", text: "Continues in the cloud in 2 min", failoverAtMs: T0 + 2 * MIN });
+    expect(runnerStatus({ ...msg, nowMs: T0 + 90_000 }).text).toBe("Continues in the cloud in 1 min");
     // Past the message grace (the sweep takes it): the cloud is on duty.
     expect(runnerStatus({ ...msg, nowMs: T0 + 3 * MIN })).toMatchObject({ state: "cloud", text: "Running in the cloud" });
     // Without a message, the same moment still counts down the scheduled grace period.
-    expect(runnerStatus({ ...msg, nowMs: T0 + 3 * MIN, pendingMessage: false }).text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 7 min");
+    expect(runnerStatus({ ...msg, nowMs: T0 + 3 * MIN, pendingMessage: false }).text).toBe("Continues in the cloud in 7 min");
     // Default 2 min; never longer than the scheduled grace.
     expect(effectiveGraceMs({ graceMs: 10 * MIN, pendingMessage: true })).toBe(2 * MIN);
     expect(effectiveGraceMs({ graceMs: MIN, messageGraceMs: 5 * MIN, pendingMessage: true })).toBe(MIN);
@@ -70,7 +70,7 @@ describe("status words", () => {
   });
 
   it("Code sessions wait for their Mac until Phase 2", () => {
-    expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: false, lastHeardMs: T0, nowMs: T0 })).toMatchObject({ state: "waiting", text: "Waiting for MAW-MB-02: open EdgeCoder on it to continue", reason: "code_later" });
+    expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: false, lastHeardMs: T0, nowMs: T0 })).toMatchObject({ state: "waiting", text: "Waiting for its desktop app: open it to continue", reason: "code_later" });
     expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: true, lastHeardMs: T0, nowMs: T0 }).state).toBe("machine");
   });
 });
@@ -251,7 +251,7 @@ describe("failover, end to end", () => {
   it("a message in the grace period waits, then runs in the cloud with the Mac's context; the token is sealed to the shadow", async () => {
     const t = setup();
     const statuses = await t.f.statuses(t.userId, t.world.machines);
-    expect(statuses.get("mac-1/bot_harry")).toMatchObject({ state: "grace", text: "Waiting for MAW-MB-02 — continues in the cloud in 9 min" });
+    expect(statuses.get("mac-1/bot_harry")).toMatchObject({ state: "grace", text: "Continues in the cloud in 9 min" });
     // Listing registered the account for the sweep.
     expect(t.rows.rows.has(FAILOVER_KEY_PREFIX + t.userId)).toBe(true);
 
@@ -271,7 +271,7 @@ describe("failover, end to end", () => {
     expect(t.secrets.decrypt(shadow.tokenSealed, "cfo_other")).toBeNull();
     const msgs = t.store.messages.filter((m) => m.botId === t.shadowId);
     expect(msgs.filter((m) => m.meta?.seeded).map((m) => m.content)).toEqual(["Fix the flaky test", "On it."]);
-    expect(msgs.some((m) => m.role === "event" && m.content.startsWith("Continuing in the cloud while MAW-MB-02 is away"))).toBe(true);
+    expect(msgs.some((m) => m.role === "event" && m.content.startsWith("Continuing in the cloud while its desktop app is away"))).toBe(true);
     const state = parseAccountState(t.rows.rows.get(FAILOVER_KEY_PREFIX + t.userId)!.state);
     expect(state.leases["mac-1/bot_harry"]).toMatchObject({ epoch: 1, shadowBotId: t.shadowId });
 
@@ -284,10 +284,10 @@ describe("failover, end to end", () => {
   it("a message from the web fails over after the message grace period, with the countdown saying so", async () => {
     const t = setup({ bot: { nextRun: { kind: "schedule", atMs: T0 + 5 * MIN } } });
     t.setNow(T0 + 30_000);
-    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 10 min");
+    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Continues in the cloud in 10 min");
     await t.f.message(t.userId, t.machine, bot(), "Is CI green?");
     expect(t.store.runs).toHaveLength(0);
-    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02 — continues in the cloud in 2 min");
+    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Continues in the cloud in 2 min");
     t.setNow(T0 + 2 * MIN);
     await t.f.sweep();
     expect(t.store.runs).toEqual([expect.objectContaining({ botId: t.shadowId, trigger: "message" })]);
@@ -419,14 +419,14 @@ describe("failover, end to end", () => {
 
   it("can't fail over: says why, and messages aren't taken", async () => {
     const noRepo = setup({ bot: { remote: undefined } });
-    expect((await noRepo.f.statuses(noRepo.userId, noRepo.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02: this folder isn't on GitHub");
+    expect((await noRepo.f.statuses(noRepo.userId, noRepo.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: this folder isn't on GitHub");
     expect(await noRepo.f.message(noRepo.userId, noRepo.machine, bot({ remote: undefined }), "hi")).toBeNull();
 
     const noToken = setup({ token: null });
-    expect((await noToken.f.statuses(noToken.userId, noToken.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02: connect GitHub to continue in the cloud");
+    expect((await noToken.f.statuses(noToken.userId, noToken.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: connect GitHub to continue in the cloud");
 
     const off = setup({ enabled: false });
-    expect((await off.f.statuses(off.userId, off.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02: open EdgeCoder on it to continue");
+    expect((await off.f.statuses(off.userId, off.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: open it to continue");
     expect(await off.f.message(off.userId, off.machine, bot(), "hi")).toBeNull();
     // Flag off: nothing is registered or swept.
     expect(off.rows.rows.size).toBe(0);
@@ -435,6 +435,6 @@ describe("failover, end to end", () => {
   it("the account can turn it off", async () => {
     const t = setup();
     expect((await t.f.saveSettings(t.userId, false)).body).toMatchObject({ serverEnabled: true, enabled: false, github: true });
-    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for MAW-MB-02: cloud failover is off");
+    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: cloud failover is off");
   });
 });

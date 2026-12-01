@@ -16,7 +16,6 @@
   import { botRowTime, cloudLine, cloudRowTime, type RemoteBit } from "../lib/account-bits";
   import { colorFromName } from "../lib/bot-avatar";
   import type { CloudBotSummary } from "../lib/api";
-  import { open as openUrl } from "@tauri-apps/plugin-shell";
   // The account sync (chat-cloud-app.ts) loads on first use: the sidebar renders without it.
   const chatCloudApp = () => import("../lib/chat-cloud-app");
   import BotAvatar from "./BotAvatar.svelte";
@@ -50,11 +49,14 @@
     /** Cloud bots (they run on EdgeCoder's servers): read and message only here. */
     onSelectCloudBot?: (id: string) => void;
     activeCloudBotId?: string | null;
+    /** A bit on another of the account's desktops: opened here (RemoteBitView), never in the browser. */
+    onSelectRemoteBit?: (id: string) => void;
+    activeRemoteBitId?: string | null;
     /** Above New chat: the Chat / Code switch while this sidebar is showing (App.svelte). */
     top?: Snippet;
   }
 
-  let { open, onClose, onSelectConversation, onNewChat, activeConversationId, inline = false, user, onOpenSettings, onLogout, onSelectBot, onNewBot, activeBotId = null, onSelectCloudBot, activeCloudBotId = null, top }: Props = $props();
+  let { open, onClose, onSelectConversation, onNewChat, activeConversationId, inline = false, user, onOpenSettings, onLogout, onSelectBot, onNewBot, activeBotId = null, onSelectCloudBot, activeCloudBotId = null, onSelectRemoteBit, activeRemoteBitId = null, top }: Props = $props();
 
   let searchOpen = $state(false);
   let searchEl: HTMLInputElement | undefined = $state();
@@ -217,7 +219,11 @@
     }
   }
 
-  /** Bits in one list, newest first (the web's sidebar sorts the same way): this Mac's, cloud, and other machines'. */
+  /**
+   * Bits in one list, newest first (the web's sidebar sorts the same way): this Mac's, the cloud's and
+   * the account's other desktops', each bit once (account-bits.ts). A bit is an account item: no row
+   * names a machine or says Cloud (owner, 2026-12-01).
+   */
   type BitRow =
     | { kind: "local"; at?: number; bot: Bot }
     | { kind: "cloud"; at?: number; bot: CloudBotSummary }
@@ -226,7 +232,7 @@
     const rows: BitRow[] = [
       ...$bots.map((bot): BitRow => ({ kind: "local", at: botRowTime(bot), bot })),
       ...(onSelectCloudBot ? $cloudBots.map((bot): BitRow => ({ kind: "cloud", at: cloudRowTime(bot), bot })) : []),
-      ...$remoteBits.map((bot): BitRow => ({ kind: "remote", at: bot.atMs, bot })),
+      ...(onSelectRemoteBit ? $remoteBits.map((bot): BitRow => ({ kind: "remote", at: bot.atMs, bot })) : []),
     ];
     return rows.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   });
@@ -362,7 +368,7 @@
       {#if bitRows.length === 0}
         {#if onNewBot}<button class="bot-row empty-bot" type="button" onclick={onNewBot}>Create a bit that owns a job</button>{/if}
       {:else}
-        <!-- One row style for every bit, the same as the web's sidebar: name · role, time, one line, a Cloud pill for cloud bits. -->
+        <!-- One row style for every bit, the same as the web's sidebar: name · role, time, one line. -->
         {#each bitRows as row (`${row.kind}:${row.bot.id}`)}
           {@const at = row.at}
           {#if row.kind === "local"}
@@ -391,15 +397,14 @@
               time={at ? inboxTime(at) : undefined}
               timeTitle={at ? new Date(at).toLocaleString() : undefined}
               active={bot.id === activeCloudBotId}
-              tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: runs in the cloud · {cloudLine(bot)}"
+              tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {cloudLine(bot)}"
               onclick={() => { onSelectCloudBot?.(bot.id); if (!inline) onClose(); }}
             >
               {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status === "running" ? "running" : bot.status === "error" ? "error" : "idle"} size={40} decorative />{/snippet}
-              {#snippet tag()}<span class="cloud-chip">Cloud</span>{/snippet}
             </InboxRow>
           {:else}
             {@const bot = row.bot}
-            {@const line = `On ${bot.machineName} · ${bot.statusLine || "Idle"}`}
+            {@const line = bot.statusLine || "Idle"}
             <InboxRow
               name={bot.name}
               role={bot.role}
@@ -408,8 +413,9 @@
               warn={bot.status === "needs_approval" || bot.status === "over_budget" || bot.status === "out_of_csats" || bot.status === "needs_folder"}
               time={at ? inboxTime(at) : undefined}
               timeTitle={at ? new Date(at).toLocaleString() : undefined}
-              tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {line} (opens on the web)"
-              onclick={() => void openUrl(bot.href).catch(() => {})}
+              active={bot.id === activeRemoteBitId}
+              tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {line}"
+              onclick={() => { onSelectRemoteBit?.(bot.id); if (!inline) onClose(); }}
             >
               {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color ?? colorFromName(bot.name)} shape={bot.avatarShape} status={asStatus(bot.status)} size={40} decorative />{/snippet}
             </InboxRow>
@@ -556,14 +562,6 @@
   .archive-toggle:focus-visible {
     background: var(--bg-surface);
     color: var(--text-primary);
-  }
-  .cloud-chip {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 0 5px;
-    margin-right: 4px;
-    border-radius: 999px;
-    border: 1px solid var(--border-strong);
   }
   .bots-section {
     display: flex;
