@@ -48,9 +48,13 @@ More in [Bits, cloud bits and web search](/guide/bots#web-search).
 ## Your conversations
 
 The sidebar has a **Chat / Code** switch at the top. **Chat** lists your web chats. **Code** lists
-the coding sessions on computers running the EdgeCoder desktop app, grouped by project, newest
-first, each with the computer's name. A session runs on that computer, not in your browser. See
-[Code on edgecoder.io](/guide/ios-app#code-on-edgecoder-io).
+your coding sessions, grouped by project, newest first: sessions in the cloud first, then those on
+computers running the EdgeCoder desktop app, each with the computer's name. A session runs on that
+computer or in a cloud workspace, never in your browser. See
+[Code on edgecoder.io](/guide/ios-app#code-on-edgecoder-io) and [Code in the Cloud](/guide/cloud-code).
+
+**N running tasks** above the message box shows web searches and other work running beside a reply;
+click it to see or stop one ([running tasks](/guide/ios-app#running-tasks)).
 
 Conversations are titled from your first message. You can delete one
 at any time; deleting a conversation deletes its messages. Messages can be up to 32,000 characters; the most recent part of

@@ -49,7 +49,7 @@ free, so it does not read the whole conversation again ([prompt cache affinity](
 
 When machines are busy, calls waiting for one go by the buyer's plan: Ultra first, then Max, then
 everyone else (Free and Pro). A waiting call moves up as it waits, so nobody waits long behind them
-([plans](https://github.com/codyrs82/Edgecoder/blob/main/docs/plans-design.md#built-step-3)).
+([Plans and Pricing](/guide/plans)).
 
 ## Connections (desktop app)
 

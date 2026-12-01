@@ -100,8 +100,9 @@ cloud while this Mac was away". If the cloud pushed a branch, the bit asks "Cont
 pull its branch?": **Pull** fetches the branch and checks it out in the bit's folder when the folder
 has no uncommitted changes (otherwise it lists them and offers **Open on GitHub**); **Not now** leaves
 the branch on GitHub. It never pulls on its own. To keep bits waiting for your Mac instead, turn off
-**Continue bits in the cloud** in Settings (web or desktop). This is rolling out; until it's on for
-your account the status reads "Waiting for MAW-MB-02: open EdgeCoder on it to continue". Details:
+**Continue bits in the cloud** in Settings (web or desktop). On a server where cloud failover is off,
+the status reads "Waiting for MAW-MB-02: open EdgeCoder on it to continue". Code sessions do the same
+in a cloud workspace: see [Code in the Cloud](/guide/cloud-code). Details:
 [docs/cloud-workspaces.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md).
 
 ## Cloud bits
@@ -115,9 +116,10 @@ Cloud**.
 - **Web:** web search and page reading, on by default.
 - **Schedule:** none, every N minutes (15 minutes to 7 days), or daily at a UTC time. It also runs
   when you message it.
-- **GitHub (optional):** one repository (`owner/repo`) and a token. Triggers: a pull request opened,
-  a CI run failed, or an issue labelled (`bot` by default). The repository is checked every few
-  minutes.
+- **GitHub (optional):** one repository, picked from a list of the repositories your GitHub
+  connection can see (the form offers **Connect GitHub** when there's none; there's no token to paste).
+  Triggers: a pull request opened, a CI run failed, or an issue labelled (`bot` by default). The
+  repository is checked every few minutes.
 - **Limits:** cSats per day (default 100) and per run (25), runs a day (48), and model turns per run
   (12, at most 30). A run that hits a limit stops and says why.
 
@@ -127,10 +129,10 @@ branch, merges, deletes or force-pushes, and it refuses to touch `.github/`, `.g
 `.gitmodules`. After it has read a web page in a run, its GitHub writes are refused for the rest of
 that run. It has no shell and no file system.
 
-**Your GitHub token** is sent when you create or update the bit and stored encrypted (AES-256-GCM).
-Bit reads never return it. Give it the least scope: a fine-grained token for one repository with
-contents, issues and pull requests. Text in issues and pull requests in that repository can still
-steer what the bit writes, so review its pull requests before merging.
+**GitHub access** comes from your account's GitHub connection, stored encrypted (AES-256-GCM) and
+never returned to the apps. A bit made earlier with its own token keeps using that token. Text in
+issues and pull requests in that repository can still steer what the bit writes, so review its pull
+requests before merging.
 
 Commands from the web or the app: **message**, **pause**, **resume**, **Check now**, **stop**, edit
 settings, and delete (which removes the bit, its conversation and its runs). Cloud bits never wait
