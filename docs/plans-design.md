@@ -1,7 +1,8 @@
 # Plans: monthly and annual cSat tiers (design)
 
-Status: design, approved in outline by the owner on 2026-11-30 (prices, prepaid model, Zcash in the
-first version). Nothing here is built yet.
+Status: design approved by the owner on 2026-11-30 (prices, prepaid model, Zcash in the first
+version). Step 1 (ledger buckets and expiry, admin plan grants) is built: see "Plan cSats and bought
+cSats" in docs/economy-math.md and `src/db/plan-ledger.ts`.
 
 ## Summary
 
@@ -140,7 +141,7 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
 
 ## Rollout
 
-1. Ledger buckets and expiry, plan grants by admin only; owner test accounts.
+1. Ledger buckets and expiry, plan grants by admin only; owner test accounts. **Built** (#740).
 2. Lightning plans on the web; renewal reminders; auto-renew.
 3. Perks: workspace hours, concurrency, caps, Bits; queue priority.
 4. Zcash plans and top-ups.
