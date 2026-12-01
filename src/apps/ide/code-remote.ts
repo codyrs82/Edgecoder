@@ -96,6 +96,11 @@ export interface RemoteMessage {
   undone?: boolean;
   plan?: boolean;
   steps?: RemoteToolStep[];
+  /**
+   * Where the final answer starts in `content` (assistant, newer Macs): the text before it is the
+   * model's notes between tool calls, which the phone and web fold in with the steps.
+   */
+  answerAt?: number;
 }
 
 export interface RemotePendingApproval {
@@ -115,7 +120,7 @@ export interface RemotePendingApproval {
 export interface RemoteSessionSnapshot {
   session: RemoteSessionSummary;
   seq: number;
-  running: { turnId: string; text: string; steps: RemoteToolStep[] } | null;
+  running: { turnId: string; text: string; steps: RemoteToolStep[]; answerAt?: number } | null;
   pending: RemotePendingApproval[];
   queue: Array<{ id: string; text: string; by: ClientKind; label?: string; at: number }>;
   tail: RemoteMessage[];
@@ -218,7 +223,33 @@ function scrubSteps(steps: RemoteToolStep[], root: string): RemoteToolStep[] {
   return steps.map((st) => ({ ...st, detail: scrubPaths(st.detail, root) }));
 }
 
+/** Where the text after a turn's last tool call starts (in the text its `text` events add up to). */
+export function answerStart(events: ReadonlyArray<{ type: string; content?: unknown }> | undefined): number | undefined {
+  let len = 0;
+  let at: number | undefined;
+  for (const e of events ?? []) {
+    if (e.type === "text") len += String(e.content ?? "").length;
+    else if (e.type === "tool_call") at = len;
+  }
+  return at;
+}
+
+/**
+ * `answerAt` for text as the phone gets it (paths scrubbed, maybe capped): found by the answer's
+ * own scrubbed text at the end; left out when a cap cut into the answer.
+ */
+function answerAtIn(shown: string, raw: string, at: number | undefined, root: string): { answerAt?: number } {
+  if (at === undefined || at > raw.length) return {};
+  const answer = scrubPaths(raw.slice(at), root);
+  return shown.endsWith(answer) ? { answerAt: shown.length - answer.length } : {};
+}
+
 function messageOf(e: TranscriptEntry, root: string, pendingIds: ReadonlySet<string>, chars: number): RemoteMessage {
+  const m = baseMessageOf(e, root, pendingIds, chars);
+  return e.role === "assistant" ? { ...m, ...answerAtIn(m.content, e.content ?? "", answerStart(e.events as never), root) } : m;
+}
+
+function baseMessageOf(e: TranscriptEntry, root: string, pendingIds: ReadonlySet<string>, chars: number): RemoteMessage {
   const steps = e.events ? scrubSteps(toolSteps(e.events as never, pendingIds), root) : [];
   return capMessage({
     id: e.id,
@@ -280,7 +311,11 @@ export function remoteSessionSnapshot(hub: SessionHub, s: SessionData, salt: str
     session: summaryOf(hub, s, salt),
     seq: snap.seq,
     running: snap.running
-      ? { turnId: snap.running.turnId, text: scrubPaths(cap(snap.running.text, chars * 2), root), steps: scrubSteps(toolSteps(snap.running.events as never, pendingIds), root) }
+      ? (() => {
+          const text = scrubPaths(cap(snap.running.text, chars * 2), root);
+          const steps = scrubSteps(toolSteps(snap.running.events as never, pendingIds), root);
+          return { turnId: snap.running.turnId, text, steps, ...answerAtIn(text, snap.running.text, answerStart(snap.running.events as never), root) };
+        })()
       : null,
     pending: snap.pending.map((p) => pendingOf(p, root, hub.remoteMayApprove(s.id, p.id))),
     queue: snap.queue.map((q) => ({ id: q.id, text: scrubPaths(cap(q.text, 2_000), root), by: q.by, ...(q.label ? { label: q.label.slice(0, 80) } : {}), at: q.at })),

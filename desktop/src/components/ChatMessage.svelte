@@ -14,7 +14,8 @@
   import { servedBreakdown, servedLine, type CallUsage } from "../lib/served";
   import type { ToolEvent } from "../lib/types";
   import ActivityLine from "./sleek/ActivityLine.svelte";
-  import { toolItems, type ToolStep } from "../lib/tool-groups";
+  import type { ToolStep } from "../lib/tool-groups";
+  import { replyWork, workLine } from "../lib/reply-work";
   import { Copy, Check } from "@lucide/svelte";
   import { FAILURE_LINE, failureDetail, failureKind, splitModelError } from "../lib/failures";
   import { neededCSatsIn, requestBuy, suggestedTopUpSats } from "../lib/buy-csats";
@@ -62,16 +63,23 @@
     onUseAuto?: () => void;
     /** A frontier model with no key here (default: open Settings at the frontier keys). */
     onAddKey?: () => void;
+    /** How long the turn took ("Worked for 2m 10s" on its work line). */
+    workedMs?: number;
   }
   /** The footer's tooltip: each model call (machine, hardware, region, timings, cost). */
   function usageTitle(u: { cSats: number; where?: string; calls?: CallUsage[] }): string {
     return u.calls?.length ? `Where this reply ran:\n${servedBreakdown(u.calls)}` : "Where this reply ran and what it cost";
   }
 
-  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onAddKey }: Props = $props();
+  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onAddKey, workedMs }: Props = $props();
 
+  /** The reply's work (notes and tool calls) folded into one line, and its final answer (reply-work.ts). */
+  let work = $derived(role === "assistant" ? replyWork(content, toolEvents, streaming) : null);
+  let answer = $derived(work ? work.answer : content);
+  let workOpen = $state(false);
+  let workText = $derived(work ? workLine(work, streaming, workedMs) : "");
   /** A failed reply: its text, and the error as one compact notice (with Buy cSats when it's money). */
-  let failed = $derived(role === "assistant" && !streaming ? splitModelError(content) : { text: content, error: undefined });
+  let failed = $derived(role === "assistant" && !streaming ? splitModelError(answer) : { text: answer, error: undefined });
   let failure = $derived(failed.error ? failureKind(failed.error) : null);
   /** The chosen model can't run here (no key, no machine serves it): its own card with the fixes. */
   let unavailable = $derived(failed.error ? modelUnavailable(failed.error, model) : null);
@@ -79,14 +87,10 @@
     requestBuy({ amountSats: suggestedTopUpSats({ stepCSats: neededCSatsIn(failed.error) }), returnTo: "the chat" });
   }
 
-  /** The reply's tool rows: finished calls grouped, the rest on their own (tool-groups.ts). */
-  let items = $derived(toolItems(toolEvents));
-  /** Groups the user opened (each starts folded), by group key. */
-  let openGroups = $state<Record<string, boolean>>({});
-  const uid = `tools-${Math.random().toString(36).slice(2, 8)}`;
+  const uid = `work-${Math.random().toString(36).slice(2, 8)}`;
   let copied = $state(false);
   function copyReply() {
-    void navigator.clipboard?.writeText(content).then(() => {
+    void navigator.clipboard?.writeText(answer.trim() ? answer.trim() : content).then(() => {
       copied = true;
       setTimeout(() => (copied = false), 1500);
     }).catch(() => {});
@@ -123,22 +127,33 @@
     <div class="bubble user-bubble" data-quotable>{content}</div>
   {:else}
     <div class="bubble assistant-bubble">
-      {#if items.length > 0}
-        <!-- Like Claude Code's transcript: one compact row per call (output folded away), finished
-             calls in a row folded into one summary line, and approvals, failures, running calls,
-             plans and diffs left out on their own. -->
+      {#if work && (work.entries.length > 0 || work.shown.length > 0)}
+        <!-- Like Claude Code's transcript: the notes and calls before the answer fold into one work
+             line (the newest step under it while running); edits, failures, approval cards, plans,
+             diffs and cost checks stay out on their own. -->
         <div class="tool-events">
-          {#each items as item (item.key)}
+          {#if work.entries.length > 0}
+            <div class="tool-group work">
+              <ActivityLine text={workText} kind="steps" expanded={workOpen} controls="{uid}-steps" onToggle={() => (workOpen = !workOpen)} />
+              {#if streaming && !workOpen && work.latest}
+                <div class="work-latest" role="status" aria-live="polite" aria-atomic="true" data-testid="work-latest">{work.latest}</div>
+              {/if}
+              {#if workOpen}
+                <div class="tool-group-steps" id="{uid}-steps">
+                  {#each work.entries as entry (entry.key)}
+                    {#if entry.kind === "note"}
+                      <div class="work-note"><MarkdownRenderer source={entry.text} /></div>
+                    {:else}
+                      {@render stepRow(entry.step)}
+                    {/if}
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
+          {#each work.shown as item (item.key)}
             {#if item.kind === "group"}
-              {@const open = !!openGroups[item.key]}
-              <div class="tool-group">
-                <ActivityLine text={item.summary} kind={item.icon} expanded={open} controls="{uid}-{item.key}" onToggle={() => (openGroups[item.key] = !open)} />
-                {#if open}
-                  <div class="tool-group-steps" id="{uid}-{item.key}">
-                    {#each item.steps as step (step.key)}{@render stepRow(step)}{/each}
-                  </div>
-                {/if}
-              </div>
+              {#each item.steps as step (step.key)}{@render stepRow(step)}{/each}
             {:else if item.kind === "step"}
               {@render stepRow(item.step)}
             {:else if item.event.type === "tool_call"}
@@ -268,6 +283,24 @@
     margin-left: 12px;
     padding-left: 6px;
     border-left: 1px solid var(--border);
+  }
+  /* The running reply's newest step: one muted line under the work line, replaced as it goes. */
+  .work-latest {
+    margin: 0 0 2px 29px;
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The model's notes between steps: small and quiet inside the opened work. */
+  .work-note {
+    --prose-size: var(--fs-sm);
+    margin: 4px 6px;
+    color: var(--text-secondary);
+  }
+  .work-note :global(.markdown) {
+    color: inherit;
   }
   .reply-footer {
     display: flex;

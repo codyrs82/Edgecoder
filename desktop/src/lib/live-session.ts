@@ -19,6 +19,8 @@ export interface LiveMessage {
   usage?: { cSats: number; where?: string; calls?: import("./served").CallUsage[]; usd?: number };
   /** A plan written in Plan mode. */
   plan?: boolean;
+  /** When it was sent or ended (ms). */
+  at?: number;
 }
 
 export interface QueuedView {
@@ -103,7 +105,7 @@ function settle(events: ToolEvent[]): ToolEvent[] {
 }
 
 function messageOf(t: SessionEntry): LiveMessage | null {
-  if (t.role === "user") return { id: t.id, role: "user", content: t.content, by: t.by };
+  if (t.role === "user") return { id: t.id, role: "user", content: t.content, by: t.by, ...(t.at ? { at: t.at } : {}) };
   if (t.role !== "assistant") return null;
   const turn = foldTurn(t.events ?? []);
   return {
@@ -114,6 +116,7 @@ function messageOf(t: SessionEntry): LiveMessage | null {
     ...(t.turnId && t.changedFiles?.length && !t.undone ? { turnId: t.turnId, changedFiles: t.changedFiles } : {}),
     ...(t.usage ? { usage: t.usage } : {}),
     ...(t.plan ? { plan: true } : {}),
+    ...(t.at ? { at: t.at } : {}),
   };
 }
 

@@ -141,6 +141,8 @@ export interface ToolEvent {
   plan_status?: string;
   message?: string;
   approval_status?: "pending" | "approved" | "rejected";
+  /** tool_call: how much of the reply's text came before it (the notes before a step vs the final answer). */
+  text_at?: number;
 }
 
 // Chat message types (OpenAI-compatible, matching IDE provider-server)

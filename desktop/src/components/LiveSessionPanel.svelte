@@ -22,6 +22,7 @@
   import { applyTentacleEvent, emptyTentacles, type TentacleState } from "../lib/tentacles";
   import { applySessionEvent, pendingPlan, presenceText, viewFromSnapshot, type LiveView } from "../lib/live-session";
   import { markApproval } from "../lib/agent-events";
+  import { turnMs } from "../lib/reply-work";
   import { projectName, tildePath } from "../lib/projects";
   import { frontierFooter } from "../lib/compute-choice";
 
@@ -168,9 +169,9 @@
       <p class="note">This session was deleted.</p>
     {:else if view}
       <div class="messages">
-        {#each view.messages as m (m.id)}
+        {#each view.messages as m, i (m.id)}
           {#if m.role === "user" && m.by === "terminal"}<div class="from">from the terminal</div>{/if}
-          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} model={view.frontierModel ?? view.model} onUseAuto={m === view.messages.at(-1) && !view.streaming ? useAutoAndResend : undefined} />
+          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} model={view.frontierModel ?? view.model} onUseAuto={m === view.messages.at(-1) && !view.streaming ? useAutoAndResend : undefined} workedMs={m.role === "assistant" ? turnMs(view.messages, i) : undefined} />
           {#if view.summary?.throughId === m.id}<CompactionNote savedTokens={view.summary.savedTokens} />{/if}
         {/each}
         {#if view.streaming}

@@ -64,6 +64,7 @@ export function applyAgentEvent(turn: AgentTurn, event: IdeStreamEvent): { turn:
               ...(typeof event.allow_session === "string" && event.allow_session && event.web_guard !== true ? { allow_session: event.allow_session } : {}),
               ...(typeof event.session_allowed === "string" && event.session_allowed ? { session_allowed: event.session_allowed } : {}),
               approval_status: (event.requires_approval ? "pending" : "approved") as "pending" | "approved",
+              text_at: turn.text.length,
             },
           ],
         },
