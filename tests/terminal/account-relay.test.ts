@@ -204,7 +204,8 @@ describe("edgecoder login / logout", () => {
     const auth = loadCliAuth(file)!;
     expect(auth).toMatchObject({ accountId: "acct-u1", email: "st1@example.test", portalUrl: PORTAL_URL });
     expect(auth.deviceId).toMatch(/^t_[0-9a-f]{24}$/);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX modes (the file sits in the user profile, protected by its ACL).
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     const sync = () => p.app.inject({ method: "POST", url: "/portal/api/app/sync", headers: { authorization: `Bearer ${auth.token}` }, payload: { deviceId: auth.deviceId, kind: "terminal" } });
     expect((await sync()).statusCode).toBe(200);
 
@@ -219,6 +220,7 @@ describe("edgecoder login / logout", () => {
     saveCliAuth(auth, file);
     chmodSync(file, 0o644);
     saveCliAuth(auth, file);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX modes (the file sits in the user profile, protected by its ACL).
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 });
