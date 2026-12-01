@@ -1,0 +1,42 @@
+# Zcash receiving node (docs/plans-design.md "Built: step 4", docs/zcash-treasury-runbook.md):
+# zebrad (full node) + Zallet (wallet holding ONLY the owner's unified full viewing key) + the
+# EdgeCoder wallet service (src/zcash-wallet/server.ts) that the seeds call. It can see payments and
+# derive a fresh Orchard address per invoice; it cannot spend. The spending key stays offline with
+# the owner and is never put on this app, in its secrets or on its volume.
+#
+# Deployed by hand (one machine, one volume; listed in scripts/check-fly-configs.mjs IGNORED):
+#   fly apps create edgecoder-zcash
+#   fly volumes create zcash_data --app edgecoder-zcash --region ord --size 500
+#   fly secrets set --app edgecoder-zcash ZCASH_WALLET_TOKEN=<32+ random chars> ZCASH_WALLET_RPC_PASSWORD=<random>
+#   fly deploy --config deploy/fly/fly.zcash.toml --remote-only
+# then import the viewing key once (runbook, "Import the viewing key") and set ZCASH_WALLET_ACCOUNT.
+#
+# No [http_service] and no public IP: the seeds reach the wallet service over Fly's private network
+# at http://edgecoder-zcash.internal:4320 (their ZCASH_WALLET_URL, with the same ZCASH_WALLET_TOKEN).
+app = "edgecoder-zcash"
+primary_region = "ord"
+kill_signal = "SIGINT"
+kill_timeout = 60
+
+[build]
+  dockerfile = "../zcash/Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  ZCASH_NETWORK = "main"
+  ZCASH_WALLET_PORT = "4320"
+  ZCASH_WALLET_DATA_DIR = "/data/wallet"
+  ZCASH_WALLET_RPC_URL = "http://127.0.0.1:28232"
+  ZCASH_WALLET_RPC_USER = "edgecoder"
+  # Set after the viewing key is imported (the account number, or Zallet's account UUID).
+  ZCASH_WALLET_ACCOUNT = "0"
+
+[mounts]
+  source = "zcash_data"
+  destination = "/data"
+
+# Initial sync: zebrad wants 4 CPUs and 16 GB of memory (a day or more). Once synced, the machine
+# can be scaled down (runbook, "Costs"): fly scale vm shared-cpu-4x --memory 8192.
+[[vm]]
+  size = "performance-4x"
+  memory = "16gb"

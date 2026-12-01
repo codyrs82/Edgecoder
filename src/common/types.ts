@@ -415,7 +415,8 @@ export interface PaymentIntent {
   intentId: string;
   accountId: string;
   coordinatorId: string;
-  walletType: WalletType;
+  /** "zcash": a Zcash plan or top-up payment, written settled by the seed (src/economy/zcash-seed.ts). */
+  walletType: WalletType | "zcash";
   network: BitcoinNetwork;
   invoiceRef: string;
   amountSats: number;

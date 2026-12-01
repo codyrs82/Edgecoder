@@ -16,6 +16,7 @@ import type { EarningsSummary, FeePoolLockResult, ReservationLimits, ReserveResu
 import { assertLedgerNetwork, type LedgerNetworkCheck } from "./ledger-network.js";
 import { nextPlanExpiry, PLAN_BONUS_PREFIX, PLAN_GRANT_PREFIX, planExpirySql, planReturnSql, planSpendCtes, planSpendSql, type CreditBuckets } from "./plan-ledger.js";
 import type { ReconcileSnapshot, SolvencyInputs } from "../economy/payout-reconcile.js";
+import type { ZcashCreditWrite, ZcashIntentRow } from "../economy/zcash-seed.js";
 import { creditsToMsat, msatToCredits, payoutDebitTxId, payoutFeeExcessTxId, payoutRefundTxId, payoutSettlementRefundMsat, withdrawableMsat } from "../economy/payouts.js";
 import type { PayoutPauseState } from "../economy/payout-safeguards.js";
 import type { ReconcileInput } from "../ledger/reconcile.js";
@@ -2039,6 +2040,65 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
       );
       await client.query("COMMIT");
       return { status: "renewed", boughtCSats: Math.round((bought - amount) * 1e6) / 1e6, paidCSats: amount };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Zcash plans and top-ups (src/economy/zcash-seed.ts): the settled payment intents written for
+   * one Zcash invoice (ids `zcash:<invoiceId>:...`, wallet_type 'zcash').
+   */
+  async listZcashIntents(invoiceId: string): Promise<ZcashIntentRow[]> {
+    const like = `zcash:${invoiceId.replace(/[\\%_]/g, (c) => `\\${c}`)}:%`;
+    const r = await this.pool.query(
+      `SELECT intent_id, account_id, amount_sats, net_sats, quoted_credits::text AS q, COALESCE(tx_ref, '') AS tx_ref FROM payment_intents WHERE intent_id LIKE $1 AND wallet_type = 'zcash' ORDER BY created_at_ms, intent_id`,
+      [like]
+    );
+    return r.rows.map((row) => ({ intentId: String(row.intent_id), accountId: String(row.account_id), amountSats: Number(row.amount_sats), netSats: Number(row.net_sats), quotedCredits: Number(row.q), txRef: String(row.tx_ref) }));
+  }
+
+  /**
+   * Zcash: write an invoice's credits in one transaction under the account's credit lock. Each is a
+   * settled payment intent (insert once: ON CONFLICT DO NOTHING); a new top-up also gets its credit
+   * row (`zcash_credit:<intent>`, bought bucket) and, with a purchase fee, the fee-pool row as for
+   * Lightning. A plan payment quotes no cSats: /account/plan/grant grants against it. Returns the
+   * intent ids written now (a repeat writes nothing).
+   */
+  async recordZcashCredits(input: { accountId: string; coordinatorId: string; network: string; feePoolAccount: string; credits: ZcashCreditWrite[]; nowMs: number }): Promise<string[]> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, input.accountId]);
+      const written: string[] = [];
+      for (const c of input.credits) {
+        if (!c.intentId.startsWith("zcash:") || !(c.amountSats > 0) || !Number.isInteger(c.amountSats) || !Number.isInteger(c.netSats) || c.netSats < 0) throw new Error("invalid_zcash_credit");
+        const quoted = c.kind === "plan" ? 0 : c.netSats;
+        const ins = await client.query(
+          `INSERT INTO payment_intents (intent_id, account_id, coordinator_id, wallet_type, network, invoice_ref, amount_sats, coordinator_fee_bps, coordinator_fee_sats, net_sats, quoted_credits, status, created_at_ms, settled_at_ms, tx_ref)
+           VALUES ($1,$2,$3,'zcash',$4,$1,$5,$6,$7,$8,$9::numeric,'settled',$10,$10,$11) ON CONFLICT (intent_id) DO NOTHING`,
+          [c.intentId, input.accountId, input.coordinatorId, input.network, c.amountSats, c.feeBps, c.feeSats, c.netSats, quoted, input.nowMs, c.txRef]
+        );
+        if ((ins.rowCount ?? 0) === 0) continue;
+        written.push(c.intentId);
+        if (quoted > 0) {
+          await client.query(
+            `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms) VALUES ($1,$2,'earn',$3::numeric,$4,NULL,$5) ON CONFLICT (tx_id) DO NOTHING`,
+            [`zcash_credit:${c.intentId}`, input.accountId, quoted, `credit_purchase:${c.intentId}`, input.nowMs]
+          );
+        }
+        if (c.feeSats > 0) {
+          await client.query(
+            `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms, msat) VALUES ($1,$2,'earn',0,$3,NULL,$4,$5) ON CONFLICT (tx_id) DO NOTHING`,
+            [`purchase-fee:${c.intentId}`, input.feePoolAccount, `purchase_fee:${c.intentId}`, input.nowMs, c.feeSats * 1000]
+          );
+        }
+      }
+      await client.query("COMMIT");
+      return written;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;

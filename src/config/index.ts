@@ -10,6 +10,7 @@ import { allInOneConfigSchema, launcherConfigSchema } from "./all-in-one.js";
 import { anchorProxyConfigSchema } from "./anchor-proxy.js";
 import { ideProviderConfigSchema } from "./ide-provider.js";
 import { workerConfigSchema } from "./worker.js";
+import { zcashWalletConfigSchema } from "./zcash-wallet.js";
 
 /*
  * #15: every environment variable a service reads is declared in one of these schemas. Each
@@ -28,7 +29,8 @@ export const SERVICE_SCHEMAS = {
   worker: workerConfigSchema,
   "ide-provider": ideProviderConfigSchema,
   "all-in-one": allInOneConfigSchema,
-  launcher: launcherConfigSchema
+  launcher: launcherConfigSchema,
+  "zcash-wallet": zcashWalletConfigSchema
 } as const;
 
 export type ServiceName = keyof typeof SERVICE_SCHEMAS;
@@ -56,5 +58,6 @@ export {
   inferenceConfigSchema,
   launcherConfigSchema,
   portalConfigSchema,
-  workerConfigSchema
+  workerConfigSchema,
+  zcashWalletConfigSchema
 };

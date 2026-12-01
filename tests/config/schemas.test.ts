@@ -21,7 +21,8 @@ const REQUIRED: Record<ServiceName, Record<string, string>> = {
   worker: {},
   "ide-provider": {},
   "all-in-one": {},
-  launcher: {}
+  launcher: {},
+  "zcash-wallet": { ZCASH_WALLET_TOKEN: "z".repeat(32), ZCASH_WALLET_RPC_URL: "http://127.0.0.1:28232" }
 };
 
 const load = (service: ServiceName, env: Record<string, string>) => loadConfig(service, SERVICE_SCHEMAS[service], { ...REQUIRED[service], ...env });
@@ -245,6 +246,7 @@ function shippedEnv(file: string): Record<string, string> {
 
 const SHIPPED: [string, ServiceName[]][] = [
   ["deploy/fly/fly.anchor-proxy.toml", ["anchor-proxy"]],
+  ["deploy/fly/fly.zcash.toml", ["zcash-wallet"]],
   ["deploy/fly/fly.portal.toml", ["portal"]],
   ["deploy/fly/fly.seed-node.toml", ["all-in-one", "coordinator", "inference", "control-plane", "launcher"]],
   ["deploy/fly/fly.seed-eu.toml", ["all-in-one", "coordinator", "inference", "control-plane", "launcher"]],

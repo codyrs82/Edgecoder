@@ -102,9 +102,12 @@ order book and ledger plumbing); those are omitted here.
 | POST | `/portal/api/wallet/topup` | create a Lightning invoice to buy cSats |
 | GET | `/portal/api/wallet/topup/:intentId` | an invoice's state |
 | GET | `/portal/api/plans` | plans (`PLANS_ENABLED`): tiers with today's prices, the current plan, allowance left, renewal, notice, open invoices |
-| POST | `/portal/api/plans/buy` | `{ tier, cycle, consentImmediateSupply }`: a Lightning invoice (`qrSvg` too), or `{ scheduled }` for a change at the renewal. An invoice needs `consentImmediateSupply: true` (the checkout box, Terms section 4A), else 400 `consent_required` |
+| POST | `/portal/api/plans/buy` | `{ tier, cycle, consentImmediateSupply, rail? }`: a Lightning invoice (`qrSvg` too), `{ zcash, qrSvg }` with `rail: "zcash"` (`ZCASH_PAYMENTS_ENABLED`), or `{ scheduled }` for a change at the renewal. An invoice needs `consentImmediateSupply: true` (the checkout box, Terms section 4A), else 400 `consent_required` |
 | GET | `/portal/api/plans/purchase/:intentId` | a plan invoice's state; paid: the plan is applied |
 | POST | `/portal/api/plans/settings` | `{ autoRenew?, change?, cancel? }` |
+| GET | `/portal/api/zcash` | Zcash (`ZCASH_PAYMENTS_ENABLED`): whether it is on, and the account's recent Zcash invoices |
+| POST | `/portal/api/zcash/topup` | `{ usd }` (1 to 1,000): a Zcash invoice for bought cSats: address, ZEC amount, payment URI, `qrSvg`, valid 30 minutes |
+| GET | `/portal/api/zcash/invoices/:invoiceId` | a Zcash invoice's state (`waiting`, `partial`, `confirming`, `settled`, `underpaid`, `late`, `expired`), checked with the seed now |
 | GET | `/portal/api/keys` | list API keys (`eck_…`, prefix only) |
 | POST | `/portal/api/keys` | create an API key (shown once; needs the second factor when 2FA is on) |
 | DELETE | `/portal/api/keys/:keyId` | revoke an API key |

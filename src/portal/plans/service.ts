@@ -12,6 +12,7 @@
  */
 
 import type { KeyedRows } from "../cloud-failover/service.js";
+import type { ZcashInvoiceRecord, ZcashPayments } from "../zcash/service.js";
 import {
   applyPurchase,
   dueGrants,
@@ -56,6 +57,8 @@ export interface PlanServiceDeps {
   coord: PlanTransport;
   /** BTC price in USD now (the rate oracle the wallet shows), null when unknown or stale. */
   btcUsd: () => Promise<number | null>;
+  /** Zcash plan payments (ZCASH_PAYMENTS_ENABLED; src/portal/zcash/service.ts), null when off. */
+  zcash?: ZcashPayments | null;
   /** The renewal reminder by email (null: no mailer configured). */
   remind?: ((userId: string, message: { subject: string; line: string }) => Promise<void>) | null;
   now?: () => number;
@@ -64,8 +67,11 @@ export interface PlanServiceDeps {
 
 export const accountIdFor = (userId: string) => `acct-${userId}`;
 
+export type PlanRail = "lightning" | "zcash";
+
 export type BuyResult =
   | { ok: true; kind: "invoice"; purchase: PlanPurchase }
+  | { ok: true; kind: "zcash"; invoice: ZcashInvoiceRecord }
   | { ok: true; kind: "scheduled"; change: { tier: PlanTier; cycle: PlanCycle } }
   | { ok: false; status: number; error: string; message: string };
 
@@ -155,8 +161,9 @@ export class PlanService {
    * consent (Terms section 4A: start now, the 14-day withdrawal right lost once it starts); it is
    * kept on the purchase and then on the payment it funds.
    */
-  async buy(userId: string, tier: PlanTier, cycle: PlanCycle, consent?: PlanConsent | null): Promise<BuyResult> {
+  async buy(userId: string, tier: PlanTier, cycle: PlanCycle, consent?: PlanConsent | null, rail: PlanRail = "lightning"): Promise<BuyResult> {
     if (!this.d.enabled) return { ok: false, status: 404, error: "plans_off", message: "Plans aren't available yet." };
+    if (rail === "zcash" && !this.d.zcash?.enabled) return { ok: false, status: 404, error: "zcash_disabled", message: "Zcash payments aren't available yet." };
     const nowMs = this.now();
     const { state } = await this.state(userId);
     const cat = this.d.catalog;
@@ -174,19 +181,20 @@ export class PlanService {
     if (!consent) return { ok: false, status: 400, error: "consent_required", message: "Tick the box to start your plan now." };
     const btcUsd = await this.d.btcUsd().catch(() => null);
     if (!btcUsd) return { ok: false, status: 503, error: "price_unavailable", message: "The BTC price isn't available right now; try again soon." };
-    let purchase: Omit<PlanPurchase, "intentId" | "invoice" | "createdAtMs" | "expiresAtMs">;
-    if (term && rank(tier) > rank(term.tier) && nowMs < term.endMs) {
-      const q = upgradeQuote(cat, term, tier, btcUsd, nowMs);
-      if (!q || q.sats < 100) return { ok: false, status: 409, error: "nothing_to_pay", message: "Too little time is left in this term to upgrade; renew instead." };
-      purchase = { kind: "upgrade", tier, cycle, fromTier: term.tier, usd: q.usd, sats: q.sats, btcUsd, allowances: q.allowances, firstMonth: q.firstMonth };
-    } else if (term && tier === term.tier) {
-      if (nowMs < term.endMs - cat.reminderDays * 86_400_000) return { ok: false, status: 409, error: "already_on_plan", message: `You can renew from ${new Date(term.endMs - cat.reminderDays * 86_400_000).toISOString().slice(0, 10)}.` };
-      const usd = termPriceUsd(cat, tier, cycle);
-      purchase = { kind: "renew", tier, cycle, usd, sats: usdToSats(usd, btcUsd), btcUsd, allowances: termAllowances(cat, tier, cycle, btcUsd), firstMonth: 0 };
-    } else {
-      const usd = termPriceUsd(cat, tier, cycle);
-      purchase = { kind: term ? "renew" : "new", tier, cycle, usd, sats: usdToSats(usd, btcUsd), btcUsd, allowances: termAllowances(cat, tier, cycle, btcUsd), firstMonth: 0 };
+    const draft = this.draft(term, tier, cycle, btcUsd, nowMs);
+    if ("error" in draft) return { ok: false, ...draft };
+    if (rail === "zcash") {
+      // Priced in ZEC by the seed; the allowance follows the quote's BTC price (the USD price is the same).
+      const z = await this.d.zcash!.createInvoice(userId, "plan", draft.usd, (q) => {
+        const at = this.draft(term, tier, cycle, q.btcUsd, nowMs);
+        const base = "error" in at ? draft : at;
+        return { ...base, sats: q.sats, btcUsd: q.btcUsd, intentId: `zcash:${q.invoiceId}:plan`, invoice: q.address, createdAtMs: q.createdAtMs, expiresAtMs: q.expiresAtMs, consent };
+      });
+      if (!z.ok) return z;
+      this.d.log?.info({ userId, invoiceId: z.invoice.invoiceId, kind: draft.kind, tier, cycle, usd: draft.usd }, "plan_zcash_invoice_created");
+      return { ok: true, kind: "zcash", invoice: z.invoice };
     }
+    const purchase = draft;
     const r = await this.d.coord(accountIdFor(userId), "POST", "/account/plan/invoice", { amountSats: purchase.sats }).catch(() => ({ status: 502, json: { error: "coordinator_unreachable" } }));
     const j = (r.json ?? {}) as Json;
     if (r.status !== 200 || typeof j.intentId !== "string" || typeof j.invoice !== "string") {
@@ -196,6 +204,39 @@ export class PlanService {
     await this.mutate(userId, (s) => ({ ...s, purchases: [...s.purchases.filter((p) => nowMs - p.createdAtMs < PURCHASE_WATCH_MS), full].slice(-20) }));
     this.d.log?.info({ userId, intentId: full.intentId, kind: full.kind, tier, cycle, sats: full.sats }, "plan_invoice_created");
     return { ok: true, kind: "invoice", purchase: full };
+  }
+
+  /** What a plan costs now (a new term, a renewal or an upgrade), or why it can't be bought. */
+  private draft(term: PlanState["term"], tier: PlanTier, cycle: PlanCycle, btcUsd: number, nowMs: number): Omit<PlanPurchase, "intentId" | "invoice" | "createdAtMs" | "expiresAtMs"> | { status: number; error: string; message: string } {
+    const cat = this.d.catalog;
+    const rank = (t: PlanTier) => PLAN_TIERS.indexOf(t);
+    if (term && rank(tier) > rank(term.tier) && nowMs < term.endMs) {
+      const q = upgradeQuote(cat, term, tier, btcUsd, nowMs);
+      if (!q || q.sats < 100) return { status: 409, error: "nothing_to_pay", message: "Too little time is left in this term to upgrade; renew instead." };
+      return { kind: "upgrade", tier, cycle, fromTier: term.tier, usd: q.usd, sats: q.sats, btcUsd, allowances: q.allowances, firstMonth: q.firstMonth };
+    }
+    if (term && tier === term.tier) {
+      if (nowMs < term.endMs - cat.reminderDays * 86_400_000) return { status: 409, error: "already_on_plan", message: `You can renew from ${new Date(term.endMs - cat.reminderDays * 86_400_000).toISOString().slice(0, 10)}.` };
+      const usd = termPriceUsd(cat, tier, cycle);
+      return { kind: "renew", tier, cycle, usd, sats: usdToSats(usd, btcUsd), btcUsd, allowances: termAllowances(cat, tier, cycle, btcUsd), firstMonth: 0 };
+    }
+    const usd = termPriceUsd(cat, tier, cycle);
+    return { kind: term ? "renew" : "new", tier, cycle, usd, sats: usdToSats(usd, btcUsd), btcUsd, allowances: termAllowances(cat, tier, cycle, btcUsd), firstMonth: 0 };
+  }
+
+  /**
+   * A Zcash plan payment the seed wrote (src/portal/zcash/service.ts): start the plan as for a paid
+   * Lightning invoice, funded by `purchase.intentId` with `purchase.sats`, then grant what is due.
+   * Idempotent: a payment already funding the term (or the queued one) is not applied again.
+   */
+  async applyZcashPayment(userId: string, purchase: PlanPurchase): Promise<boolean> {
+    if (!this.d.enabled) return false;
+    const funded = (s: PlanState) => [s.term, s.next].some((t) => t?.fundings.some((f) => f.id === purchase.intentId));
+    const applied = await this.mutate(userId, (s) => (funded(s) ? null : applyPurchase(this.d.catalog, s, purchase, this.now())));
+    if (applied) this.d.log?.info({ userId, intentId: purchase.intentId, kind: purchase.kind, tier: purchase.tier, cycle: purchase.cycle }, "plan_purchase_applied");
+    const ok = applied !== null || funded((await this.state(userId)).state);
+    if (ok) await this.grantDue(userId);
+    return ok;
   }
 
   /** A plan invoice's state; once paid, the plan is applied (and its first month granted). */

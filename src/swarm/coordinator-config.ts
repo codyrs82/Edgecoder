@@ -379,6 +379,17 @@ export const coordinatorConfigSchema = z.object({
   ZCASHD_RPC_PASSWORD: z.string().optional(),
   ZCASH_MIN_CONFIRMATIONS: z.string().optional(),
   ZEC_USD: z.string().optional(),
+  // Zcash plans and top-ups (docs/plans-design.md "Built: step 4"; src/economy/zcash-seed.ts). Off
+  // by default. The wallet service (src/zcash-wallet/) runs on its own Fly app and holds a viewing key only.
+  ZCASH_PAYMENTS_ENABLED: envEnum(["on", "off"]).default("off"),
+  ZCASH_WALLET_URL: envUrl(),
+  ZCASH_WALLET_TOKEN: z.string().optional(),
+  ZCASH_PAYMENTS_CONFIRMATIONS: envInt(10, { min: 1, max: 1_000 }),
+  ZCASH_QUOTE_TTL_MS: envInt(1_800_000, { min: 60_000, max: 86_400_000 }),
+  ZCASH_TOLERANCE_BPS: envInt(100, { min: 0, max: 1_000 }),
+  /** JSON list of ZEC/USD sources ({ name, url, path }, two or more) replacing the defaults. */
+  ZCASH_PRICE_SOURCES_JSON: z.string().optional(),
+  ZCASH_TOPUP_MAX_USD: envInt(1_000, { min: 1, max: 100_000 }),
   LOCAL_MODEL_PROVIDER: z.enum(["edgecoder-local", "ollama-local"], { message: "must be edgecoder-local or ollama-local" }).default("edgecoder-local"),
   // Security research tier (docs/security-research-tier.md). RESTRICTED_MODELS_JSON is the operator's
   // list of restricted model tags, {"<tag>": "security_research"}; empty by default. A restricted model

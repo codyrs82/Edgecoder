@@ -38,6 +38,8 @@ export const CLOUD_WORKSPACE_BILLING_KEY_PREFIX = "cloudwsbill:";
 export const SHARE_INBOX_KEY_PREFIX = "shareinbox:";
 /** portal_onboarding rows keyed by this prefix + user id hold the account's plan (plans/service.ts, PR #745). */
 export const PLAN_KEY_PREFIX = "plan:";
+/** portal_onboarding rows keyed by this prefix + user id hold the account's Zcash invoices (zcash/service.ts). */
+export const ZCASH_KEY_PREFIX = "zcash:";
 /** portal_onboarding rows keyed by this prefix + user id hold a self-serve deletion: the emailed code, the schedule, the run (account-deletion.ts). */
 export const ACCOUNT_DELETION_KEY_PREFIX = "acctdel:";
 
@@ -46,7 +48,7 @@ export const ACCOUNT_DELETION_KEY_PREFIX = "acctdel:";
  * be added here and to USER_DELETE_PLAN (tests/portal/account-deletion-coverage.test.ts finds
  * every `*KEY_PREFIX = "..."` constant in src/ and fails until it is).
  */
-export const USER_KEYED_ROW_PREFIXES: readonly string[] = ["acctsec:", PENDING_BOTS_KEY_PREFIX, CLOUD_FAILOVER_KEY_PREFIX, SHARE_INBOX_KEY_PREFIX, CLOUD_WORKSPACE_BILLING_KEY_PREFIX, PLAN_KEY_PREFIX, ACCOUNT_DELETION_KEY_PREFIX];
+export const USER_KEYED_ROW_PREFIXES: readonly string[] = ["acctsec:", PENDING_BOTS_KEY_PREFIX, CLOUD_FAILOVER_KEY_PREFIX, SHARE_INBOX_KEY_PREFIX, CLOUD_WORKSPACE_BILLING_KEY_PREFIX, PLAN_KEY_PREFIX, ZCASH_KEY_PREFIX, ACCOUNT_DELETION_KEY_PREFIX];
 
 export type DeleteStep =
   | { table: string; column: string; by: "userId" | "email"; /** Keyed rows: the column holds `<keyPrefix><userId>`. */ keyPrefix?: string }
@@ -87,6 +89,7 @@ export const USER_DELETE_PLAN: readonly DeleteStep[] = [
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: SHARE_INBOX_KEY_PREFIX },
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: CLOUD_WORKSPACE_BILLING_KEY_PREFIX },
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: PLAN_KEY_PREFIX },
+  { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: ZCASH_KEY_PREFIX },
   // Last of the keyed rows: while it exists, a self-serve deletion is still running (account-deletion.ts).
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: ACCOUNT_DELETION_KEY_PREFIX },
   { table: "portal_withdraw_challenges", column: "user_id", by: "userId" },

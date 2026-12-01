@@ -77,6 +77,14 @@ export function bitcoinAddressQrSvg(address: string): string | null {
   );
 }
 
+/** A ZIP-321 payment URI for a shielded unified address (`zcash:u1...?amount=1.5`), or null. */
+const ZCASH_URI = /^zcash:(u1|utest1)[02-9ac-hj-np-z]{40,600}\?amount=\d{1,8}(\.\d{1,8})?$/;
+
+/** An SVG QR code for a Zcash payment URI (address and amount); null when the string is not one. */
+export function zcashUriQrSvg(uri: string): string | null {
+  return ZCASH_URI.test(uri) ? textQrSvg(uri) : null;
+}
+
 /** An SVG QR code for any short text (the otpauth:// URI an authenticator app scans when 2FA is set up). */
 export function textQrSvg(payload: string): string {
   const { size, d } = qrPath(payload);
