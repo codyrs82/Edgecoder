@@ -157,7 +157,7 @@ describe("cloud bots API", () => {
       expect(b).not.toContain(sealed!);
     }
     const bot = (await get("u1", `/portal/api/bots/cloud/${botId}`)).json().bot;
-    expect(bot.cloud.github).toEqual({ repo: "acme/site", hasToken: true, available: true, triggers: [{ id: "pr_opened", kind: "pr_opened", enabled: true }, { id: "issue_labeled", kind: "issue_labeled", enabled: true, label: "bot" }] });
+    expect(bot.cloud.github).toEqual({ repo: "acme/site", hasToken: true, connected: false, available: true, triggers: [{ id: "pr_opened", kind: "pr_opened", enabled: true }, { id: "issue_labeled", kind: "issue_labeled", enabled: true, label: "bot" }] });
     // Removing it.
     await post("u1", `/portal/api/bots/cloud/${botId}/commands`, { action: "update_settings", args: { github: { repo: "acme/site", token: null } } });
     expect(await store.getGithubTokenSealed(botId)).toBeNull();
