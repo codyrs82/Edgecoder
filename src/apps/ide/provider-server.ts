@@ -2022,9 +2022,12 @@ app.post("/v1/ide/web-chat", async (req, reply) => {
   });
   const lastUser = [...body.messages].reverse().find((m) => m.role === "user");
   const tracked = activity.begin({ kind: "chat", title: lastUser?.content ?? "", source: "EdgeCoder chat", model: chatModel });
+  // The reply's web calls as background tasks (the "N running tasks" link): `tasks` events.
+  const tasks = new TaskBoard();
   const sendEvent = (event: IdeStreamEvent): void => {
     tracked.event(event);
     if (!clientDisconnected) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    if (event.type !== "tasks" && tasks.apply(event) && !clientDisconnected) reply.raw.write(`data: ${JSON.stringify(tasksEvent(tasks))}\n\n`);
   };
   const abort = new AbortController();
   reply.raw.on("close", () => {

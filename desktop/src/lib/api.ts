@@ -678,7 +678,7 @@ export async function streamPortalChat(
    * The chat's Web toggle: the portal runs the web tool (Auto compute, which can call tools) and
    * sends status lines ("Searching the web…") and the web tool's total with the numbered sources.
    */
-  web?: { onStatus?: (message: string) => void; onWeb?: (event: Record<string, unknown>) => void; onWebOff?: (off: { reason: string; message: string }) => void },
+  web?: { onStatus?: (message: string) => void; onWeb?: (event: Record<string, unknown>) => void; onWebOff?: (off: { reason: string; message: string }) => void; onTasks?: (tasks: unknown, now: unknown) => void },
 ): Promise<void> {
   const streamStart = Date.now();
   let tokenCount = 0;
@@ -730,6 +730,8 @@ export async function streamPortalChat(
         }
         if (typeof chunk.status === "string") web?.onStatus?.(chunk.status);
         if (chunk.web && typeof chunk.web === "object") web?.onWeb?.(chunk.web);
+        // The reply's background tasks (its web calls), whole each time.
+        if (Array.isArray(chunk.tasks)) web?.onTasks?.(chunk.tasks, chunk.now);
         if (chunk.webOff && typeof chunk.webOff === "object") web?.onWebOff?.({ reason: String(chunk.webOff.reason ?? ""), message: String(chunk.webOff.message ?? "") });
 
         if (chunk.content) {
@@ -2475,6 +2477,15 @@ export const sessionTentacles = (id: string) =>
   fsCall<{ config: { enabled: boolean }; spentCSats: number; tentacles: import("./tentacles").TentacleItem[] }>("GET", `/v1/ide/sessions/${id}/tentacles`);
 export const tentacleCancel = (id: string, tid: string) => sessionPost<{ cancelled: boolean }>(id, `tentacles/${tid}/cancel`);
 export const tentacleMerge = (id: string, tid: string, approved: boolean) => sessionPost(id, `tentacles/${tid}/merge`, { approved });
+
+/**
+ * Background tasks of a session or a Code view chat (by its id; task-routes.ts): the list, one
+ * task with a helper's transcript lines, and stop (the same right as stopping the turn).
+ */
+export const listTasks = (id: string) => fsCall<{ tasks: unknown[]; now: number }>("GET", `/v1/ide/sessions/${id}/tasks`);
+export const taskDetail = (id: string, taskId: string) =>
+  fsCall<{ task: unknown; log: Array<{ at: number; text: string }>; now: number }>("GET", `/v1/ide/sessions/${id}/tasks/${encodeURIComponent(taskId)}`);
+export const stopTask = (id: string, taskId: string) => sessionPost<{ stopped: boolean }>(id, `tasks/${encodeURIComponent(taskId)}/stop`);
 
 /** A Code view chat as the provider mirrors it for your phone (POST /v1/ide/code-chats/sync, desktop-chats.ts). */
 export interface CodeChatSync {

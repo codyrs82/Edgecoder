@@ -12,7 +12,9 @@
   import CompactionNote from "./CompactionNote.svelte";
   import { createFollower, type FollowState } from "../lib/follow-bottom";
   import { isCompactCommand } from "../lib/compaction";
-  import { DESKTOP_CLIENT, followSession, getSession, sessionApprove, sessionApprovePlan, sessionCancel, sessionCompact, sessionSend, sessionSettings, sessionTentacles, sessionUnqueue, tentacleCancel, tentacleMerge } from "../lib/api";
+  import { DESKTOP_CLIENT, followSession, getSession, sessionApprove, sessionApprovePlan, sessionCancel, sessionCompact, sessionSend, sessionSettings, sessionTentacles, sessionUnqueue, stopTask, taskDetail, tentacleCancel, tentacleMerge } from "../lib/api";
+  import BackgroundTasks from "./BackgroundTasks.svelte";
+  import { applyTasksEvent, emptyTasks, parseTasks, type BackgroundTask, type TaskList } from "../lib/background-tasks";
   import PermissionModePicker from "./PermissionModePicker.svelte";
   import PlanApproval from "./PlanApproval.svelte";
   import { modeOption, isEngineMode, type EngineMode } from "../lib/permission-modes";
@@ -39,6 +41,8 @@
   let abort: AbortController | null = null;
   // Tentacles hook: the session's helper agents (TentacleTree).
   let tentacles = $state<TentacleState>(emptyTentacles());
+  // The session's background tasks (the "N running tasks" link): the snapshot, then `tasks` events.
+  let taskList = $state<TaskList>(emptyTasks());
   // Scroll (follow-bottom.ts): opens at the latest messages; follows a reply only while at the bottom.
   let follow = $state<FollowState>({ atBottom: true, unseen: false });
   const follower = createFollower((s) => (follow = s));
@@ -56,12 +60,14 @@
       if (ctl.signal.aborted) return;
       const fresh = view?.id !== snap.session.id;
       view = viewFromSnapshot(snap);
+      taskList = parseTasks((snap as { tasks?: unknown }).tasks);
       if (fresh) follower.reset();
       else scrollDown();
       void followSession(id, snap.seq, (e) => {
         if (!view || ctl.signal.aborted) return;
         view = applySessionEvent(view, e);
         if (e.type.startsWith("tentacle_")) tentacles = applyTentacleEvent(tentacles, e);
+        if (e.type === "tasks") taskList = applyTasksEvent(taskList, e);
         if (e.type === "agent" && (e.event as { type?: string }).type === "file_change") onFilesChanged?.();
         if (view.needsResync) void load(id);
         scrollDown();
@@ -105,6 +111,9 @@
     return act(() => sessionSend(sessionId, text));
   };
   const stop = () => act(() => sessionCancel(sessionId));
+  // A task's stop: the provider does what it means (one command, a helper, the reply for a web call).
+  const stopBackgroundTask = (t: BackgroundTask) => act(() => stopTask(sessionId, t.id));
+  const taskTranscript = async (t: BackgroundTask) => (await taskDetail(sessionId, t.id)).log;
   const unqueue = (id: string) => act(() => sessionUnqueue(sessionId, id));
   function approve(id: string, approved: boolean, always = false, forRun = false, session = false) {
     if (view?.streaming) view = { ...view, streaming: { ...view.streaming, toolEvents: markApproval(view.streaming.toolEvents, id, approved) } };
@@ -179,6 +188,7 @@
   </div>
 
   <div class="panel-input">
+    <BackgroundTasks list={taskList} onStop={stopBackgroundTask} loadTranscript={taskTranscript} />
     <ChatInput
       bind:this={chatInput}
       onSend={(t) => void send(t)}

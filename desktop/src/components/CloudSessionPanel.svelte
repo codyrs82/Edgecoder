@@ -8,6 +8,8 @@
   import { open as openUrl } from "@tauri-apps/plugin-shell";
   import { Cloud, GitBranch, Square } from "@lucide/svelte";
   import MarkdownRenderer from "./MarkdownRenderer.svelte";
+  import BackgroundTasks from "./BackgroundTasks.svelte";
+  import { emptyTasks } from "../lib/background-tasks";
   import { cloudSessionCommand, getCloudSnapshot, pullCodeCloudBranch } from "../lib/api";
   import { cloudBranchUrl, cloudErrorText, cloudStatusText, cloudWorkBranch, localCheckoutFor, type CloudSessionSummary, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { loadRecentProjects, projectName, projectRemote, tildePath } from "../lib/projects";
@@ -211,6 +213,8 @@
 
   {#if loadError}<p class="cs-error" role="alert">{loadError}</p>{/if}
   {#if sendError}<p class="cs-error" role="alert">{sendError}</p>{/if}
+  <!-- The cloud turn as a background task: its stop is the session's Stop. -->
+  {#if snap}<BackgroundTasks list={snap.tasks ?? emptyTasks()} onStop={() => stop()} />{/if}
   <form class="cs-composer" onsubmit={(e) => { e.preventDefault(); void send(); }}>
     <label class="visually-hidden" for="cloud-session-input">Message the session</label>
     <textarea id="cloud-session-input" rows="2" bind:value={draft} placeholder="Message the session in the cloud…" onkeydown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea>
