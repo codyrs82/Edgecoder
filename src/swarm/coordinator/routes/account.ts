@@ -8,9 +8,10 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   accruePricedJob,
+  creditBuckets,
   creditEngine,
   earnedMsat,
-  grantCreditsIdempotent,
+  grantRefundIdempotent,
   rewardAccountForAgent,
   spendCredits
 } from "../../../credits/store.js";
@@ -112,7 +113,7 @@ async function endReservation(id: string, reason: ReservationEndReason, atMs = D
       },
       { agentMsat, feeMsat }
     );
-    if ((r.refundMsat ?? 0) > 0) await grantCreditsIdempotent(r.accountId, msatToCSats(r.refundMsat!), `reservation_refund:${r.id}`, `reservation_refund:${r.id}`);
+    if ((r.refundMsat ?? 0) > 0) await grantRefundIdempotent(r.accountId, msatToCSats(r.refundMsat!), `reservation_refund:${r.id}`, `reservation_refund:${r.id}`, r.id);
   } catch (err) {
     app.log.error({ err, reservationId: r.id }, "reservation_settle_failed");
   }
@@ -146,6 +147,8 @@ export function registerAccountRoutes(app: CoordinatorApp): void {
     if ("error" in caller) return reply.code(caller.status).send({ error: caller.error });
     const accountId = caller.accountId;
     const balance = pgStore ? await pgStore.creditBalance(accountId) : creditEngine.balance(accountId);
+    // Plans (src/db/plan-ledger.ts): plan cSats (spent first, lapse) and bought cSats; cSats stays the total.
+    const buckets = await creditBuckets(accountId);
     const history = pgStore ? await pgStore.creditHistory(accountId) : creditEngine.history(accountId);
     // Routing-fee rows (an operator's share of the calls its coordinator routed) name that coordinator.
     const routingTasks = [...new Set(history.map((t) => (routingFeeTaskId(t.reason) ? t.relatedTaskId ?? routingFeeTaskId(t.reason)! : null)).filter((x): x is string => !!x))];
@@ -189,7 +192,7 @@ export function registerAccountRoutes(app: CoordinatorApp): void {
       });
     let networkAgents = 0;
     for (const cap of agentCapabilities.values()) if (now - cap.lastSeenMs < 2 * 60_000) networkAgents++;
-    return reply.send({ accountId, cSats: Number(balance.toFixed(3)), earnedSats: Math.floor((await earnedMsat(accountId)) / 1000), routingFeeSats, recent, machines, networkAgents, coordinator: { peerId: identity.peerId, url: COORDINATOR_PUBLIC_URL } });
+    return reply.send({ accountId, cSats: Number(balance.toFixed(3)), planCSats: Number(buckets.plan.toFixed(3)), boughtCSats: Number(buckets.bought.toFixed(3)), nextPlanExpiry: buckets.nextExpiry, earnedSats: Math.floor((await earnedMsat(accountId)) / 1000), routingFeeSats, recent, machines, networkAgents, coordinator: { peerId: identity.peerId, url: COORDINATOR_PUBLIC_URL } });
   });
 
   /** Your usage over the last N days: totals, per day, per model / class / source / placement, newest records. */

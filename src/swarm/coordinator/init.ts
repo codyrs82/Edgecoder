@@ -79,6 +79,7 @@ import { LEDGER_VERIFY_INTERVAL_MS, runLedgerVerifyTick } from "./ledger-verify.
 import { sweepGrants } from "./grants.js";
 import { restoreTaskBilling, sweepIdleTaskBilling, sweepTaskBilling } from "./billing-restore.js";
 import { TASK_BILLING_SWEEP_INTERVAL_MS } from "../billing-sweep.js";
+import { PLAN_EXPIRY_SWEEP_INTERVAL_MS } from "../../db/plan-ledger.js";
 
 /** Initialize coordinator background tasks, intervals, and peer mesh.
  *  Call after the Fastify server is listening (either standalone or unified mode). */
@@ -140,6 +141,16 @@ export async function initCoordinator(): Promise<void> {
       setInterval(() => {
         void sweepTaskBilling(storeRef).catch((error) => app.log.warn({ error: String(error) }, "task_billing_sweep_failed"));
       }, TASK_BILLING_SWEEP_INTERVAL_MS).unref?.();
+      // Plans: lapsed plan cSats of accounts that spend nothing go to network:plan_breakage (a spend
+      // expires its own account's first). Every seed runs it; per-account locks keep it exact.
+      setInterval(() => {
+        void storeRef
+          .sweepExpiredPlanCredits()
+          .then((r) => {
+            if (r.accounts > 0) app.log.info(r, "plan_credits_expired");
+          })
+          .catch((error) => app.log.warn({ error: String(error) }, "plan_expiry_sweep_failed"));
+      }, PLAN_EXPIRY_SWEEP_INTERVAL_MS).unref?.();
     };
     const startupDbInitTimeoutMs = 10_000;
     await Promise.race([

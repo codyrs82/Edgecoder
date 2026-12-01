@@ -40,6 +40,17 @@ WHERE d.refobjid = 'credit_transactions'::regclass
   AND v.oid <> d.refobjid;
 ```
 
+## Plans: `credit_transactions.bucket` and `expires_at_ms`
+
+| | |
+|---|---|
+| Statements | `ALTER TABLE credit_transactions ADD COLUMN IF NOT EXISTS bucket TEXT NOT NULL DEFAULT 'bought'`; `ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT`; `CREATE INDEX IF NOT EXISTS idx_credit_tx_plan ON credit_transactions (account_id) WHERE bucket = 'plan'` |
+| Table lock | The two columns are catalog-only changes (a constant default needs no rewrite on Postgres 11+): a brief `ACCESS EXCLUSIVE`. The index build takes a `SHARE` lock: writes of credits wait while it scans the table (reads do not). Expect about a second per few million rows. |
+| Data change | none: every existing row reads as `bought` (never expires); `expires_at_ms` is set only on plan grant rows written from now on. |
+| Rollback | `DROP INDEX idx_credit_tx_plan; ALTER TABLE credit_transactions DROP COLUMN expires_at_ms, DROP COLUMN bucket;` Only before any plan grant was written: afterwards the plan rows would count as bought cSats. |
+
+Rules in `src/db/plan-ledger.ts` and docs/economy-math.md ("Plan cSats and bought cSats").
+
 ## #153: `payment_intents.quoted_credits` to `NUMERIC(30, 6)`
 
 Same pattern as above: `ALTER TABLE payment_intents ALTER COLUMN quoted_credits TYPE NUMERIC(30, 6)

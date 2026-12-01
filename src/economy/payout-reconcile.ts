@@ -64,6 +64,12 @@ export interface ReconcileLedger {
 export interface SolvencyInputs {
   outstandingMsat: number;
   grantedMsat: number;
+  /**
+   * Plans (docs/plans-design.md): plan cSats granted with no sats behind them (the 5% bonus on a
+   * paid plan, and admin plan grants), `plan_bonus:` rows. EdgeCoder funds them from its revenue by
+   * design, so they always count as backing (unlike faucet grants on mainnet).
+   */
+  planGrantedMsat?: number;
 }
 
 /** On-chain inputs to reconciliation (src/swarm/coordinator/onchain.ts wires them). */
@@ -136,7 +142,7 @@ export interface ReconcileResult {
   status: "ok" | "alert" | "tripped" | "error" | "unsupported";
   checks: ReconcileCheck[];
   node?: { totalSats: number; onchainSats: number; channelLocalSats: number; channelPendingSats: number; payments: number; truncated: boolean };
-  ledger?: { outflowMsat: number; receivedMsat: number; liabilitiesMsat?: number; outstandingMsat?: number; grantedMsat?: number; solvencyGapMsat?: number };
+  ledger?: { outflowMsat: number; receivedMsat: number; liabilitiesMsat?: number; outstandingMsat?: number; grantedMsat?: number; planGrantedMsat?: number; solvencyGapMsat?: number };
   error?: string;
 }
 
@@ -238,7 +244,8 @@ export function evaluateReconciliation(input: {
   // until the owner corrects the data.
   if (input.solvency) {
     const grantsMsat = input.countGrantsAsBacking ? input.solvency.grantedMsat : 0;
-    const backingMsat = input.receivedMsat - input.outflowMsat + grantsMsat;
+    const planMsat = Math.max(0, input.solvency.planGrantedMsat ?? 0);
+    const backingMsat = input.receivedMsat - input.outflowMsat + grantsMsat + planMsat;
     const gap = input.solvency.outstandingMsat - backingMsat;
     const allowance = (input.solvencyAllowanceSats ?? 0) * 1000;
     checks.push({
@@ -246,8 +253,8 @@ export function evaluateReconciliation(input: {
       ok: gap <= tol + allowance,
       pauses: true,
       detail: input.countGrantsAsBacking
-        ? `cSats outstanding ${input.solvency.outstandingMsat} msat; received - paid out + granted = ${backingMsat} msat${allowance ? ` (allowance ${allowance} msat)` : ""}`
-        : `cSats outstanding ${input.solvency.outstandingMsat} msat; received - paid out = ${backingMsat} msat (faucet grants ${input.solvency.grantedMsat} msat not counted)${allowance ? ` (allowance ${allowance} msat)` : ""}`,
+        ? `cSats outstanding ${input.solvency.outstandingMsat} msat; received - paid out + granted = ${backingMsat} msat${planMsat ? ` (plan bonuses ${planMsat} msat included)` : ""}${allowance ? ` (allowance ${allowance} msat)` : ""}`
+        : `cSats outstanding ${input.solvency.outstandingMsat} msat; received - paid out${planMsat ? " + plan bonuses" : ""} = ${backingMsat} msat (faucet grants ${input.solvency.grantedMsat} msat not counted)${allowance ? ` (allowance ${allowance} msat)` : ""}`,
       msat: Math.max(0, gap)
     });
   }
@@ -367,7 +374,7 @@ export class PayoutReconciler {
           payments: list.payments.length,
           truncated: list.truncated
         },
-        ledger: { outflowMsat, receivedMsat, liabilitiesMsat, outstandingMsat: solvency?.outstandingMsat, grantedMsat: solvency?.grantedMsat, solvencyGapMsat: solvency ? solvency.outstandingMsat - (receivedMsat - outflowMsat + (this.d.config.countGrantsAsBacking ? solvency.grantedMsat : 0)) : undefined }
+        ledger: { outflowMsat, receivedMsat, liabilitiesMsat, outstandingMsat: solvency?.outstandingMsat, grantedMsat: solvency?.grantedMsat, planGrantedMsat: solvency?.planGrantedMsat, solvencyGapMsat: solvency ? solvency.outstandingMsat - (receivedMsat - outflowMsat + (this.d.config.countGrantsAsBacking ? solvency.grantedMsat : 0) + Math.max(0, solvency.planGrantedMsat ?? 0)) : undefined }
       };
     } catch (err) {
       result = { atMs: now, status: "error", checks: [], error: err instanceof Error ? err.message : String(err) };

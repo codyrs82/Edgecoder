@@ -1,6 +1,7 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
+import { randomUUID } from "node:crypto";
 import { tokenSet, matchesTokenSet } from "../common/token-rotation.js";
 import { socketAddressOf } from "../common/admin-origin.js";
 import { faucetAllowed } from "../economy/faucet-policy.js";
@@ -591,9 +592,37 @@ app.get("/credits/:accountId/balance", async (req, reply) => {
   if (!authorizeAdmin(req as any, reply)) return;
   const params = z.object({ accountId: z.string() }).parse(req.params);
   if (pgStore) {
-    return reply.send({ accountId: params.accountId, balance: await pgStore.creditBalance(params.accountId) });
+    // Plans: plan and bought cSats (src/db/plan-ledger.ts); `balance` stays the total.
+    const buckets = await pgStore.creditBuckets(params.accountId);
+    return reply.send({ accountId: params.accountId, balance: await pgStore.creditBalance(params.accountId), planCSats: buckets.plan, boughtCSats: buckets.bought, nextPlanExpiry: buckets.nextExpiry });
   }
   return reply.send({ accountId: params.accountId, balance: creditEngine.balance(params.accountId) });
+});
+
+/**
+ * Plans rollout (docs/plans-design.md, step 1): grant plan cSats to an account by hand (the owner's
+ * test accounts). Spent before bought cSats, they lapse after `expiresInDays` (default 60: a
+ * 30-day period plus one rollover) to network:plan_breakage. Idempotent on `key`. No sats are
+ * behind an admin grant: it is written as a plan_bonus row (counted as plan bonuses by the solvency
+ * check). Postgres only.
+ */
+app.post("/credits/:accountId/plan-grant", async (req, reply) => {
+  if (!authorizeAdmin(req as any, reply)) return;
+  if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
+  const params = z.object({ accountId: z.string().min(3).max(200) }).parse(req.params);
+  const parsed = z
+    .object({
+      credits: z.number().positive().max(1_000_000),
+      expiresInDays: z.number().int().min(1).max(400).default(60),
+      key: z.string().min(1).max(120).regex(/^[A-Za-z0-9._:-]+$/).optional()
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) return reply.code(400).send({ error: "invalid_plan_grant", detail: "credits: 0 < n <= 1,000,000; expiresInDays: 1..400; key: [A-Za-z0-9._:-]" });
+  const now = Date.now();
+  const key = `admin:${params.accountId}:${parsed.data.key ?? randomUUID()}`;
+  const r = await pgStore.grantPlanCredits({ accountId: params.accountId, key, paidCredits: 0, bonusCredits: parsed.data.credits, expiresAtMs: now + parsed.data.expiresInDays * 86_400_000, nowMs: now });
+  const buckets = await pgStore.creditBuckets(params.accountId);
+  return reply.send({ status: r.status, key, grantedCSats: r.credits, planCSats: buckets.plan, boughtCSats: buckets.bought, totalCSats: buckets.total, nextPlanExpiry: buckets.nextExpiry });
 });
 
 app.get("/credits/:accountId/history", async (req, reply) => {
