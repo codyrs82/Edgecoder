@@ -116,6 +116,10 @@ struct Conversation: Codable, Identifiable, Equatable {
     var synced: Bool?
     /// A desktop chat's project folder (its Code view works there).
     var projectRoot: String?
+    /// Archived here or in another app (the web's and the Mac's Archive): listed under "Archived chats".
+    var archived: Bool?
+    /// Made on the web (or on a Mac through the web chat) and pulled from your account.
+    var fromWeb: Bool?
 
     enum Source: String, Codable {
         case chat

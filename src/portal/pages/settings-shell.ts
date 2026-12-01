@@ -16,10 +16,13 @@ import { CSP_NONCE } from "../csp-nonce.js";
  * /portal/settings/; Getting started is the guide at /portal/welcome (welcome.ts); Network (settings-world.ts) is the world view for everyone. Admin is revealed client-side for system admins only; its APIs enforce
  * authorization server-side.
  */
-export type SettingsSection = "welcome" | "general" | "profile" | "plan" | "plans" | "usage" | "compute" | "tools" | "nodes" | "tax" | "install" | "admin" | "revenue" | "network" | "world" | "social";
+export type SettingsSection = "welcome" | "dashboard" | "reviews" | "general" | "profile" | "plan" | "plans" | "usage" | "compute" | "tools" | "nodes" | "tax" | "install" | "admin" | "revenue" | "network" | "world" | "social";
 
 export const SETTINGS_NAV: Array<{ key: SettingsSection; label: string; icon: string; href: string; adminOnly?: boolean }> = [
   { key: "welcome", label: "Getting started", icon: "check", href: "/portal/welcome" },
+  // Overview and Reviews have their own pages; they are listed here (and in the account menu), never in the app's sidebar (layout.ts).
+  { key: "dashboard", label: "Overview", icon: "dashboard", href: "/portal/dashboard" },
+  { key: "reviews", label: "Reviews", icon: "reviews", href: "/portal/reviews" },
   { key: "general", label: "General", icon: "layers", href: "/portal/settings#general" },
   { key: "profile", label: "Profile", icon: "user", href: "/portal/settings#profile" },
   { key: "plan", label: "Wallet", icon: "wallet", href: "/portal/settings/plan" },

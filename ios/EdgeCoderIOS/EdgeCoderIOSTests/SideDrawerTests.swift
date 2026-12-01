@@ -83,7 +83,7 @@ final class SideDrawerTests: XCTestCase {
             convo("An editor file", hoursAgo: 2, source: .editor),
         ])
         let sections = src.sections(matching: "")
-        XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday", "Earlier"])
+        XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday", "Previous 7 days", "Older"])
         XCTAssertEqual(sections.flatMap(\.rows).map(\.title),
                        ["Fix the build", "Yesterday chat", "Earlier this week", "Last month", "Old one"],
                        "chat conversations only, newest first")
@@ -154,7 +154,7 @@ final class SideDrawerTests: XCTestCase {
         XCTAssertNil(TabRailLayout.sideColumn(insets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62), verticalSizeClass: .regular))
     }
 
-    func testRecencyGroupsAreTodayYesterdayEarlier() {
+    func testRecencyGroupsMatchTheWebAndTheMac() {
         let cal = Calendar(identifier: .gregorian)
         let rows = [
             DrawerRow(id: "a", title: "a", subtitle: nil, date: now.addingTimeInterval(-60)),
@@ -163,7 +163,7 @@ final class SideDrawerTests: XCTestCase {
             DrawerRow(id: "d", title: "d", subtitle: nil, date: nil),
         ]
         let sections = DrawerRecency.sections(rows, now: now, calendar: cal)
-        XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday", "Earlier"])
+        XCTAssertEqual(sections.map(\.title), ["Today", "Yesterday", "Older"])
         XCTAssertEqual(sections.last?.rows.map(\.id), ["c", "d"])
     }
 }

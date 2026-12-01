@@ -10,6 +10,10 @@ struct RootTabView: View {
     @EnvironmentObject private var networkStatus: NetworkStatusStore
     @EnvironmentObject private var shareInbox: ShareInbox
     @State private var selectedTab: AppTab = .chat
+    /// The account's bits for the drawer (the Bits tab loads its own fuller list).
+    @StateObject private var accountBits = AccountBitsStore()
+    @StateObject private var bitsRouter = BitsRouter()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showLoginSheet = false
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -41,6 +45,8 @@ struct RootTabView: View {
                 .tabItemFor(.network, hidingBar: rail != nil)
         }
         .environment(\.selectAppTab) { tab in selectedTab = tab }
+        .environmentObject(accountBits)
+        .environmentObject(bitsRouter)
         .background(
             GeometryReader { g in
                 Color.clear
@@ -94,10 +100,21 @@ struct RootTabView: View {
             // Chat sync follows who is signed in: started for the account, stopped signed out.
             if let userId = sessionStore.user?.userId {
                 await conversationSync.start(userId: userId)
+                await accountBits.refresh()
             } else {
                 conversationSync.stop()
+                accountBits.clear()
                 // Unlocked end-to-end chat keys are forgotten (the device key stays in the keychain).
                 ChatE2EClient.shared.unload()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Back in the foreground: chats and bits made or changed on the web or a Mac meanwhile
+            // (the drawer and the Bits tab also refresh on open and on pull to refresh).
+            guard phase == .active, sessionStore.user != nil else { return }
+            Task {
+                await conversationSync.pullAll()
+                await accountBits.refresh()
             }
         }
         .onChange(of: shareInbox.deliveries) { _, _ in

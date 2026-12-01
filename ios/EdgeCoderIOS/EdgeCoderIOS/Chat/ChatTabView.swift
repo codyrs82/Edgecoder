@@ -16,6 +16,9 @@ struct ChatTabView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var networkStatus: NetworkStatusStore
     @EnvironmentObject private var shareInbox: ShareInbox
+    @EnvironmentObject private var accountBits: AccountBitsStore
+    @EnvironmentObject private var bitsRouter: BitsRouter
+    @Environment(\.selectAppTab) private var selectAppTab
 
     @AppStorage(WorkspaceMode.storageKey) private var mode: WorkspaceMode = WorkspaceMode.defaultValue
     @StateObject private var drawer = SideDrawerState()
@@ -105,6 +108,14 @@ struct ChatTabView: View {
             #endif
             if !drawer.isPersistent { drawer.open() }
         }
+        .task(id: drawer.isShowing && sessionStore.isAuthenticated) {
+            // While the list shows: the account's bits now and every 30 s (the web's sidebar polls the same).
+            guard drawer.isShowing, sessionStore.isAuthenticated else { return }
+            while !Task.isCancelled {
+                await accountBits.refresh()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
         .onChange(of: activeChatId) { _, id in chatSource.selectedId = id }
         .onChange(of: codePath) { _, path in
             if case .session(let a, let s)? = path.last(where: { if case .session = $0 { return true } else { return false } }) {
@@ -180,6 +191,7 @@ struct ChatTabView: View {
                 mode: $mode,
                 showsNewButton: !drawer.isPersistent,
                 onClose: closeAction,
+                accessory: bitsSection,
                 onSelect: { id in
                     chatCommand = .select(id)
                     drawer.didSelect()
@@ -196,6 +208,7 @@ struct ChatTabView: View {
                 mode: $mode,
                 showsNewButton: !drawer.isPersistent,
                 onClose: closeAction,
+                accessory: bitsSection,
                 onSelect: { id in
                     if let r = CodeDrawerSource.parse(id) {
                         codePath = [.session(agentId: r.agentId, sessionId: r.sessionId)]
@@ -209,6 +222,24 @@ struct ChatTabView: View {
                 footer: { drawerFooter }
             )
         }
+    }
+
+    /// Bits (with +) in the drawer, as in the web's and the Mac's sidebar; they open on the Bits tab.
+    private var bitsSection: AnyView? {
+        guard sessionStore.isAuthenticated else { return nil }
+        return AnyView(DrawerBitsSection(
+            store: accountBits,
+            onOpen: { row in
+                if let agent = row.agentId { bitsRouter.open = .init(agentId: agent, botId: row.botId, title: row.name) }
+                drawer.didSelect()
+                selectAppTab(.bots)
+            },
+            onNew: {
+                bitsRouter.openNew = true
+                drawer.didSelect()
+                selectAppTab(.bots)
+            }
+        ))
     }
 
     /// The overlay drawer covers the whole screen, so it carries its own close button.

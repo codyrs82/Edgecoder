@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { registerPortalPages } from "../../src/portal/pages/index.js";
+import { SIDEBAR_FORBIDDEN_LABELS } from "../../src/portal/pages/layout.js";
 
 // The portal is laid out like the desktop app: the sidebar holds New chat, Search, a short primary
 // list and recent chats; everything about the account and the economy lives in Settings, reached
@@ -24,22 +25,39 @@ function accountMenu(html: string): string {
 }
 
 describe("portal navigation like the desktop app", () => {
-  it("keeps the sidebar to the Chat / Code switch, New chat, Search, Compute, Connect your tools, Overview, Reviews and recent chats", async () => {
-    for (const url of ["/portal/dashboard", "/portal/reviews"]) {
+  // Owner (2026-12-01): "these settings items should not be in this menu". The sidebar is the Chat /
+  // Code switch, New chat, Search, Bits (with +), chats by date and Archived chats; the same on the
+  // Mac (desktop ConversationSidebar.svelte) and the iPhone (ConversationSidebar.swift).
+  it("keeps the sidebar to the Chat / Code switch, New chat, Search, Bits, recent chats and Archived chats", async () => {
+    for (const url of ["/portal/dashboard", "/portal/reviews", "/portal/chat", "/portal/bots"]) {
       const nav = sidebar(await page(url));
-      expect(nav, url).toContain('id="newChatBtn" href="/portal/chat?new=1"');
+      expect(nav, url).toMatch(/id="newChatBtn"/);
       expect(nav, url).toContain('id="sidebarSearchBtn"');
       expect(nav, url).toContain('id="convSearch"');
       expect(nav, url).toContain('id="convList"');
-      for (const href of ["/portal/chat", "/portal/settings/compute", "/portal/settings#tools", "/portal/dashboard", "/portal/reviews"]) expect(nav, `${url} ${href}`).toContain(`href="${href}"`);
-      // The desktop's Chat sidebar order (ConversationSidebar.svelte); Reviews is web-only, last.
-      const order = ["Compute", "Connect your tools", "Overview", "Reviews"].map((l) => nav.indexOf(`<span class="nav-label">${l}</span>`));
-      expect(order.every((i) => i >= 0), url).toBe(true);
-      expect(order).toEqual([...order].sort((a, b) => a - b));
-      // Moved out of the sidebar into Settings.
-      for (const gone of ["/portal/market", "/portal/wallet", "/portal/download", 'href="/portal/settings"', "Documentation", "nav-group-label\">Economy"]) {
+      expect(nav, url).toContain('id="botNavList"');
+      expect(nav, url).toContain('id="bitsAddBtn"');
+      // No settings page in the sidebar.
+      for (const label of SIDEBAR_FORBIDDEN_LABELS) expect(nav, `${url} ${label}`).not.toContain(`<span class="nav-label">${label}</span>`);
+      for (const gone of ["/portal/settings/compute", "/portal/settings#tools", 'href="/portal/dashboard"', 'href="/portal/reviews"', "/portal/market", "/portal/wallet", "/portal/download", 'href="/portal/settings"', "Documentation", "nav-group-label\">Economy"]) {
         expect(nav, `${url} ${gone}`).not.toContain(gone);
       }
+    }
+  });
+
+  it("keeps Compute, Connect your tools, Overview and Reviews reachable from the account menu and Settings", async () => {
+    const menu = accountMenu(await page("/portal/dashboard"));
+    for (const [label, href] of [["Overview", "/portal/dashboard"], ["Reviews", "/portal/reviews"], ["Compute", "/portal/settings/compute"], ["Connect your tools", "/portal/settings#tools"]]) {
+      expect(menu, label).toContain(`href="${href}"`);
+      expect(menu, label).toContain(`<span>${label}</span>`);
+    }
+    // The Reviews count moved with it.
+    expect(menu).toContain('id="reviewsBadge"');
+    const settings = await page("/portal/settings");
+    const at = settings.indexOf('<nav class="sidebar-nav settings-sidebar"');
+    const nav = settings.slice(at, settings.indexOf("</nav>", at));
+    for (const [key, href] of [["dashboard", "/portal/dashboard"], ["reviews", "/portal/reviews"], ["compute", "/portal/settings/compute"], ["tools", "/portal/settings#tools"]]) {
+      expect(nav, key).toContain(`href="${href}" data-section="${key}"`);
     }
   });
 
@@ -78,6 +96,8 @@ describe("portal navigation like the desktop app", () => {
     const menu = accountMenu(html);
     expect(menu).toContain('id="accountMenuEmail"');
     const expected: Array<[string, string]> = [
+      ["Overview", "/portal/dashboard"],
+      ["Reviews", "/portal/reviews"],
       ["Profile", "/portal/settings#profile"],
       ["Wallet", "/portal/settings/plan"],
       ["Usage", "/portal/settings#usage"],
@@ -91,7 +111,7 @@ describe("portal navigation like the desktop app", () => {
     expect(menu).toMatch(/target="_blank" rel="noreferrer">.*?<span>Docs<\/span>/);
     expect(menu).toContain('id="logoutBtn"');
     // Labels appear in the desktop's order.
-    const order = ["Profile", "Wallet", "Usage", "Compute", "Connect your tools", "Install agent", "Settings", "Admin", "Docs", "Log out"].map((l) => menu.indexOf(`<span>${l}</span>`));
+    const order = ["Overview", "Reviews", "Profile", "Wallet", "Usage", "Compute", "Connect your tools", "Install agent", "Settings", "Admin", "Docs", "Log out"].map((l) => menu.indexOf(`<span>${l}</span>`));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
@@ -114,6 +134,8 @@ describe("portal navigation like the desktop app", () => {
     const start = html.indexOf('<nav class="sidebar-nav settings-sidebar"');
     const nav = html.slice(start, html.indexOf("</nav>", start));
     const sections: Array<[string, string]> = [
+      ["dashboard", "/portal/dashboard"],
+      ["reviews", "/portal/reviews"],
       ["general", "/portal/settings#general"],
       ["profile", "/portal/settings#profile"],
       ["plan", "/portal/settings/plan"],

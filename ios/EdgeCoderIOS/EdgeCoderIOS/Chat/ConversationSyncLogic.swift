@@ -144,14 +144,23 @@ enum ConversationSyncLogic {
         return m
     }
 
+    /// Conversations on the portal that a chat here already runs through under another id (a web
+    /// chat made before sync, or with end-to-end encryption on): never listed a second time.
+    static func portalRunIds(_ conversations: [Conversation]) -> Set<String> {
+        Set(conversations.compactMap { c in c.portalConversationId.flatMap { $0 == c.id ? nil : $0 } })
+    }
+
     /// A chat in the index, as this phone lists it before its messages are fetched (or the local
-    /// one with the index's title and time). Nil: not one to list (made in the web app, or another
-    /// account's). `changed`: the conversation needs writing.
-    static func applyIndex(_ head: SyncHead, local: Conversation?, record: ConversationSyncRecord?, userId: String) -> (conversation: Conversation, record: ConversationSyncRecord, changed: Bool)? {
-        guard let source = head.source, source == "chat" || source == "editor" else { return nil }
+    /// one with the index's title, time and archived state). Nil: not one to list (another
+    /// account's, or made on the web while `takeWebChats` is off). Chats made on the web (no
+    /// source) are listed as Chat chats, as on the Mac (desktop/src/lib/chat-cloud.ts): continuing
+    /// one here writes to the same chat on the account. `changed`: the conversation needs writing.
+    static func applyIndex(_ head: SyncHead, local: Conversation?, record: ConversationSyncRecord?, userId: String, takeWebChats: Bool = false) -> (conversation: Conversation, record: ConversationSyncRecord, changed: Bool)? {
+        guard let source = head.source ?? (takeWebChats ? "chat" : nil), source == "chat" || source == "editor" else { return nil }
         if let record, record.userId != userId { return nil }
         var rec = record ?? ConversationSyncRecord(conversationId: head.conversationId, userId: userId)
         rec.serverUpdatedAtMs = max(rec.serverUpdatedAtMs ?? 0, head.updatedAtMs)
+        let archived: Bool? = head.archivedAtMs != nil ? true : nil
         guard var c = local else {
             var stub = Conversation(
                 id: head.conversationId,
@@ -162,10 +171,14 @@ enum ConversationSyncLogic {
                 messages: []
             )
             stub.synced = true
+            stub.archived = archived
+            if head.source == nil { stub.fromWeb = true }
             rec.title = head.title
             return (stub, rec, true)
         }
         var changed = false
+        // Archived (or restored) in any app: the portal's flag wins (archiving isn't a message change).
+        if c.archived != archived { c.archived = archived; changed = true }
         if !head.title.isEmpty, head.title != c.title, rec.title == nil || c.title == rec.title || c.title == defaultTitle {
             c.title = head.title
             changed = true

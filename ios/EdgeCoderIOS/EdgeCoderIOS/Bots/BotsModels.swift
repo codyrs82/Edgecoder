@@ -247,6 +247,9 @@ struct BotsListResponse: Decodable {
     let canCreate: Bool?
     /// Cloud bot features on this portal (absent: no cloud bots, or an older portal).
     let cloud: CloudFeatures?
+    /// Bits a Mac's desktop app reports itself (src/portal/desktop-bits.ts) that no relay lists:
+    /// shown "On <Mac>" and read-only, as on the web. Absent on an older portal.
+    var desktopBits: [DesktopBit]? = nil
 
     struct CloudFeatures: Decodable, Equatable {
         /// GitHub repositories and triggers can be used by cloud bots (the token store is set up).

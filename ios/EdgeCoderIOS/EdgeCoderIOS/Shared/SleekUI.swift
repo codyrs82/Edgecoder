@@ -275,12 +275,15 @@ struct InboxRow<Avatar: View>: View {
     var time: String?
     /// A short accent note on the right ("2 to approve").
     var badge: String?
+    /// A small outlined pill before the line ("Cloud": the web's and the Mac's cloud-bit pill).
+    var tag: String? = nil
+    var avatarSize: CGFloat = 52
     @ViewBuilder var avatar: () -> Avatar
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
             avatar()
-                .frame(width: 52, height: 52)
+                .frame(width: avatarSize, height: avatarSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -297,7 +300,15 @@ struct InboxRow<Avatar: View>: View {
                             .layoutPriority(1)
                     }
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: tag == nil ? 8 : 5) {
+                    if let tag {
+                        Text(tag)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Theme.textSecondary)
+                            .padding(.horizontal, 5)
+                            .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 1))
+                            .layoutPriority(1)
+                    }
                     if let preview {
                         Text(preview)
                             .font(.subheadline)

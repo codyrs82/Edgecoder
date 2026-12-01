@@ -7,6 +7,11 @@ struct BotsView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @State private var machines: [BotMachine] = []
     @State private var bots: [BotSummary] = []
+    /// Bits a Mac's desktop app reported (no relay lists them): "On <Mac>", read-only, as on the web.
+    @State private var macSections: [(id: String, machineName: String, bits: [DesktopBit])] = []
+    @EnvironmentObject private var bitsRouter: BitsRouter
+    /// A bit opened from the drawer's Bits list.
+    @State private var routed: BitsRouter.Route?
     @State private var loading = false
     @State private var error = ""
     @State private var loaded = false
@@ -30,7 +35,7 @@ struct BotsView: View {
                     Text("Sign in to see your bits.").foregroundColor(Theme.textSecondary)
                 } else if !error.isEmpty {
                     Text(error).foregroundColor(Theme.red)
-                } else if loaded && bots.isEmpty {
+                } else if loaded && bots.isEmpty && macSections.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("No bits yet").font(.headline).foregroundColor(Theme.textPrimary)
                         Text("Tap + to create one.").font(.footnote).foregroundColor(Theme.textSecondary)
@@ -61,6 +66,18 @@ struct BotsView: View {
                         }
                     } header: {
                         Label("Cloud", systemImage: "cloud").botSectionHeader()
+                    }
+                }
+                // The account's Macs that report their bits themselves (desktop 1.4.98+): the same rows
+                // as the web's Bits page and sidebar. Read-only here: you talk to them on that Mac.
+                ForEach(macSections, id: \.id) { mac in
+                    Section {
+                        ForEach(mac.bits) { b in
+                            ReportedBitRow(bit: b)
+                                .botRowStyle()
+                        }
+                    } header: {
+                        Label("On \(mac.machineName)", systemImage: "laptopcomputer").botSectionHeader()
                     }
                 }
                 ForEach(machines.filter { $0.agentId != BotTarget.cloudId }) { m in
@@ -105,6 +122,12 @@ struct BotsView: View {
             }
             .refreshable { await load() }
             .task(id: sessionStore.isAuthenticated) { await load() }
+            .navigationDestination(item: $routed) { r in
+                BotDetailView(agentId: r.agentId, botId: r.botId, title: r.title) { Task { await load() } }
+            }
+            .onAppear { takeRoute() }
+            .onChange(of: bitsRouter.openNew) { _, _ in takeRoute() }
+            .onChange(of: bitsRouter.open) { _, _ in takeRoute() }
             .navigationDestination(isPresented: $fixtureDetail) {
                 BotDetailView(agentId: BotTarget.cloudId, botId: "b-brief", title: "Daily Briefing")
             }
@@ -115,20 +138,34 @@ struct BotsView: View {
         }
     }
 
+    /// The drawer asked for the New bit form or one bit.
+    private func takeRoute() {
+        if bitsRouter.openNew {
+            bitsRouter.openNew = false
+            if signedIn { showNew = true }
+        }
+        if let r = bitsRouter.open {
+            bitsRouter.open = nil
+            routed = r
+        }
+    }
+
     private func load() async {
         if BitsFixture.isEnabled, let r = BitsFixture.list {
             machines = r.machines; bots = r.bots; pending = r.pending ?? []
+            macSections = AccountBits.macSections(r)
             cloudTarget = r.cloudTarget; machineTargets = r.machineTargets; cloudGitHub = r.cloudGitHub
             loaded = true
             return
         }
-        guard sessionStore.isAuthenticated else { machines = []; bots = []; pending = []; cloudTarget = nil; machineTargets = []; return }
+        guard sessionStore.isAuthenticated else { machines = []; bots = []; macSections = []; pending = []; cloudTarget = nil; machineTargets = []; return }
         loading = true
         defer { loading = false; loaded = true }
         do {
             let r: BotsListResponse = try await APIClient.shared.request(baseURL: portal, path: "/portal/api/bots")
             machines = r.machines.sorted { ($0.online ? 0 : 1, $0.machineName) < ($1.online ? 0 : 1, $1.machineName) }
             bots = r.bots
+            macSections = AccountBits.macSections(r)
             pending = r.pending ?? []
             cloudTarget = r.cloudTarget
             machineTargets = r.machineTargets
@@ -184,7 +221,8 @@ private struct BotRow: View {
             preview: preview,
             previewColor: bot.isPaused ? Theme.yellow : Theme.textSecondary,
             time: lastAt.map { InboxRow<EmptyView>.timeLabel($0) },
-            badge: bot.pending.flatMap { $0.isEmpty ? nil : "\($0.count) to approve" }
+            badge: bot.pending.flatMap { $0.isEmpty ? nil : "\($0.count) to approve" },
+            tag: bot.isCloud ? "Cloud" : nil
         ) {
             BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
                 .overlay(alignment: .bottomTrailing) {
@@ -195,6 +233,30 @@ private struct BotRow: View {
                 }
         }
         .accessibilityValue(bot.isCloud ? "Cloud" : "")
+    }
+}
+
+/// A bit its Mac's desktop app reported (no relay lists it): the same row, its Mac's own line. Read-only.
+private struct ReportedBitRow: View {
+    let bit: DesktopBit
+
+    var body: some View {
+        InboxRow(
+            title: bit.name,
+            detail: bit.role.isEmpty ? nil : bit.role,
+            preview: bit.line,
+            previewColor: bit.needsAttention ? Theme.yellow : Theme.textSecondary,
+            time: bit.atMs.map { InboxRow<EmptyView>.timeLabel(Date(timeIntervalSince1970: $0 / 1000)) }
+        ) {
+            BitAvatar(name: bit.name, imageName: bit.bitAvatarImageName, color: bit.color)
+                .overlay(alignment: .bottomTrailing) {
+                    if bit.status == "running" {
+                        Circle().fill(Theme.green).frame(width: 13, height: 13)
+                            .overlay(Circle().stroke(Theme.bgBase, lineWidth: 2))
+                    }
+                }
+        }
+        .accessibilityValue("On \(bit.machineName); open it on that Mac")
     }
 }
 

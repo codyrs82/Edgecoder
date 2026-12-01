@@ -9,6 +9,8 @@ final class ConversationStore: ObservableObject {
     /// Chat sync hooks (ConversationSync): a chat was saved or deleted here by you.
     var onSaved: ((Conversation) -> Void)?
     var onDeleted: ((String) -> Void)?
+    /// A deleted chat ran through a separate web chat on the portal (its portalConversationId).
+    var onDeletedPortalChat: ((String) -> Void)?
 
     private let fileManager = FileManager.default
     private var records: [String: ConversationSyncRecord] = [:]
@@ -54,7 +56,12 @@ final class ConversationStore: ObservableObject {
 
     /// You changed a chat here (a turn ended, a rename): written, and sent to your account.
     func save(_ conversation: Conversation) {
-        let merged = keepingSyncedState(conversation)
+        var merged = keepingSyncedState(conversation)
+        // The chat screen's copy may predate an Archive (archive/restore write the store directly).
+        if merged.archived == nil || merged.fromWeb == nil, let stored = load(id: merged.id) {
+            if merged.archived == nil { merged.archived = stored.archived }
+            if merged.fromWeb == nil { merged.fromWeb = stored.fromWeb }
+        }
         write(merged)
         onSaved?(merged)
     }
@@ -117,8 +124,10 @@ final class ConversationStore: ObservableObject {
 
     /// You deleted a chat here: gone from this phone, and from your account.
     func delete(id: String) {
+        let webChat = load(id: id)?.portalConversationId.flatMap { $0 == id ? nil : $0 }
         remove(id: id)
         onDeleted?(id)
+        if let webChat { onDeletedPortalChat?(webChat) }
     }
 
     /// Deleted here only (deleted on another device); the sync record stays until the caller drops it.

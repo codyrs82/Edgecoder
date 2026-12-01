@@ -43,16 +43,34 @@ protocol DrawerDataSource: ObservableObject {
     /// Pull to refresh: re-read, waiting for anything fetched from the account.
     func refresh() async
     func delete(id: String)
+
+    /// Archive / restore, and "Archived chats" at the bottom of the list (the web's and the Mac's).
+    var canArchive: Bool { get }
+    var canRename: Bool { get }
+    /// The list shows the archived rows instead of the others.
+    var showingArchived: Bool { get }
+    func setShowingArchived(_ on: Bool)
+    func isArchived(id: String) -> Bool
+    func archive(id: String, archived: Bool)
+    func rename(id: String, title: String)
 }
 
 extension DrawerDataSource {
     func refresh() async { reload() }
+    var canArchive: Bool { false }
+    var canRename: Bool { false }
+    var showingArchived: Bool { false }
+    func setShowingArchived(_ on: Bool) {}
+    func isArchived(id: String) -> Bool { false }
+    func archive(id: String, archived: Bool) {}
+    func rename(id: String, title: String) {}
 }
 
-/// Groups dated items into the drawer's recency sections: Today, Yesterday, Earlier. Items keep
-/// their order inside a section; empty sections are left out.
+/// Groups dated items into the drawer's recency sections, the same as the web's and the Mac's
+/// sidebars (src/portal/pages/layout.ts, desktop ConversationSidebar.svelte): Today, Yesterday,
+/// Previous 7 days, Older. Items keep their order inside a section; empty sections are left out.
 enum DrawerRecency {
-    static let order = ["Today", "Yesterday", "Earlier"]
+    static let order = ["Today", "Yesterday", "Previous 7 days", "Older"]
 
     static func bucket(for date: Date, now: Date, calendar: Calendar) -> String {
         let startOfToday = calendar.startOfDay(for: now)
@@ -61,14 +79,15 @@ enum DrawerRecency {
         switch days {
         case ..<1: return "Today"
         case 1: return "Yesterday"
-        default: return "Earlier"
+        case 2...7: return "Previous 7 days"
+        default: return "Older"
         }
     }
 
     static func sections(_ rows: [DrawerRow], now: Date = Date(), calendar: Calendar = .current) -> [DrawerSection] {
         var grouped: [String: [DrawerRow]] = [:]
         for row in rows {
-            let key = row.date.map { bucket(for: $0, now: now, calendar: calendar) } ?? "Earlier"
+            let key = row.date.map { bucket(for: $0, now: now, calendar: calendar) } ?? "Older"
             grouped[key, default: []].append(row)
         }
         return order.compactMap { key in
