@@ -6,7 +6,7 @@ import { alertingEnv } from "../alerting/config.js";
 import { socialEnv } from "../social/config.js";
 import { growthEnv } from "../growth/config.js";
 import { envEnum, envEnumCi, envFlag, envInt, envNumber, envUrl } from "../common/config.js";
-import { computeClassEnv, discoveryEnv, reservesEnv, observabilityEnv, onchainEnv, postgresPoolEnv, promptCacheKeyEnv, rotationEnv, serviceUrlsEnv, webReplyEnv } from "../config/shared.js";
+import { agentStepsEnv, computeClassEnv, discoveryEnv, reservesEnv, observabilityEnv, onchainEnv, postgresPoolEnv, promptCacheKeyEnv, rotationEnv, serviceUrlsEnv, webReplyEnv } from "../config/shared.js";
 import { parseSigningKey, parseVerifyKeys } from "../security/portal-action.js";
 import { DEFAULT_WORKSPACE_IMAGE, WORKSPACE_IMAGE_RE } from "./cloud-workspaces/logic.js";
 import { parseTaxInfoKey } from "./tax/seal.js";
@@ -26,6 +26,7 @@ const ttl = (def: number) => envInt(def, { min: 1_000, max: 31 * 24 * 60 * 60 * 
 
 export const portalConfigSchema = z.object({
   ...webReplyEnv,
+  ...agentStepsEnv,
   ...alertingEnv,
   ...socialEnv,
   ...growthEnv,

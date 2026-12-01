@@ -322,6 +322,7 @@ The inference service checks these values at startup against `inferenceConfigSch
 | `IDE_SHELL_AUTO_APPROVE` | unset | `1` skips the approval prompt for allowlisted shell commands (local opt-in). |
 | `EDGECODER_BRIEFING` | on | `0` leaves the workstream briefing (open PRs, latest commits, the project's other chats) out of Code turns. |
 | `EDGECODER_FIX_RERUN` | on | `0`: after a command fails with a failure digest and the agent edits a fix, the command is not re-run on its own. The re-run only ever happens when the permission mode would run the command without asking (never in Plan). |
+| `EDGECODER_AGENT_MAX_STEPS` | `500` | IDE provider and portal (cloud workspaces). A safety ceiling on the model calls one agent reply may make (Code sessions, desktop bits; helpers stop at 150 or this, whichever is lower). It is not a working limit: a reply runs until it is done, you stop it, a cSat budget stops it, or it goes in circles (the same calls returning the same results; it is told once, then stopped). Reaching the ceiling says so; reply "continue" to go on. |
 | `EDGECODER_FIX_SMALL_MODEL` | off | `1`: in Auto model selection, the step right after a failure digest goes to the worker model (auto, sized for a short job) with only the digest and the edit tool; after two failed fixes the session model takes over. Pricing is unchanged. |
 
 ## iOS power telemetry (reported by iOS agents)

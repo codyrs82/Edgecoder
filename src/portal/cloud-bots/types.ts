@@ -32,7 +32,10 @@ export interface CloudBotLimits {
   budgetCSatsPerDay: number;
   maxRunsPerDay: number;
 }
-export const DEFAULT_LIMITS: CloudBotLimits = { maxTurns: 12, budgetCSatsPerRun: 25, budgetCSatsPerDay: 100, maxRunsPerDay: 48 };
+/** maxTurns: model turns per run (the runs are also capped by cSats per run and per day, tokens and time). */
+export const DEFAULT_LIMITS: CloudBotLimits = { maxTurns: 60, budgetCSatsPerRun: 25, budgetCSatsPerDay: 100, maxRunsPerDay: 48 };
+/** The most maxTurns a bit may be set to. */
+export const MAX_TURNS_LIMIT = 200;
 
 /** What a cloud bot is configured to do (stored as one JSON column). Never holds a secret. */
 export interface CloudBotConfig {
@@ -211,7 +214,7 @@ const common = {
   budgetCSatsPerDay: z.number().positive().max(100_000),
   budgetCSatsPerRun: z.number().positive().max(100_000),
   maxRunsPerDay: z.number().int().min(1).max(500),
-  maxTurns: z.number().int().min(1).max(30),
+  maxTurns: z.number().int().min(1).max(MAX_TURNS_LIMIT),
 };
 
 /** POST /portal/api/bots/new's `bot` for agentId "cloud". Desktop-only fields a client may also send are dropped. */

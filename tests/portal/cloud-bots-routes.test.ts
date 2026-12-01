@@ -143,7 +143,7 @@ describe("cloud bots API", () => {
     expect(up.statusCode).toBe(200);
     const b = (await get("u1", `/portal/api/bots/cloud/${botId}`)).json().bot;
     expect(b).toMatchObject({ name: "Ada 2", schedule: "daily at 09:30 UTC", budgetCSatsPerDay: 5 });
-    expect((await post("u1", `/portal/api/bots/cloud/${botId}/commands`, { action: "update_settings", args: { maxTurns: 99 } })).statusCode).toBe(400);
+    expect((await post("u1", `/portal/api/bots/cloud/${botId}/commands`, { action: "update_settings", args: { maxTurns: 999 } })).statusCode).toBe(400);
     expect((await post("u1", `/portal/api/bots/cloud/${botId}/commands`, { action: "approve", args: {} })).statusCode).toBe(400);
     const hist = (await post("u1", `/portal/api/bots/cloud/${botId}/commands`, { action: "history" })).json();
     expect(hist.result.data.items).toHaveLength(1);

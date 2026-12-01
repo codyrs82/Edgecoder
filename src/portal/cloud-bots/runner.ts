@@ -388,6 +388,9 @@ export class CloudBotRunner {
         runTool,
         tools,
         maxIterations: limits.maxTurns,
+        ceilingNote: (n) => `_Stopped after ${n} model turns without finishing: the most this bit takes in one run (its maxTurns setting). Send "continue" to pick up where it left off._`,
+        // Re-reads of an unchanged file still in the conversation become a short pointer (turn-waste.ts).
+        waste: {},
         continueOnIntent: true,
       });
     } catch (err) {

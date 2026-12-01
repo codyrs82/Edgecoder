@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import { envFlag, envNumber, envPort, envUrl } from "../common/config.js";
-import { modelEnv, observabilityEnv, promptCacheKeyEnv, sandboxEnv, serviceUrlsEnv, webReplyEnv } from "./shared.js";
+import { agentStepsEnv, modelEnv, observabilityEnv, promptCacheKeyEnv, sandboxEnv, serviceUrlsEnv, webReplyEnv } from "./shared.js";
 
 const str = () => z.string().optional();
 const credits = () => envNumber(undefined, { min: 0 });
@@ -20,6 +20,7 @@ export const ideProviderConfigSchema = z.object({
   ...modelEnv,
   ...sandboxEnv,
   ...webReplyEnv,
+  ...agentStepsEnv,
   ...promptCacheKeyEnv,
   /** Loopback unless IDE_PROVIDER_TOKEN is set (src/apps/ide/ide-auth.ts). */
   IDE_PROVIDER_HOST: z.string().default("127.0.0.1"),

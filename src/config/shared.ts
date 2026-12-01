@@ -386,6 +386,16 @@ export const adminOriginEnv = {
 };
 
 /**
+ * The agent loop's safety ceiling (src/apps/ide/progress-guard.ts): model calls one reply may make
+ * in a desktop or cloud Code session, a desktop bit, or a helper (whose ceiling is at most 150).
+ * Not a working limit: replies end when done, stopped, out of budget or going in circles.
+ * agentStepCeiling reads it per reply; an invalid value falls back to 500 there.
+ */
+export const agentStepsEnv = {
+  EDGECODER_AGENT_MAX_STEPS: envInt(500, { min: 1, max: 100_000 }),
+};
+
+/**
  * The web tool's per-reply limits (docs/web-tool.md), read where the web tools are offered: the
  * IDE provider (desktop app, bots) and the portal's web chat. src/web-tool/tools.ts
  * webReplyLimitsFromEnv reads them per reply; out-of-range values fall back to the defaults there.
