@@ -131,6 +131,11 @@ export function applyAgentEvent(turn: AgentTurn, event: IdeStreamEvent): { turn:
       const msg = String(event.message ?? "").trim();
       return { turn: msg ? { ...turn, costNotes: [...(turn.costNotes ?? []), msg].slice(-5) } : turn, filesChanged: false };
     }
+    case "checkout": {
+      // "Updated to origin/main (421 new commits)", or behind and left alone: one line with the reply.
+      const msg = String(event.message ?? "").trim();
+      return { turn: msg ? { ...turn, costNotes: [msg, ...(turn.costNotes ?? [])].slice(-5) } : turn, filesChanged: event.updated === true };
+    }
     case "web_off":
       return { turn: { ...turn, webOff: { reason: String(event.reason ?? ""), message: String(event.message ?? "") } }, filesChanged: false };
     case "status": {

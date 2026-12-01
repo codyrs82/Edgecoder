@@ -36,4 +36,10 @@ describe("IDE agent system prompt", () => {
       expect(p).toContain("end with a short summary");
     }
   });
+  it("asks to check the checkout first, work on a branch, commit progress and never git stash", () => {
+    const p = prompt("native");
+    expect(p).toContain("Check the checkout is current first");
+    expect(p).toContain("Work on a branch, commit progress");
+    expect(p).toContain("Never use git stash");
+  });
 });

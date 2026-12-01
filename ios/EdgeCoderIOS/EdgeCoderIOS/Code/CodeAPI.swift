@@ -92,6 +92,16 @@ struct CodeAPI {
         _ = try await backend.run(agentId: agentId, action: "stop_task", args: ["sessionId": .string(sessionId), "taskId": .string(taskId)])
     }
 
+    /// Fast-forward the Mac's checkout to its remote branch (refused with the reason when it isn't safe).
+    func updateCheckout(agentId: String, sessionId: String) async throws {
+        _ = try await backend.run(agentId: agentId, action: "update_checkout", args: ["sessionId": .string(sessionId)])
+    }
+
+    /// Put the session's saved changes back into the Mac's folder (all or nothing).
+    func restoreChanges(agentId: String, sessionId: String) async throws {
+        _ = try await backend.run(agentId: agentId, action: "restore_changes", args: ["sessionId": .string(sessionId)])
+    }
+
     private func run<T: Decodable>(_ agentId: String, _ action: String, _ args: [String: CodeJSON], as: T.Type) async throws -> T {
         let data = try await backend.run(agentId: agentId, action: action, args: args)
         do {

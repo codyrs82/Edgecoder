@@ -18,6 +18,14 @@ describe("applyAgentEvent", () => {
     const guarded = applyAgentEvent(empty, { type: "tool_call", id: "c", tool: "run_shell", args: {}, requires_approval: true, web_guard: true, allow_session: "x" }).turn;
     expect(guarded.toolEvents[0].allow_session).toBeUndefined();
   });
+  it("puts the checkout line first among the reply's notes; an update reloads open files", () => {
+    const up = applyAgentEvent(empty, { type: "checkout", message: "Updated to origin/main (421 new commits)", updated: true, base: "origin/main" });
+    expect(up.turn.costNotes).toEqual(["Updated to origin/main (421 new commits)"]);
+    expect(up.filesChanged).toBe(true);
+    const behind = applyAgentEvent({ ...empty, costNotes: ["saved"] }, { type: "checkout", message: "3 commits behind origin/main: not updated, because there are uncommitted changes", behind: 3 });
+    expect(behind.turn.costNotes?.[0]).toMatch(/^3 commits behind/);
+    expect(behind.filesChanged).toBe(false);
+  });
   it("accumulates text and pairs tool results with their calls", () => {
     let t = applyAgentEvent(empty, { type: "text", content: "Reading " }).turn;
     t = applyAgentEvent(t, { type: "tool_call", id: "1", tool: "read_file", args: { path: "a.ts" }, requires_approval: false }).turn;

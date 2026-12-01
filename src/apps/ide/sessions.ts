@@ -36,6 +36,7 @@ import { parseFrontierModelId } from "../../inference-api/frontier-models.js";
 import { normalizeComputeClass } from "../../economy/compute-classes.js";
 import type { IdeStreamEvent, ToolName } from "./tool-types.js";
 import { handoffNote, type BriefingChat } from "./workstream-briefing.js";
+import { checkoutEvent, enterTurn, turnMayHaveChanged, type TurnCheckout } from "./checkout-freshness.js";
 import { COST_ASK_TIMEOUT_MS, COST_CHECK_TOOL, ReplyCostMeter, makeCostCheck, replyAskCSats, replyAskUsd, type CostChoice } from "./cost-guard.js";
 
 /**
@@ -307,6 +308,15 @@ export interface TurnEnv {
   onSessionStop?: (sessionId: string) => void;
   /** Tentacles hook: stop one helper (the background tasks sheet); false when it isn't running. */
   stopTentacle?: (sessionId: string, tentacleId: string) => boolean;
+  /**
+   * The checkout around each turn: `before` checks it's current (checkout-freshness.ts, may
+   * fast-forward it) and returns the model's Checkout note; `after` a turn that wrote files or ran
+   * commands records the session checkpoint (session-checkpoints.ts).
+   */
+  checkout?: {
+    before: (s: SessionData) => Promise<TurnCheckout>;
+    after: (s: SessionData, turnId: string) => Promise<unknown>;
+  };
 }
 
 export class SessionError extends Error {
@@ -762,9 +772,15 @@ export class SessionHub {
       meter?.observe(e);
       this.turnEvent(s, r, e);
     };
+    const leave = enterTurn(s.projectRoot);
     try {
       this.env.checkpoints.begin(r.turnId, s.projectRoot);
       sendEvent({ type: "turn", id: r.turnId });
+      // Is the checkout current? Fast-forwarded when safe (and noted), else the model is told.
+      const checkout: TurnCheckout = this.env.checkout ? await this.env.checkout.before(s).catch(() => ({ note: "" })) : { note: "" };
+      const coEvent = checkoutEvent(checkout);
+      if (coEvent) sendEvent(coEvent);
+      if (checkout.updated) this.recordNote(s.id, { content: checkout.updated.line });
       const exec = this.env.executor(s);
       // A paid lead (frontier key, network or cloud model): past the token budget, older messages
       // become one summary the session keeps, so later turns stop resending them (context-budget.ts).
@@ -792,7 +808,10 @@ export class SessionHub {
       });
       await runAgentLoop({
         chat: this.env.chat(s, sendEvent, r.abort.signal, { client: r.by ?? null, role: "lead" }),
-        systemPrompt: await this.env.systemPrompt(s),
+        systemPrompt: await (async () => {
+          const base = await this.env.systemPrompt(s);
+          return checkout.note ? (format: "native" | "text") => `${base(format)}\n\n${checkout.note}` : base;
+        })(),
         messages,
         sendEvent,
         isCancelled: () => r.abort.signal.aborted,
@@ -819,6 +838,9 @@ export class SessionHub {
     } catch (err) {
       sendEvent({ type: "text", content: `\n\nError: ${(err as Error).message}` });
     } finally {
+      // The turn's work, on a hidden ref the session can restore from (never the user's stash).
+      if (this.env.checkout && turnMayHaveChanged(r.events as Array<{ type: string; tool?: unknown }>, r.changed)) await this.env.checkout.after(s, r.turnId).catch(() => undefined);
+      leave();
       this.endTurn(s, l, r);
     }
   }

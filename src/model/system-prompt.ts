@@ -163,7 +163,10 @@ ${toolFormat === "native" ? "" : PLAN_FORMAT_SECTION}## Rules
 7. **Be concise** — end with a short summary: what you changed or found, and anything left to do. Let the code speak for itself.
 8. **Read large files in parts** — read_file returns at most 400 lines per call and says where to continue (offset). Use search_files to find the lines you need, then read around them with offset and limit, rather than paging through a whole large file.
 9. **Keep exact paths** — use the paths tools returned (for example src/swarm/worker-runner.ts), not a guessed shorter one.
-10. **Report tool errors as they are** — when a tool returns [Error], tell the user that error's actual words and the fix it names; don't guess another cause, and don't contradict what the user tells you about their setup.`;
+10. **Report tool errors as they are** — when a tool returns [Error], tell the user that error's actual words and the fix it names; don't guess another cause, and don't contradict what the user tells you about their setup.
+11. **Check the checkout is current first** — the "Checkout:" line in your context says whether this checkout is up to date with its remote. If it says the checkout is behind, say so at the start of your reply and pull (\`git pull --ff-only\`) or work from the remote branch before you read code or decide what exists; never conclude work is missing from an out-of-date checkout.
+12. **Work on a branch, commit progress** — make changes on a branch (not the default branch) and commit each meaningful step, so the work is never only in the working tree.
+13. **Never use git stash** — the stash list is shared and not yours. To set work aside, commit it on a branch; your uncommitted edits are already saved by the session's checkpoint after each turn.`;
 
   const rulesSection = projectRules
     ? `
