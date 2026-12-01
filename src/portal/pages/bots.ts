@@ -7,7 +7,7 @@ import { icon } from "./design-system.js";
 import { DOCS_SITE_URL } from "./urls.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { CLIENT_SAFE_MARKDOWN_JS } from "./safe-markdown.js";
-import { CLOUD_FIELDS, CLOUD_BOTS_PAGE_JS } from "./bots-cloud.js";
+import { CLOUD_FIELDS, CLOUD_BOTS_PAGE_JS, REPO_PICKER } from "./bots-cloud.js";
 import { BOT_FRONTIER_PAGE_JS } from "./bots-frontier.js";
 import { BOT_ASKS_PAGE_JS } from "./bots-asks.js";
 import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript } from "./quote-selection.js";
@@ -72,6 +72,9 @@ export function registerBotsPage(app: FastifyInstance): void {
       .bot-head .who { flex:1; min-width:0; }
       .bot-head .line1 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       .bot-head h2 { font-size:16px; margin:0; }
+      .bot-head .name-btn { all:unset; cursor:pointer; border-radius:4px; }
+      .bot-head .name-btn:hover { text-decoration:underline; text-decoration-color:var(--text-muted); }
+      .bot-head .name-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
       .bot-head .role { color:var(--muted); font-weight:500; }
       .bot-head .meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--muted); margin-top:4px; }
       .bot-head .meta .m { display:inline-flex; align-items:center; gap:4px; min-width:0; }
@@ -188,7 +191,8 @@ export function registerBotsPage(app: FastifyInstance): void {
             <label id="bnClassWrap" hidden>Network class<select name="computeClass" id="bnClass"></select></label>
           </div>
           <label>Permissions<select name="mode" id="bnMode"></select><span class="hint" id="bnModeHint"></span></label>
-          <label>GitHub repository (optional)<input name="repository" maxlength="500" placeholder="owner/repo" autocomplete="off" /><span class="hint">Cloned on the machine that runs the bit, once its folder is set.</span></label>
+          <label>GitHub repository (optional)<input name="repository" list="bnmRepoList" maxlength="500" placeholder="Search your repositories, or type owner/repo" autocomplete="off" spellcheck="false" /><span class="hint">Cloned on the machine that runs the bit, once its folder is set.</span></label>
+          ${REPO_PICKER("bnm")}
           <fieldset class="u-m-0" id="bnTriggers" disabled><legend>GitHub triggers</legend>
             <span class="hint" id="bnTriggersHint">Add a repository to use triggers</span>
             <label class="trig"><input type="checkbox" name="trigPr" />PR opened or updated by others</label>
@@ -437,6 +441,8 @@ const BOTS_PAGE_JS = String.raw`
         '<option value=""' + (useCloud ? "" : " selected") + ">" + escapeHtml(ready.length ? "First available: " + ready[0].machineName : "The first of my machines that comes online") + "</option>" +
         machines.map(function(t) { return '<option value="' + escapeHtml(t.agentId) + '">' + escapeHtml(t.machineName + (t.canCreate ? "" : t.online ? " (update the app to create bits)" : " (not connected: waits for it)")) + "</option>"; }).join("");
       if (hasCloud) loadCloudCompute("bnCloudCompute", "auto");
+      loadRepoList("bnm");
+      if (hasCloud) loadRepoList("bn");
       newFormChanged();
       document.getElementById("bnError").hidden = true;
       document.getElementById("bnDialog").showModal();
@@ -466,7 +472,7 @@ const BOTS_PAGE_JS = String.raw`
     function newBotSpec() {
       var f = document.getElementById("bnForm");
       if (f.agentId.value === "cloud") {
-        var cb = cloudSpec(f, true);
+        var cb = cloudSpec(f);
         cb.name = f.name.value.trim(); cb.role = f.role.value.trim(); cb.instructions = f.instructions.value;
         if (f.maxRunsPerDay.value !== "") cb.maxRunsPerDay = Number(f.maxRunsPerDay.value);
         if (f.budgetCSatsPerDay.value !== "") cb.budgetCSatsPerDay = Number(f.budgetCSatsPerDay.value);
@@ -551,7 +557,8 @@ const BOTS_PAGE_JS = String.raw`
       document.title = "EdgeCoder | " + b.name;
       setPageTitle(b.name, [b.role, isCloud ? "Cloud" : m.machineName].filter(Boolean).join(" \u00B7 "));
       document.getElementById("bpAva").innerHTML = botAvatarHtml(b, online() || cloudMessages(), "lg");
-      document.getElementById("bpName").innerHTML = escapeHtml(b.name) + (b.role ? '<span class="role"> · ' + escapeHtml(b.role) + "</span>" : "");
+      // The name opens its details and settings (the panel), like a chat's title.
+      document.getElementById("bpName").innerHTML = '<button type="button" class="name-btn" data-open-details title="Details and settings">' + escapeHtml(b.name) + (b.role ? '<span class="role"> · ' + escapeHtml(b.role) + "</span>" : "") + "</button>";
       var chipEl = document.getElementById("bpChip");
       chipEl.textContent = online() || isCloud ? chip.text : awayChip();
       chipEl.className = "chip " + (online() || isCloud ? "tone-" + chip.tone : "");
@@ -839,7 +846,7 @@ const BOTS_PAGE_JS = String.raw`
         var bad = cloudCheck(f);
         if (!bad && f.budgetCSatsPerDay.value !== "" && !(Number(f.budgetCSatsPerDay.value) > 0)) bad = "The daily budget must be more than 0 cSats.";
         if (bad) { var eb = document.getElementById("bpEditError"); eb.hidden = false; eb.textContent = bad; return; }
-        var cs = cloudSpec(f, false);
+        var cs = cloudSpec(f);
         Object.keys(cs).forEach(function(k) { patch[k] = cs[k]; });
         if (f.maxRunsPerDay.value !== "") patch.maxRunsPerDay = Number(f.maxRunsPerDay.value);
         if (f.budgetCSatsPerDay.value !== "") patch.budgetCSatsPerDay = Number(f.budgetCSatsPerDay.value);
@@ -916,6 +923,7 @@ const BOTS_PAGE_JS = String.raw`
       function setPanel(v) { panel.hidden = !v; panelBtn.setAttribute("aria-pressed", v ? "true" : "false"); panelBtn.setAttribute("aria-label", v ? "Hide details" : "Show details"); }
       setPanel(open);
       panelBtn.addEventListener("click", function() { var v = panel.hidden; setPanel(v); try { localStorage.setItem("edgecoder-bot-panel", v ? "open" : "closed"); } catch {} });
+      document.getElementById("bpName").addEventListener("click", function(e) { if (e.target && e.target.closest && e.target.closest("[data-open-details]")) panelBtn.click(); });
       document.addEventListener("keydown", function(e) { if (e.key === "Escape" && !panel.hidden && window.innerWidth < 1100 && !document.getElementById("bpEditDialog").open) setPanel(false); });
       var tc = document.getElementById("tabChat"), tr = document.getElementById("tabRuns");
       tc.addEventListener("click", function() { selectTab("chat"); });

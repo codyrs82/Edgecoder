@@ -299,6 +299,10 @@ small and the portal is pinned to one build.
 
 ### Costs
 
+With plans on (`PLANS_ENABLED`, docs/plans-design.md), each account's plan sets its workspaces at
+once, its daily cloud cap and its included workspace hours a month (not charged; time beyond them is
+billed as below).
+
 - Billed in cSats to the owner, like cloud bits: model calls as today (the coordinators bill them),
   plus workspace time at a published rate per vCPU-minute, taken from the wallet.
   `CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE`, default **0.4** (owner-approved 2026-11-30; 1 cSat = 1 sat):

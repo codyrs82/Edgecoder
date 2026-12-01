@@ -71,6 +71,7 @@ import { registerEconomyRoutes } from "./coordinator/routes/economy.js";
 import { registerMarketRoutes } from "./coordinator/routes/market.js";
 import { registerPricingRoutes } from "./coordinator/routes/pricing.js";
 import { registerPaymentRoutes } from "./coordinator/routes/payments.js";
+import { registerPlanRoutes } from "./coordinator/routes/plans.js";
 import { registerDirectPaymentRoutes } from "./coordinator/direct-payments.js";
 import { registerOnchainRoutes } from "./coordinator/routes/onchain.js";
 import { registerIssuanceRoutes } from "./coordinator/routes/issuance.js";
@@ -288,6 +289,8 @@ registerMarketRoutes(app);
 registerPricingRoutes(app);
 registerDirectPaymentRoutes(app);
 registerPaymentRoutes(app);
+// Plans (src/portal/plans/): plan invoices, funded allowance grants and renewals from bought cSats; portal callers only.
+registerPlanRoutes(app);
 registerOnchainRoutes(app);
 registerIssuanceRoutes(app);
 registerMeshRoutes(app);

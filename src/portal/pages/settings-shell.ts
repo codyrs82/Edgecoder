@@ -16,13 +16,14 @@ import { CSP_NONCE } from "../csp-nonce.js";
  * /portal/settings/; Getting started is the guide at /portal/welcome (welcome.ts); Network (settings-world.ts) is the world view for everyone. Admin is revealed client-side for system admins only; its APIs enforce
  * authorization server-side.
  */
-export type SettingsSection = "welcome" | "general" | "profile" | "plan" | "usage" | "compute" | "tools" | "nodes" | "install" | "admin" | "revenue" | "network" | "world" | "social";
+export type SettingsSection = "welcome" | "general" | "profile" | "plan" | "plans" | "usage" | "compute" | "tools" | "nodes" | "install" | "admin" | "revenue" | "network" | "world" | "social";
 
 export const SETTINGS_NAV: Array<{ key: SettingsSection; label: string; icon: string; href: string; adminOnly?: boolean }> = [
   { key: "welcome", label: "Getting started", icon: "check", href: "/portal/welcome" },
   { key: "general", label: "General", icon: "layers", href: "/portal/settings#general" },
   { key: "profile", label: "Profile", icon: "user", href: "/portal/settings#profile" },
   { key: "plan", label: "Wallet", icon: "wallet", href: "/portal/settings/plan" },
+  { key: "plans", label: "Plans", icon: "layers", href: "/portal/settings/plans" },
   { key: "usage", label: "Usage", icon: "zap", href: "/portal/settings#usage" },
   { key: "compute", label: "Compute", icon: "cpu", href: "/portal/settings/compute" },
   { key: "tools", label: "Connect your tools", icon: "key", href: "/portal/settings#tools" },

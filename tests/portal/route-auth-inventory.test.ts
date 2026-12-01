@@ -91,6 +91,7 @@ const PUBLIC: Record<string, string> = {
   "GET /portal/code/:agentId/:sessionId": "page shell for one session (no user data; the same code relay APIs)",
   "GET /portal/settings": "page shell",
   "GET /portal/settings/plan": "page shell",
+  "GET /portal/settings/plans": "page shell",
   "GET /portal/settings/install": "page shell",
   "GET /portal/settings/compute": "page shell",
   "GET /portal/settings/nodes": "page shell",

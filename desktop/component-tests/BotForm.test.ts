@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   computeOverview: vi.fn().mockResolvedValue(null),
   listReservations: vi.fn().mockResolvedValue({ reservations: [] }),
   getFrontierStatus: vi.fn().mockResolvedValue({ models: [] }),
+  listCloudRepos: vi.fn().mockResolvedValue([]),
+  gitState: vi.fn().mockResolvedValue({ notARepo: true }),
 }));
 vi.mock("../src/lib/api", () => api);
 
@@ -185,6 +187,7 @@ describe("BotForm: the project folder", () => {
     const line = screen.getByTestId("bot-project-folder");
     expect(line.textContent).toMatch(/^Project folder: not set\./);
     await fireEvent.input(screen.getByLabelText("Repository"), { target: { value: "codyrs82/Edgecoder" } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Use codyrs82/Edgecoder" }));
     expect(line.textContent).toBe("Project folder: cloned when you save");
     cleanup();
     open(harry({ repository: "codyrs82/Edgecoder", repoPath: "/Users/me/Projects/Edgecoder" }));
@@ -271,5 +274,49 @@ describe("BotForm: Bits avatars", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.updateBot.mock.calls[0][1].avatarShape).toBe("bolt");
+  });
+});
+
+describe("BotForm: the GitHub repository picker", () => {
+  it("lists the repositories the GitHub connection can read, searchable, and saves the one picked", async () => {
+    api.listCloudRepos.mockResolvedValue([
+      { fullName: "me/new", defaultBranch: "main", private: true, pushedAtMs: 2 },
+      { fullName: "me/old", defaultBranch: "main", private: false, pushedAtMs: 1 },
+    ]);
+    const onSaved = open(harry());
+    api.updateBot.mockImplementation(async (_id: string, patch: Partial<Bot>) => harry(patch));
+    const list = await screen.findByRole("list", { name: "Your repositories" });
+    expect([...list.querySelectorAll("button")].map((b) => b.textContent?.replace("Private", "").trim())).toEqual(["me/new", "me/old"]);
+    // No token field anywhere, nothing a password manager would fill.
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.queryByLabelText(/token/i)).toBeNull();
+    // Triggers wait for a repository.
+    expect((screen.getByRole("button", { name: /\+ .*PR/ }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Repository"), { target: { value: "old" } });
+    await fireEvent.click(screen.getByRole("button", { name: "me/old" }));
+    expect(screen.getByTestId("repo-chosen").textContent).toBe("me/old");
+    expect((screen.getByRole("button", { name: /\+ .*PR/ }) as HTMLButtonElement).disabled).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.updateBot.mock.calls[0][1].repository).toBe("me/old");
+  });
+
+  it("without a GitHub connection says so, offers Connect GitHub, and still takes a typed repository", async () => {
+    api.listCloudRepos.mockRejectedValue(Object.assign(new Error("Connect GitHub"), { status: 409, code: "no_token" }));
+    const onConnectGitHub = vi.fn();
+    api.getBot.mockResolvedValue({ bot: harry(), memory: "" });
+    render(BotForm, { bot: harry(), onClose: vi.fn(), onSaved: vi.fn(), onConnectGitHub });
+    await fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+    expect(onConnectGitHub).toHaveBeenCalled();
+    expect(screen.getByText(/GitHub isn't connected/)).toBeTruthy();
+    await fireEvent.input(screen.getByLabelText("Repository"), { target: { value: "https://github.com/acme/site.git" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Use acme/site" }));
+    expect(screen.getByTestId("repo-chosen").textContent).toBe("acme/site");
+  });
+
+  it("a new bit from the open project starts on its GitHub origin", async () => {
+    api.gitState.mockResolvedValue({ branch: "main", remotes: ["origin"], remoteUrl: "git@github.com:codyrs82/Edgecoder.git" });
+    render(BotForm, { bot: null, defaultProject: "/Users/me/Projects/Edgecoder", onClose: vi.fn(), onSaved: vi.fn() });
+    expect((await screen.findByTestId("repo-chosen")).textContent).toBe("codyrs82/Edgecoder");
   });
 });

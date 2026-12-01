@@ -470,7 +470,7 @@ export class PgCloudBotStore implements CloudBotStore {
   async claimDuePolls(nowMs: number, limit: number, intervalMs: number) {
     return this.tx(SCHEDULE_LOCK, async (c) => {
       const r = await c.query(
-        `SELECT ${BOT_COLUMNS} FROM portal_cloud_bots WHERE paused = FALSE AND github_token_enc IS NOT NULL AND next_poll_at_ms IS NOT NULL AND next_poll_at_ms <= $1 ORDER BY next_poll_at_ms LIMIT $2 FOR UPDATE SKIP LOCKED`,
+        `SELECT ${BOT_COLUMNS} FROM portal_cloud_bots WHERE paused = FALSE AND next_poll_at_ms IS NOT NULL AND next_poll_at_ms <= $1 ORDER BY next_poll_at_ms LIMIT $2 FOR UPDATE SKIP LOCKED`,
         [nowMs, limit],
       );
       const bots = r.rows.map(mapBot);

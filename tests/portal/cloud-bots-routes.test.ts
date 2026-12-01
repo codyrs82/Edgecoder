@@ -25,7 +25,7 @@ const get = (user: string | null, url: string) => app.inject({ url, headers: as(
 const post = (user: string | null, url: string, payload: unknown) => app.inject({ method: "POST", url, headers: as(user), payload: payload as any });
 const newCloud = (user: string, requestId: string, bot: Record<string, unknown>) => post(user, "/portal/api/bots/new", { requestId, agentId: "cloud", bot });
 
-async function build(withKey = true) {
+async function build(withKey = true, extra: { bitsLimitFor?: (userId: string) => Promise<number | null> } = {}) {
   store = new MemoryCloudBotStore();
   pending = new Map();
   secrets = new BotSecrets(withKey ? KEY : null);
@@ -51,7 +51,7 @@ async function build(withKey = true) {
     getCurrentUser: async (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]) } : null),
     pendingSweepMs: 0,
     store: { ...pendingStore, listNodesByOwner: async () => [] },
-    cloud: new CloudBotService({ store, secrets, runner: { kick: () => void kicks++, queueEvent: async () => "cr-x" }, rate: { createsPerHour: 100, messagesPerMinute: 100 } }),
+    cloud: new CloudBotService({ store, secrets, runner: { kick: () => void kicks++, queueEvent: async () => "cr-x" }, rate: { createsPerHour: 100, messagesPerMinute: 100 }, ...extra }),
   });
   await app.ready();
 }
@@ -65,6 +65,18 @@ beforeEach(async () => {
 });
 
 describe("cloud bots API", () => {
+  it("plans: the account's Bits limit comes from its plan (src/portal/plans/)", async () => {
+    await app.close();
+    await build(true, { bitsLimitFor: async (userId) => (userId === "u1" ? 1 : null) });
+    expect((await newCloud("u1", "req-plan-0001", { name: "One" })).statusCode).toBe(200);
+    const second = await newCloud("u1", "req-plan-0002", { name: "Two" });
+    expect(second.statusCode).toBe(429);
+    expect(second.json()).toMatchObject({ error: "too_many_bots", message: "An account can have at most 1 cloud bits." });
+    // No plan answer: the service's own limit.
+    expect((await newCloud("u2", "req-plan-0003", { name: "A" })).statusCode).toBe(200);
+    expect((await newCloud("u2", "req-plan-0004", { name: "B" })).statusCode).toBe(200);
+  });
+
   it("always offers the Cloud target, with no machine at all", async () => {
     expect((await get(null, "/portal/api/bots")).statusCode).toBe(401);
     const j = (await get("u1", "/portal/api/bots")).json();
@@ -157,7 +169,7 @@ describe("cloud bots API", () => {
       expect(b).not.toContain(sealed!);
     }
     const bot = (await get("u1", `/portal/api/bots/cloud/${botId}`)).json().bot;
-    expect(bot.cloud.github).toEqual({ repo: "acme/site", hasToken: true, available: true, triggers: [{ id: "pr_opened", kind: "pr_opened", enabled: true }, { id: "issue_labeled", kind: "issue_labeled", enabled: true, label: "bot" }] });
+    expect(bot.cloud.github).toEqual({ repo: "acme/site", hasToken: true, connected: false, available: true, triggers: [{ id: "pr_opened", kind: "pr_opened", enabled: true }, { id: "issue_labeled", kind: "issue_labeled", enabled: true, label: "bot" }] });
     // Removing it.
     await post("u1", `/portal/api/bots/cloud/${botId}/commands`, { action: "update_settings", args: { github: { repo: "acme/site", token: null } } });
     expect(await store.getGithubTokenSealed(botId)).toBeNull();
@@ -210,9 +222,16 @@ describe("the bots page with cloud bots", () => {
     const html = (await a.inject({ url: "/portal/bots" })).body;
     await a.close();
     for (const id of ["bnCloudOnly", "bnMachineOnly", "bnCloudCompute", "bnCloudSched", "bnCloudTriggers", "bpEditCloud", "bpeCloudCompute", "bpeCloudTriggers", "bpDelete"]) expect(html, id).toContain(`id="${id}"`);
-    for (const name of ["cloudCompute", "cloudWeb", "cloudSchedKind", "cloudEvery", "cloudDaily", "cloudRepo", "cloudToken", "cTrigPr", "cTrigCi", "cTrigIssue", "cTrigIssueLabel", "budgetCSatsPerRun"]) expect(html, name).toContain(`name="${name}"`);
+    for (const name of ["cloudCompute", "cloudWeb", "cloudSchedKind", "cloudEvery", "cloudDaily", "cloudRepo", "cTrigPr", "cTrigCi", "cTrigIssue", "cTrigIssueLabel", "budgetCSatsPerRun"]) expect(html, name).toContain(`name="${name}"`);
     expect(html).toContain("Cloud (no machine needed)");
-    expect(html).toContain('type="password"');
+    // Repositories are picked from the account's GitHub connection: no token field, nothing a password manager fills.
+    expect(html).not.toContain('type="password"');
+    expect(html).not.toContain('name="cloudToken"');
+    for (const id of ["bnRepoList", "bnmRepoList", "bpeRepoList", "bnGhState", "bpeGhState"]) expect(html, id).toContain(`id="${id}"`);
+    expect(html).toContain('list="bnRepoList"');
+    expect(html).toContain('list="bnmRepoList"');
+    expect(html).toContain("/portal/api/code/cloud/repos");
+    expect(html).toContain("/auth/oauth/github/connect");
     const dialog = html.slice(html.indexOf('id="bnDialog"'), html.indexOf("</dialog>", html.indexOf('id="bnDialog"')));
     expect(dialog).not.toMatch(/\bMacs?\b|computer/);
     expect(html).not.toMatch(/your Mac\b/);
@@ -224,9 +243,13 @@ describe("the bots page with cloud bots", () => {
     vm.createContext(ctx);
     vm.runInContext(page.slice(page.indexOf("function cloudSpec"), page.indexOf("function fillCloudEdit")), ctx);
     const field = (value: unknown, checked = false) => ({ value, checked });
-    const form = { cloudCompute: field("mine:qwen3.5:9b"), cloudWeb: field("", true), cloudSchedKind: field("daily"), cloudEvery: field("60"), cloudDaily: field("09:30"), cloudRepo: field(" acme/site "), cloudToken: field(""), cTrigPr: field("", true), cTrigCi: field("", false), cTrigIssue: field("", true), cTrigIssueLabel: field("") };
+    const form = { cloudCompute: field("mine:qwen3.5:9b"), cloudWeb: field("", true), cloudSchedKind: field("daily"), cloudEvery: field("60"), cloudDaily: field("09:30"), cloudRepo: field(" acme/site "), cTrigPr: field("", true), cTrigCi: field("", false), cTrigIssue: field("", true), cTrigIssueLabel: field("") };
     ctx.form = form;
-    expect(JSON.parse(JSON.stringify(vm.runInContext("cloudSpec(form, true)", ctx)))).toEqual({ compute: "mine:qwen3.5:9b", web: true, schedule: { dailyAtUtc: "09:30" }, github: { repo: "acme/site", triggers: [{ kind: "pr_opened" }, { kind: "issue_labeled", label: "bot" }] } });
+    expect(JSON.parse(JSON.stringify(vm.runInContext("cloudSpec(form)", ctx)))).toEqual({ compute: "mine:qwen3.5:9b", web: true, schedule: { dailyAtUtc: "09:30" }, github: { repo: "acme/site", triggers: [{ kind: "pr_opened" }, { kind: "issue_labeled", label: "bot" }] } });
+    // A pasted GitHub URL becomes owner/repo; never a token.
+    form.cloudRepo.value = "https://github.com/acme/site.git";
+    expect(vm.runInContext("cloudCheck(form)", ctx)).toBe("");
+    expect(vm.runInContext("cloudSpec(form)", ctx).github).toEqual({ repo: "acme/site", triggers: [{ kind: "pr_opened" }, { kind: "issue_labeled", label: "bot" }] });
     expect(vm.runInContext("cloudCheck(form)", ctx)).toBe("");
     form.cloudSchedKind.value = "every";
     form.cloudEvery.value = "5";
