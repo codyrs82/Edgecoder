@@ -77,6 +77,12 @@ export const WORLD_PEER_TIMEOUT_MS = 3_000;
 export const WORLD_PEER_ROUTING_STALE_MS = 60_000;
 export const WORLD_RATE_PER_MIN = 30;
 export const WORLD_PEER_PROBE_TIMEOUT_MS = 5_000;
+/**
+ * A peer that hasn't answered (its view, its /identity or its mesh socket) for this long is left off
+ * the world view and its coordinator count: a coordinator that was shut down stays in the peer table
+ * or a pin for a while, and the map showed it as a grey "?" indefinitely. It's back as soon as it answers.
+ */
+export const WORLD_PEER_DROP_MS = 30 * 60_000;
 
 const maskKey = worldMaskKey(coordinatorKeys.privateKeyPem);
 
@@ -143,6 +149,31 @@ function linkRtt(peerId: string, nowMs: number): number | null {
   return f && nowMs - f.atMs < 5 * 60_000 ? f.ms : null;
 }
 
+/** When each listed peer was first listed and last answered (any of view, /identity, mesh socket). */
+const peerSeen = new Map<string, { firstMs: number; lastOkMs: number | null }>();
+function markPeerOk(peerId: string, atMs: number): void {
+  const e = peerSeen.get(peerId);
+  if (e) e.lastOkMs = atMs;
+  else peerSeen.set(peerId, { firstMs: atMs, lastOkMs: atMs });
+}
+/** False once a peer has been silent for WORLD_PEER_DROP_MS (or never answered in that long since first listed). */
+export function peerAlive(peerId: string, nowMs: number): boolean {
+  if (meshRtt.rttMs(peerId, nowMs) !== null) {
+    markPeerOk(peerId, nowMs);
+    return true;
+  }
+  let e = peerSeen.get(peerId);
+  if (!e) {
+    e = { firstMs: nowMs, lastOkMs: null };
+    peerSeen.set(peerId, e);
+  }
+  return nowMs - (e.lastOkMs ?? e.firstMs) < WORLD_PEER_DROP_MS;
+}
+/** Tests: forget when peers were seen. */
+export function resetPeerSeen(): void {
+  peerSeen.clear();
+}
+
 /** Where each peer says it is (its GET /identity), for the world view when its own view is missing. */
 const peerPlace = new Map<string, CoordinatorPlace>();
 
@@ -176,6 +207,7 @@ export async function probePeer(peer: { peerId: string; url: string }, now: () =
     const j = (r.json ?? {}) as Record<string, unknown>;
     if (r.status !== 200 || j.peerId !== peer.peerId) return null;
     peerProbeRtt.record(peer.peerId, ms, Date.now());
+    markPeerOk(peer.peerId, Date.now());
     const place = regionInfo(typeof j.region === "string" ? j.region.toLowerCase() : null, typeof j.country === "string" ? j.country : null);
     if (place.region || place.country) peerPlace.set(peer.peerId, place);
     return Math.round(ms);
@@ -316,7 +348,10 @@ function fetchPeerWorld(peer: { peerId: string; url: string }, nowMs: number): P
   const entry: { atMs: number; value: Promise<LocalWorld | null>; settled?: { world: LocalWorld | null } } = { atMs: nowMs, value };
   void value.then((world) => {
     entry.settled = { world };
-    if (world) peerLastGood.set(peer.peerId, { atMs: nowMs, world });
+    if (world) {
+      peerLastGood.set(peer.peerId, { atMs: nowMs, world });
+      markPeerOk(peer.peerId, nowMs);
+    }
   });
   peerCache.set(peer.peerId, entry);
   for (const id of peerCache.keys()) if (!peerCoordinators().some((p) => p.peerId === id)) peerCache.delete(id);
@@ -344,7 +379,7 @@ function peerWorldForRouting(peer: { peerId: string; url: string }, nowMs: numbe
  * at /identity or in its last good view.
  */
 export async function worldView(callerAccountId: string | null, nowMs = Date.now(), lanFor?: { callerNetTag: string | null }): Promise<PublicWorld> {
-  const peers = peerCoordinators();
+  const peers = peerCoordinators().filter((p) => peerAlive(p.peerId, nowMs));
   const [self, ...views] = await Promise.all([cachedLocalWorld(nowMs), ...peers.map((p) => fetchPeerWorld(p, nowMs))]);
   const world = toPublicWorld(
     self,
