@@ -398,9 +398,12 @@ struct NewCodeSessionSheet: View {
     /// The repository the cloud session starts from: the one typed wins over the list.
     private var chosenRepo: String? { CodeCloud.normalizeRepo(typedRepo) ?? (repo.isEmpty ? nil : repo) }
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// A project (or repository) is optional: none starts now in a new scratch folder on the Mac, or
+    /// an empty project in the cloud. Only a typed repository that isn't owner/repo holds it back.
     private var canStart: Bool {
         if working || !hasText { return false }
-        return inCloud ? chosenRepo != nil : machine?.project(projectId) != nil
+        if inCloud { return typedRepo.trimmingCharacters(in: .whitespaces).isEmpty || chosenRepo != nil }
+        return machine != nil && (projectId.isEmpty || machine?.project(projectId) != nil)
     }
 
     var body: some View {
@@ -427,16 +430,23 @@ struct NewCodeSessionSheet: View {
                     if inCloud {
                         cloudSections
                     } else {
-                        Section("Where") {
+                        Section {
                             if machines.count > 1 {
                                 Picker("Computer", selection: $agentId) {
                                     ForEach(machines) { Text($0.name).tag($0.agentId) }
                                 }
                             }
                             Picker("Project", selection: $projectId) {
+                                Text("None (new scratch folder)").tag("")
                                 ForEach(machine?.projects ?? []) { p in
                                     Text(p.parent.isEmpty ? p.name : "\(p.name) (\(p.parent))").tag(p.projectId)
                                 }
+                            }
+                        } header: {
+                            Text("Where")
+                        } footer: {
+                            if projectId.isEmpty {
+                                Text("Starts now in a new folder on this computer. You can move it to a project later on the Mac.")
                             }
                         }
                     }
@@ -477,7 +487,7 @@ struct NewCodeSessionSheet: View {
             }
             .onAppear(perform: pickDefaults)
             .onChange(of: agentId) { _, _ in
-                if machine?.project(projectId) == nil { projectId = machine?.projects.first?.projectId ?? "" }
+                if machine?.project(projectId) == nil { projectId = "" }
             }
             .onChange(of: inCloud) { _, cloud in
                 error = nil
@@ -495,7 +505,7 @@ struct NewCodeSessionSheet: View {
             if let repos {
                 if !repos.isEmpty {
                     Picker("Repository", selection: $repo) {
-                        Text("Choose…").tag("")
+                        Text("None (empty project)").tag("")
                         ForEach(repos) { r in
                             Text(r.isPrivate ? "\(r.fullName) (private)" : r.fullName).tag(r.fullName)
                         }
@@ -518,28 +528,31 @@ struct NewCodeSessionSheet: View {
                 .onSubmit {
                     if let r = CodeCloud.normalizeRepo(typedRepo) { Task { await loadBranches(r) } }
                 }
-            if branches.count > 1 {
-                Picker("Branch", selection: $branch) {
-                    ForEach(branches, id: \.self) { b in Text(b == defaultBranch ? "\(b) (default)" : b).tag(b) }
+            if chosenRepo != nil {
+                if branches.count > 1 {
+                    Picker("Branch", selection: $branch) {
+                        ForEach(branches, id: \.self) { b in Text(b == defaultBranch ? "\(b) (default)" : b).tag(b) }
+                    }
+                } else {
+                    TextField(defaultBranch.map { "Branch (\($0))" } ?? "Branch (the default)", text: $branch)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
-            } else {
-                TextField(defaultBranch.map { "Branch (\($0))" } ?? "Branch (the default)", text: $branch)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
             }
         } header: {
-            Text("Repository")
+            Text("Repository (optional)")
         } footer: {
-            Text("Runs on EdgeCoder's servers on a fresh checkout, no Mac needed. Its changes go to an edgecoder/cloud/… branch you can pull.")
+            Text(chosenRepo == nil
+                ? "Runs on EdgeCoder's servers in an empty project, no Mac needed. Choose a repo to push from the session later."
+                : "Runs on EdgeCoder's servers on a fresh checkout, no Mac needed. Its changes go to an edgecoder/cloud/… branch you can pull.")
         }
     }
 
     private func pickDefaults() {
         guard agentId.isEmpty else { return }
         agentId = machines.first { $0.agentId == preferredAgent }?.agentId ?? machines.first?.agentId ?? ""
-        projectId = machine?.project(preferredProject ?? "")?.projectId
-            ?? machine?.sessions.max { $0.updatedAtMs < $1.updatedAtMs }.flatMap { machine?.project($0.projectId) }?.projectId
-            ?? machine?.projects.first?.projectId ?? ""
+        // Start now, no project, unless the sheet was opened from a project's own New session.
+        projectId = machine?.project(preferredProject ?? "")?.projectId ?? ""
         // The Cloud machine was on screen, or there's no computer to pick.
         if cloud != nil && (preferredAgent == CodeCloud.agentId || machines.isEmpty) { inCloud = true }
     }
@@ -578,7 +591,11 @@ struct NewCodeSessionSheet: View {
             if let created, created.agentId == agentId {
                 sessionId = created.sessionId
             } else {
-                sessionId = try await store.api.create(agentId: agentId, projectId: projectId, title: t.isEmpty ? String(message.prefix(60)) : t, mode: mode)
+                do {
+                    sessionId = try await store.api.create(agentId: agentId, projectId: projectId, title: t.isEmpty ? String(message.prefix(60)) : t, mode: mode)
+                } catch let e as CodeError where projectId.isEmpty && CodeHomeCopy.isOldMacRefusal(e) {
+                    throw CodeError.refused(code: "update_mac", message: CodeHomeCopy.updateForNoProject)
+                }
                 created = (agentId, sessionId)
             }
             try await store.api.send(agentId: agentId, sessionId: sessionId, text: message)
@@ -591,7 +608,7 @@ struct NewCodeSessionSheet: View {
     }
 
     private func startInCloud() async {
-        guard let r = chosenRepo, let request = CodeCloud.startRequest(repo: r, branch: branch, defaultBranch: defaultBranch, text: text, title: title, mode: mode.rawValue) else {
+        guard let request = CodeCloud.startRequest(repo: chosenRepo ?? "", branch: branch, defaultBranch: defaultBranch, text: text, title: title, mode: mode.rawValue) else {
             error = "Use a GitHub repository as owner/repo."
             return
         }
@@ -603,6 +620,93 @@ struct NewCodeSessionSheet: View {
             store.refreshInBackground()
             dismiss()
             onCreated(started.agentId ?? CodeCloud.agentId, started.sessionId)
+        } catch {
+            self.error = (error as? CodeCloudError)?.text ?? (error as? CodeError)?.sentence ?? error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Choose a repo to push (a cloud session started with none)
+
+struct ChooseCloudRepoSheet: View {
+    let sessionId: String
+    var cloudClient = CodeCloudClient()
+    let onChosen: (CodeCloud.RepoChosen) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var repos: [CodeCloud.Repo]?
+    @State private var reposError: String?
+    @State private var picked = ""
+    @State private var typed = ""
+    @State private var working = false
+    @State private var error: String?
+
+    private var chosen: String? { CodeCloud.normalizeRepo(typed) ?? (picked.isEmpty ? nil : picked) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if let repos {
+                        if !repos.isEmpty {
+                            Picker("Repository", selection: $picked) {
+                                Text("Choose…").tag("")
+                                ForEach(repos) { r in Text(r.isPrivate ? "\(r.fullName) (private)" : r.fullName).tag(r.fullName) }
+                            }
+                            .pickerStyle(.navigationLink)
+                        }
+                        if let reposError { Text(reposError).font(.callout).foregroundColor(Theme.textSecondary) }
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Loading your repositories…").foregroundColor(Theme.textSecondary)
+                        }
+                    }
+                    TextField("Or type owner/repo", text: $typed)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } footer: {
+                    Text("Its commits go to \(CodeCloud.workBranch(sessionId: sessionId)) there, never to your other branches.")
+                }
+                if let error {
+                    Section { Text(error).foregroundColor(Theme.red) }
+                }
+            }
+            .navigationTitle("Choose a repo to push")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if working {
+                        ProgressView()
+                    } else {
+                        Button("Push") { Task { await choose() } }.disabled(chosen == nil)
+                    }
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        guard repos == nil else { return }
+        do {
+            repos = try await cloudClient.repos()
+        } catch {
+            repos = []
+            reposError = (error as? CodeCloudError)?.text ?? (error as? CodeError)?.sentence ?? error.localizedDescription
+        }
+    }
+
+    private func choose() async {
+        guard let chosen else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            let r = try await cloudClient.chooseRepo(sessionId: sessionId, repo: chosen)
+            dismiss()
+            onChosen(r)
         } catch {
             self.error = (error as? CodeCloudError)?.text ?? (error as? CodeError)?.sentence ?? error.localizedDescription
         }

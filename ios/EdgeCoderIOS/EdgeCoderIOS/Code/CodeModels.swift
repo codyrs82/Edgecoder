@@ -186,16 +186,19 @@ struct CodeProject: Decodable, Identifiable, Equatable {
     let name: String
     let parent: String
     let branch: String?
+    /// The folder's GitHub repository (owner/repo). A cloud session's project without one has no repo yet.
+    let remote: String?
 
     var id: String { projectId }
 
-    enum CodingKeys: String, CodingKey { case projectId, name, parent, branch }
+    enum CodingKeys: String, CodingKey { case projectId, name, parent, branch, remote }
 
-    init(projectId: String, name: String, parent: String = "", branch: String? = nil) {
+    init(projectId: String, name: String, parent: String = "", branch: String? = nil, remote: String? = nil) {
         self.projectId = projectId
         self.name = name
         self.parent = parent
         self.branch = branch
+        self.remote = remote
     }
 
     init(from decoder: Decoder) throws {
@@ -204,6 +207,7 @@ struct CodeProject: Decodable, Identifiable, Equatable {
         name = c.lenient(.name, "")
         parent = c.lenient(.parent, "")
         branch = c.lenient(.branch)
+        remote = c.lenient(.remote)
     }
 }
 

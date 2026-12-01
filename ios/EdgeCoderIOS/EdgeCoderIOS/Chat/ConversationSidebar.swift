@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// The side drawer's content, top to bottom: a heading, quick links to the app's main areas,
-/// search, the source's rows grouped by day (each group folds shut), and a bottom bar with the
-/// account row and one round "New" button. Works with any DrawerDataSource (chats, code sessions).
+/// The side drawer's content, top to bottom: a heading with a search button, the Chat | Code
+/// switch, the source's rows grouped by day (each group folds shut), and a bottom bar with the
+/// account row and, where the screen has no other one, a round "New" button. The other tabs are in
+/// the tab bar, so the drawer doesn't repeat them. Works with any DrawerDataSource (chats, code sessions).
 struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
     @ObservedObject var source: Source
-    /// Quick links above the search field (Code, Bits, Wallet, ...).
-    var navItems: [DrawerNavItem] = []
-    var onNav: (String) -> Void = { _ in }
+    /// The Chat | Code switch under the heading; nil leaves it out.
+    var mode: Binding<WorkspaceMode>? = nil
+    /// The round "New" button in the bottom bar. Off where the screen already has one (the iPad's
+    /// top bar beside the sidebar), so there is one New button per screen.
+    var showsNewButton = true
     /// Shown as a small close button beside the heading (the overlay drawer); nil hides it.
     var onClose: (() -> Void)? = nil
     let onSelect: (String) -> Void
@@ -15,6 +18,9 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
     @ViewBuilder var footer: () -> Footer
 
     @State private var searchQuery = ""
+    /// The search field is out (the magnifying glass was tapped).
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
     /// Sections folded shut with their chevron (by section id).
     @State private var collapsed: Set<String> = []
     @AccessibilityFocusState private var headingFocused: Bool
@@ -30,24 +36,13 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
 
         VStack(alignment: .leading, spacing: 0) {
             header
+            if searching {
+                searchField
+            } else if let mode {
+                modeSwitch(mode)
+            }
 
             List {
-                ForEach(navItems) { item in
-                    navRow(item)
-                }
-                if !navItems.isEmpty {
-                    Color.clear
-                        .frame(height: 4)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .accessibilityHidden(true)
-                }
-
-                if hasAnything {
-                    searchField
-                }
-
                 if !hasAnything {
                     emptyView(title: source.emptyTitle, message: source.emptyMessage)
                 } else if sections.isEmpty {
@@ -93,6 +88,18 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($headingFocused)
             Spacer(minLength: 0)
+            if !searching && !source.sections(matching: "").isEmpty {
+                Button(action: openSearch) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(Theme.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(source.searchPrompt)
+                .accessibilityIdentifier("drawerSearch")
+            }
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -114,61 +121,74 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
         .padding(.top, 4)
     }
 
-    // MARK: - Quick links
+    // MARK: - Chat | Code
 
-    private func navRow(_ item: DrawerNavItem) -> some View {
-        Button {
-            onNav(item.id)
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: item.systemImage)
-                    .font(.body)
-                    .foregroundColor(Theme.textSecondary)
-                    .frame(width: iconColumn)
-                    .accessibilityHidden(true)
-                Text(item.title)
-                    .font(.body)
-                    .foregroundColor(Theme.textPrimary)
-                Spacer(minLength: 0)
+    private func modeSwitch(_ mode: Binding<WorkspaceMode>) -> some View {
+        Picker("Mode", selection: mode) {
+            ForEach(WorkspaceMode.allCases) { m in
+                Text(m.label).tag(m)
             }
-            .frame(minHeight: 46)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("drawerNav.\(item.id)")
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 0, leading: gutter, bottom: 0, trailing: gutter))
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("drawerModeSwitch")
+        .padding(.horizontal, gutter - 4)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Search
 
+    private func openSearch() {
+        searching = true
+        // After the field is on screen, so the keyboard comes up with it.
+        DispatchQueue.main.async { searchFocused = true }
+    }
+
+    /// Cancel: the field goes back to the magnifying glass and every row shows again.
+    private func closeSearch() {
+        searchQuery = ""
+        searchFocused = false
+        searching = false
+    }
+
     private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.subheadline)
-                .foregroundColor(Theme.textMuted)
-                .accessibilityHidden(true)
-            TextField(source.searchPrompt, text: $searchQuery)
-                .font(.body)
-                .foregroundColor(Theme.textPrimary)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !searchQuery.isEmpty {
-                Button { searchQuery = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundColor(Theme.textMuted)
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textMuted)
+                    .accessibilityHidden(true)
+                TextField(source.searchPrompt, text: $searchQuery)
+                    .font(.body)
+                    .foregroundColor(Theme.textPrimary)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .focused($searchFocused)
+                    .accessibilityIdentifier("drawerSearchField")
+                if !searchQuery.isEmpty {
+                    Button { searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(Theme.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
             }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 42)
+            .background(Theme.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Button("Cancel", action: closeSearch)
+                .font(.body)
+                .foregroundColor(Theme.accent)
+                .accessibilityIdentifier("drawerSearchCancel")
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 42)
-        .background(Theme.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 8, leading: gutter - 4, bottom: 4, trailing: gutter - 4))
+        .padding(.horizontal, gutter - 4)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+        // Cleared and left: back to the icon.
+        .onChange(of: searchFocused) { _, focused in
+            if !focused && searchQuery.isEmpty { closeSearch() }
+        }
     }
 
     // MARK: - Sections
@@ -297,7 +317,7 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
         let newSize = min(newButtonSize, 64)
         return HStack(spacing: 12) {
             footer()
-            if let newLabel = source.newLabel {
+            if showsNewButton, let newLabel = source.newLabel {
                 Button(action: onNew) {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: newSize * 0.38, weight: .semibold))
