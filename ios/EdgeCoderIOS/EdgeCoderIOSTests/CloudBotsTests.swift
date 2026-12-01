@@ -80,29 +80,28 @@ final class CloudBotsTests: XCTestCase {
     }
 
     func testGitHubWithEveryTrigger() throws {
-        let gh = NewBotRequest.GitHub(repo: "codyrs82/Edgecoder", token: "ghp_secret", triggers: [.prOpened, .ciFailed, .issueLabeled("bot")])
+        let gh = NewBotRequest.GitHub(repo: "codyrs82/Edgecoder", triggers: [.prOpened, .ciFailed, .issueLabeled("bot")])
         let g = try XCTUnwrap(try bot(.init(name: "A", role: "", instructions: "", github: gh))["github"] as? [String: Any])
         XCTAssertEqual(g["repo"] as? String, "codyrs82/Edgecoder")
-        XCTAssertEqual(g["token"] as? String, "ghp_secret")
+        // Bits use the account's GitHub connection: the app never sends a token.
+        XCTAssertNil(g["token"])
         let triggers = try XCTUnwrap(g["triggers"] as? [[String: String]])
         XCTAssertEqual(triggers, [["kind": "pr_opened"], ["kind": "ci_failed"], ["kind": "issue_labeled", "label": "bot"]])
         // No label: the portal's default ("bot").
-        let noLabel = NewBotRequest.GitHub(repo: "o/r", token: nil, triggers: [.issueLabeled("")])
+        let noLabel = NewBotRequest.GitHub(repo: "o/r", triggers: [.issueLabeled("")])
         let g2 = try XCTUnwrap(try bot(.init(name: "A", role: "", instructions: "", github: noLabel))["github"] as? [String: Any])
         XCTAssertEqual(g2["triggers"] as? [[String: String]], [["kind": "issue_labeled"]])
     }
 
     func testGitHubWithoutTokenOrTriggers() throws {
-        let gh = NewBotRequest.GitHub(repo: "o/r", token: nil, triggers: [])
+        let gh = NewBotRequest.GitHub(repo: "o/r", triggers: [])
         let g = try XCTUnwrap(try bot(.init(name: "A", role: "", instructions: "", github: gh))["github"] as? [String: Any])
-        XCTAssertNil(g["token"])
+        XCTAssertEqual(Set(g.keys), ["repo", "triggers"])
         XCTAssertEqual((g["triggers"] as? [Any])?.count, 0)
-        let empty = NewBotRequest.GitHub(repo: "o/r", token: "", triggers: [])
-        XCTAssertNil((try bot(.init(name: "A", role: "", instructions: "", github: empty))["github"] as? [String: Any])?["token"])
     }
 
     func testEveryOptionTogether() throws {
-        let gh = NewBotRequest.GitHub(repo: "o/r", token: nil, triggers: [.ciFailed])
+        let gh = NewBotRequest.GitHub(repo: "o/r", triggers: [.ciFailed])
         let b = try bot(.init(name: "All", role: "R", instructions: "I", model: .network("m"), web: false, schedule: .everyHours(1), github: gh))
         XCTAssertEqual(Set(b.keys), ["name", "role", "instructions", "compute", "web", "schedule", "github"])
     }
@@ -120,11 +119,57 @@ final class CloudBotsTests: XCTestCase {
         XCTAssertNil(BotSchedule.normalizeRepo(String(repeating: "a", count: 40) + "/c"))
     }
 
-    func testTokenShape() {
-        XCTAssertTrue(BotSchedule.isPlausibleToken("ghp_" + String(repeating: "A", count: 36)))
-        XCTAssertTrue(BotSchedule.isPlausibleToken("github_pat_11ABCDEFG0123456789_abc"))
-        XCTAssertFalse(BotSchedule.isPlausibleToken("short"))
-        XCTAssertFalse(BotSchedule.isPlausibleToken("ghp_" + String(repeating: "A", count: 30) + " x"))
+    // MARK: GitHub pickers (Bit settings and New bit)
+
+    func testSettingsUpdateSendsRepoAndTriggersNeverAToken() throws {
+        let body = try json(BitGitHubUpdate(github: .init(repo: "acme/site", triggers: [.prOpened, .issueLabeled("fix")])))
+        XCTAssertEqual(body["action"] as? String, "update_settings")
+        let args = try XCTUnwrap(body["args"] as? [String: Any])
+        let g = try XCTUnwrap(args["github"] as? [String: Any])
+        XCTAssertEqual(Set(g.keys), ["repo", "triggers"])
+        XCTAssertEqual(g["triggers"] as? [[String: String]], [["kind": "pr_opened"], ["kind": "issue_labeled", "label": "fix"]])
+        // No repository: github null removes it.
+        let off = try json(BitGitHubUpdate(github: nil))
+        XCTAssertTrue((off["args"] as? [String: Any])?["github"] is NSNull)
+    }
+
+    func testRepoSearchAndTypedRepo() {
+        let repos = [CodeCloud.Repo(fullName: "me/new", pushedAtMs: 2), CodeCloud.Repo(fullName: "me/Edgecoder", pushedAtMs: 1)]
+        XCTAssertEqual(BitGitHub.filter(repos, query: "").map(\.fullName), ["me/new", "me/Edgecoder"])
+        XCTAssertEqual(BitGitHub.filter(repos, query: " EDGE ").map(\.fullName), ["me/Edgecoder"])
+        XCTAssertEqual(BitGitHub.typedChoice("https://github.com/other/thing.git", in: repos), "other/thing")
+        XCTAssertNil(BitGitHub.typedChoice("me/edgecoder", in: repos))
+        XCTAssertNil(BitGitHub.typedChoice("edge", in: repos))
+        XCTAssertEqual(BitGitHub.connectURL(portal: URL(string: "https://edgecoder.io")!).absoluteString, "https://edgecoder.io/portal/settings#profile")
+    }
+
+    func testTriggerSwitchesRoundTrip() {
+        let t = [BotTrigger(id: "pr_opened", kind: "pr_opened", enabled: true), BotTrigger(id: "ci_failed", kind: "ci_failed", enabled: false), BotTrigger(id: "issue_labeled", kind: "issue_labeled", enabled: true, label: "fix")]
+        let s = BitGitHub.switches(t)
+        XCTAssertTrue(s.pr); XCTAssertFalse(s.ci); XCTAssertTrue(s.issue); XCTAssertEqual(s.label, "fix")
+        XCTAssertEqual(BitGitHub.triggers(pr: s.pr, ci: s.ci, issue: s.issue, label: s.label), [.prOpened, .issueLabeled("fix")])
+        // A desktop bit's "pr" reads the same.
+        XCTAssertTrue(BitGitHub.switches([BotTrigger(id: "trg_1", kind: "pr", enabled: true)]).pr)
+    }
+
+    func testDetailDecodesGitHubConnectionAndTriggers() throws {
+        let raw = """
+        {"bot":{"id":"cbot_1","name":"Rick James","status":"idle","enabled":true,"runtime":"cloud","instructions":"Watch PRs","repository":"acme/site",
+          "triggers":[{"id":"pr_opened","kind":"pr_opened","enabled":true},{"kind":"odd"}],
+          "cloud":{"compute":"auto","web":true,"github":{"repo":"acme/site","hasToken":false,"connected":true,"available":true,"triggers":[{"id":"pr_opened","kind":"pr_opened","enabled":true}]}}},
+         "machine":{"agentId":"cloud","machineName":"Cloud","online":true,"controls":"on"}}
+        """
+        let r = try JSONDecoder().decode(BotDetailResponse.self, from: Data(raw.utf8))
+        XCTAssertEqual(r.bot.instructions, "Watch PRs")
+        XCTAssertEqual(r.bot.repository, "acme/site")
+        XCTAssertEqual(r.bot.triggers?.map(\.text), ["Pull request opened", "odd"])
+        XCTAssertEqual(r.bot.cloud?.github?.connected, true)
+        XCTAssertEqual(r.bot.cloud?.github?.hasToken, false)
+        XCTAssertEqual(r.bot.cloud?.github?.triggers?.first?.cloudTrigger, .prOpened)
+        // An older portal: no connection field, still reads.
+        let old = try JSONDecoder().decode(BotDetailResponse.self, from: Data(#"{"bot":{"id":"b","name":"A","status":"idle","enabled":true}}"#.utf8))
+        XCTAssertNil(old.bot.cloud)
+        XCTAssertNil(old.bot.triggers)
     }
 
     // MARK: UTC schedule conversion

@@ -3,7 +3,9 @@
   import "../styles/settings-page.css";
   import Dialog from "./ui/Dialog.svelte";
   import Select from "./ui/Select.svelte";
-  import { createBot, updateBot, getBot, botErrorText, computeOverview, getFrontierStatus, type ComputeOverview } from "../lib/api";
+  import { createBot, updateBot, getBot, botErrorText, computeOverview, getFrontierStatus, gitState, type ComputeOverview } from "../lib/api";
+  import RepoPicker from "./RepoPicker.svelte";
+  import { normalizeRepo } from "../lib/cloud-sessions";
   import { frontierName } from "../lib/compute-choice";
   import { availabilityLine, classAvailability, modelsInClass, unavailableTitle, unavailableWarning, type ClassAvailability } from "../lib/compute-availability";
   import { RESTARTING_TEXT, localServiceRestarting } from "../lib/local-service";
@@ -24,8 +26,10 @@
     defaultProject?: string | null;
     onClose: () => void;
     onSaved: (bot: Bot) => void;
+    /** Settings > Integrations (connect GitHub), for the repository picker. */
+    onConnectGitHub?: (() => void) | null;
   }
-  let { bot = null, defaultProject = null, onClose, onSaved }: Props = $props();
+  let { bot = null, defaultProject = null, onClose, onSaved, onConnectGitHub = null }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const initial = bot;
@@ -35,6 +39,17 @@
   // svelte-ignore state_referenced_locally
   let projectRoot = $state(initial?.projectRoot ?? defaultProject ?? "");
   let repository = $state(initial?.repository ?? "");
+  // A new bit started from the open project: its GitHub origin, until a repository is picked.
+  let repositoryTouched = false;
+  // svelte-ignore state_referenced_locally
+  if (!initial && defaultProject) {
+    gitState()
+      .then((g) => {
+        const origin = "remoteUrl" in g && g.remoteUrl ? normalizeRepo(g.remoteUrl) : null;
+        if (origin && !repositoryTouched && !repository.trim() && projectRoot === defaultProject) repository = origin;
+      })
+      .catch(() => undefined);
+  }
   /** Where its code commands (npm, git, tests) run: the repository's checkout, else nothing set (it works in the home folder). */
   const projectFolderText = $derived(
     repository.trim()
@@ -276,10 +291,17 @@
             <button type="button" onclick={chooseFolder}>Choose…</button>
           </div>
         </div>
-        <label class="sp-row" data-testid="bot-repository-slot">
-          <span class="sp-text"><span class="sp-title">Repository</span><span class="sp-desc">The GitHub owner/repo it works in.</span><span class="sp-desc bf-project" data-testid="bot-project-folder">{projectFolderText}</span></span>
-          <input type="text" class="bf-path" bind:value={repository} placeholder="owner/repo" maxlength="500" spellcheck="false" autocomplete="off" aria-label="Repository" />
-        </label>
+        <div class="sp-row" data-testid="bot-repository-slot">
+          <span class="sp-text"><span class="sp-title">Repository</span><span class="sp-desc">The GitHub repository it works in.</span><span class="sp-desc bf-project" data-testid="bot-project-folder">{projectFolderText}</span></span>
+          <div class="bf-repo">
+            <RepoPicker
+              value={repository}
+              onChange={(r) => { repositoryTouched = true; repository = r; }}
+              {onConnectGitHub}
+              fallbackNote="You can still type owner/repo; this Mac uses its own GitHub sign-in (gh)."
+            />
+          </div>
+        </div>
         <div class="sp-row">
           <span class="sp-text"><span class="sp-title">Schedule</span><span class="sp-desc">"every 2 hours", "daily at 18:30" or cron ("0 9 * * 1-5").</span></span>
           <div class="sp-controls">
@@ -518,6 +540,11 @@
   .bf-shape:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  .bf-repo {
+    flex: 1;
+    min-width: 0;
+    max-width: 340px;
   }
   .bf-trigger {
     gap: 10px;

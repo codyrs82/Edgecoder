@@ -8,8 +8,10 @@
 
 /**
  * A cloud bot's own fields (New bot and Edit, prefixed so the two forms' ids differ): compute, web,
- * a UTC schedule, and GitHub (repository, token, triggers). The token field is write-only: the page
- * never gets the token back, only whether one is stored.
+ * a UTC schedule, and GitHub (repository and triggers). The repository is picked from the ones the
+ * account's GitHub connection can read (GET /portal/api/code/cloud/repos, newest push first), or
+ * typed; bits use that connection, so there is no token field. A token stored on an older bit keeps
+ * working (an update without `github.token` keeps it).
  */
 export function CLOUD_FIELDS(p: string): string {
   return `
@@ -22,14 +24,19 @@ export function CLOUD_FIELDS(p: string): string {
                 <input name="cloudDaily" type="time" value="09:00" aria-label="Time of day, UTC" />
               </div>
             </div>
-            <label>GitHub repository (optional)<input name="cloudRepo" maxlength="140" placeholder="owner/repo" autocomplete="off" /><span class="hint" id="${p}CloudGhHint">Read files, comment, and open pull requests from a new branch. Never the default branch or .github/.</span></label>
-            <label>GitHub token<input name="cloudToken" type="password" maxlength="400" autocomplete="off" spellcheck="false" placeholder="A fine-grained token for this repository" /><span class="hint" id="${p}CloudTokenHint">Kept encrypted; never shown again. Give it only this repository's contents, issues and pull requests.</span></label>
+            <label>GitHub repository (optional)<input name="cloudRepo" list="${p}RepoList" maxlength="140" placeholder="Search your repositories, or type owner/repo" autocomplete="off" spellcheck="false" /><span class="hint" id="${p}CloudGhHint">Uses your GitHub connection. Read files, comment, and open pull requests from a new branch.</span></label>
+            ${REPO_PICKER(p)}
             <fieldset class="u-m-0" id="${p}CloudTriggers" disabled><legend>GitHub triggers</legend>
               <span class="hint" id="${p}CloudTriggersHint">Add a repository to use triggers</span>
               <label class="trig"><input type="checkbox" name="cTrigPr" />PR opened by others</label>
               <label class="trig"><input type="checkbox" name="cTrigCi" />CI failed</label>
               <label class="trig"><input type="checkbox" name="cTrigIssue" />Issue labeled<input name="cTrigIssueLabel" class="trig-label" maxlength="50" placeholder="bot" aria-label="Issue label" /></label>
             </fieldset>`;
+}
+
+/** The repository list for a form's repository inputs, and the GitHub connection line (Connect GitHub when there's none). */
+export function REPO_PICKER(p: string): string {
+  return `<datalist id="${p}RepoList"></datalist><div class="hint" id="${p}GhState" hidden><span id="${p}GhStateText"></span> <button type="button" class="sm" data-gh-connect hidden>Connect GitHub</button></div>`;
 }
 
 /** Plain JS for the page (String.raw keeps its backslashes); uses the page's api, escapeHtml, setText, listState and state. */
@@ -53,6 +60,28 @@ export const CLOUD_BOTS_PAGE_JS = String.raw`
       if (computeOptionsCache) return;
       try { var r = await api("/portal/api/compute/options", { method: "GET", headers: {} }); computeOptionsCache = r.options || []; fill(computeOptionsCache); } catch {}
     }
+    /* The repositories the account's GitHub connection can read (newest push first), once per page. */
+    var repoListCache = null;
+    async function loadRepoList(p) {
+      var line = document.getElementById(p + "GhState"), text = document.getElementById(p + "GhStateText"), btn = line.querySelector("[data-gh-connect]");
+      if (!repoListCache) {
+        repoListCache = api("/portal/api/code/cloud/repos", { method: "GET", headers: {} }).then(function(r) { return { repos: r.repos || [] }; }, function(e) { return { repos: [], error: String((e && e.message) || e) }; });
+      }
+      var r = await repoListCache;
+      document.getElementById(p + "RepoList").innerHTML = r.repos.map(function(x) { return '<option value="' + escapeHtml(x.fullName) + '">' + (x.private ? "Private" : "") + "</option>"; }).join("");
+      var noGh = r.error === "no_token";
+      line.hidden = !r.error;
+      btn.hidden = !noGh;
+      text.textContent = noGh ? "GitHub isn't connected: connect it to pick a repository and let bits use it." : r.error === "github_off" ? "GitHub isn't set up on this server." : r.error ? "Couldn't list your repositories; type owner/repo." : "";
+      if (noGh) repoListCache = null;
+    }
+    document.addEventListener("click", async function(e) {
+      var b = e.target && e.target.closest && e.target.closest("[data-gh-connect]");
+      if (!b) return;
+      b.disabled = true;
+      try { var res = await api("/auth/oauth/github/connect", { method: "POST", body: JSON.stringify({}) }); location.href = res.authorizeUrl; }
+      catch (err) { b.disabled = false; showToast("Couldn't start: " + String((err && err.message) || err), true); }
+    });
     /* Cloud fields (prefix bn or bpe): what's enabled follows the repository and the server's GitHub setup. */
     function cloudFieldsChanged(f, p) {
       var kind = f.cloudSchedKind.value;
@@ -60,12 +89,14 @@ export const CLOUD_BOTS_PAGE_JS = String.raw`
       f.cloudDaily.hidden = kind !== "daily";
       var gh = listState.cloudGithub || (state.bot && state.bot.cloud && state.bot.cloud.github ? state.bot.cloud.github.available : false);
       var hasRepo = !!f.cloudRepo.value.trim();
-      f.cloudToken.disabled = !gh;
+      f.cloudRepo.disabled = !gh;
       document.getElementById(p + "CloudTriggers").disabled = !hasRepo || !gh;
       document.getElementById(p + "CloudTriggersHint").hidden = hasRepo && gh;
       setText(p + "CloudTriggersHint", gh ? "Add a repository to use triggers" : "GitHub for cloud bits isn't set up on this server yet.");
     }
-    function cloudSpec(f, keepToken) {
+    /* GitHub: the repository and triggers. Never a token: bits use the account's GitHub connection, and
+       leaving github.token out keeps a token an older bit already has. */
+    function cloudSpec(f) {
       var bot = { compute: f.cloudCompute.value || "auto", web: !!f.cloudWeb.checked };
       var kind = f.cloudSchedKind.value;
       bot.schedule = kind === "every" ? { everyMinutes: Number(f.cloudEvery.value) } : kind === "daily" ? { dailyAtUtc: f.cloudDaily.value } : null;
@@ -75,10 +106,7 @@ export const CLOUD_BOTS_PAGE_JS = String.raw`
         if (f.cTrigPr.checked) tr.push({ kind: "pr_opened" });
         if (f.cTrigCi.checked) tr.push({ kind: "ci_failed" });
         if (f.cTrigIssue.checked) tr.push({ kind: "issue_labeled", label: f.cTrigIssueLabel.value.trim() || "bot" });
-        bot.github = { repo: repo, triggers: tr };
-        var token = f.cloudToken.value.trim();
-        if (token) bot.github.token = token;
-        else if (!keepToken) delete bot.github.token;
+        bot.github = { repo: repo.replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, ""), triggers: tr };
       } else bot.github = null;
       return bot;
     }
@@ -86,9 +114,11 @@ export const CLOUD_BOTS_PAGE_JS = String.raw`
       if (f.cloudSchedKind.value === "every" && !(Number(f.cloudEvery.value) >= 15)) return "A schedule runs at most every 15 minutes.";
       if (f.cloudSchedKind.value === "daily" && !/^\d\d:\d\d$/.test(f.cloudDaily.value)) return "Pick a time of day (UTC).";
       var repo = f.cloudRepo.value.trim();
+      repo = repo.replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
       if (repo && !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo)) return "The repository is owner/repo.";
       return "";
-    }    /* Edit: a cloud bot's settings into the form (the token field stays empty: it's never sent back). */
+    }
+    /* Edit: a cloud bot's settings into the form (a stored token is never sent back; it's kept). */
     function fillCloudEdit(b, f) {
         var c = b.cloud || {};
         loadCloudCompute("bpeCloudCompute", c.compute || "auto");
@@ -99,8 +129,8 @@ export const CLOUD_BOTS_PAGE_JS = String.raw`
         if (s && s.dailyAtUtc) f.cloudDaily.value = s.dailyAtUtc;
         var g = c.github || null, trig = (g && g.triggers) || [];
         f.cloudRepo.value = g ? g.repo : "";
-        f.cloudToken.value = "";
-        f.cloudToken.placeholder = g && g.hasToken ? "A token is stored: leave empty to keep it" : "A fine-grained token for this repository";
+        setText("bpeCloudGhHint", g && g.hasToken ? "This bit keeps the GitHub token it was given. Read files, comment, and open pull requests from a new branch." : "Uses your GitHub connection. Read files, comment, and open pull requests from a new branch.");
+        loadRepoList("bpe");
         function has(k) { return trig.find(function(t) { return t.kind === k && t.enabled; }); }
         f.cTrigPr.checked = !!has("pr_opened"); f.cTrigCi.checked = !!has("ci_failed"); f.cTrigIssue.checked = !!has("issue_labeled");
         f.cTrigIssueLabel.value = has("issue_labeled") ? has("issue_labeled").label || "" : "";

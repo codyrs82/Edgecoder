@@ -81,9 +81,11 @@ describe("GET /portal/api/code/cloud/repos", () => {
     expect(b.json()).toMatchObject({ error: "no_token", message: expect.stringContaining("Connect GitHub again") });
   });
 
-  it("is off where cloud sessions are off, and GitHub errors are a 502", async () => {
-    const off = build({ failover: false });
-    expect((await off.app.inject({ method: "GET", url: "/portal/api/code/cloud/repos", headers: auth })).json().error).toBe("cloud_sessions_off");
+  it("works where cloud sessions are off (bits use it), and GitHub errors are a 502", async () => {
+    const off = build({ failover: false, github: () => ({ status: 200, body: [{ full_name: "me/app" }] }) });
+    const listed = await off.app.inject({ method: "GET", url: "/portal/api/code/cloud/repos", headers: auth });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json().repos.map((r: { fullName: string }) => r.fullName)).toEqual(["me/app"]);
     const down = build({ github: () => ({ status: 500, body: {} }) });
     const r = await down.app.inject({ method: "GET", url: "/portal/api/code/cloud/repos", headers: auth });
     expect(r.statusCode).toBe(502);

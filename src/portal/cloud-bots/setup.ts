@@ -37,9 +37,10 @@ export function createCloudBots(deps: {
     inference: portalCloudInference({ PORTAL_SERVICE_TOKEN: deps.PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: deps.discoverCoordinatorUrlsForPortal, capacity: deps.capacity, ownMachineModels: deps.ownMachineModels }),
     web: portalCloudWeb({ PORTAL_SERVICE_TOKEN: deps.PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: deps.discoverCoordinatorUrlsForPortal }),
     log: { info: (o, m) => deps.log.info(o, m), warn: (o, m) => deps.log.warn(o, m) },
+    ...(deps.githubToken ? { accountGithubToken: deps.githubToken } : {}),
   });
   const max = Number(env.CLOUD_BOTS_MAX_PER_ACCOUNT);
-  const service = new CloudBotService({ store, secrets, runner, maxBotsPerAccount: max > 0 ? max : 20, ...(deps.bitsLimitFor ? { bitsLimitFor: deps.bitsLimitFor } : {}) });
+  const service = new CloudBotService({ store, secrets, runner, maxBotsPerAccount: max > 0 ? max : 20, ...(deps.githubToken ? { accountGithub: async (userId: string) => !!(await deps.githubToken!(userId)) } : {}), ...(deps.bitsLimitFor ? { bitsLimitFor: deps.bitsLimitFor } : {}) });
   // Desktop bits continue here while their Mac is away (docs/cloud-workspaces.md; CLOUD_FAILOVER_ENABLED).
   const failover = deps.rows
     ? new CloudFailover({ config: failoverConfigFromEnv(env), rows: deps.rows, githubToken: deps.githubToken ?? (async () => null), cloudStore: store, secrets, runner, log: { info: (o, m) => deps.log.info(o, m), warn: (o, m) => deps.log.warn(o, m) } })

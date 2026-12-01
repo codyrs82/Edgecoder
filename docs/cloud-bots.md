@@ -25,7 +25,7 @@ Cloud bits use the desktop bits' routes with `agentId: "cloud"`.
 | --- | --- |
 | `GET /portal/api/bots` | Cloud bits are in `bots` with `runtime: "cloud"` and `machine: {agentId: "cloud", machineName: "Cloud", online: true, controls: "on", canCreate: true}`. Desktop bits now carry `runtime: "desktop"`. `targets` always starts with `{agentId: "cloud", machineName: "Cloud", online: true, canCreate: true}`. `cloud: {github: boolean}` says whether GitHub is set up on the server. |
 | `POST /portal/api/bots/new` | `{requestId, agentId: "cloud", bot}` makes the bit at once and returns `{ok, botId, agentId: "cloud", state: "created", runtime: "cloud"}`. The same `requestId` returns the same bit. |
-| `GET /portal/api/bots/cloud/:botId` | `{bot, machine}`: the desktop bit summary's fields, with `tail` (the latest 30 messages), `messageCount`, `runtime: "cloud"`, and `cloud: {compute, web, schedule, github: {repo, hasToken, triggers, available} \| null, limits}`. |
+| `GET /portal/api/bots/cloud/:botId` | `{bot, machine}`: the desktop bit summary's fields, with `tail` (the latest 30 messages), `messageCount`, `runtime: "cloud"`, and `cloud: {compute, web, schedule, github: {repo, hasToken, connected, triggers, available} \| null, limits}`. |
 | `POST /portal/api/bots/cloud/:botId/commands` | `{action, args}` returns `{ok, commandId, result: {commandId, status: "done", data?}}`. The result comes back inline; nothing needs polling. |
 | `GET /portal/api/bots/cloud/commands/:commandId` | The command's state. A message's `commandId` is its message id; its state also gives `run: {id, status}` (`queued`, `running`, `done`, `failed`, `budget`, `cancelled`, `interrupted`). Other commands are remembered for 10 minutes on the portal instance that ran them. |
 
@@ -36,7 +36,10 @@ Cloud bits use the desktop bits' routes with `agentId: "cloud"`.
   `{policy, model}`. A frontier model is refused.
 - `web`: boolean, default `true`.
 - `schedule`: `{everyMinutes: 15..10080}`, `{dailyAtUtc: "HH:MM"}`, or `null`.
-- `github`: `{repo: "owner/repo", token?, triggers?}`. Each trigger is `"pr_opened"`,
+- `github`: `{repo: "owner/repo", token?, triggers?}`. The bit uses the account's GitHub
+  connection (Settings > Connect GitHub); the web, Mac and iPhone apps pick `repo` from
+  `GET /portal/api/code/cloud/repos` and no longer ask for a token. `token` is still accepted (sealed
+  per bit) for API clients, and a bit that has one keeps using it. Each trigger is `"pr_opened"`,
   `"ci_failed"`, `"issue_labeled"`, or an object `{kind (or event), label?, enabled?}`. The default
   label for `issue_labeled` is `bot`.
 - Limits: `budgetCSatsPerDay` (default 100), `budgetCSatsPerRun` (25), `maxRunsPerDay` (48), and
@@ -103,7 +106,9 @@ request #12 opened by …"), which the model sees as a turn marked `[Event]`.
 - **Web** (`web_search`, `read_page`): the same session, prices, per-reply limits and SSRF guard as
   the web chat ([web-tool.md](web-tool.md)). They're offered only when the bit has web on and the
   account can pay for a search.
-- **GitHub** (REST, with the bit's token, on its one repository):
+- **GitHub** (REST, on its one repository, with the bit's own token if it has one, else the
+  account's GitHub connection; without either, no GitHub tools and the triggers say "Connect GitHub
+  to use triggers"):
   - `github_read_file` and `github_list_files`;
   - `github_list_pull_requests` and `github_read_pull_request`;
   - `github_list_issues` and `github_read_issue`;
@@ -117,7 +122,7 @@ GitHub triggers poll every `CLOUD_BOTS_GITHUB_POLL_MS` (3 minutes):
 
 | Trigger | Fires on |
 | --- | --- |
-| `pr_opened` | Open PRs created since the last poll, except PRs by the token's own account |
+| `pr_opened` | Open PRs created since the last poll, except PRs by the token's own account (with the account connection: your own PRs) |
 | `ci_failed` | Failed workflow runs |
 | `issue_labeled` | Open issues with the label |
 

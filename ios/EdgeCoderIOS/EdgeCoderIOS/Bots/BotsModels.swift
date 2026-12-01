@@ -125,12 +125,18 @@ struct BotSummary: Decodable, Equatable, Identifiable {
     let cloud: CloudBotSettings?
     /// A desktop bit's status line (on the list read).
     let runner: BotRunner?
+    /// What it was told to do (Bit settings).
+    var instructions: String? = nil
+    /// Its GitHub repository (owner/repo), cloud or desktop.
+    var repository: String? = nil
+    /// Its GitHub triggers as the portal lists them (desktop "pr", cloud "pr_opened", …).
+    var triggers: [BotTrigger]? = nil
 
     enum CodingKeys: String, CodingKey {
         case botId = "id"
         case name, role, color, avatarShape, status, activity, enabled, folderName, schedule, runsToday, maxRunsPerDay
         case budgetCSatsPerDay, spentTodayCSats, held, lastRun, pending, queuedMessages, tail, machine
-        case runtime, agentId, cloud, runner
+        case runtime, agentId, cloud, runner, instructions, repository, triggers
     }
 
     /// The asset catalog image for its Bits avatar (Assets.xcassets/Bits), or nil for a classic shape.
@@ -148,12 +154,57 @@ struct BotSummary: Decodable, Equatable, Identifiable {
     var isPaused: Bool { !enabled || status == "paused" || held != nil }
 }
 
+/// One GitHub trigger on a bit: desktop kinds "pr", "ci_failed", "issue_labeled"; cloud "pr_opened", "ci_failed", "issue_labeled".
+struct BotTrigger: Decodable, Equatable, Identifiable {
+    let id: String
+    let kind: String
+    let enabled: Bool
+    let label: String?
+
+    init(id: String, kind: String, enabled: Bool, label: String? = nil) {
+        self.id = id; self.kind = kind; self.enabled = enabled; self.label = label
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? kind
+        enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+        label = try? c.decodeIfPresent(String.self, forKey: .label)
+    }
+    enum CodingKeys: String, CodingKey { case id, kind, enabled, label }
+
+    /// The trigger as the New bit and Bit settings switches say it.
+    var text: String {
+        switch kind {
+        case "pr", "pr_opened": return "Pull request opened"
+        case "ci_failed": return "CI failed"
+        case "issue_labeled": return "Issue labeled \"\(label?.isEmpty == false ? label! : "bot")\""
+        default: return kind
+        }
+    }
+
+    /// The cloud trigger this is, for the settings switches (nil: not one a cloud bit has).
+    var cloudTrigger: BotGitHubTrigger? {
+        switch kind {
+        case "pr", "pr_opened": return .prOpened
+        case "ci_failed": return .ciFailed
+        case "issue_labeled": return .issueLabeled(label ?? "")
+        default: return nil
+        }
+    }
+}
+
 /// `bot.cloud` on a cloud bot's read: what it was set up with. Read loosely.
 struct CloudBotSettings: Decodable, Equatable {
     struct GitHub: Decodable, Equatable {
         let repo: String?
+        /// A token stored on the bit before bits used the account's connection; it keeps using it.
         let hasToken: Bool?
         let available: Bool?
+        /// The account's GitHub connection is there (what a bit without its own token uses).
+        var connected: Bool? = nil
+        var triggers: [BotTrigger]? = nil
     }
     /// "auto", "mine:<model>" or "network:<model>".
     let compute: String?
@@ -269,11 +320,11 @@ enum BotGitHubTrigger: Equatable {
 /// POST /portal/api/bots/new. Fields left at their default (Auto model, web on, no schedule, no
 /// GitHub) are left out, so a portal from before cloud bots still takes a plain machine bot.
 struct NewBotRequest: Encodable {
+    /// A bit's repository and triggers. No token: bits use the account's GitHub connection (a cloud
+    /// bit) or the machine's own GitHub sign-in (a bit on a machine).
     struct GitHub: Equatable {
         /// "owner/name".
         let repo: String
-        /// Sent once with the request; never stored on the phone.
-        let token: String?
         let triggers: [BotGitHubTrigger]
     }
     struct Spec: Encodable {
@@ -325,21 +376,7 @@ struct NewBotRequest: Encodable {
                 try sc.encode(BotSchedule.utcTime(hour: hour, minute: minute, in: timeZone, on: now), forKey: Key("dailyAtUtc"))
             }
             if let github {
-                var gc = c.nestedContainer(keyedBy: Key.self, forKey: Key("github"))
-                try gc.encode(github.repo, forKey: Key("repo"))
-                if let token = github.token, !token.isEmpty { try gc.encode(token, forKey: Key("token")) }
-                var tc = gc.nestedUnkeyedContainer(forKey: Key("triggers"))
-                for t in github.triggers {
-                    var one = tc.nestedContainer(keyedBy: Key.self)
-                    switch t {
-                    case .prOpened: try one.encode("pr_opened", forKey: Key("kind"))
-                    case .ciFailed: try one.encode("ci_failed", forKey: Key("kind"))
-                    case .issueLabeled(let label):
-                        try one.encode("issue_labeled", forKey: Key("kind"))
-                        // Empty: the portal's default label, "bot".
-                        if !label.isEmpty { try one.encode(label, forKey: Key("label")) }
-                    }
-                }
+                try c.encode(github, forKey: Key("github"))
             }
         }
     }
@@ -358,14 +395,94 @@ struct NewBotRequest: Encodable {
     enum CodingKeys: String, CodingKey { case requestId, agentId, bot }
 }
 
+extension NewBotRequest.GitHub: Encodable {
+    private struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(_ s: String) { stringValue = s }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    /// `{repo, triggers}`; never a token.
+    func encode(to encoder: Encoder) throws {
+        var gc = encoder.container(keyedBy: Key.self)
+        try gc.encode(repo, forKey: Key("repo"))
+        var tc = gc.nestedUnkeyedContainer(forKey: Key("triggers"))
+        for t in triggers {
+            var one = tc.nestedContainer(keyedBy: Key.self)
+            switch t {
+            case .prOpened: try one.encode("pr_opened", forKey: Key("kind"))
+            case .ciFailed: try one.encode("ci_failed", forKey: Key("kind"))
+            case .issueLabeled(let label):
+                try one.encode("issue_labeled", forKey: Key("kind"))
+                // Empty: the portal's default label, "bot".
+                if !label.isEmpty { try one.encode(label, forKey: Key("label")) }
+            }
+        }
+    }
+}
+
+/// A cloud bit's GitHub change from Bit settings: POST …/bots/cloud/:id/commands
+/// `{action: "update_settings", args: {github: {repo, triggers} | null}}`. `github.token` is never
+/// sent, so a token an older bit already has is kept.
+struct BitGitHubUpdate: Encodable, Equatable {
+    let github: NewBotRequest.GitHub?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode("update_settings", forKey: .action)
+        var args = c.nestedContainer(keyedBy: ArgKeys.self, forKey: .args)
+        if let github { try args.encode(github, forKey: .github) } else { try args.encodeNil(forKey: .github) }
+    }
+    enum CodingKeys: String, CodingKey { case action, args }
+    enum ArgKeys: String, CodingKey { case github }
+}
+
+/// The GitHub pickers' logic (New bit and Bit settings): the account connection's repositories
+/// (GET /portal/api/code/cloud/repos, newest push first), searched, and a typed owner/repo for one
+/// the connection can't list.
+enum BitGitHub {
+    /// The list for a search: the portal's order (newest push first), names containing the text.
+    static func filter(_ repos: [CodeCloud.Repo], query: String) -> [CodeCloud.Repo] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return repos }
+        return repos.filter { $0.fullName.lowercased().contains(q) }
+    }
+
+    /// "Use owner/repo": the typed text as a repository when it is one and the list doesn't have it.
+    static func typedChoice(_ query: String, in repos: [CodeCloud.Repo]) -> String? {
+        guard let r = BotSchedule.normalizeRepo(query) else { return nil }
+        return repos.contains { $0.fullName.caseInsensitiveCompare(r) == .orderedSame } ? nil : r
+    }
+
+    /// Where GitHub is connected: the web's Settings (Profile > Connect a sign-in > GitHub). The app
+    /// has no connect screen of its own; the portal's connect flow needs the web session.
+    static func connectURL(portal: URL) -> URL {
+        URL(string: "/portal/settings#profile", relativeTo: portal)?.absoluteURL ?? portal
+    }
+
+    /// The cloud switches from a bit's triggers (enabled ones only).
+    static func switches(_ triggers: [BotTrigger]) -> (pr: Bool, ci: Bool, issue: Bool, label: String) {
+        let on = triggers.filter(\.enabled).compactMap(\.cloudTrigger)
+        var label = "bot"
+        for t in on { if case .issueLabeled(let l) = t, !l.isEmpty { label = l } }
+        return (on.contains(.prOpened), on.contains(.ciFailed), on.contains { if case .issueLabeled = $0 { return true } else { return false } }, label)
+    }
+
+    /// The triggers for the switches.
+    static func triggers(pr: Bool, ci: Bool, issue: Bool, label: String) -> [BotGitHubTrigger] {
+        var t: [BotGitHubTrigger] = []
+        if pr { t.append(.prOpened) }
+        if ci { t.append(.ciFailed) }
+        if issue { t.append(.issueLabeled(String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(50)))) }
+        return t
+    }
+}
+
 enum BotSchedule {
     /// The portal runs a schedule at most every 15 minutes.
     static let minEveryMinutes = 15
-
-    /// A GitHub token the portal takes: classic, fine-grained or app (20-400 of A-Z a-z 0-9 _ . -).
-    static func isPlausibleToken(_ t: String) -> Bool {
-        (20...400).contains(t.count) && t.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_.-".contains($0)) }
-    }
 
     /// "HH:MM" in UTC for a local time of day, on the given day (so daylight saving is right today).
     static func utcTime(hour: Int, minute: Int, in timeZone: TimeZone, on day: Date) -> String {

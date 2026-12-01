@@ -114,7 +114,8 @@ enum ChatFixture {
 
 /// Sample bits for screenshots: launch a Debug build with `-bitsFixture` and the app opens on the
 /// Bits tab drawing these instead of asking the portal; add `-bitScreen detail` to open the first
-/// bit. Release builds never use it.
+/// bit, `-bitScreen settings` to open it with Bit settings showing, `-bitScreen new` for New bit.
+/// Release builds never use it.
 enum BitsFixture {
     static var isEnabled: Bool {
         #if DEBUG
@@ -124,15 +125,19 @@ enum BitsFixture {
         #endif
     }
 
-    static var opensDetail: Bool {
+    private static var screen: String? {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
-        guard isEnabled, let i = args.firstIndex(of: "-bitScreen"), i + 1 < args.count else { return false }
-        return args[i + 1] == "detail"
+        guard isEnabled, let i = args.firstIndex(of: "-bitScreen"), i + 1 < args.count else { return nil }
+        return args[i + 1]
         #else
-        return false
+        return nil
         #endif
     }
+
+    static var opensDetail: Bool { screen == "detail" || screen == "settings" }
+    static var opensSettings: Bool { screen == "settings" }
+    static var opensNew: Bool { screen == "new" }
 
     static var list: BotsListResponse? {
         try? JSONDecoder().decode(BotsListResponse.self, from: Data(CodeFixture.recent(listJSON).utf8))
@@ -166,7 +171,9 @@ enum BitsFixture {
     static let detailJSON = #"""
     {"bot":{"id":"b-brief","name":"Daily Briefing","role":"Morning summary","color":"#f7931a","avatarShape":"coin","status":"idle","enabled":true,"runtime":"cloud","agentId":"cloud",
       "schedule":"Daily at 08:00","runsToday":2,"maxRunsPerDay":12,
-      "cloud":{"compute":"auto","web":true},
+      "instructions":"Each morning, summarize what merged overnight and anything that needs me.","repository":"codyrs82/Edgecoder",
+      "triggers":[{"id":"pr_opened","kind":"pr_opened","enabled":true}],
+      "cloud":{"compute":"auto","web":true,"github":{"repo":"codyrs82/Edgecoder","hasToken":false,"connected":true,"available":true,"triggers":[{"id":"pr_opened","kind":"pr_opened","enabled":true}]}},
       "tail":[
        {"id":"m1","role":"user","content":"What changed overnight?","atMs":1763459600000},
        {"id":"m2","role":"assistant","content":"Three pull requests merged and the coordinator release finished at 7:40. The test suite is green on main.","atMs":1763459700000,

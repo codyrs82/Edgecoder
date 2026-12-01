@@ -390,7 +390,8 @@
     <BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status} size={40} />
     <div class="who">
       <div class="line1">
-        <h2 class="name">{bot.name}{#if bot.role}<span class="role">{"\u00a0· "}{bot.role}</span>{/if}</h2>
+        <!-- The name opens its details and settings, like a chat's title. -->
+        <h2 class="name"><button type="button" class="name-btn" onclick={togglePanel} aria-expanded={panelOpen} title={panelOpen ? "Hide details" : "Details and settings"} data-testid="bot-name-button">{bot.name}{#if bot.role}<span class="role">{"\u00a0· "}{bot.role}</span>{/if}</button></h2>
         <span class="chip {chip.tone}" data-testid="bot-status-chip" title={bot.activity ?? chip.text}>{chip.text}</span>
       </div>
       {#if panelOpen}
@@ -1268,6 +1269,23 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+  .name-btn {
+    all: unset;
+    cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: var(--radius-sm, 4px);
+  }
+  .name-btn:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--text-muted);
+  }
+  .name-btn:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
   .role {
     font-weight: 400;

@@ -49,11 +49,12 @@ function fakeGithub(log: Array<{ method: string; path: string; body?: any }>): G
   };
 }
 
-async function setup(opts: { turns?: Turn[]; bot?: Record<string, unknown>; calls?: any[]; gh?: any[] } = {}) {
+async function setup(opts: { turns?: Turn[]; bot?: Record<string, unknown>; calls?: any[]; gh?: any[]; account?: string | null; tokens?: string[] } = {}) {
   const store = new MemoryCloudBotStore();
   const secrets = new BotSecrets(KEY);
-  const runner = new CloudBotRunner({ store, secrets, inference: fakeInference(opts.turns ?? [], opts.calls), github: () => fakeGithub(opts.gh ?? []), now, limits: { concurrency: 4, maxPerAccount: 2 } });
-  const svc = new CloudBotService({ store, secrets, runner, now, rate: { createsPerHour: 100, messagesPerMinute: 100 } });
+  const account = opts.account === undefined ? undefined : async () => opts.account ?? null;
+  const runner = new CloudBotRunner({ store, secrets, inference: fakeInference(opts.turns ?? [], opts.calls), github: (token) => (opts.tokens?.push(token), fakeGithub(opts.gh ?? [])), now, limits: { concurrency: 4, maxPerAccount: 2 }, ...(account ? { accountGithubToken: account } : {}) });
+  const svc = new CloudBotService({ store, secrets, runner, now, rate: { createsPerHour: 100, messagesPerMinute: 100 }, ...(account ? { accountGithub: async () => !!(await account()) } : {}) });
   const created = await svc.create("u1", "req-run-0001", { name: "Ada", web: false, ...(opts.bot ?? {}) });
   const botId = created.body.botId as string;
   const say = (content: string) => svc.command("u1", botId, "message", { content });
@@ -101,6 +102,41 @@ describe("cloud bot runner", () => {
     expect(reply.content).toBe("Opened PR #7.");
     expect((reply.meta as any).steps.map((s: any) => [s.tool, s.status])).toEqual([["github_read_file", "ok"], ["github_open_pull_request", "error"], ["github_open_pull_request", "ok"]]);
     expect((reply.meta as any).pullRequests[0].url).toBe("https://github.com/acme/site/pull/7");
+  });
+
+  it("a bit without its own token uses the account's GitHub connection; an older per-bit token still wins", async () => {
+    const tokens: string[] = [];
+    const t = await setup({ account: "gho_account", tokens, bot: { github: { repo: "acme/site", triggers: ["pr_opened"] } }, turns: [[{ toolCalls: [{ function: { name: "github_read_file", arguments: { path: "README.md" } } }] as any }, { done: true }], [{ delta: "Read it." }, { done: true }]] });
+    await t.say("Read the readme");
+    await t.runner.tick();
+    await t.runner.idle();
+    expect(tokens).toContain("gho_account");
+    const view = (await t.svc.detail("u1", t.botId)).body.bot as any;
+    expect(view.cloud.github).toMatchObject({ repo: "acme/site", hasToken: false, connected: true, available: true });
+    expect(view.triggerStatus.pr_opened.error).toBeUndefined();
+    // Polls with the account's connection too.
+    tokens.length = 0;
+    await t.runner.pollTick();
+    expect(tokens).toEqual(["gho_account"]);
+
+    const own: string[] = [];
+    const o = await setup({ account: "gho_account", tokens: own, bot: { github: { repo: "acme/site", token: TOKEN } } });
+    await o.say("Hi");
+    await o.runner.tick();
+    await o.runner.idle();
+    expect(own).toEqual([TOKEN]);
+  });
+
+  it("without a GitHub connection, a tokenless bit says to connect GitHub and gets no GitHub tools", async () => {
+    const calls: any[] = [];
+    const t = await setup({ account: null, calls, bot: { github: { repo: "acme/site", triggers: ["pr_opened"] } } });
+    const view = (await t.svc.detail("u1", t.botId)).body.bot as any;
+    expect(view.cloud.github).toMatchObject({ connected: false, hasToken: false });
+    expect(view.triggerStatus.pr_opened.error).toBe("Connect GitHub to use triggers");
+    await t.say("Hi");
+    await t.runner.tick();
+    await t.runner.idle();
+    expect(calls[0].tools).toBe(0);
   });
 
   it("stops at the run budget and says so", async () => {
