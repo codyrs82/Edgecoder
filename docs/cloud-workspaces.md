@@ -212,13 +212,46 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
 
 | | |
 | --- | --- |
-| Image | `Dockerfile.workspace`: Debian slim, git, Node 22, Python 3, build-essential, ripgrep, bubblewrap; the EdgeCoder **tool executor** only (no agent loop, no model keys). |
+| Image | `Dockerfile.workspace`: Debian slim, git, Node 22 (npm, yarn, corepack), Python 3 (pip, venv), gcc/g++/make, ripgrep, bubblewrap; the EdgeCoder **tool executor** only (no agent loop, no model keys). Pinned by digest; see [The image](#the-image). |
 | Size | `shared-cpu-2x`, 2 GB RAM, 10 GB rootfs; no volume. |
 | Idle | Suspended after 10 min without a tool call; destroyed after 24 h idle or when the Mac takes the lease back. The branch is the state. |
 | Isolation | One account and one session per machine; a fresh machine per workspace; the app gets its own Fly network (`fly apps create --network workspaces`), so it can't reach the portal, coordinators, LND or Postgres over 6PN. |
 | Egress | Deny by default (nftables in the image, enforced before the executor starts). Allowed: github.com, api.github.com, codeload.github.com, objects.githubusercontent.com; in Phase 2b, package registries (registry.npmjs.org, pypi.org, files.pythonhosted.org, crates.io, static.crates.io) through an allowlisting proxy. No other outbound. |
 | Inbound | Only from the portal, over Fly's public proxy with a per-workspace bearer secret (random 32 bytes, kept in the portal and given to the machine at create). |
 | Mesh | No MESH token, no agent identity, no coordinator registration. A workspace isn't a network node and can't take or host jobs. |
+
+### The image
+
+A new workspace machine boots only after its Fly host has pulled the image, so the image is kept
+small and the portal is pinned to one build.
+
+- **Contents.** A multi-stage build: the executor is compiled in a build stage and only its files
+  ship (they import Node builtins only, so no `node_modules`). The runtime keeps what sessions use:
+  git, Node 22 with npm, yarn and corepack (node-gyp's headers too: it can't download them through
+  the egress allowlist), Python 3 with pip and venv, and gcc, g++, make and libc6-dev for native npm
+  and pip builds (`build-essential` minus `dpkg-dev`, which only builds `.deb`s). apt leaves no docs,
+  man pages, locales, lists or caches; gcc's `lto-dump` and the sanitizer runtimes are removed
+  (`-flto` still works; `-fsanitize` doesn't). 638 MB before this, 581 MB after (amd64, uncompressed;
+  222 MB to 201 MB compressed, which is what a host pulls).
+- **Base.** `node:22-bookworm-slim`, pinned by digest; Dependabot's docker entry refreshes it. The
+  other images are on Node 26; this one stays on 22 because node:26's image is larger and no longer
+  ships yarn or corepack, which package installs use.
+- **Builds.** `.github/workflows/deploy-workspaces.yml` builds on every change to main that touches
+  the image or `src/workspace/`, and pushes two tags: `git-<sha>` (never moves) and `latest`. It
+  reuses the previous push's layers (`--cache-from`), so while the base and the package list don't
+  change, a host that pulled an earlier build fetches only the small executor layers. The run's
+  summary prints the digest and the command to pin it.
+- **Pinning.** `CLOUD_WORKSPACES_IMAGE` names the image new machines are made from. Set it to the
+  digest (or the `git-<sha>` tag) from the workflow's summary:
+  `fly secrets set CLOUD_WORKSPACES_IMAGE=registry.fly.io/edgecoder-workspaces@sha256:… -a edgecoder-portal`.
+  Running workspaces keep their image; new ones use the new one. Left at the default (`:latest`), the
+  portal logs `cloud_workspaces_image_unpinned` at startup, and every push changes new workspaces at
+  once. A malformed value stops the portal at startup.
+- **Machine options.** `restart: no` and `auto_destroy: false`: a workspace is never restarted on
+  its own (a crashed one is made anew), and it survives a suspend (Fly would destroy an
+  `auto_destroy` machine when it stops). There is no warm pool: a machine is never reused across
+  accounts, and a spare suspended machine per region wouldn't help, because Fly caches images per
+  host and a new machine can land on any host in the region.
 
 ### Where things run
 
@@ -360,7 +393,7 @@ is in `fly.portal.toml` as `off`, and `FLY_WORKSPACES_TOKEN` is set by the owner
 | --- | --- |
 | `deploy/fly/fly.workspaces.toml` (new) | The `edgecoder-workspaces` app: no `[http_service]` autoscaling, machines created by the portal through the Machines API. |
 | `deploy/docker/Dockerfile.workspace` (+ `.dockerignore`) (new) | The image above. |
-| `.github/workflows/deploy-workspaces.yml` (new) | Build and push the image to `registry.fly.io/edgecoder-workspaces`. |
+| `.github/workflows/deploy-workspaces.yml` (new) | Build and push the image to `registry.fly.io/edgecoder-workspaces` (tags `git-<sha>` and `latest`). Needs the repository secret `FLY_WORKSPACES_TOKEN` (no GitHub environment): `fly tokens create deploy -a edgecoder-workspaces -x 8760h \| gh secret set FLY_WORKSPACES_TOKEN -R codyrs82/Edgecoder`. Without it the job stops with a notice. |
 | `deploy/fly/fly.portal.toml` | `CLOUD_FAILOVER_ENABLED`, `CLOUD_WORKSPACES_APP`; secret `FLY_WORKSPACES_TOKEN` (a deploy token for that app only) through `fly secrets`. |
 | `PortalStore.migrate()` (new table `portal_cloud_workspaces`) | id, user_id, session key, Fly machine id, state, lease, created, last-used and cost. Plus `USER_DELETE_PLAN`. |
 | `PortalStore.migrate()` (data migration) | Seal `portal_github_tokens.access_token` with `PORTAL_BOT_SECRETS_KEY`. |

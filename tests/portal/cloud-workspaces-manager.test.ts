@@ -4,7 +4,7 @@ import { BotSecrets } from "../../src/portal/cloud-bots/secrets.js";
 import { FlyMachines, type FetchLike } from "../../src/portal/cloud-workspaces/fly.js";
 import {
   CODE_BLOCK_TEXT, cloudMode, codeBlock, continuingText, editPolicy, handbackText, idleAction, workBranchFor, workspaceConfigFromEnv, workspaceCostCSats,
-  WORKSPACE_IDLE_DESTROY_MS, WORKSPACE_IDLE_SUSPEND_MS, type CodeBlockInput,
+  WORKSPACE_IDLE_DESTROY_MS, WORKSPACE_IDLE_SUSPEND_MS, workspaceImage, type CodeBlockInput,
 } from "../../src/portal/cloud-workspaces/logic.js";
 import { WorkspaceManager } from "../../src/portal/cloud-workspaces/manager.js";
 import { MemoryWorkspaceStore } from "../../src/portal/cloud-workspaces/store.js";
@@ -228,5 +228,41 @@ describe("cloud workspaces: rules", () => {
     expect(idleAction({ state: "suspended", lastUsedAtMs: 0, nowMs: 24 * 60 * MIN })).toBe("destroy");
     const c = workspaceConfigFromEnv({});
     expect(c).toMatchObject({ enabled: false, maxTotal: 20, maxPerAccount: 2, sessionCSatsPerDay: 100, accountCSatsPerDay: 500, cSatsPerVcpuMinute: 0.4 });
+  });
+});
+
+describe("workspace image selection (CLOUD_WORKSPACES_IMAGE)", () => {
+  const DIGEST = "sha256:" + "ab".repeat(32);
+
+  it("defaults to :latest, which is not pinned", () => {
+    expect(workspaceImage(undefined)).toEqual({ image: "registry.fly.io/edgecoder-workspaces:latest", pinned: false });
+    expect(workspaceImage("  ")).toEqual({ image: "registry.fly.io/edgecoder-workspaces:latest", pinned: false });
+    expect(workspaceImage("registry.fly.io/edgecoder-workspaces")).toEqual({ image: "registry.fly.io/edgecoder-workspaces", pinned: false });
+    expect(workspaceConfigFromEnv({})).toMatchObject({ image: "registry.fly.io/edgecoder-workspaces:latest", imagePinned: false });
+  });
+
+  it("treats a digest or a fixed tag as pinned", () => {
+    expect(workspaceImage(`registry.fly.io/edgecoder-workspaces@${DIGEST}`)).toEqual({ image: `registry.fly.io/edgecoder-workspaces@${DIGEST}`, pinned: true });
+    expect(workspaceImage(" registry.fly.io/edgecoder-workspaces:git-0c4e44e5 ").pinned).toBe(true);
+    expect(workspaceImage(`registry.fly.io/edgecoder-workspaces:latest@${DIGEST}`).pinned).toBe(true);
+    expect(workspaceImage("localhost:5000/edgecoder/workspaces:v1").pinned).toBe(true);
+    expect(workspaceImage("localhost:5000/edgecoder/workspaces").pinned).toBe(false);
+  });
+
+  it("falls back to the default on a malformed value", () => {
+    for (const bad of ["not an image", "registry.fly.io/x@sha256:short", "Registry.fly.io/x:1", "x:1; rm -rf /", "registry.fly.io/x:"]) {
+      expect(workspaceImage(bad)).toEqual({ image: "registry.fly.io/edgecoder-workspaces:latest", pinned: false });
+    }
+  });
+
+  it("creates machines from the configured image", async () => {
+    const image = `registry.fly.io/edgecoder-workspaces@${DIGEST}`;
+    const t = setup(workspaceConfigFromEnv({ CLOUD_WORKSPACES_ENABLED: "on", FLY_WORKSPACES_TOKEN: "fly-token", CLOUD_WORKSPACES_IMAGE: image }));
+    expect(t.config.imagePinned).toBe(true);
+    expect((await t.open()).ok).toBe(true);
+    const create = t.fly.calls.find((c) => c.method === "POST" && c.url.endsWith("/machines"))!;
+    expect(create.body.config.image).toBe(image);
+    // Fly's options for a workspace machine: never restarted or destroyed on its own (suspend keeps it).
+    expect(create.body.config).toMatchObject({ restart: { policy: "no" }, auto_destroy: false });
   });
 });

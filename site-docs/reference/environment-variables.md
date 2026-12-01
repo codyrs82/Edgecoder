@@ -230,7 +230,7 @@ Reputation, abandonment and replica exclusion are keyed on the agent's reward ac
 | `CLOUD_WORKSPACES_APP` | `edgecoder-workspaces` | The Fly app the workspace machines are created in (made with `fly apps create edgecoder-workspaces --network workspaces`). |
 | `FLY_WORKSPACES_TOKEN` | _(secret)_ | A Fly deploy token for the workspaces app only (`fly tokens create deploy -a edgecoder-workspaces`), used to create, suspend and destroy workspace machines. Set with `fly secrets set`; unset: no workspace is ever created. |
 | `CLOUD_WORKSPACES_EXECUTOR_URL` | `https://edgecoder-workspaces.fly.dev` | Where the portal reaches the workspace executors, through Fly's proxy (each call is pinned to its machine with `fly-force-instance-id`). Default: the `CLOUD_WORKSPACES_APP` name on `fly.dev`; it must be an https origin. |
-| `CLOUD_WORKSPACES_IMAGE` | `registry.fly.io/edgecoder-workspaces:latest` | The workspace image (built by `.github/workflows/deploy-workspaces.yml`). |
+| `CLOUD_WORKSPACES_IMAGE` | `registry.fly.io/edgecoder-workspaces:latest` | The image new workspace machines are made from (built by `.github/workflows/deploy-workspaces.yml`, which pushes `git-<sha>` and `latest`). Pin it to the digest or `git-<sha>` tag from the workflow run's summary, so every workspace runs the same build; left at `:latest`, the portal logs `cloud_workspaces_image_unpinned` at startup. A malformed reference stops startup. |
 | `CLOUD_WORKSPACES_REGION` | `ord` | The Fly region new workspaces start in. |
 | `CLOUD_WORKSPACES_MAX_TOTAL` | `20` | Live workspaces across the service; at the cap the status says "the cloud is full right now". |
 | `CLOUD_WORKSPACES_MAX_PER_ACCOUNT` | `2` | Live workspaces one account may have at once. |

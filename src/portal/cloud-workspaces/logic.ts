@@ -17,6 +17,25 @@ export const WORKSPACE_ROOTFS_GB = 10;
 /** The executor's port inside the machine (behind Fly's proxy on 443). */
 export const WORKSPACE_PORT = 8080;
 export const CLOUD_BRANCH_PREFIX = "edgecoder/cloud/";
+/** CLOUD_WORKSPACES_IMAGE's default: whatever was pushed last (deploy-workspaces.yml). Pin it in production. */
+export const DEFAULT_WORKSPACE_IMAGE = "registry.fly.io/edgecoder-workspaces:latest";
+/** An image reference: registry host, repository, then a tag, a sha256 digest, or both. */
+export const WORKSPACE_IMAGE_RE = /^[a-z0-9][a-z0-9.-]*(:\d{1,5})?(\/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[0-9a-f]{64})?$/;
+
+/**
+ * The image new workspace machines are made from (CLOUD_WORKSPACES_IMAGE), and whether it is pinned:
+ * a digest, or a tag other than `latest` (the workflow's git-<sha> tags never move). A pinned image
+ * means every new workspace runs the same build, and a new build reaches workspaces only when the
+ * setting changes. A malformed value falls back to the default (config.ts refuses it at startup).
+ */
+export function workspaceImage(value: string | undefined): { image: string; pinned: boolean } {
+  const v = value?.trim() ?? "";
+  const image = v && WORKSPACE_IMAGE_RE.test(v) ? v : DEFAULT_WORKSPACE_IMAGE;
+  const digest = /@sha256:[0-9a-f]{64}$/.test(image);
+  const tag = /:([A-Za-z0-9_][A-Za-z0-9_.-]*)(@|$)/.exec(image.slice(image.indexOf("/")))?.[1];
+  return { image, pinned: digest || (!!tag && tag !== "latest") };
+}
+
 /** CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE's default (docs/cloud-workspaces.md, "Costs"). */
 export const DEFAULT_CSATS_PER_VCPU_MINUTE = 0.4;
 
@@ -28,6 +47,8 @@ export interface WorkspaceConfig {
   /** FLY_WORKSPACES_TOKEN set (never the token itself here). */
   hasToken: boolean;
   image: string;
+  /** The image is a digest or a fixed tag (workspaceImage); `latest` is not. */
+  imagePinned: boolean;
   region: string;
   maxTotal: number;
   maxPerAccount: number;
@@ -48,13 +69,15 @@ export function workspaceConfigFromEnv(env: Record<string, string | undefined> =
   const rate = Number(env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE);
   const app = /^[a-z0-9-]{1,63}$/.test(env.CLOUD_WORKSPACES_APP ?? "") ? env.CLOUD_WORKSPACES_APP! : "edgecoder-workspaces";
   const executorUrl = String(env.CLOUD_WORKSPACES_EXECUTOR_URL ?? `https://${app}.fly.dev`).trim();
+  const { image, pinned } = workspaceImage(env.CLOUD_WORKSPACES_IMAGE);
   return {
     enabled: /^(on|true|1|yes)$/i.test(String(env.CLOUD_WORKSPACES_ENABLED ?? "").trim()),
     app,
     // Malformed: no executor URL, so no workspace is made (WorkspaceManager.available).
     executorUrl: /^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/?$/.test(executorUrl) ? executorUrl.replace(/\/$/, "") : "",
     hasToken: !!env.FLY_WORKSPACES_TOKEN?.trim(),
-    image: env.CLOUD_WORKSPACES_IMAGE?.trim() || "registry.fly.io/edgecoder-workspaces:latest",
+    image,
+    imagePinned: pinned,
     region: /^[a-z]{3}$/.test(env.CLOUD_WORKSPACES_REGION ?? "") ? env.CLOUD_WORKSPACES_REGION! : "ord",
     maxTotal: int(env.CLOUD_WORKSPACES_MAX_TOTAL, 20, 0, 10_000),
     maxPerAccount: int(env.CLOUD_WORKSPACES_MAX_PER_ACCOUNT, 2, 1, 20),

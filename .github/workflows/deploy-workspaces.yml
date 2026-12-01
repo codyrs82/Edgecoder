@@ -1,17 +1,23 @@
 name: Build cloud workspace image
 # Cloud workspaces (docs/cloud-workspaces.md, Phase 2): build the workspace image and push it to
-# registry.fly.io/edgecoder-workspaces:latest. Nothing is deployed as a running app: the portal
-# creates one machine per workspace from that image (src/portal/cloud-workspaces/manager.ts), so a
-# new image is used by workspaces made after the push.
+# registry.fly.io/edgecoder-workspaces under two tags:
+#   git-<sha>  the commit it was built from (never moves), and
+#   latest     for a portal that hasn't pinned an image yet.
+# Nothing is deployed as a running app: the portal creates one machine per workspace from the image
+# named by CLOUD_WORKSPACES_IMAGE (src/portal/cloud-workspaces/manager.ts). Pin it to the digest
+# this run prints in its summary; a new image then reaches workspaces only when that secret changes.
 #
-# Gated like deploy-fly.yml on vars.DEPLOY_ENABLED == 'true'; runs on main when the workspace's
-# code or image changes, or by hand from main. The `production` environment holds
-# FLY_WORKSPACES_TOKEN (a deploy token for the edgecoder-workspaces app only).
+# Runs on main when the workspace's code or image changes, or by hand from main. It uses the
+# repository secret FLY_WORKSPACES_TOKEN (a deploy token for the edgecoder-workspaces app only); no
+# GitHub environment. Without that secret the job says so and stops without failing.
+# One-time setup:
+#   fly tokens create deploy -a edgecoder-workspaces -x 8760h | gh secret set FLY_WORKSPACES_TOKEN -R codyrs82/Edgecoder
 on:
   push:
     branches: [main]
     paths:
       - "src/workspace/**"
+      - "src/apps/ide/sandbox.ts"
       - "docker/workspace/**"
       - "deploy/docker/Dockerfile.workspace"
       - "deploy/docker/Dockerfile.workspace.dockerignore"
@@ -28,13 +34,55 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    environment: production
     timeout-minutes: 30
+    env:
+      FLY_API_TOKEN: "${{ secrets.FLY_WORKSPACES_TOKEN }}"
+      REPO: registry.fly.io/edgecoder-workspaces
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
+      - name: Require FLY_WORKSPACES_TOKEN
+        id: token
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::notice::FLY_WORKSPACES_TOKEN is not set; the workspace image was not built (see the header of this workflow)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.token.outputs.ok == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: steps.token.outputs.ok == 'true'
+        uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
+      # Fly Machines run linux/amd64; the runner builds natively, so no remote builder.
+      # --cache-from the last push (its build cache is inline): while the base digest and the apt
+      # line don't change, the big layers keep their digests, so a Fly host that already pulled an
+      # earlier build fetches only the small executor layers for the next one.
       - name: Build and push the workspace image
-        run: flyctl deploy --config deploy/fly/fly.workspaces.toml --build-only --push --image-label latest --remote-only
-        env: { FLY_API_TOKEN: "${{ secrets.FLY_WORKSPACES_TOKEN }}" }
+        if: steps.token.outputs.ok == 'true'
+        run: |
+          flyctl auth docker
+          tag="git-${GITHUB_SHA}"
+          docker pull --platform linux/amd64 "$REPO:latest" || echo "no earlier image to reuse layers from"
+          docker build --platform linux/amd64 -f deploy/docker/Dockerfile.workspace \
+            --cache-from "$REPO:latest" --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            -t "$REPO:$tag" -t "$REPO:latest" .
+          docker push "$REPO:$tag"
+          docker push "$REPO:latest"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$REPO:$tag")
+          size=$(docker image inspect --format '{{.Size}}' "$REPO:$tag")
+          {
+            echo "### Workspace image"
+            echo ""
+            echo "- tag: \`$REPO:$tag\`"
+            echo "- digest: \`$digest\`"
+            echo "- size (uncompressed): $((size / 1000000)) MB"
+            echo ""
+            echo "Pin the portal to it (new workspaces use it; running ones keep theirs):"
+            echo ""
+            echo "\`\`\`"
+            echo "fly secrets set CLOUD_WORKSPACES_IMAGE=$digest -a edgecoder-portal"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
