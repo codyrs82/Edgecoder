@@ -368,6 +368,7 @@ struct NewCodeSessionSheet: View {
     @ObservedObject var store: CodeStore
     var preferredAgent: String?
     var preferredProject: String?
+    var cloudClient = CodeCloudClient()
     let onCreated: (String, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -380,31 +381,62 @@ struct NewCodeSessionSheet: View {
     @State private var error: String?
     /// Created but its first message didn't go through: Start again only resends the message.
     @State private var created: (agentId: String, sessionId: String)?
+    // In the cloud: a GitHub repository and branch (CodeCloud.swift).
+    @State private var inCloud = false
+    @State private var repos: [CodeCloud.Repo]?
+    @State private var reposError: String?
+    @State private var repo = ""
+    @State private var typedRepo = ""
+    @State private var branches: [String] = []
+    @State private var defaultBranch: String?
+    @State private var branch = ""
 
-    private var machines: [CodeMachine] { store.machines.filter(\.canDrive) }
+    /// Your computers that take a session from the phone (the Cloud machine is offered separately).
+    private var machines: [CodeMachine] { store.machines.filter { $0.canDrive && !$0.isCloud } }
+    private var cloud: CodeMachine? { store.machines.first(where: \.isCloud) }
     private var machine: CodeMachine? { machines.first { $0.agentId == agentId } }
+    /// The repository the cloud session starts from: the one typed wins over the list.
+    private var chosenRepo: String? { CodeCloud.normalizeRepo(typedRepo) ?? (repo.isEmpty ? nil : repo) }
+    private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var canStart: Bool {
-        !working && machine?.project(projectId) != nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if working || !hasText { return false }
+        return inCloud ? chosenRepo != nil : machine?.project(projectId) != nil
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if machines.isEmpty {
+                if machines.isEmpty && cloud == nil {
                     Section {
                         Text("None of your computers can take a session from the phone right now. \(CodeMachineCopy.turnOnHint)")
                             .foregroundColor(Theme.textSecondary)
                     }
                 } else {
-                    Section("Where") {
-                        if machines.count > 1 {
-                            Picker("Computer", selection: $agentId) {
-                                ForEach(machines) { Text($0.name).tag($0.agentId) }
+                    if cloud != nil && !machines.isEmpty {
+                        Section {
+                            Picker("Runs on", selection: $inCloud) {
+                                Text("A computer").tag(false)
+                                Text("The cloud").tag(true)
                             }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("codeNewWhere")
+                        } header: {
+                            Text("Runs on")
                         }
-                        Picker("Project", selection: $projectId) {
-                            ForEach(machine?.projects ?? []) { p in
-                                Text(p.parent.isEmpty ? p.name : "\(p.name) (\(p.parent))").tag(p.projectId)
+                    }
+                    if inCloud {
+                        cloudSections
+                    } else {
+                        Section("Where") {
+                            if machines.count > 1 {
+                                Picker("Computer", selection: $agentId) {
+                                    ForEach(machines) { Text($0.name).tag($0.agentId) }
+                                }
+                            }
+                            Picker("Project", selection: $projectId) {
+                                ForEach(machine?.projects ?? []) { p in
+                                    Text(p.parent.isEmpty ? p.name : "\(p.name) (\(p.parent))").tag(p.projectId)
+                                }
                             }
                         }
                     }
@@ -416,7 +448,7 @@ struct NewCodeSessionSheet: View {
                     } header: {
                         Text("Mode")
                     } footer: {
-                        Text(mode.explanation + " Auto and Full access can be turned on from the session once it starts, on an up-to-date Mac.")
+                        Text(inCloud ? mode.explanation : mode.explanation + " Auto and Full access can be turned on from the session once it starts, on an up-to-date Mac.")
                     }
                     Section("First message") {
                         TextField("What should it do?", text: $text, axis: .vertical)
@@ -447,6 +479,58 @@ struct NewCodeSessionSheet: View {
             .onChange(of: agentId) { _, _ in
                 if machine?.project(projectId) == nil { projectId = machine?.projects.first?.projectId ?? "" }
             }
+            .onChange(of: inCloud) { _, cloud in
+                error = nil
+                if cloud { Task { await loadRepos() } }
+            }
+            .onChange(of: repo) { _, r in
+                if !r.isEmpty { Task { await loadBranches(r) } }
+            }
+            .task { if inCloud { await loadRepos() } }
+        }
+    }
+
+    @ViewBuilder private var cloudSections: some View {
+        Section {
+            if let repos {
+                if !repos.isEmpty {
+                    Picker("Repository", selection: $repo) {
+                        Text("Choose…").tag("")
+                        ForEach(repos) { r in
+                            Text(r.isPrivate ? "\(r.fullName) (private)" : r.fullName).tag(r.fullName)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .accessibilityIdentifier("codeCloudRepo")
+                }
+                if let reposError {
+                    Text(reposError).font(.callout).foregroundColor(Theme.textSecondary)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading your repositories…").foregroundColor(Theme.textSecondary)
+                }
+            }
+            TextField("Or type owner/repo", text: $typedRepo)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onSubmit {
+                    if let r = CodeCloud.normalizeRepo(typedRepo) { Task { await loadBranches(r) } }
+                }
+            if branches.count > 1 {
+                Picker("Branch", selection: $branch) {
+                    ForEach(branches, id: \.self) { b in Text(b == defaultBranch ? "\(b) (default)" : b).tag(b) }
+                }
+            } else {
+                TextField(defaultBranch.map { "Branch (\($0))" } ?? "Branch (the default)", text: $branch)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+        } header: {
+            Text("Repository")
+        } footer: {
+            Text("Runs on EdgeCoder's servers on a fresh checkout, no Mac needed. Its changes go to an edgecoder/cloud/… branch you can pull.")
         }
     }
 
@@ -456,9 +540,34 @@ struct NewCodeSessionSheet: View {
         projectId = machine?.project(preferredProject ?? "")?.projectId
             ?? machine?.sessions.max { $0.updatedAtMs < $1.updatedAtMs }.flatMap { machine?.project($0.projectId) }?.projectId
             ?? machine?.projects.first?.projectId ?? ""
+        // The Cloud machine was on screen, or there's no computer to pick.
+        if cloud != nil && (preferredAgent == CodeCloud.agentId || machines.isEmpty) { inCloud = true }
+    }
+
+    private func loadRepos() async {
+        guard repos == nil else { return }
+        do {
+            repos = try await cloudClient.repos()
+            reposError = nil
+        } catch {
+            repos = []
+            reposError = (error as? CodeCloudError)?.text ?? (error as? CodeError)?.sentence ?? error.localizedDescription
+        }
+    }
+
+    private func loadBranches(_ r: String) async {
+        let fallback = repos?.first { $0.fullName == r }?.defaultBranch
+        defaultBranch = fallback
+        branches = fallback.map { [$0] } ?? []
+        if branch.isEmpty || !branches.contains(branch) { branch = fallback ?? "" }
+        guard let answer = try? await cloudClient.branches(r), chosenRepo == r else { return }
+        defaultBranch = answer.defaultBranch
+        branches = answer.branches
+        if branch.isEmpty || !answer.branches.contains(branch) { branch = answer.defaultBranch ?? answer.branches.first ?? "" }
     }
 
     private func start() async {
+        if inCloud { return await startInCloud() }
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         working = true
         error = nil
@@ -478,6 +587,24 @@ struct NewCodeSessionSheet: View {
             onCreated(agentId, sessionId)
         } catch {
             self.error = (error as? CodeError)?.sentence ?? error.localizedDescription
+        }
+    }
+
+    private func startInCloud() async {
+        guard let r = chosenRepo, let request = CodeCloud.startRequest(repo: r, branch: branch, defaultBranch: defaultBranch, text: text, title: title, mode: mode.rawValue) else {
+            error = "Use a GitHub repository as owner/repo."
+            return
+        }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            let started = try await cloudClient.start(request)
+            store.refreshInBackground()
+            dismiss()
+            onCreated(started.agentId ?? CodeCloud.agentId, started.sessionId)
+        } catch {
+            self.error = (error as? CodeCloudError)?.text ?? (error as? CodeError)?.sentence ?? error.localizedDescription
         }
     }
 }
