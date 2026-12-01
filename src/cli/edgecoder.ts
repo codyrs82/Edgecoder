@@ -13,6 +13,7 @@
  *   install        the installer (edgecoder-install)                 -> dist/install/cli.js
  *   code           the terminal coding agent (docs/terminal.md)      -> dist/terminal/cli.js
  *   keys           your own frontier API keys (docs/frontier-keys.md) -> dist/terminal/keys.js
+ *   login, logout  sign this terminal in to (out of) your account     -> dist/terminal/login.js
  * The Docker image, the systemd/launchd/scheduled-task services and the npm bins all go through
  * this dispatcher, so a role behaves the same wherever it runs.
  */
@@ -30,7 +31,9 @@ export const ROLES = {
   "ide-provider": "../apps/ide/provider-server.js",
   install: "../install/cli.js",
   code: "../terminal/cli.js",
-  keys: "../terminal/keys.js"
+  keys: "../terminal/keys.js",
+  login: "../terminal/login.js",
+  logout: "../terminal/login.js"
 } as const;
 export type Role = keyof typeof ROLES;
 
@@ -58,6 +61,10 @@ async function main(): Promise<void> {
   if (resolved.role === "code") {
     const { runCode } = await import("../terminal/cli.js");
     process.exit(await runCode(resolved.rest));
+  }
+  if (resolved.role === "login" || resolved.role === "logout") {
+    const { runLogin, runLogout } = await import("../terminal/login.js");
+    process.exit(await (resolved.role === "login" ? runLogin : runLogout)(resolved.rest));
   }
   if (resolved.role === "keys") {
     const { runKeys } = await import("../terminal/keys.js");

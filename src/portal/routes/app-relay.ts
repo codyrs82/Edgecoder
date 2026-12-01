@@ -4,6 +4,8 @@
 import type { FastifyInstance } from "fastify";
 import { APP_SYNC_BODY_LIMIT, appDeviceIdSchema, appSyncSchema, type AppRelay } from "../app-relay.js";
 import { MAX_SNAPSHOT_BYTES } from "../../common/bot-relay.js";
+import { cliBearer, cliLoginFor, type CliLogin } from "../cli-login.js";
+import { registerCliLoginRoutes } from "./cli-login.js";
 
 /** How often an app syncs (it may sync sooner right after a change). */
 export const APP_POLL_MS = 2_000;
@@ -15,15 +17,37 @@ export const APP_POLL_MS = 2_000;
  *          -> { accountId, commands: [{ commandId, kind: "bot"|"code", body, requestedBy }], pollMs }
  *   DELETE /portal/api/app/devices/:deviceId   this app signed out: it leaves the account's lists
  *
- * The account is always the session's (acct-<user>); nothing in the body names one.
+ * The account is always the session's (acct-<user>); nothing in the body names one. A terminal signed
+ * in with `edgecoder login` uses its scoped CLI token here (routes/cli-login.ts): these two routes
+ * (and cli logout) are the only ones that take it.
  */
 export function registerAppRelayRoutes(
   app: FastifyInstance,
-  deps: { getCurrentUser: (req: { headers: Record<string, unknown> }) => Promise<{ userId: string } | null | undefined>; appRelay: () => AppRelay | null },
+  deps: {
+    getCurrentUser: (req: { headers: Record<string, unknown> }) => Promise<{ userId: string; email?: string } | null | undefined>;
+    appRelay: () => AppRelay | null;
+    /** The portal store (CLI login); left out in tests that don't need it. */
+    store?: unknown;
+  },
 ): void {
+  let login: CliLogin | null | undefined;
+  const cliLogin = () => (login === undefined ? (login = cliLoginFor(deps.store)) : login);
+  const getUserById = async (userId: string) => {
+    const s = deps.store as { getUserById?: (id: string) => Promise<{ userId: string; email: string } | null> } | undefined;
+    return typeof s?.getUserById === "function" ? s.getUserById(userId) : null;
+  };
+  registerCliLoginRoutes(app, { getCurrentUser: deps.getCurrentUser, getUserById, cliLogin });
+  /** The app's session, or a terminal's CLI token (a user that still exists). */
+  async function appUser(req: { headers: Record<string, unknown> }): Promise<{ userId: string } | null> {
+    const user = await deps.getCurrentUser(req);
+    if (user) return user;
+    const token = cliBearer(req.headers);
+    const userId = token ? await cliLogin()?.userOf(token) : null;
+    return userId && (await getUserById(userId)) ? { userId } : null;
+  }
   app.post("/portal/api/app/sync", { bodyLimit: APP_SYNC_BODY_LIMIT, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req, reply) => {
     reply.header("cache-control", "no-store");
-    const user = await deps.getCurrentUser(req as never);
+    const user = await appUser(req as never);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const relay = deps.appRelay();
     if (!relay) return reply.code(503).send({ error: "portal_database_not_configured" });
@@ -38,7 +62,7 @@ export function registerAppRelayRoutes(
   });
 
   app.delete("/portal/api/app/devices/:deviceId", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const user = await deps.getCurrentUser(req as never);
+    const user = await appUser(req as never);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const relay = deps.appRelay();
     if (!relay) return reply.code(503).send({ error: "portal_database_not_configured" });

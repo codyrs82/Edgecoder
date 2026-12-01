@@ -138,6 +138,11 @@ const PUBLIC: Record<string, string> = {
   "POST /auth/passkey/login/options": "starts passkey sign-in",
   "POST /auth/passkey/login/verify": "finishes passkey sign-in",
   "POST /agents/challenge": "agent signup, proven by a key signature",
+  // `edgecoder login` (routes/cli-login.ts): approving a code needs the browser session (protected).
+  "POST /portal/api/cli/login": "starts a terminal sign-in: a device code, rate limited, grants nothing until approved",
+  "POST /portal/api/cli/login/token": "the terminal's poll, proven by its secret device code",
+  "GET /portal/cli": "page only; approving needs the session",
+  "POST /portal/api/cli/logout": "takes only a CLI token (never a browser session) and revokes it",
   "POST /agents/signup": "agent signup, proven by a key signature",
   // Signed, public by design (coordinators and nodes verify the signature).
   "GET /network/registry": "signed public registry",

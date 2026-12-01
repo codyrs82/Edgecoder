@@ -38,6 +38,8 @@ export interface AppIdentity {
   machineName: string;
   /** This computer's hosting agent (its node id), when it has one: the portal lists this app in its place. */
   agentId?: string;
+  /** "terminal" for `edgecoder code` relaying on its own (src/terminal/account-relay.ts); the desktop app otherwise. */
+  kind?: "desktop" | "terminal";
 }
 
 export const identitySchema = z
@@ -48,6 +50,7 @@ export const identitySchema = z
     deviceId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
     machineName: z.string().max(80).optional().default(""),
     agentId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(),
+    kind: z.enum(["desktop", "terminal"]).optional(),
   })
   .strict();
 
@@ -102,6 +105,12 @@ export class AppRelayClient {
       this.lastCode = this.lastBots = this.sentMeta = "";
       this.results = [];
       this.deps.onAccount?.(id.accountId);
+      // One relay per provider: another device took over (the desktop app after a terminal relayed
+      // here, or another account signed in), so the one before leaves its account's lists instead
+      // of showing the same sessions twice.
+      if (prev && (prev.deviceId !== id.deviceId || prev.accountId !== id.accountId || prev.portalUrl !== id.portalUrl)) {
+        void this.deps.portal("DELETE", `${prev.portalUrl}/portal/api/app/devices/${encodeURIComponent(prev.deviceId)}`, prev.token).catch(() => undefined);
+      }
     }
     if (this.stopped) {
       this.stopped = false;
@@ -179,7 +188,7 @@ export class AppRelayClient {
     const results = this.results.splice(0, 20);
     const body = {
       deviceId: id.deviceId,
-      kind: "desktop",
+      kind: id.kind ?? "desktop",
       ...(meta !== this.sentMeta ? { machineName: id.machineName, ...(id.agentId ? { agentId: id.agentId } : {}) } : {}),
       ...(codePart && codeHash !== this.lastCode ? { code: codePart } : {}),
       ...(botsPart && botsHash !== this.lastBots ? { bots: botsPart } : {}),
@@ -192,7 +201,15 @@ export class AppRelayClient {
       this.results.unshift(...results);
       throw e;
     }
-    if (this.identity !== id) return 0;
+    if (this.identity !== id) {
+      // Signed out or handed over while this sync was on its way: it may have listed the device
+      // again after its DELETE, so that device leaves the lists once more.
+      const now = this.identity;
+      if (!now || now.deviceId !== id.deviceId || now.accountId !== id.accountId || now.portalUrl !== id.portalUrl) {
+        await this.deps.portal("DELETE", `${id.portalUrl}/portal/api/app/devices/${encodeURIComponent(id.deviceId)}`, id.token).catch(() => undefined);
+      }
+      return 0;
+    }
     if (r.status === 401) {
       // The app's session ended: nothing is sent until the app signs in again.
       this.results = [];

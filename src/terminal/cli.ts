@@ -10,6 +10,9 @@
  * app (/remote). Otherwise the provider starts inside this process on the same address; network
  * models then go through this machine's agent when it is enrolled, or the hosted endpoint with
  * your API key (EDGECODER_API_KEY or --api-key-file).
+ *
+ * Sync: signed in with `edgecoder login`, the terminal relays its sessions to the account itself
+ * when no desktop app does (account-relay.ts); with the app signed in, the app relays them.
  */
 
 import { randomUUID } from "node:crypto";
@@ -22,6 +25,8 @@ import type { ClientRef } from "../apps/ide/sessions.js";
 import { ProviderClient, ProviderError } from "./client.js";
 import { makeStyle } from "./render.js";
 import { Repl, type ReplIO } from "./repl.js";
+import { TerminalRelay, fetchIdentityCall, relayNote } from "./account-relay.js";
+import { loadCliAuth } from "./login.js";
 
 export const USAGE = `Usage: edgecoder code [folder] [options]
 
@@ -316,6 +321,7 @@ export async function runCode(argv: string[]): Promise<number> {
   }
   const io = terminalIO();
   const { client } = conn;
+  const relay = a.list ? null : await startTerminalRelay(client.baseUrl, Boolean(conn.stop), say);
   try {
     if (a.list) {
       for (const s of await client.listSessions()) {
@@ -367,6 +373,22 @@ export async function runCode(argv: string[]): Promise<number> {
     return 1;
   } finally {
     io.close?.();
+    await relay?.stop().catch(() => undefined);
     await conn.stop?.().catch(() => undefined);
+  }
+}
+
+/** The terminal's own relay to the account (account-relay.ts); off with EDGECODER_TERMINAL_SYNC=0. */
+async function startTerminalRelay(baseUrl: string, ownProvider: boolean, say: (s: string) => void): Promise<TerminalRelay | null> {
+  if (process.env.EDGECODER_TERMINAL_SYNC === "0") return null;
+  try {
+    const { resolveIdeToken } = await import("../apps/ide/ide-auth.js");
+    const port = Number(new URL(baseUrl).port) || 80;
+    const relay = new TerminalRelay({ call: fetchIdentityCall(baseUrl, resolveIdeToken()), auth: loadCliAuth(), providerPort: port });
+    const note = relayNote(await relay.start(), ownProvider);
+    if (note) say(note);
+    return relay;
+  } catch {
+    return null;
   }
 }

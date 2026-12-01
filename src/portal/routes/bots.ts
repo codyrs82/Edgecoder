@@ -226,7 +226,7 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
   }
   let relayStore: AppRelay | null | undefined;
   const appRelay = () => (relayStore === undefined ? (relayStore = appRelayFor(deps.store)) : relayStore);
-  registerAppRelayRoutes(app, { getCurrentUser: deps.getCurrentUser, appRelay });
+  registerAppRelayRoutes(app, { getCurrentUser: deps.getCurrentUser, appRelay, store: deps.store });
   async function appMachines(userId: string): Promise<AppMachine[]> {
     return (await appRelay()?.machines(userId).catch(() => [])) ?? [];
   }
