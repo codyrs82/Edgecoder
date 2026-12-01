@@ -188,7 +188,7 @@ export class PlanService {
       return { ok: false, status: r.status === 429 ? 429 : 502, error: String(j.error ?? "invoice_failed"), message: r.status === 429 ? "Too many open invoices; pay or wait for one to expire." : "Couldn't create the invoice; try again." };
     }
     const full: PlanPurchase = { ...purchase, intentId: j.intentId, invoice: j.invoice, createdAtMs: nowMs, expiresAtMs: nowMs + Number(j.expiresInSeconds ?? 900) * 1000 };
-    await this.mutate(userId, (s) => ({ ...s, purchases: [...s.purchases.filter((p) => nowMs - p.createdAtMs < PURCHASE_WATCH_MS), full].slice(-5) }));
+    await this.mutate(userId, (s) => ({ ...s, purchases: [...s.purchases.filter((p) => nowMs - p.createdAtMs < PURCHASE_WATCH_MS), full].slice(-20) }));
     this.d.log?.info({ userId, intentId: full.intentId, kind: full.kind, tier, cycle, sats: full.sats }, "plan_invoice_created");
     return { ok: true, kind: "invoice", purchase: full };
   }
