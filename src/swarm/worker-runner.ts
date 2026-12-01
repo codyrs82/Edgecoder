@@ -1613,6 +1613,12 @@ async function stepDrainFailover(homeReturn: ReturnHome): Promise<void> {
     drainFailover.reset();
     return;
   }
+  // Still leaving, but already moved to a coordinator that is not draining (the loop's own failover):
+  // that is the peer; probe home from there and come back (prod 2026-12-01: stuck leaving for hours).
+  if (drainFailover.adoptCurrent(coordinator.url, now)) {
+    console.log(`[agent:${AGENT_ID}] already working for ${coordinator.url}: serving through it while ${drainFailover.home} restarts`);
+    return;
+  }
   if (drainFailover.failoverDue(now)) {
     // Run 15: a steering round probes the draining home too, and a home already stopped can hold each
     // probe up to its timeout; with a peer named by the notice, the move does not wait past DRAIN_STEER_WAIT_MS.
@@ -1620,10 +1626,19 @@ async function stepDrainFailover(homeReturn: ReturnHome): Promise<void> {
     const steered = drainFailover.peerHint
       ? await Promise.race([steering, new Promise<null>((r) => setTimeout(() => r(null), DRAIN_STEER_WAIT_MS).unref?.())])
       : await steering;
-    const peer = drainFailover.pickPeer([steered?.url, drainFailover.peerHint]);
+    // Steering's pick can be the draining home itself (its /identity not flagged yet, or hysteresis):
+    // the other coordinators that answered the round come next (the EU seed for a US drain).
+    const peer = drainFailover.pickPeer([steered?.url, drainFailover.peerHint, ...(steered?.candidates ?? [])]);
     if (!peer) {
+      // Nowhere to go: is home still draining? A steering pick of home means it answered without draining.
+      const home = drainFailover.home;
+      const homeState = home && steered?.url.replace(/\/+$/, "") === home ? "up" : home ? await probeDrainHome(home) : "down";
+      if (drainFailover.onLeavingHomeProbe(homeState)) {
+        console.log(`[agent:${AGENT_ID}] drain failover ended: ${home} answers without draining; working for ${coordinator.url}`);
+        return;
+      }
       drainFailover.noPeer();
-      console.warn(`[agent:${AGENT_ID}] no peer coordinator to serve through while ${drainFailover.home} drains; waiting for it to come back`);
+      console.warn(`[agent:${AGENT_ID}] no peer coordinator to serve through while ${home} drains; waiting for it to come back`);
       return;
     }
     coordinator.set(peer, `drain_failover:${drainFailover.reason}`);

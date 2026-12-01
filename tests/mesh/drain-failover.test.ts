@@ -204,6 +204,83 @@ describe("drain failover", () => {
   });
 });
 
+/*
+ * Production 2026-12-01 (edgecoder-agents gru/nrt/syd): after the US seed's deploys the agents were
+ * registered and pulling at the EU seed, yet logged "no peer coordinator to serve through while
+ * https://coordinator.edgecoder.io drains" every ~5 s, with the US seed answering /identity without
+ * draining. Their drain failover was still `leaving` (the loop's own failover had moved them to EU),
+ * and leaving had no way out but a peer: the steering pick was the US seed (marked draining for
+ * good), and nothing probed home there.
+ */
+describe("drain failover never stays leaving (prod 2026-12-01)", () => {
+  it("already moved to EU while leaving: EU is the peer, home is probed, and the agent comes home once US answers", () => {
+    const f = new DrainFailover(() => 0);
+    f.notice({ drainingUrl: US, reason: "restart_close", nowMs: T0 });
+    // The loop's failover moved the agent to EU; steering's pick stays the US seed, so no peer is found.
+    expect(f.pickPeer([US, f.peerHint])).toBeNull();
+    // Not the home, not a draining coordinator: adopted as the peer.
+    expect(f.adoptCurrent(US + "/", T0 + 5)).toBe(false);
+    expect(f.adoptCurrent(EU + "/", T0 + 5)).toBe(true);
+    expect(f.state).toBe("away");
+    expect(f.away).toBe(EU);
+    const t = T0 + 5 + HOME_PROBE_MS;
+    expect(f.homeProbeDue(t)).toBe(true);
+    expect(f.onHomeProbe("up", t)).toBe(true);
+    expect(f.returnDue(t)).toBe(true);
+    f.homing();
+    f.registered(US);
+    expect(f.state).toBe("idle");
+    expect(f.active()).toBe(false);
+  });
+
+  it("does not adopt a coordinator that is draining itself, nor outside leaving", () => {
+    const f = new DrainFailover(() => 0);
+    expect(f.adoptCurrent(EU, T0)).toBe(false); // idle
+    f.notice({ drainingUrl: US, reason: "drain_notice", nowMs: T0 });
+    f.moved(EU, T0);
+    f.notice({ drainingUrl: EU, reason: "drain_notice", nowMs: T0 + 1 }); // leaving again, EU draining too
+    expect(f.adoptCurrent(EU, T0 + 2)).toBe(false);
+    expect(f.state).toBe("leaving");
+  });
+
+  it("no peer, home answers without draining: the failover ends and the agent stays home", () => {
+    const f = new DrainFailover(() => 0);
+    f.notice({ drainingUrl: US, reason: "pull_draining", nowMs: T0 });
+    expect(f.pickPeer([US])).toBeNull();
+    expect(f.onLeavingHomeProbe("draining", T0 + 1)).toBe(false);
+    f.noPeer(T0 + 1);
+    expect(f.state).toBe("leaving");
+    expect(f.onLeavingHomeProbe("down", T0 + NO_PEER_RETRY_MS)).toBe(false);
+    expect(f.onLeavingHomeProbe("up", T0 + 2 * NO_PEER_RETRY_MS)).toBe(true);
+    expect(f.state).toBe("idle");
+    // The draining mark is gone: a later drain of the same home starts afresh.
+    expect(f.notice({ drainingUrl: US, reason: "drain_notice", nowMs: T0 + 60_000 })).toBe(true);
+  });
+
+  it("no peer and home never answers: bounded by DRAIN_AWAY_MAX_MS", () => {
+    const f = new DrainFailover(() => 0);
+    f.notice({ drainingUrl: US, reason: "drain_notice", nowMs: T0 });
+    expect(f.onLeavingHomeProbe("down", T0 + DRAIN_AWAY_MAX_MS)).toBe(false);
+    expect(f.onLeavingHomeProbe("down", T0 + DRAIN_AWAY_MAX_MS + 1)).toBe(true);
+    expect(f.active()).toBe(false);
+  });
+
+  it("falls back to the EU peer while US drains even when steering still picks US (its other candidates)", () => {
+    const f = new DrainFailover(() => 0);
+    f.notice({ drainingUrl: US, reason: "restart_close", nowMs: T0 });
+    // Steering kept the US seed (hysteresis, /identity not flagged yet); the round also measured EU.
+    const steered = { url: US, candidates: [US, EU] };
+    expect(f.pickPeer([steered.url, f.peerHint, ...steered.candidates])).toBe(EU);
+  });
+
+  it("worker wiring: adopts the current coordinator, offers steering's candidates, asks home when there is no peer", () => {
+    const src = readFileSync(new URL("../../src/swarm/worker-runner.ts", import.meta.url), "utf8");
+    expect(src).toContain("if (drainFailover.adoptCurrent(coordinator.url, now)) {");
+    expect(src).toContain("drainFailover.pickPeer([steered?.url, drainFailover.peerHint, ...(steered?.candidates ?? [])])");
+    expect(src).toMatch(/if \(!peer\) \{[\s\S]{0,400}await probeDrainHome\(home\)[\s\S]{0,100}if \(drainFailover\.onLeavingHomeProbe\(homeState\)\) \{/);
+  });
+});
+
 describe("claims across the switch: traffic stays with the issuing coordinator", () => {
   const usKeys = createPeerKeys("coord-us");
   const euKeys = createPeerKeys("coord-eu");

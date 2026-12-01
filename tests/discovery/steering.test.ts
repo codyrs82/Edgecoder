@@ -228,6 +228,15 @@ describe("createCoordinatorSteering", () => {
     expect(s.trustedEntries().get("coord-fra")).toBe(publicKeyFingerprint(fra.keys.publicKeyPem));
   });
 
+  it("lists every coordinator that answered, fastest first, so a drain failover can pass over its draining home", async () => {
+    const { key, ord, fra, coords } = world();
+    const doc = signRegistry(registryPayload([entry(fra, "https://fra.example"), entry(ord, "https://ord.example")]), key);
+    const s = createCoordinatorSteering({ registryUrls: [REG_URL], publicKeys: [key.publicKeyPem], fallbackUrl: PLATFORM, fetch: fakeNet(coords, { [REG_URL]: doc }) });
+    const r = await s.steer();
+    expect(r.url).toBe("https://ord.example");
+    expect(r.candidates).toEqual(["https://ord.example", "https://fra.example"]);
+  });
+
   it("excludes unhealthy coordinators without probing them", async () => {
     const { key, ord, fra, coords } = world();
     const calls: string[] = [];

@@ -240,6 +240,12 @@ export interface SteeringResult {
   operator?: RegistryEntry["operator"];
   /** True when hysteresis kept the previous pick. */
   kept?: boolean;
+  /**
+   * Registry picks: every verified coordinator that answered this round without draining, fastest
+   * first (the pick included). A drain failover takes its peer from these when the pick is the
+   * draining home itself (drain-failover.ts).
+   */
+  candidates?: string[];
   /** Why the fallback was used, or "" for a registry pick. */
   reason: string;
   /** With `configuredUrl`: that coordinator and why it was not kept (unreachable, not trusted, draining). */
@@ -463,6 +469,7 @@ export function createCoordinatorSteering(opts: SteeringOptions): CoordinatorSte
         latencyMs: pick.latencyMs,
         operator: pick.entry.operator,
         kept,
+        candidates: [...measured].sort((a, b) => a.latencyMs - b.latencyMs).map((m) => m.url),
         reason: "",
         configuredProblem,
         registry: summary,
