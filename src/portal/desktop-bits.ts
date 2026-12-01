@@ -13,8 +13,8 @@
  * (routes/bots.ts) whenever its desktop app's agent is connected to this account.
  *
  * One bit, one row: a bit id reported by several devices is listed once (the most recently active
- * copy), a bit a relay or the cloud already lists is left out, and a device whose agent was unlinked
- * from the account (`agentId` no longer among its nodes) or that signed out (DELETE) is dropped.
+ * copy), a bit a relay or the cloud already lists is left out, and a device that signed out (DELETE) is
+ * dropped. Its hosting agent's enrollment plays no part (the signed-in account is the identity).
  *
  * Kept in portal_onboarding under `desktopbits:<userId>` (no new table or migration), sealed at rest
  * with the chat key (chat-crypto.ts) bound to the account. A device that stops reporting is dropped
@@ -25,6 +25,7 @@
 import { z } from "zod";
 import { ChatCipher } from "./chat-crypto.js";
 import { DESKTOP_BITS_KEY_PREFIX } from "./account-admin.js";
+import { resolvedBitAvatar, withoutPathsNote } from "../common/bit-avatars.js";
 
 export { DESKTOP_BITS_KEY_PREFIX };
 export const DESKTOP_BITS_MAX_DEVICES = 10;
@@ -142,21 +143,18 @@ export class DesktopBits {
 /**
  * What GET /portal/api/bots adds: each reported bit no relay or cloud already lists (`listedIds`), once.
  * A bit id two devices report (a copied bits file, or a Mac that got a new device id) is the copy
- * that ran most recently. Devices whose agent left the account (`agentIds`, when given) are skipped.
+ * that ran most recently. The account a device's hosting agent is enrolled to doesn't matter: the app
+ * reported them signed in to this account (owner, 2026-12-01). Each comes with its real avatar (shape
+ * and colour, resolved as the desktop draws it) and its line without the raw "(Files used so far…" note.
  */
-export function desktopBitsView(
-  devices: DesktopBitsDevice[],
-  listedIds: Set<string>,
-  agentIds?: Set<string>,
-): Array<DesktopBit & { deviceId: string; machineName: string; reportedAtMs: number }> {
+export function desktopBitsView(devices: DesktopBitsDevice[], listedIds: Set<string>): Array<DesktopBit & { deviceId: string; machineName: string; reportedAtMs: number }> {
   const best = new Map<string, DesktopBit & { deviceId: string; machineName: string; reportedAtMs: number }>();
   for (const d of devices) {
-    if (agentIds && d.agentId && !agentIds.has(d.agentId)) continue;
     for (const b of d.bits) {
       if (listedIds.has(b.id)) continue;
       const have = best.get(b.id);
       if (have && (have.atMs ?? 0) >= (b.atMs ?? 0)) continue;
-      best.set(b.id, { ...b, deviceId: d.deviceId, machineName: d.machineName, reportedAtMs: d.reportedAtMs });
+      best.set(b.id, { ...b, ...resolvedBitAvatar(b), statusLine: withoutPathsNote(b.statusLine ?? ""), deviceId: d.deviceId, machineName: d.machineName, reportedAtMs: d.reportedAtMs });
     }
   }
   return [...best.values()];

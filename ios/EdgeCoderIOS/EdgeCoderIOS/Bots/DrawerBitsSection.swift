@@ -91,7 +91,7 @@ struct AccountBitRowView: View {
             time: row.at.map { InboxRow<EmptyView>.timeLabel($0) },
             avatarSize: avatarSize
         ) {
-            BitAvatar(name: row.name, imageName: row.imageName, color: row.color)
+            BitAvatar(name: row.name, shape: row.avatarShape, color: row.color, status: row.status)
                 .overlay(alignment: .bottomTrailing) {
                     if row.running {
                         Circle().fill(Theme.green).frame(width: 11, height: 11)

@@ -12,6 +12,7 @@ vi.mock("../src/lib/chat-store", () => store);
 const cloudApp = vi.hoisted(() => ({
   archiveChat: vi.fn().mockResolvedValue(undefined),
   refreshChatList: vi.fn().mockResolvedValue(undefined),
+  chatCloud: { otherAccountIds: vi.fn(async (_ids: string[]) => new Set<string>()) },
 }));
 vi.mock("../src/lib/chat-cloud-app", () => cloudApp);
 vi.mock("../src/lib/api", () => ({
@@ -25,7 +26,7 @@ import type { Conversation } from "../src/lib/types";
 const convo = (id: string, title: string): Conversation => ({
   id,
   title,
-  messages: [],
+  messages: [{ id: `${id}-m1`, role: "user", content: title, timestamp: 1 }],
   createdAt: Date.now(),
   updatedAt: Date.now(),
   source: "chat",
@@ -163,7 +164,8 @@ describe("ConversationSidebar: parity with the web's sidebar", () => {
     render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null } });
     await screen.findByRole("button", { name: /^Mac chat/ });
     await waitFor(() => expect(cloudApp.refreshChatList).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: /^On this BTIG proposal/ }).textContent).toContain("From your account");
+    // Chats are account items: no row says where it ran or came from.
+    expect(screen.getByRole("button", { name: /^On this BTIG proposal/ }).textContent?.trim()).toBe("On this BTIG proposal");
     expect(screen.queryByRole("button", { name: /^Old plan/ })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Archived chats" }));
     expect(await screen.findByRole("button", { name: /^Old plan/ })).toBeTruthy();
@@ -204,5 +206,35 @@ describe("ConversationSidebar: parity with the web's sidebar", () => {
     bots.set([]);
     cloudBots.set([]);
     remoteBits.set([]);
+  });
+});
+
+// Chats are account items (owner, 2026-12-01): the list is the signed-in account's, marked by nothing.
+describe("ConversationSidebar: the account's chats", () => {
+  it("marks no chat by where it ran (no computer, server or cloud icon)", async () => {
+    store.listConversationsBySource.mockResolvedValue([{ ...convo("c1", "Local run"), selectedModel: "local/qwen" }, { ...convo("c2", "Network run"), selectedModel: "network/qwen" }]);
+    const { container } = render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null } });
+    await screen.findByRole("button", { name: /^Local run/ });
+    expect(container.querySelector(".ran-on")).toBeNull();
+    expect(container.querySelectorAll(".convo-select svg")).toHaveLength(0);
+    expect(container.textContent).not.toMatch(/Ran on|this computer|From your account/);
+  });
+
+  it("leaves out a chat with no messages, except the open one", async () => {
+    const empty = (id: string, title: string): Conversation => ({ ...convo(id, title), messages: [] });
+    store.listConversationsBySource.mockResolvedValue([convo("c1", "Real chat"), empty("e1", "New chat"), empty("e2", "Open new chat")]);
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: "e2" } });
+    await screen.findByRole("button", { name: /^Real chat/ });
+    expect([...document.querySelectorAll(".convo-title")].map((e) => e.textContent)).toEqual(["Real chat", "Open new chat"]);
+  });
+
+  it("leaves out a chat another account claimed", async () => {
+    cloudApp.chatCloud.otherAccountIds.mockImplementation(async (ids: string[]) => new Set(ids.filter((id) => id === "b1")));
+    store.listConversationsBySource.mockResolvedValue([convo("c1", "Mine"), convo("b1", "Other account's")]);
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null } });
+    await screen.findByRole("button", { name: /^Mine/ });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Other account's/ })).toBeNull());
+    expect(cloudApp.chatCloud.otherAccountIds).toHaveBeenCalledWith(expect.arrayContaining(["c1", "b1"]));
+    cloudApp.chatCloud.otherAccountIds.mockImplementation(async () => new Set<string>());
   });
 });

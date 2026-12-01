@@ -271,7 +271,7 @@ export function portalAuthedPageHtml(input: {
               <button type="button" class="nav-link" id="sidebarSearchBtn" aria-expanded="false" aria-controls="sidebarSearch">${icon("search", 16)}<span class="nav-label">Search</span></button>
               <div class="sidebar-search" id="sidebarSearch" hidden><input id="convSearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" /></div>
             </div>
-            <div class="nav-group bots-nav" role="group" aria-labelledby="botsNavLabel">
+            <div class="nav-group bots-nav chat-only" role="group" aria-labelledby="botsNavLabel">
               <div class="bits-head"><a class="nav-group-label nav-group-link${input.activeTab === "bots" ? " active" : ""}" id="botsNavLabel" href="/portal/bots"${input.activeTab === "bots" ? ' aria-current="page"' : ""}><img class="bits-mark" src="/assets/bits/bits-mark.svg" alt="" width="14" height="14" /><span>Bits</span></a><a class="bits-add" id="bitsAddBtn" href="/portal/bots?new=1" title="New bit" aria-label="New bit">${icon("plus", 14)}</a></div>
               <div class="bot-nav-list" id="botNavList"></div>
             </div>
@@ -649,7 +649,8 @@ export function portalAuthedPageHtml(input: {
         });
         loadTopTicker();
         loadReviewsBadge();
-        if (document.getElementById("botNavList")) { loadBotsNav(); setInterval(function() { if (!document.hidden) loadBotsNav(); }, 30000); }
+        // Bits are on the Chat side only (the Code side lists sessions by project, like the apps).
+        if (document.getElementById("botNavList") && sidebarMode !== "code") { loadBotsNav(); setInterval(function() { if (!document.hidden) loadBotsNav(); }, 30000); }
       </script>
       <script nonce="${CSP_NONCE}">
         ${input.script}

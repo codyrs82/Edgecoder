@@ -1,7 +1,9 @@
 <script lang="ts">
   import { NO_VISION, visionFor, type AttachmentPayload } from "./lib/attachments";
-  import { ensureNetworkEnrollment, linkThisMac, thisMacAgentId } from "./lib/network-enrollment";
-  import { linkState, otherMachines as otherMachinesFrom, type RemoteCodeMachine, type RemoteCodeSession } from "./lib/account-code";
+  import { ensureNetworkEnrollment, thisMacAgentId } from "./lib/network-enrollment";
+  import { otherMachines as otherMachinesFrom, type RemoteCodeMachine, type RemoteCodeSession } from "./lib/account-code";
+  import { desktopDeviceId } from "./lib/account-bits";
+  import { botsMachine, ideSetAppIdentity, listLocalSessionIds } from "./lib/api";
   import MachineSessionPanel from "./components/MachineSessionPanel.svelte";
   import { openWalletRequest } from "./lib/buy-csats";
   import { openSettingsRequest } from "./lib/model-unavailable";
@@ -87,8 +89,9 @@
     settingsOpen = true;
   }
   function logout() {
-    // Before the token goes: this Mac's bits leave the account's other devices.
+    // Before the token goes: this Mac's bits and sessions leave the account's other devices.
     forgetThisDesktop();
+    void ideSetAppIdentity(null).catch(() => {});
     clearSessionToken();
     user = null;
     settingsOpen = false;
@@ -426,13 +429,10 @@
   let cloudSessionId = $state<string | null>(null);
   let cloudStarted = $state<CloudSessionSummary | null>(null);
   let cloudSheet = $state(false);
-  // The account's sessions on its other Macs (account-code.ts), the one open here, and whether this
-  // Mac's agent is on the signed-in account (else its sessions don't reach the account's other devices).
+  // The account's sessions on its other desktops and terminals (account-code.ts), and the one open here.
+  // This app's own sessions are listed from here (never as another's, never "waiting for its desktop").
   let otherMachines = $state<RemoteCodeMachine[]>([]);
   let remoteKey = $state<string | null>(null);
-  let codeLink = $state<"linked" | "other_account" | "unknown">("unknown");
-  let linkBusy = $state(false);
-  let linkMessage = $state<string | null>(null);
   const activeRemote = $derived.by(() => {
     if (!remoteKey) return null;
     for (const m of otherMachines) for (const s of m.sessions) if (`${m.agentId}/${s.sessionId}` === remoteKey) return { machine: m, session: s };
@@ -606,8 +606,8 @@
       const answer = await listCodeMachines();
       cloudSessions = cloudSessionsFrom(answer as Parameters<typeof cloudSessionsFrom>[0]);
       const mine = await thisMacAgentId();
-      otherMachines = otherMachinesFrom(answer as Parameters<typeof otherMachinesFrom>[0], mine);
-      codeLink = linkState(answer as Parameters<typeof linkState>[0], mine);
+      const localSessionIds = await listLocalSessionIds().catch(() => new Set(liveSessions.map((x) => x.id)));
+      otherMachines = otherMachinesFrom(answer as Parameters<typeof otherMachinesFrom>[0], mine, { deviceId: desktopDeviceId(), localSessionIds });
     } catch {
       // signed out, an older portal, or not reachable: the list stays as it was
     }
@@ -641,30 +641,24 @@
     remoteKey = `${m.agentId}/${s.sessionId}`;
   }
 
-  /** Link this Mac's agent to the account signed in here (network-enrollment.ts linkThisMac). */
-  async function linkMac() {
-    if (!user || linkBusy) return;
-    linkBusy = true;
-    linkMessage = null;
-    const r = await linkThisMac(user);
-    linkBusy = false;
-    if (r.state === "enrolled") {
-      linkMessage = null;
-      codeLink = "linked";
-      void refreshCloudSessions();
-    } else if (r.state === "error" && r.message === "node_owned_by_another_user") {
-      linkMessage = "Your other account still has this Mac. Remove it there (Settings › Nodes on the web), then link again.";
-    } else if (r.state === "needs_verified_email") {
-      linkMessage = "Verify your email address first, then link this Mac.";
-    } else {
-      linkMessage = "Couldn't link this Mac. Try again.";
-    }
-  }
-  const codeLinkNote = $derived(
-    codeLink === "other_account"
-      ? { text: linkMessage ?? `This Mac's agent is on another account, so its sessions aren't on ${(user as AuthUser | null)?.email ?? "this account"}'s other devices.`, action: "Link to this account", busy: linkBusy, onAction: () => void linkMac() }
-      : null,
-  );
+  // The account signed in here is this computer's identity (owner, 2026-12-01): the provider relays
+  // this Mac's bits and Code sessions to it with this app's session (src/apps/ide/app-relay-client.ts),
+  // whatever account the hosting agent is enrolled to. Said again every minute (a provider restart).
+  $effect(() => {
+    const u = user as AuthUser | null;
+    if (!u) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const say = async () => {
+      await ideSetAppIdentity({ accountId: `acct-${u.userId}`, deviceId: desktopDeviceId(), machineName: botsMachine(), agentId: await thisMacAgentId().catch(() => null) }).catch(() => {});
+      if (!stopped) timer = setTimeout(() => void say(), 60_000);
+    };
+    backendReady.then(() => { if (!stopped) void say(); });
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
 
   function newCloudSession() {
     activeTab = "editor";
@@ -1003,7 +997,6 @@
             {otherMachines}
             activeRemoteKey={remoteKey}
             onSelectRemoteSession={openRemoteSession}
-            linkNote={codeLinkNote}
             top={switchSpot === "code-sidebar" ? viewSwitch : undefined}
           />
         </div>

@@ -101,12 +101,48 @@ export class ChatCloud {
     this.deps.queue.save({ push: [...this.q.push], remove: [...this.q.remove] });
   }
 
-  /** Signed in: push what waits, then pull what changed elsewhere. */
+  /**
+   * Signed in: claim this device's chats that never reached an account, push what waits, then pull
+   * what changed elsewhere. A chat is an account item: one made here before sign-in (or never saved
+   * again since) goes up too, so the web and the iPhone list it as well.
+   */
   async start(userId: string): Promise<void> {
     this.userId = userId;
     this.attempt = 0;
+    await this.claimUnsynced().catch(() => {});
     await this.flush();
     await this.pullAll().catch(() => {});
+  }
+
+  /**
+   * Queue every local chat with messages that this account hasn't got yet: no sync record, or this
+   * account's record with nothing pushed. A chat claimed by another account is left alone.
+   */
+  private async claimUnsynced(): Promise<void> {
+    const user = this.userId;
+    if (!user) return;
+    for (const c of await this.deps.local.list()) {
+      if (this.userId !== user) return;
+      if (!syncable(c) || this.q.push.has(c.id)) continue;
+      const rec = await this.deps.local.getRecord(c.id);
+      if (rec && (rec.userId !== user || rec.full || Object.keys(rec.pushed).length > 0)) continue;
+      await this.noteSaved(c);
+    }
+  }
+
+  /**
+   * Of these local chats, the ones claimed by another account (signed in only): lists show the
+   * signed-in account's chats, so these are left out until that account signs in again.
+   */
+  async otherAccountIds(ids: string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    const user = this.userId;
+    if (!user) return out;
+    for (const id of ids) {
+      const rec = await this.deps.local.getRecord(id);
+      if (rec && rec.userId !== user) out.add(id);
+    }
+    return out;
   }
 
   /** Signed out: nothing syncs (the queue is kept; each chat stays with its own account). */

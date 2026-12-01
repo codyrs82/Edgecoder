@@ -9,6 +9,7 @@
 // bots-store.ts runs them.
 import type { CloudBotSummary } from "./api";
 import { botStatusLine, readableSummary, type Bot } from "./bots";
+import { colorFromName, shapeFor } from "./bot-avatar";
 
 /** A bit that runs through another desktop app of the account. */
 export interface RemoteBit {
@@ -112,16 +113,20 @@ export function desktopBitsReport(bots: Bot[], machineName: string, deviceId: st
   return {
     deviceId,
     machineName: machineName.slice(0, 80),
-    // This Mac's agent: the portal drops the report when that agent leaves the account.
+    // This Mac's hosting agent, when it has one (its enrollment doesn't decide whose bits these are).
     ...(agentId && /^[A-Za-z0-9._:-]{1,128}$/.test(agentId) ? { agentId } : {}),
     bits: bots.slice(0, 50).map((b) => {
       const at = botRowTime(b);
+      // The avatar this app draws (BotAvatar: the bit's shape and colour, else the ones from its name),
+      // so the web and the iPhone draw the same character, never a letter.
+      const color = COLOR.test(b.color ?? "") ? b.color : colorFromName(b.name);
+      const shape = shapeFor(b);
       return {
         id: b.id,
         name: b.name.slice(0, 120),
         role: (b.role ?? "").slice(0, 120),
-        ...(COLOR.test(b.color ?? "") ? { color: b.color } : {}),
-        ...(SHAPE.test(b.avatarShape ?? "") ? { avatarShape: b.avatarShape } : {}),
+        color,
+        ...(SHAPE.test(shape) ? { avatarShape: shape } : {}),
         status: /^[a-z_]{1,32}$/.test(b.status) ? b.status : "idle",
         enabled: b.enabled !== false,
         statusLine: botStatusLine(b, now).replace(/\s+/g, " ").trim().slice(0, 200),

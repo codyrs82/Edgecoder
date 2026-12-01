@@ -62,6 +62,7 @@ import { checkProject } from "./diagnostics.js";
 import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted, trustedProjectRoots } from "./workspace-trust.js";
 import { cachedFolderGitInfo, cloudBranchWebUrl, githubRepoForBit, pullCloudBranch } from "./cloud-branch.js";
 import { registerCodeRemoteRoutes, setRemoteSessionBundles } from "./code-remote.js";
+import { AppRelayClient, httpPortalCall, injectLocalCall, registerAppIdentityRoutes } from "./app-relay-client.js";
 import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./desktop-chats.js";
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
 import { referenceReplyCost } from "../../common/reply-cost.js";
@@ -1350,9 +1351,23 @@ const bots = new BotManager({
         : null,
   }),
 });
-registerBotRoutes(app, bots, { account: machineAccount, frontierModels: () => frontier.modelIds() });
-// Bots on the web: this machine's agent publishes their summaries and relays the owner's commands (bot-remote.ts).
-registerRemoteBotRoutes(app, bots, { account: machineAccount });
+// The account signed in to the desktop app is this computer's identity (owner, 2026-12-01; app-relay-client.ts):
+// its bits and Code sessions are that account's and the app relays them itself, whatever account a
+// network agent here is enrolled to for hosting. Only with no app signed in does the agent's account count.
+const appRelay = new AppRelayClient({
+  local: injectLocalCall(app, () => (ideToken ??= resolveIdeToken()), idePort),
+  portal: httpPortalCall(undiciRequest),
+  onAccount: (account) => {
+    if (account) sessions.adoptLocalSessions(account);
+  },
+  log: (msg) => app.log.warn(msg),
+});
+registerAppIdentityRoutes(app, appRelay);
+app.addHook("onClose", async () => appRelay.stop());
+const signedInAccount = async (): Promise<string | null> => appRelay.account() ?? machineAccount();
+registerBotRoutes(app, bots, { account: signedInAccount, frontierModels: () => frontier.modelIds() });
+// Bots on the web: the app's relay (and this machine's agent, for its own account) publish their summaries and relay the owner's commands (bot-remote.ts).
+registerRemoteBotRoutes(app, bots, { account: signedInAccount, appAccount: () => appRelay.account() });
 app.addHook("onReady", async () => {
   bots.load();
 });
@@ -2395,7 +2410,7 @@ function chatAsSession(model: string, compute: z.infer<typeof ideChatSchema>["co
 const sessions: SessionHub = new SessionHub({
   chat: (s: SessionData, emit, signal, ctx) =>
     sessionChat(s, ctx?.role === "worker" ? workerModelOf(s) : graduatedLead(s, emit), emit, signal, ctx?.client ?? null, ctx?.role ?? "lead"),
-  owner: () => lastAccount,
+  owner: () => appRelay.account() ?? lastAccount,
   systemPrompt: async (s) => {
     const ctx = await agentPromptContext(s.compute.target === "local" ? s.model : process.env.OLLAMA_MODEL || "qwen3.5:9b");
     const rules = readProjectRules(s.projectRoot);
@@ -2453,7 +2468,7 @@ registerTaskRoutes(app, sessions, {
 });
 // Coding sessions driven from the phone, this Mac's side (code-remote.ts): trusted folders only, no paths out.
 setRemoteSessionBundles(sessionBundles);
-registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, permissions: permissionStore, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
+registerCodeRemoteRoutes(app, sessions, { account: signedInAccount, checkpoints, permissions: permissionStore, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
 
 // Cloud workspaces hand-back (docs/cloud-workspaces.md, Phase 2), from the desktop only: Pull the
 // edgecoder/cloud/* branch a Code session's cloud turns pushed into its folder (a trusted project),
@@ -2484,6 +2499,8 @@ registerActivityRoutes(app, {
 });
 app.addHook("onReady", async () => {
   sessions.load();
+  const signedIn = appRelay.account();
+  if (signedIn) sessions.adoptLocalSessions(signedIn);
   void machineAccount();
 });
 

@@ -45,11 +45,8 @@ struct DesktopBit: Decodable, Equatable, Identifiable {
         deviceId = (try? c.decodeIfPresent(String.self, forKey: .deviceId)) ?? ""
     }
 
-    /// The asset catalog image for its Bits avatar, or nil for a classic shape.
-    var bitAvatarImageName: String? { avatarShape.flatMap { BotsFormat.bitAvatarIds.contains($0) ? "bit-\($0)" : nil } }
-
-    /// The line under its name: the Mac's words, else its status in words.
-    var line: String { statusLine.isEmpty ? AccountBits.statusWord(status) : statusLine }
+    /// The line under its name: the Mac's words (never a "(Files used so far …)" note), else its status in words.
+    var line: String { BotsFormat.cleanLine(statusLine) ?? AccountBits.statusWord(status) }
 
     /// Needs you (the web and the Mac colour these lines).
     var needsAttention: Bool { AccountBits.attentionStatuses.contains(status) }
@@ -74,7 +71,10 @@ struct AccountBitRow: Identifiable, Equatable {
     let name: String
     let role: String
     let color: String?
-    let imageName: String?
+    /// Its avatar: a Bits character id or a classic shape (BitAvatarKind.of).
+    let avatarShape: String?
+    /// Its status, for the avatar's face.
+    let status: String
     /// The one line under the name ("Paused · Stopped after 40 steps").
     let line: String
     let at: Date?
@@ -119,8 +119,8 @@ enum AccountBits {
 
     /// The web sidebar's line for a cloud or relayed bit (sidebar-bits.ts botSidebarLine).
     static func line(_ b: BotSummary) -> String {
-        let activity = b.activity.flatMap { $0.isEmpty ? nil : $0 }
-        let summary = b.lastRun?.summary.flatMap { $0.isEmpty ? nil : $0 }
+        let activity = BotsFormat.cleanLine(b.activity)
+        let summary = BotsFormat.cleanLine(b.lastRun?.summary)
         if b.isCloud {
             if b.status == "running" { return activity ?? "Working…" }
             return b.enabled ? "Idle" : "Paused"
@@ -152,9 +152,9 @@ enum AccountBits {
         for b in r.bots {
             let at = date(b.lastRun?.endedAtMs ?? b.lastRun?.startedAtMs)
             if b.isCloud {
-                out.append(AccountBitRow(id: "cloud/\(b.botId)", botId: b.botId, kind: .cloud, name: b.name, role: b.role ?? "", color: b.color, imageName: b.bitAvatarImageName, line: line(b), at: at, warn: attentionStatuses.contains(b.status), running: b.isRunning))
+                out.append(AccountBitRow(id: "cloud/\(b.botId)", botId: b.botId, kind: .cloud, name: b.name, role: b.role ?? "", color: b.color, avatarShape: b.avatarShape, status: b.status, line: line(b), at: at, warn: attentionStatuses.contains(b.status), running: b.isRunning))
             } else if let agent = b.machine?.agentId ?? b.agentId {
-                out.append(AccountBitRow(id: "\(agent)/\(b.botId)", botId: b.botId, kind: .machine(agentId: agent), name: b.name, role: b.role ?? "", color: b.color, imageName: b.bitAvatarImageName, line: line(b), at: at, warn: attentionStatuses.contains(b.status), running: b.isRunning))
+                out.append(AccountBitRow(id: "\(agent)/\(b.botId)", botId: b.botId, kind: .machine(agentId: agent), name: b.name, role: b.role ?? "", color: b.color, avatarShape: b.avatarShape, status: b.status, line: line(b), at: at, warn: attentionStatuses.contains(b.status), running: b.isRunning))
             } else {
                 continue
             }
@@ -163,7 +163,7 @@ enum AccountBits {
         // A bit two desktops reported is one row: the portal sends the newest report first.
         for d in r.desktopBits ?? [] where !seen.contains(d.id) {
             seen.insert(d.id)
-            out.append(AccountBitRow(id: "desktop/\(d.id)", botId: d.id, kind: .reported(d), name: d.name, role: d.role, color: d.color, imageName: d.bitAvatarImageName, line: d.line, at: date(d.atMs), warn: d.needsAttention, running: d.status == "running"))
+            out.append(AccountBitRow(id: "desktop/\(d.id)", botId: d.id, kind: .reported(d), name: d.name, role: d.role, color: d.color, avatarShape: d.avatarShape, status: d.status, line: d.line, at: date(d.atMs), warn: d.needsAttention, running: d.status == "running"))
         }
         // Stable: equal times keep the order above.
         return out.enumerated().sorted { a, b in

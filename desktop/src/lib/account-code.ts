@@ -5,9 +5,10 @@
 // follows it through the same portal relay the web and the iPhone use (POST
 // /portal/api/code/:agentId/commands, then GET /portal/api/code/commands/:commandId). Never "Offline".
 //
-// The portal lists a machine for the account its agent is enrolled to. When this Mac's agent is
-// enrolled to another account than the one signed in here, this Mac's sessions are missing from the
-// account's other devices (and theirs from here): linkState says so, and linkThisMac moves it.
+// The account signed in here is the identity (owner, 2026-12-01): this app relays its own sessions to
+// that account itself (src/apps/ide/app-relay-client.ts), listed by the portal as the machine
+// "app-<this device id>", whatever account a hosting agent on this Mac is enrolled to. This app lists
+// its own sessions from here, so that machine (and any copy of a session this app has) is left out.
 
 import { CLOUD_SESSIONS_AGENT_ID } from "./cloud-sessions";
 
@@ -55,16 +56,19 @@ const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
 
 /**
  * The account's other machines that have sessions, newest activity first; each machine's sessions
- * newest first. This Mac (by its agent id) and the cloud are left out (the sidebar lists those itself).
+ * newest first. This Mac (its app's relay "app-<deviceId>", its agent id) and the cloud are left out
+ * (the sidebar lists those itself), and so is any session this app already lists (`localSessionIds`):
+ * a Mac never shows its own session as another desktop's ("Waiting for its desktop…").
  */
-export function otherMachines(answer: MachinesAnswer | null | undefined, thisAgentId: string | null): RemoteCodeMachine[] {
+export function otherMachines(answer: MachinesAnswer | null | undefined, thisAgentId: string | null, mine: { deviceId?: string; localSessionIds?: ReadonlySet<string> } = {}): RemoteCodeMachine[] {
   const out: RemoteCodeMachine[] = [];
+  const thisApp = mine.deviceId ? `app-${mine.deviceId}` : null;
   for (const m of answer?.machines ?? []) {
     const agentId = str(m?.agentId);
-    if (!agentId || agentId === thisAgentId || agentId === CLOUD_SESSIONS_AGENT_ID || agentId === CLOUD_AGENT_ID || m.hosting === "cloud") continue;
+    if (!agentId || agentId === thisAgentId || agentId === thisApp || agentId === CLOUD_SESSIONS_AGENT_ID || agentId === CLOUD_AGENT_ID || m.hosting === "cloud") continue;
     const projects = new Map((m.projects ?? []).map((p) => [str(p?.projectId), str(p?.name)]));
     const sessions = (m.sessions ?? [])
-      .filter((s) => typeof s?.sessionId === "string" && s.sessionId)
+      .filter((s) => typeof s?.sessionId === "string" && s.sessionId && !mine.localSessionIds?.has(s.sessionId as string))
       .map((s): RemoteCodeSession => ({
         agentId,
         sessionId: s.sessionId as string,
@@ -123,14 +127,4 @@ export function accountSessions(machines: RemoteCodeMachine[]): AccountSessionRo
   return machines
     .flatMap((machine) => machine.sessions.map((session) => ({ key: `${machine.agentId}/${session.sessionId}`, machine, session })))
     .sort((a, b) => b.session.updatedAtMs - a.session.updatedAtMs);
-}
-
-/**
- * Whether the portal lists this Mac for the signed-in account. "other_account": this Mac's agent is
- * enrolled, but not to this account (its sessions don't reach this account's other devices).
- * "unknown": not enrolled yet, or the list didn't load.
- */
-export function linkState(answer: MachinesAnswer | null | undefined, thisAgentId: string | null): "linked" | "other_account" | "unknown" {
-  if (!thisAgentId || !answer || !Array.isArray(answer.machines)) return "unknown";
-  return answer.machines.some((m) => m?.agentId === thisAgentId) ? "linked" : "other_account";
 }

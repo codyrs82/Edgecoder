@@ -5,9 +5,9 @@ import { icon } from "./design-system.js";
 
 /**
  * The Chat / Code switch at the top of the portal sidebar, like the desktop app's. Chat mode lists
- * your web chats; Code mode lists the coding sessions on your Macs (the same relay as /portal/code,
- * routes/code.ts), grouped by project, newest first, each marked with a remote-computer icon and
- * the Mac's name, since the session runs on that Mac and not here.
+ * your web chats and the Bits; Code mode lists the account's Code sessions (the same relay as
+ * /portal/code, routes/code.ts), grouped by project, newest first, with no Bits section. A session
+ * is an account item: nothing marks where it runs (no computer icon, no machine name).
  *
  * The chat and code pages fix the mode; every other page shows the one you picked last
  * (localStorage "edgecoder-sidebar-mode"). The switch is two links: Chat opens /portal/chat, Code
@@ -49,7 +49,6 @@ export const SIDEBAR_MODE_CSS = `
  */
 export function sidebarModeJs(fixed: SidebarMode | null): string {
   return String.raw`
-        var SIDEBAR_MODE_ICON = ${JSON.stringify(icon("monitor", 14))};
         var sidebarMode = (function() {
           var fixed = ${JSON.stringify(fixed)}, mode = fixed;
           if (!mode) { try { mode = localStorage.getItem("${SIDEBAR_MODE_KEY}"); } catch (_e) { mode = null; } }
@@ -105,7 +104,7 @@ export function sidebarModeJs(fixed: SidebarMode | null): string {
               var wait = r.s.status === "waiting" ? '<span class="waiting">Waiting for you</span> · ' : r.s.status === "running" ? "Working · " : "";
               var ago = codeNavAgo(r.s.updatedAtMs);
               return '<a class="conv-item code-nav-item' + (active ? " active" : "") + '" href="' + href + '"' + (active ? ' aria-current="page"' : "") +
-                ' title="' + escapeHtml(title) + '">' + SIDEBAR_MODE_ICON +
+                ' title="' + escapeHtml(title) + '">' +
                 '<span class="code-nav-text"><span class="code-nav-title">' + escapeHtml(title) + '</span><span class="code-nav-sub">' + wait + escapeHtml(ago || "") + "</span></span></a>";
             }).join("");
           }).join("");

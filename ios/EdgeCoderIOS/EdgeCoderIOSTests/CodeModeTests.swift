@@ -374,6 +374,29 @@ final class CodeModeTests: XCTestCase {
         XCTAssertNotNil(sections[0].rows[0].date)
     }
 
+    /// A desktop app is a machine like any other ("app-<deviceId>"): its sessions group by project
+    /// with the rest, with no machine name and no Bits section on the Code drawer.
+    func testDrawerTreatsDesktopAppMachinesLikeAnyOther() {
+        let app = CodeMachine(agentId: "app-dev-studio01", name: "Mac Studio", online: true, controls: .on,
+                              projects: [CodeProject(projectId: "p", name: "Edgecoder")],
+                              sessions: [CodeSessionSummary(sessionId: "s1", projectId: "p", title: "Fix login", updatedAtMs: 5)])
+        let agent = CodeMachine(agentId: "agent-mbp", name: "MacBook", online: true, controls: .on,
+                                projects: [CodeProject(projectId: "q", name: "edgecoder")],
+                                sessions: [CodeSessionSummary(sessionId: "s2", projectId: "q", title: "Docs", updatedAtMs: 3)])
+        let sections = CodeDrawerSource.sections([app, agent], query: "")
+        XCTAssertEqual(sections.map(\.title), ["Edgecoder"], "one project section across both, never a machine's name")
+        XCTAssertFalse(sections.contains { $0.title == "Bits" || $0.id.hasPrefix("bits") })
+        XCTAssertEqual(sections[0].rows.map(\.id), ["app-dev-studio01/s1", "agent-mbp/s2"])
+        XCTAssertEqual(CodeDrawerSource.parse("app-dev-studio01/s1")?.agentId, "app-dev-studio01")
+        for row in sections.flatMap(\.rows) {
+            for name in ["Mac Studio", "MacBook"] {
+                XCTAssertFalse(row.title.contains(name))
+                XCTAssertFalse((row.subtitle ?? "").contains(name))
+            }
+        }
+        XCTAssertFalse(WorkspaceMode.code.showsBits, "the Code drawer has no Bits section")
+    }
+
     func testDrawerSearchAndOfflineMachines() {
         let m = CodeMachine(agentId: "a", name: "Laptop", online: false, controls: .on,
                             projects: [CodeProject(projectId: "p", name: "app")],

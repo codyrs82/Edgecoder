@@ -10,8 +10,10 @@ import { registerCodeRoutes } from "../../src/portal/routes/code.js";
  * is ENROLLED to (listNodesByOwner), not for the account signed in to the desktop app. Two Macs
  * enrolled to one account: both listed for it, with their sessions (what every device's Code list
  * reads). A Mac whose agent is enrolled to another account (the owner tests across accounts) is
- * listed for that account only, which is why its sessions were missing; the desktop now says so and
- * offers to link it (desktop/src/lib/account-code.ts linkState, network-enrollment.ts linkThisMac).
+ * listed for that account only, which is why its sessions were missing. That agent-side listing is
+ * what this file checks; the signed-in app now relays its own sessions to the account it is signed in
+ * to (src/portal/app-relay.ts, tests/portal/app-relay.test.ts and tests/e2e/account-identity.test.ts),
+ * so no "link this Mac" step exists any more.
  */
 const NOW = Date.now();
 const session = (id: string, title: string) => ({ id, title, projectId: "0123456789abcdef", projectName: "Edgecoder", model: "m", mode: "ask", origin: "desktop", running: false, pending: 0, queued: 0, updatedAt: NOW - 1000 });

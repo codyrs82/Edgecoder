@@ -54,11 +54,13 @@ delete fails, the chat stays and an error says so.
 - **Sidebar:** the same on the web, the Mac and the iPhone: the Chat / Code switch, New chat,
   Search, Bits (with **+**), your chats by date and **Archived chats**. Overview, Reviews, Compute
   and Connect your tools are in Settings and the account menu.
-- **Code sessions** from all your machines and the cloud show in one Code list, newest first,
+- **Code sessions** from all your machines and the cloud show in the Code list, grouped by project,
   without machine names. Open one to read it and send it messages; where it runs is handled behind
-  the scenes. A Mac's sessions are listed for the account its agent is linked to. If you signed in to the app as a
-  different account than the one this Mac's agent was set up with, the Code sidebar says so;
-  **Link to this account** moves it (remove it from the other account's Settings › Nodes first).
+  the scenes.
+- **The account you sign in to the app with is the one that counts.** Your Mac's bits, chats and
+  Code sessions belong to that account and reach its other devices directly, whatever account the
+  Mac's hosting agent (the part that earns cSats for network jobs) was set up with. There is nothing
+  to link. Several Macs and terminals signed in to one account all work at the same time.
 - What is synced: the messages, their tool calls and results (each tool event is cut to 16 KB, so
   long command output is shortened), the chat's title, project folder, permission mode and
   handoff note (below). File

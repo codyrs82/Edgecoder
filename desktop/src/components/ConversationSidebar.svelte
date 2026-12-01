@@ -10,20 +10,21 @@
   } from "../lib/api";
   import type { Conversation } from "../lib/types";
   import type { AuthUser } from "../lib/api";
-  import { SquarePen, Search, Laptop, Server, Cloud, Plus, X, EllipsisVertical, Pencil, Trash2, Archive, ArchiveRestore } from "@lucide/svelte";
+  import { SquarePen, Search, Plus, X, EllipsisVertical, Pencil, Trash2, Archive, ArchiveRestore } from "@lucide/svelte";
   import { bots, cloudBots, remoteBits } from "../lib/bots-store";
   import { botStatusLine, type Bot, type BotStatus } from "../lib/bots";
   import { botRowTime, cloudLine, cloudRowTime, type RemoteBit } from "../lib/account-bits";
   import { colorFromName } from "../lib/bot-avatar";
   import type { CloudBotSummary } from "../lib/api";
   // The account sync (chat-cloud-app.ts) loads on first use: the sidebar renders without it.
-  const chatCloudApp = () => import("../lib/chat-cloud-app");
+  // One import shared by every caller (two at once could load it twice under the test runner).
+  let chatCloudAppLoad: Promise<typeof import("../lib/chat-cloud-app")> | null = null;
+  const chatCloudApp = () => (chatCloudAppLoad ??= import("../lib/chat-cloud-app"));
   import BotAvatar from "./BotAvatar.svelte";
   import InboxRow from "./sleek/InboxRow.svelte";
   import IconButton from "./sleek/IconButton.svelte";
   import { inboxTime } from "../lib/format";
   import BitsMark from "./BitsMark.svelte";
-  import { parseChoice } from "../lib/compute-choice";
   import ProfileMenu from "./ProfileMenu.svelte";
   import { menu } from "../lib/menu";
   import { notify } from "../lib/toast";
@@ -80,12 +81,6 @@
     return out.filter((g) => g.items.length);
   });
 
-  function ranOnText(c: Conversation): string {
-    if (c.origin === "web" && !c.selectedModel) return "From your account (made on the web or your phone)";
-    const w = parseChoice(c.selectedModel).where;
-    return w === "mine" ? "Ran on your machines" : w === "anywhere" ? "Auto: cheapest place for each request" : w === "network" || w === "reserved" ? "Ran on network compute" : "Ran on this computer";
-  }
-
   function toggleSearch() {
     searchOpen = !searchOpen;
     if (searchOpen) queueMicrotask(() => searchEl?.focus());
@@ -105,10 +100,31 @@
 
   /** "Archived chats": the list shows archived chats instead (the web's same toggle). */
   let showArchived = $state(false);
-  let archivedCount = $derived(conversations.filter((c) => c.archived).length);
+
+  /**
+   * Chats are account items (owner, 2026-12-01): the list is the signed-in account's, the same on the
+   * web and the iPhone. Left out: a chat with no messages (a "New chat" never sent exists only here),
+   * except the open one, and a chat another account claimed (chat-cloud.ts).
+   */
+  let otherAccount = $state<Set<string>>(new Set());
+  let listed = $derived(conversations.filter((c) => (c.messages.length > 0 || c.id === activeConversationId) && !otherAccount.has(c.id)));
+  let archivedCount = $derived(listed.filter((c) => c.archived).length);
+
+  /** Which of these chats belong to another account (nothing while signed out). */
+  function checkAccounts(list: Conversation[]) {
+    const ids = list.map((c) => c.id);
+    void chatCloudApp()
+      .then((m) => m.chatCloud?.otherAccountIds(ids))
+      .then((s) => { otherAccount = s ?? new Set(); })
+      .catch(() => {});
+  }
+  $effect(() => {
+    void user?.userId;
+    checkAccounts(conversations);
+  });
 
   let filtered = $derived.by(() => {
-    const shown = conversations.filter((c) => !!c.archived === showArchived);
+    const shown = listed.filter((c) => !!c.archived === showArchived);
     if (!searchQuery.trim()) return shown;
     const q = searchQuery.toLowerCase();
     return shown.filter(
@@ -460,7 +476,6 @@
       {#each groups as group (group.label)}
       <div class="group-label">{group.label}</div>
       {#each group.items as convo (convo.id)}
-        {@const where = convo.origin === "web" && !convo.selectedModel ? "network" : parseChoice(convo.selectedModel).where}
         <!-- #161: the row is a plain container; "open" and "more options" are sibling buttons. -->
         <div class="conversation-item" class:active={convo.id === activeConversationId}>
           {#if renamingId === convo.id}
@@ -486,10 +501,6 @@
               onclick={() => handleSelect(convo.id)}
             >
               <span class="convo-title">{convo.title}</span>
-              <span class="ran-on" title={ranOnText(convo)}>
-                {#if where === "mine"}<Server size={13} aria-hidden="true" />{:else if ["network", "reserved", "anywhere"].includes(where)}<Cloud size={13} aria-hidden="true" />{:else}<Laptop size={13} aria-hidden="true" />{/if}
-                <span class="visually-hidden">{ranOnText(convo)}</span>
-              </span>
             </button>
           {/if}
           <div class="convo-actions">
@@ -628,25 +639,6 @@
   }
   .nav-row.primary {
     color: var(--text-primary);
-  }
-  .ran-on {
-    display: inline-flex;
-    color: var(--text-muted);
-  }
-  .conversation-item:hover .ran-on,
-  .conversation-item:focus-within .ran-on {
-    display: none;
-  }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
   }
   .group-label {
     padding: 16px 12px 6px;

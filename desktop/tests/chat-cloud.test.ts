@@ -279,3 +279,38 @@ describe("deletes", () => {
     expect(db.convs.has("old")).toBe(true);
   });
 });
+
+describe("local chats are account items", () => {
+  it("a local chat never claimed (made before sign-in, not saved since) is pushed on start", async () => {
+    db.convs.set("old", chat("old", [msg("m1", "from before sign-in")]));
+    db.convs.set("empty", chat("empty", []));
+    await cloud.start("u1");
+    expect(portal.chats.get("old")).toMatchObject({ userId: "u1", title: "A chat" });
+    expect(portal.chats.get("old")?.messages.has("m1")).toBe(true);
+    expect(db.records.get("old")).toMatchObject({ userId: "u1" });
+    expect(Object.keys(db.records.get("old")!.pushed)).toEqual(["m1"]);
+    // No messages: nothing to put on the account.
+    expect(portal.chats.has("empty")).toBe(false);
+    // Still here after the pull that follows.
+    expect(db.convs.has("old")).toBe(true);
+  });
+
+  it("this account's claimed-but-never-pushed chat goes up on start; another account's never does", async () => {
+    db.convs.set("mine", chat("mine", [msg("m1", "claimed, push failed")]));
+    db.records.set("mine", { id: "mine", userId: "u1", pushed: {} });
+    db.convs.set("theirs", chat("theirs", [msg("m2", "bob's")]));
+    db.records.set("theirs", { id: "theirs", userId: "bob", pushed: {} });
+    await cloud.start("u1");
+    expect(portal.chats.get("mine")?.messages.has("m1")).toBe(true);
+    expect(portal.chats.has("theirs")).toBe(false);
+    expect(db.records.get("theirs")?.userId).toBe("bob");
+  });
+
+  it("otherAccountIds names the local chats another account claimed (none while signed out)", async () => {
+    db.records.set("a", { id: "a", userId: "u1", pushed: {} });
+    db.records.set("b", { id: "b", userId: "bob", pushed: { m: "x" } });
+    expect([...(await cloud.otherAccountIds(["a", "b", "c"]))]).toEqual([]);
+    await cloud.start("u1");
+    expect([...(await cloud.otherAccountIds(["a", "b", "c"]))]).toEqual(["b"]);
+  });
+});

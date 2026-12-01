@@ -171,7 +171,8 @@ for (const vp of VIEWPORTS) {
       await expect(page.getByRole("heading", { name: "Type to start, or pick a project" })).toBeVisible();
       await audit(page, "no project");
       await noHorizontalOverflow(page);
-      await page.getByRole("navigation", { name: "Code" }).getByRole("button", { name: "New project" }).click();
+      await page.getByRole("navigation", { name: "Code" }).getByRole("button", { name: "New session", exact: true }).click();
+      await page.getByRole("menu", { name: "New session" }).getByRole("menuitem", { name: "New project" }).click();
       const sheet = page.getByRole("dialog", { name: "New project" });
       await expect(sheet).toBeVisible();
       await expect(sheet.getByRole("textbox", { name: /Name/ })).toBeFocused();

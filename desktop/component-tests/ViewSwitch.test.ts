@@ -46,13 +46,13 @@ describe("the Chat / Code switch in the sidebar", () => {
     expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-controls")).toBe("view-editor");
   });
 
-  it("moves with the view: switching to Code shows it above New chat in the Code sidebar", async () => {
+  it("moves with the view: switching to Code shows it above New session in the Code sidebar", async () => {
     render(Harness, { view: "chat" });
     await fireEvent.click(screen.getByRole("tab", { name: "Code" }));
     expect(tablists()).toHaveLength(1);
     const side = screen.getByTestId("code-side");
     const list = within(side).getByRole("tablist", { name: "View" });
-    const newChat = within(side).getByRole("button", { name: /New chat/ });
+    const newChat = within(side).getByRole("button", { name: "New session" });
     expect(list.compareDocumentPosition(newChat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true");
   });

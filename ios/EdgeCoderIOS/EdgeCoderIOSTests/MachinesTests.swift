@@ -73,28 +73,22 @@ final class MachinesTests: XCTestCase {
         """#)
         // This iPhone is one of the account's machines: listed first, named, Apple silicon.
         let enrolled = MachinesDirectory.rows(machines: try decode(#"{"machines":[{"agentId":"codys-iphone","connected":false,"audit":[]}]}"#),
-                                              bots: nil, thisDevice: ThisDevice(agentId: "codys-iphone", name: "Cody's iPhone", enrolled: true))
+                                              bots: nil, thisDevice: ThisDevice(agentId: "codys-iphone", name: "Cody's iPhone"))
         XCTAssertEqual(enrolled.count, 1)
         XCTAssertEqual(enrolled[0].name, "Cody's iPhone")
-        XCTAssertTrue(enrolled[0].isThisDevice && enrolled[0].onAccount)
+        XCTAssertTrue(enrolled[0].isThisDevice)
         XCTAssertEqual(enrolled[0].kind, .apple)
-        XCTAssertNil(MachinesDirectory.thisDeviceNote(enrolled[0]))
 
-        // Not on this account (enrolled while signed in to another): listed, said so, never faked as one.
+        // Not one of the account's machines: not listed, and nothing offers to link or move it here.
         let rows = MachinesDirectory.rows(machines: m, bots: nil,
-                                          thisDevice: ThisDevice(agentId: "codys-iphone", name: "Cody's iPhone", enrolled: true))
-        XCTAssertEqual(rows.map(\.agentId), ["codys-iphone", "cloud-fireworks-1", "desktop-maw-mb-02", "lambda-a100", "old-agent"])
-        XCTAssertFalse(rows[0].onAccount)
-        XCTAssertEqual(MachinesDirectory.status(rows[0]), "Not on this account")
-        XCTAssertEqual(MachinesDirectory.thisDeviceNote(rows[0]), "Set up for hosting on another account you signed in with.")
+                                          thisDevice: ThisDevice(agentId: "codys-iphone", name: "Cody's iPhone"))
+        XCTAssertEqual(rows.map(\.agentId), ["cloud-fireworks-1", "desktop-maw-mb-02", "lambda-a100", "old-agent"])
+        XCTAssertFalse(rows.contains { $0.isThisDevice })
         let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.agentId, $0) })
         XCTAssertEqual(byId["cloud-fireworks-1"]?.kind?.label, "Hosted API")
         XCTAssertEqual(byId["desktop-maw-mb-02"]?.kind, .apple)
         XCTAssertEqual(byId["lambda-a100"]?.kind, .gpu)
         XCTAssertNil(byId["old-agent"]?.kind, "an older coordinator reports no class: no label rather than a guess")
-
-        let never = MachinesDirectory.rows(machines: m, bots: nil, thisDevice: ThisDevice(agentId: "ipad-1", name: "iPad", enrolled: false))
-        XCTAssertEqual(MachinesDirectory.thisDeviceNote(never[0]), "Not set up for hosting yet.")
     }
 
     func testEmptyState() throws {

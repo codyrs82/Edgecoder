@@ -15,6 +15,11 @@
  * snapshot or signs a command, and answers a command's state only to the account that sent it.
  * Every answer is no-store.
  *
+ * The signed-in account is the identity (owner, 2026-12-01): a desktop app or terminal signed in to
+ * this account is a machine "app-<deviceId>" here through its own relay (app-relay.ts), whatever
+ * account its computer's hosting agent is enrolled to. Its commands are queued for it there and its
+ * results read back by command id ("app-…"); a session it lists wins over a hosting agent's copy.
+ *
  * Which app sent a command (`via`: "web" or "iphone", from the request's User-Agent: the iPhone app
  * is a CFNetwork client) is added here for the Mac's transcript note and the audit; a client's own
  * `via` is dropped. Auto / Full access and "Allow for this session" go only to a Mac whose session
@@ -31,6 +36,7 @@ import { sessionRunnerStatus, type RunnerStatus } from "../cloud-failover/logic.
 import type { CodeFailover, CodeMachineLike } from "../cloud-workspaces/code-failover.js";
 import { CLOUD_SESSIONS_AGENT_ID } from "../cloud-workspaces/logic.js";
 import type { LocalSteps } from "../cloud-bots/local-steps.js";
+import { appRelayFor, hostAgentsOf, isAppAgentId, type AppMachine, type AppRelay } from "../app-relay.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -193,7 +199,13 @@ export function mergeCodeMachines(answers: CoordinatorCodeMachine[][]): Map<stri
   return merged;
 }
 
-const COMMAND_STATUS: Record<string, "pending" | "done" | "failed" | "expired"> = { sent: "pending", done: "done", refused: "failed", failed: "failed", expired: "expired" };
+/** A session listed by a signed-in app and by a hosting agent (an older copy) is one row: the app's. */
+export function oneRowPerSession(machines: CodeMachineView[]): CodeMachineView[] {
+  const fromApps = new Set(machines.filter((m) => isAppAgentId(m.agentId)).flatMap((m) => m.sessions.map((s) => s.sessionId)));
+  return machines.map((m) => (isAppAgentId(m.agentId) ? m : { ...m, sessions: m.sessions.filter((s) => !fromApps.has(s.sessionId)) }));
+}
+
+const COMMAND_STATUS: Record<string, "pending" | "done" | "failed" | "expired"> ={ sent: "pending", done: "done", refused: "failed", failed: "failed", expired: "expired" };
 
 export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): void {
   const headers = (): Record<string, string> => ({
@@ -207,17 +219,40 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const res = await coordinatorRequest(url, { method: "POST", headers: headers(), body: JSON.stringify(body), headersTimeout: deps.EXTERNAL_HTTP_TIMEOUT_MS, bodyTimeout: deps.EXTERNAL_HTTP_TIMEOUT_MS });
     return { status: res.statusCode, body: await res.body.json().catch(() => ({})) };
   }
-  async function agentNodes(userId: string): Promise<string[]> {
-    if (!deps.store) return [];
-    return (await deps.store.listNodesByOwner(userId)).filter((n) => n.nodeKind === "agent").map((n) => n.nodeId).slice(0, 100);
+  // The account's signed-in apps (app-relay.ts): listed as machines "app-<deviceId>" whatever account
+  // their computer's hosting agent is enrolled to; that agent's own listing is left out (same computer).
+  let relayStore: AppRelay | null | undefined;
+  const appRelay = () => (relayStore === undefined ? (relayStore = appRelayFor(deps.store)) : relayStore);
+  async function appMachines(userId: string): Promise<AppMachine[]> {
+    return (await appRelay()?.machines(userId).catch(() => [])) ?? [];
   }
-  /** What every coordinator knows of these (enrolled) machines, merged; only those machines. */
+  /** The account's machines: its signed-in apps that publish Code sessions, then its enrolled agents. */
+  async function agentNodes(userId: string): Promise<string[]> {
+    const apps = await appMachines(userId);
+    const hosts = hostAgentsOf(apps);
+    const agents = deps.store ? (await deps.store.listNodesByOwner(userId)).filter((n) => n.nodeKind === "agent" && !hosts.has(n.nodeId)).map((n) => n.nodeId).slice(0, 100) : [];
+    return [...apps.filter((a) => a.code).map((a) => a.agentId), ...agents];
+  }
+  /** What every coordinator knows of these (enrolled) machines, merged, and what the apps among them last sent; only those machines. */
   async function coordinatorView(accountId: string, agentIds: string[]): Promise<Map<string, CoordinatorCodeMachine>> {
-    if (!agentIds.length) return new Map();
+    const appIds = agentIds.filter(isAppAgentId);
+    const agents = agentIds.filter((id) => !isAppAgentId(id));
+    const fromApps: CoordinatorCodeMachine[] = appIds.length
+      ? (await appMachines(accountId.replace(/^acct-/, "")))
+          .filter((a) => appIds.includes(a.agentId))
+          .map((a) => ({
+            agentId: a.agentId,
+            connected: a.connected,
+            snapshot: a.code ? ({ v: 1, machineName: a.machineName, controls: a.code.controls, account: accountId, generatedAtMs: a.reportedAtMs, projects: a.code.projects, sessions: a.code.sessions } as unknown as CodeSnapshot) : null,
+            reportedAtMs: a.connected ? (a.lastSeenMs ?? a.reportedAtMs) : a.reportedAtMs,
+            lastSeenMs: a.lastSeenMs,
+          }))
+      : [];
+    if (!agents.length) return mergeCodeMachines([fromApps]);
     const answers = await Promise.all(
       (await coordinators()).map(async (base) => {
         try {
-          const r = await postJson(`${base}/agent-control/code`, { accountId, agentIds });
+          const r = await postJson(`${base}/agent-control/code`, { accountId, agentIds: agents });
           return r.status === 200 && Array.isArray(r.body?.machines) ? (r.body.machines as CoordinatorCodeMachine[]) : [];
         } catch {
           return [];
@@ -225,11 +260,16 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       }),
     );
     // Only the user's own enrolled machines, whatever a coordinator answered.
-    const mine = new Set(agentIds);
-    return mergeCodeMachines(answers.map((list) => list.filter((m) => mine.has(m?.agentId))));
+    const mine = new Set(agents);
+    return mergeCodeMachines([fromApps, ...answers.map((list) => list.filter((m) => mine.has(m?.agentId)))]);
   }
-  /** One command to the coordinator holding the machine's connection (each is tried in turn). */
+  /** One command to the coordinator holding the machine's connection (each is tried in turn); an app's goes to its relay. */
   async function sendCommand(agentId: string, body: Record<string, unknown>): Promise<{ status: number; body: any }> {
+    if (isAppAgentId(agentId)) {
+      const relay = appRelay();
+      const userId = typeof body.accountId === "string" ? body.accountId.replace(/^acct-/, "") : "";
+      return relay && userId ? relay.send(userId, agentId, "code", body) : { status: 409, body: { error: "agent_not_connected" } };
+    }
     let notConnected = false;
     let unreachable = false;
     for (const base of await coordinators()) {
@@ -250,6 +290,21 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
   }
   /** A command's state from the coordinator that has it (each answers only the account that sent it); null: unknown. */
   async function commandState(userId: string, commandId: string): Promise<{ status: "pending" | "done" | "failed" | "expired"; result?: unknown; error?: string; message?: string } | null> {
+    const shape = (body: { status: string; result?: { data?: unknown; error?: unknown; message?: unknown } }) => {
+      const status = COMMAND_STATUS[body.status] ?? "failed";
+      const result = body.result;
+      return {
+        status,
+        ...(result?.data !== undefined ? { result: result.data } : {}),
+        ...(status === "failed" ? { error: str(result?.error, 80) || "failed" } : {}),
+        ...(status === "failed" && typeof result?.message === "string" ? { message: result.message.slice(0, 300) } : {}),
+      };
+    };
+    // Sent to one of the account's signed-in apps (app-relay.ts): only this account's own commands.
+    if (commandId.startsWith("app-")) {
+      const st = await appRelay()?.state(userId, commandId).catch(() => null);
+      return st ? shape(st) : null;
+    }
     for (const base of await coordinators()) {
       try {
         const r = await postJson(`${base}/agent-control/code-commands/${encodeURIComponent(commandId)}`, { accountId: `acct-${userId}` });
@@ -305,7 +360,7 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     if (!userId) return reply;
     const agentIds = await agentNodes(userId);
     const known = await coordinatorView(`acct-${userId}`, agentIds);
-    const machines = agentIds.map((id) => codeMachineView(id, known.get(id)));
+    const machines = oneRowPerSession(agentIds.map((id) => codeMachineView(id, known.get(id))));
     if (deps.codeFailover?.enabled) {
       const runners = await deps.codeFailover.statuses(userId, machines).catch(() => new Map<string, RunnerStatus>());
       for (const m of machines) {

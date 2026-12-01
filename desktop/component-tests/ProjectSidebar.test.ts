@@ -74,17 +74,61 @@ describe("ProjectSidebar", () => {
     expect(p.onNewChat).toHaveBeenCalledWith("/Users/me/EdgeCoder/api");
   });
 
-  it("has the New actions; New chat opens a chat that chooses its project (none preselected)", async () => {
-    const p = props({ currentProject: "/Users/me/EdgeCoder/api", activeChatId: null });
+  it("has New session and Search on top, as on the web and the iPhone; New session's menu has the ways to start", async () => {
+    const onNewCloudSession = vi.fn();
+    const p = props({ currentProject: "/Users/me/EdgeCoder/api", activeChatId: null, onNewCloudSession });
     render(ProjectSidebar, p);
-    await fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    const nav = screen.getByRole("navigation", { name: "Code" });
+    expect([...nav.querySelectorAll(":scope button")].map((b) => b.textContent?.trim())).toEqual(["New session", "Search"]);
+    // No separate rows for the other ways to start, no "Projects" or "Sessions" header.
+    for (const name of ["New chat", "New project", "Clone from GitHub", "Open folder"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(document.querySelector(".group-label")?.textContent ?? "").not.toMatch(/Projects|Sessions/);
+    const pick = async (item: RegExp) => {
+      await fireEvent.click(screen.getByRole("button", { name: "New session" }));
+      const m = await screen.findByRole("menu", { name: "New session" });
+      await fireEvent.click(within(m).getByRole("menuitem", { name: item }));
+      expect(screen.queryByRole("menu", { name: "New session" })).toBeNull();
+    };
+    await pick(/^New session/);
     expect(p.onNewChat).toHaveBeenCalledWith(null);
-    await fireEvent.click(screen.getByRole("button", { name: "New project" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Clone from GitHub" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Open folder" }));
+    await pick(/From a GitHub repository/);
+    expect(onNewCloudSession).toHaveBeenCalled();
+    await pick(/New project/);
     expect(p.onNewProject).toHaveBeenCalled();
+    await pick(/Clone from GitHub/);
     expect(p.onClone).toHaveBeenCalled();
+    await pick(/Open folder/);
     expect(p.onOpenFolder).toHaveBeenCalled();
+  });
+
+  it("has no note about this Mac or another account", async () => {
+    render(ProjectSidebar, props());
+    await screen.findByRole("list", { name: "Chats in website" });
+    expect(document.querySelector('[data-testid="code-link-note"]')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Link to this account|other account/);
+  });
+
+  it("Search keeps the rows whose title or project matches", async () => {
+    render(ProjectSidebar, props());
+    await screen.findByRole("list", { name: "Chats in website" });
+    await fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const box = screen.getByRole("textbox", { name: "Search sessions" });
+    await fireEvent.input(box, { target: { value: "rate" } });
+    // A chat in a collapsed project shows; the other projects' and loose chats go.
+    expect(await screen.findByRole("button", { name: /^Rate limiting/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Fix the header/ })).toBeNull();
+    expect(screen.queryByText("Lets build a website.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "website" })).toBeNull();
+    // A project's name keeps all its rows.
+    await fireEvent.input(box, { target: { value: "WEBSITE" } });
+    expect(await screen.findByRole("button", { name: /^Fix the header/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Rate limiting/ })).toBeNull();
+    await fireEvent.input(box, { target: { value: "zzz" } });
+    expect(await screen.findByText(/Nothing matches "zzz"/)).toBeTruthy();
+    // Escape closes the search and shows everything again.
+    await fireEvent.keyDown(box, { key: "Escape" });
+    expect(await screen.findByRole("button", { name: /^Fix the header/ })).toBeTruthy();
+    expect(screen.getByText("Lets build a website.")).toBeTruthy();
   });
 
   it("says what to do when there are no projects", async () => {
@@ -143,14 +187,14 @@ describe("ProjectSidebar: session row menu", () => {
 
   it("deletes a session after a confirm, and tells the app", async () => {
     const onSessionDeleted = vi.fn();
-    render(ProjectSidebar, props({ liveSessions: [sess("s5", "New session")], onSessionDeleted }));
-    await fireEvent.click(await screen.findByRole("button", { name: "More options for New session" }));
+    render(ProjectSidebar, props({ liveSessions: [sess("s5", "Old session")], onSessionDeleted }));
+    await fireEvent.click(await screen.findByRole("button", { name: "More options for Old session" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: /Delete/ }));
     expect(sessionDelete).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("menuitem", { name: /Confirm delete/ }));
     await waitFor(() => expect(sessionDelete).toHaveBeenCalledWith("s5"));
     expect(onSessionDeleted).toHaveBeenCalledWith("s5");
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^New session/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Old session/ })).toBeNull());
   });
 });
 
@@ -214,30 +258,45 @@ describe("ProjectSidebar: a missing project folder", () => {
 });
 
 describe("ProjectSidebar: the account's sessions", () => {
-  it("lists every session in one Sessions list, newest first, with no machine names or Cloud; opens one, and + starts a new one", async () => {
+  it("lists each session under its project, with no machine names or Cloud; opens one", async () => {
     const onSelectRemoteSession = vi.fn();
     const onSelectCloudSession = vi.fn();
-    const onNewCloudSession = vi.fn();
     const cloudSessions = [
-      { sessionId: "s1", title: "Fix CI", status: "running" as const, updatedAtMs: 2, pendingApprovals: 0, repo: "acme/app", branch: null },
+      { sessionId: "s1", title: "Fix CI", status: "running" as const, updatedAtMs: 2, pendingApprovals: 0, repo: "acme/Website", branch: null },
       { sessionId: "s2", title: "Docs", status: "idle" as const, updatedAtMs: 1, pendingApprovals: 0, repo: "acme/site", branch: null, runner: { state: "cloud", text: "In the cloud" } },
+      { sessionId: "s3", title: "Scratch", status: "idle" as const, updatedAtMs: 0, pendingApprovals: 0, repo: null, branch: null },
     ];
     const studio = {
       agentId: "mac-2", name: "MAW-MB-02", online: false, controls: "on" as const, lastSeenMs: 1,
-      sessions: [{ agentId: "mac-2", sessionId: "r1", title: "Refactor sync", projectName: "Edgecoder", status: "idle" as const, updatedAtMs: 3, pendingApprovals: 0, runner: "Continues in the cloud in 2 min" }],
+      sessions: [
+        { agentId: "mac-2", sessionId: "r1", title: "Refactor sync", projectName: "Edgecoder", status: "idle" as const, updatedAtMs: 3, pendingApprovals: 0, runner: "Continues in the cloud in 2 min" },
+        { agentId: "mac-2", sessionId: "r2", title: "Rate limits", projectName: "API", status: "idle" as const, updatedAtMs: 4, pendingApprovals: 0 },
+      ],
     };
-    render(ProjectSidebar, props({ cloudSessions, activeCloudSessionId: "s2", onSelectCloudSession, onNewCloudSession, otherMachines: [studio], onSelectRemoteSession }));
-    const list = await screen.findByRole("list", { name: "Sessions" });
-    expect([...list.querySelectorAll(".chat-title")].map((e) => e.textContent)).toEqual(["Refactor sync", "Fix CI", "Docs"]);
-    expect(within(list).getByText("Edgecoder · Continues in the cloud in 2 min")).toBeTruthy();
-    expect(within(list).getByText("app · Working…")).toBeTruthy();
-    expect(within(list).getByText("site · Idle")).toBeTruthy();
+    render(ProjectSidebar, props({ cloudSessions, activeCloudSessionId: "s2", onSelectCloudSession, otherMachines: [studio], onSelectRemoteSession }));
+    // Under this Mac's project of the same name (case-insensitive): the repo's name, or the project's.
+    const website = await screen.findByRole("list", { name: "Sessions in website" });
+    expect(within(website).getByText("Fix CI")).toBeTruthy();
+    expect(within(website).getByText("Working…")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Sessions in api" })).getByText("Rate limits")).toBeTruthy();
+    // No project here by that name: a group of its own, headed by the project or repo name.
+    const edgecoder = screen.getByRole("list", { name: "Sessions in Edgecoder" });
+    expect(within(edgecoder).getByText("Refactor sync")).toBeTruthy();
+    expect(within(edgecoder).getByText("Continues in the cloud in 2 min")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Sessions in site" })).getByText("Idle")).toBeTruthy();
+    // No project at all: under Without a project.
+    expect(within(screen.getByRole("list", { name: "Chats without a project" })).getByText("Scratch")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Sessions" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/MAW-MB-02|\bOn \w|offline/i);
-    await fireEvent.click(within(list).getByText("Fix CI"));
+    expect(document.body.textContent).not.toMatch(/\bCloud\b/);
+    await fireEvent.click(within(website).getByText("Fix CI"));
     expect(onSelectCloudSession).toHaveBeenCalledWith(cloudSessions[0]);
-    await fireEvent.click(within(list).getByText("Refactor sync"));
+    await fireEvent.click(within(edgecoder).getByText("Refactor sync"));
     expect(onSelectRemoteSession).toHaveBeenCalledWith(studio, studio.sessions[0]);
-    await fireEvent.click(screen.getByRole("button", { name: "New session" }));
-    expect(onNewCloudSession).toHaveBeenCalled();
+    // A group of its own collapses and expands.
+    await fireEvent.click(screen.getByRole("button", { name: "Collapse Edgecoder" }));
+    expect(screen.queryByRole("list", { name: "Sessions in Edgecoder" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Expand Edgecoder" }));
+    expect(screen.getByRole("list", { name: "Sessions in Edgecoder" })).toBeTruthy();
   });
 });

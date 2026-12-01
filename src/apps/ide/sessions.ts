@@ -947,6 +947,23 @@ export class SessionHub {
     return remoteToolDecision(s.mode, s.projectRoot, tool, args, () => this.env.branch?.(s.projectRoot) ?? s.branch);
   }
 
+  /**
+   * `account` signed in to this computer's app (app-relay-client.ts): the sessions this computer
+   * started itself (its Code chats, terminal sessions; not ones an account started from the phone or
+   * the web) are that account's. Earlier ones may carry the account a network agent here is enrolled
+   * to for hosting, which never decides whose they are (owner, 2026-12-01). Returns how many moved.
+   */
+  adoptLocalSessions(account: string): number {
+    let moved = 0;
+    for (const s of this.sessions.values()) {
+      if (s.origin === "remote" || s.ownerAccount === account) continue;
+      s.ownerAccount = account;
+      this.save(s);
+      moved++;
+    }
+    return moved;
+  }
+
   /** The session's owner: the account recorded when it was created, else the one signed in here. */
   private ownerOf(s: Pick<SessionData, "ownerAccount">): string | undefined {
     return s.ownerAccount ?? this.env.owner?.();
