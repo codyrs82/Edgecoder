@@ -100,7 +100,7 @@ cloud while this Mac was away". If the cloud pushed a branch, the bit asks "Cont
 pull its branch?": **Pull** fetches the branch and checks it out in the bit's folder when the folder
 has no uncommitted changes (otherwise it lists them and offers **Open on GitHub**); **Not now** leaves
 the branch on GitHub. It never pulls on its own. To keep bits waiting for your Mac instead, turn off
-**Continue bits in the cloud** in Settings (web or desktop). On a server where cloud failover is off,
+**Continue in the cloud** in Settings (web or desktop). On a server where cloud failover is off,
 the status reads "Waiting for MAW-MB-02: open EdgeCoder on it to continue". Code sessions do the same
 in a cloud workspace: see [Code in the Cloud](/guide/cloud-code). Details:
 [docs/cloud-workspaces.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md).

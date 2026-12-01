@@ -47,9 +47,9 @@ const GENERAL = section(
     group("Bits") +
     card(
       settingRow(
-        "Continue bits in the cloud",
-        `<span id="cloudFailoverDesc">When your Mac is away, its bits keep working on GitHub in the cloud.</span>`,
-        `<label class="check" for="cloudFailoverToggle"><input id="cloudFailoverToggle" type="checkbox" role="switch" aria-label="Continue bits in the cloud" aria-describedby="cloudFailoverDesc cloudFailoverStatus" disabled /></label><span class="set-desc" id="cloudFailoverStatus" role="status" aria-live="polite">Loading…</span>`,
+        "Continue in the cloud",
+        `<span id="cloudFailoverDesc">When your Mac is away, its bits and Code sessions keep working on GitHub in the cloud.</span>`,
+        `<label class="check" for="cloudFailoverToggle"><input id="cloudFailoverToggle" type="checkbox" role="switch" aria-label="Continue in the cloud" aria-describedby="cloudFailoverDesc cloudFailoverStatus" disabled /></label><span class="set-desc" id="cloudFailoverStatus" role="status" aria-live="polite">Loading…</span>`,
         { keywords: "bits bots cloud failover away offline mac continue github" }
       )
     ) +
@@ -229,7 +229,7 @@ export const CHAT_SHARING_SCRIPT = `
 `;
 
 /**
- * General > Bits > Continue bits in the cloud (routes/bots.ts GET/PUT /portal/api/cloud-failover):
+ * General > Bits > Continue in the cloud (routes/bots.ts GET/PUT /portal/api/cloud-failover):
  * the group shows only when the server has failover on; the switch stays disabled until the saved
  * value is known, and a failed save puts it back. Uses call() and showToast(). Exported for tests.
  */

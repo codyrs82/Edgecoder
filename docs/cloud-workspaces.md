@@ -67,7 +67,7 @@ is off. With it on, each session gets its own `runner`, and its reasons are, in 
   sent it a message and the message grace period is over. A message sent earlier is kept and runs
   when it ends. A Mac that's simply asleep with nothing due costs nothing.
 - **Switch.** Everyone gets failover once the server flag is on; the account can turn it off in web
-  and desktop Settings ("Continue bits in the cloud", `GET/PUT /portal/api/cloud-failover`).
+  and desktop Settings ("Continue in the cloud", `GET/PUT /portal/api/cloud-failover`).
 - **Sweep.** Every portal instance runs the sweep every 30 s for accounts with a failover row
   (`cloudfailover:<userId>` in `portal_onboarding`, a keyed JSON row; no schema change). The row is
   created the first time the account's bits are listed with the flag on; the account can turn

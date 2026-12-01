@@ -123,9 +123,9 @@ describe("CloudFailoverSettings", () => {
     api.getCloudFailover.mockResolvedValue({ serverEnabled: true, enabled: true });
     api.setCloudFailover.mockResolvedValue({ serverEnabled: true, enabled: false });
     render(CloudFailoverSettings);
-    const sw = await screen.findByRole("switch", { name: "Continue bits in the cloud" });
+    const sw = await screen.findByRole("switch", { name: "Continue in the cloud" });
     expect(sw.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("When this Mac is away, its bits keep working on GitHub in the cloud.")).toBeTruthy();
+    expect(screen.getByText("When this Mac is away, its bits and Code sessions keep working on GitHub in the cloud.")).toBeTruthy();
     await fireEvent.click(sw);
     expect(api.setCloudFailover).toHaveBeenCalledWith(false);
     await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));

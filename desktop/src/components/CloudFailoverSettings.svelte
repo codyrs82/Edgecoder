@@ -45,11 +45,11 @@
     <div class="sp-card">
       <div class="sp-row">
         <div class="sp-text">
-          <span class="sp-title">Continue bits in the cloud</span>
-          <span class="sp-desc">When this Mac is away, its bits keep working on GitHub in the cloud.</span>
+          <span class="sp-title">Continue in the cloud</span>
+          <span class="sp-desc">When this Mac is away, its bits and Code sessions keep working on GitHub in the cloud.</span>
         </div>
         <div class="sp-controls">
-          <button class="sp-switch" role="switch" aria-checked={enabled} aria-label="Continue bits in the cloud" disabled={busy} onclick={toggle}></button>
+          <button class="sp-switch" role="switch" aria-checked={enabled} aria-label="Continue in the cloud" disabled={busy} onclick={toggle}></button>
         </div>
       </div>
     </div>

@@ -4,7 +4,7 @@ import { registerPortalPages } from "../../src/portal/pages/index.js";
 import { CLOUD_FAILOVER_SCRIPT } from "../../src/portal/pages/settings.js";
 
 /*
- * Settings > General > Bits > Continue bits in the cloud: the account's cloud failover switch
+ * Settings > General > Bits > Continue in the cloud: the account's cloud failover switch
  * (GET/PUT /portal/api/cloud-failover), shown only when the server has failover on.
  */
 
@@ -45,15 +45,15 @@ function runScript(replies: Array<Reply | Error>) {
 
 const ok = (enabled: boolean, serverEnabled = true): Reply => ({ ok: true, status: 200, json: { serverEnabled, enabled, github: true, graceMinutes: 10, messageGraceMinutes: 2 } });
 
-describe("Settings > Continue bits in the cloud", () => {
+describe("Settings > Continue in the cloud", () => {
   it("renders one switch with a short line, hidden until the server says failover is on", async () => {
     const app = Fastify();
     registerPortalPages(app);
     const html = (await app.inject({ url: "/portal/settings" })).body;
     await app.close();
     expect(html).toContain('<div id="cloudFailoverGroup" class="hidden">');
-    expect(html).toContain('<input id="cloudFailoverToggle" type="checkbox" role="switch" aria-label="Continue bits in the cloud"');
-    expect(html).toContain("When your Mac is away, its bits keep working on GitHub in the cloud.");
+    expect(html).toContain('<input id="cloudFailoverToggle" type="checkbox" role="switch" aria-label="Continue in the cloud"');
+    expect(html).toContain("When your Mac is away, its bits and Code sessions keep working on GitHub in the cloud.");
     expect(html).toContain("/portal/api/cloud-failover");
   });
 
