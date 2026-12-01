@@ -165,8 +165,8 @@ The rules are in the [Terms of Service](https://edgecoder.io/terms), section 4. 
 - **Purchases are final and non-refundable**, except where the law requires a refund.
 - **Failed work isn't charged.** If a service failure means compute you paid for isn't delivered,
   the amount is credited back to your balance as cSats.
-- **Unused cSats may expire** 12 months after your last account activity, with notice where the
-  law requires it.
+- **Bought cSats don't expire** while your account is open. Plan cSats (from a plan) are spent
+  first, and each month's allowance expires at the end of the following month (Terms, section 4A).
 - **On a self-hosted test-network coordinator** (not EdgeCoder's), balances have no real value
   and may be reset.
 

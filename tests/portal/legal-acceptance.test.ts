@@ -170,25 +170,44 @@ describe("/portal/api/legal", () => {
     expect((await ctx.app.inject({ method: "POST", url: "/portal/api/legal/accept", payload: { document: "cookies", version: "x" } })).statusCode).toBe(400);
   });
 
-  it("an account that accepted the 2026-11-15-draft documents (same text) is current and isn't asked again", async () => {
-    expect(TERMS_VERSION).toBe("2026-11-22");
+  it("the Host Agreement's 2026-11-15-draft label (same text) still counts and isn't asked again", async () => {
     expect(HOST_AGREEMENT_VERSION).toBe("2026-11-16");
     idp.claims = { sub: "g-4", email: "early@example.test", email_verified: true };
     await oauth(ctx);
     const user = [...ctx.users.values()].find((u) => u.email === "early@example.test")!;
-    Object.assign(user, { termsVersion: "2026-11-15-draft", termsAcceptedAtMs: 1, hostAgreementVersion: "2026-11-15-draft", hostAgreementAcceptedAtMs: 1 });
+    Object.assign(user, { termsVersion: TERMS_VERSION, termsAcceptedAtMs: 1, hostAgreementVersion: "2026-11-15-draft", hostAgreementAcceptedAtMs: 1 });
     ctx.signIn(user.userId);
     const status = (await ctx.app.inject({ url: "/portal/api/legal" })).json();
-    expect(status).toMatchObject({ termsCurrent: true, hostAgreementCurrent: true, accepted: { termsVersion: "2026-11-15-draft" } });
+    expect(status).toMatchObject({ termsCurrent: true, hostAgreementCurrent: true, accepted: { hostAgreementVersion: "2026-11-15-draft" } });
 
     // A page cached before the relabel still records an acceptance, under the current version id.
     const res = await ctx.app.inject({ method: "POST", url: "/portal/api/legal/accept", payload: { document: "host-agreement", version: "2026-11-15-draft" } });
     expect(res.statusCode).toBe(200);
     expect(res.json().version).toBe(HOST_AGREEMENT_VERSION);
     expect(user.hostAgreementVersion).toBe(HOST_AGREEMENT_VERSION);
+  });
 
+  it("the 2026-11-30 Terms (plans, account deletion) ask every account that accepted an earlier version to accept again", async () => {
+    expect(TERMS_VERSION).toBe("2026-11-30");
+    for (const [i, old] of ["2026-11-22", "2026-11-15-draft"].entries()) {
+      idp.claims = { sub: `g-old-${i}`, email: `old${i}@example.test`, email_verified: true };
+      await oauth(ctx);
+      const user = [...ctx.users.values()].find((u) => u.email === `old${i}@example.test`)!;
+      Object.assign(user, { termsVersion: old, termsAcceptedAtMs: 1 });
+      ctx.signIn(user.userId);
+      // termsCurrent false is what shows the dashboard's "Please review and accept our terms" card.
+      const status = (await ctx.app.inject({ url: "/portal/api/legal" })).json();
+      expect(status).toMatchObject({ current: { terms: "2026-11-30" }, termsCurrent: false, accepted: { termsVersion: old } });
+      // An old tab can't record the old version again.
+      expect((await ctx.app.inject({ method: "POST", url: "/portal/api/legal/accept", payload: { document: "terms", version: old } })).statusCode).toBe(409);
+      expect(user.termsVersion).toBe(old);
+      // Accepting the new version clears it.
+      expect((await ctx.app.inject({ method: "POST", url: "/portal/api/legal/accept", payload: { document: "terms", version: TERMS_VERSION } })).statusCode).toBe(200);
+      expect((await ctx.app.inject({ url: "/portal/api/legal" })).json().termsCurrent).toBe(true);
+    }
+    // Single sign-on from a page cached with the old version records nothing; the dashboard asks.
     idp.claims = { sub: "g-5", email: "cached@example.test", email_verified: true };
-    await oauth(ctx, "?terms=2026-11-15-draft");
-    expect([...ctx.users.values()].find((u) => u.email === "cached@example.test")!.termsVersion).toBe(TERMS_VERSION);
+    await oauth(ctx, "?terms=2026-11-22");
+    expect([...ctx.users.values()].find((u) => u.email === "cached@example.test")!.termsVersion).toBeUndefined();
   });
 });

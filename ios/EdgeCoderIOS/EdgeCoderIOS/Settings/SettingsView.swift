@@ -439,6 +439,18 @@ struct SettingsView: View {
                 swarmRuntime.persistRuntimeSettings()
             }
 
+            NavigationLink {
+                OSSLicensesView()
+            } label: {
+                HStack {
+                    Text("Open-source licenses")
+                        .font(.subheadline)
+                        .foregroundColor(Theme.textSecondary)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundColor(Theme.textMuted)
+                }
+            }
+
             if !swarmRuntime.runtimeEvents.isEmpty {
                 Divider().overlay(Theme.border)
                 DisclosureGroup {
