@@ -231,6 +231,7 @@ struct ChatTabView: View {
             store: accountBits,
             onOpen: { row in
                 if let agent = row.agentId { bitsRouter.open = .init(agentId: agent, botId: row.botId, title: row.name) }
+                else if let d = row.reported { bitsRouter.openReported = d }
                 drawer.didSelect()
                 selectAppTab(.bots)
             },

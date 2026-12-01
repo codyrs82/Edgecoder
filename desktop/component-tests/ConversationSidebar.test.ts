@@ -182,22 +182,25 @@ describe("ConversationSidebar: parity with the web's sidebar", () => {
     expect(screen.queryByRole("button", { name: /^Second chat/ })).toBeNull();
   });
 
-  it("shows every bit in one row style, newest first: this Mac's, cloud (with the pill) and other machines' (On <Mac>)", async () => {
+  it("shows every bit in one row style, newest first, with no machine names or Cloud pill; another desktop's bit opens in the app", async () => {
     const { bots, cloudBots, remoteBits } = await import("../src/lib/bots-store");
     const now = Date.now();
     bots.set([{ id: "b1", name: "Cyber SIMP", role: "Coder", status: "paused", enabled: true, color: "#0090ff", pending: [], queuedMessages: 0, lastRun: { id: "r", trigger: "heartbeat", startedAtMs: now - 5000, endedAtMs: now - 4000, status: "cancelled", summary: "Stopped after 40 steps", cSats: 0 } } as never]);
     cloudBots.set([{ id: "c1", runtime: "cloud", name: "Rick James", role: "", color: "#e5484d", status: "idle", enabled: true, lastRun: { status: "done", summary: "", startedAtMs: now - 86_400_000 * 3 } }]);
-    remoteBits.set([{ id: "h1", name: "Harry", role: "Developer", status: "paused", statusLine: "Stopped after 40 steps", atMs: now - 2000, machineName: "Mac Studio", href: "https://example.invalid/portal/bots" }]);
+    remoteBits.set([{ id: "h1", name: "Harry", role: "Lead Developer", status: "paused", enabled: false, statusLine: "Paused · Stopped after 40 steps", atMs: now - 2000, agentId: "mac-2", connected: true }]);
     store.listConversationsBySource.mockResolvedValue([]);
-    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null, onSelectBot: vi.fn(), onSelectCloudBot: vi.fn(), onNewBot: vi.fn() } });
+    const onSelectRemoteBit = vi.fn();
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null, onSelectBot: vi.fn(), onSelectCloudBot: vi.fn(), onSelectRemoteBit, onNewBot: vi.fn() } });
     const names = [...document.querySelectorAll(".bot-name")].map((e) => e.firstChild?.textContent);
     expect(names).toEqual(["Harry", "Cyber SIMP", "Rick James"]);
     const lines = [...document.querySelectorAll(".bot-status")].map((e) => e.textContent?.trim());
-    expect(lines[0]).toBe("On Mac Studio · Stopped after 40 steps");
-    expect(lines[2]?.replace(/\s+/g, "")).toBe("CloudIdle");
-    expect(document.querySelectorAll(".bot-status .cloud-chip")).toHaveLength(1);
+    expect(lines).toEqual(["Paused · Stopped after 40 steps", "Paused · Stopped after 40 steps", "Idle"]);
+    expect(document.querySelectorAll(".cloud-chip")).toHaveLength(0);
+    expect(document.querySelector(".bots-section")?.textContent).not.toMatch(/\bOn \w|Cloud|Mac Studio/);
     expect(document.querySelectorAll(".inbox-row .time")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "New bit" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /^Harry/ }));
+    expect(onSelectRemoteBit).toHaveBeenCalledWith("h1");
     bots.set([]);
     cloudBots.set([]);
     remoteBits.set([]);

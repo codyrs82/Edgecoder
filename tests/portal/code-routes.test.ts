@@ -144,7 +144,7 @@ describe("portal code API", () => {
         { sessionId: NEWER, projectId: PROJECT, title: "Idle one", status: "idle", updatedAtMs: 7, pendingApprovals: 0, startedFrom: "mac", mode: "full" },
       ],
       updatedAtMs: NOW,
-      runner: { state: "machine", text: "On MAW-MB-02", lastHeardMs: NOW, canMessage: false },
+      runner: { state: "machine", text: "Desktop connected", lastHeardMs: NOW, canMessage: false },
     });
     // Unknown to every coordinator: not connected, off, empty; the status waits for it (never "offline").
     expect(machines[1]).toEqual({
@@ -156,7 +156,7 @@ describe("portal code API", () => {
       projects: [],
       sessions: [],
       updatedAtMs: 0,
-      runner: { state: "waiting", text: "Waiting for mac-2: open EdgeCoder on it to continue", lastHeardMs: null, reason: "code_later", canMessage: false },
+      runner: { state: "waiting", text: "Waiting for its desktop app: open it to continue", lastHeardMs: null, reason: "code_later", canMessage: false },
     });
     expect(JSON.stringify(machines)).not.toMatch(/offline/i);
     expect(machines[2]).toMatchObject({ name: "Viewer", online: true, controls: "view" });

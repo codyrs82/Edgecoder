@@ -122,6 +122,7 @@ describe("bots helpers", () => {
     expect(botStatusLine(bot({ lastRun: jsonRun }))).toBe("Ran git status");
     expect(readableSummary('```json\n[{"name": "read_file"}, {"name": "git_diff"}]')).toBe("Ran read file, git diff");
     expect(readableSummary("{plain braces}")).toBe("{plain braces}");
+    expect(readableSummary("(Files used so far (exact paths, use these): src/a.ts.)")).toBe("");
   });
 
   it("the header says what it's doing or when it next works on its own (no Run now)", () => {

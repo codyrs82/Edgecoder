@@ -362,14 +362,12 @@ final class CodeModeTests: XCTestCase {
 
     // MARK: - Drawer
 
-    func testDrawerGroupsSessionsByMachineAndProject() throws {
+    func testDrawerGroupsSessionsByProjectWithoutMachineNames() throws {
         let machines = try decode(CodeMachinesResponse.self, CodeFixture.machinesJSON).machines
         let sections = CodeDrawerSource.sections(machines, query: "")
-        XCTAssertEqual(sections.map(\.title), [
-            "Cody's MacBook Pro · Edgecoder",
-            "Cody's MacBook Pro · portfolio-site",
-            "Mac Studio · ml-pipeline",
-        ], "machines in portal order; inside one, the project with the newest session first")
+        XCTAssertEqual(sections.map(\.title), ["Edgecoder", "portfolio-site", "ml-pipeline"],
+                       "one section per project, the newest session first; never a machine's name")
+        XCTAssertTrue(sections.flatMap(\.rows).allSatisfy { $0.icon == nil })
         XCTAssertEqual(sections[0].rows.map(\.title), ["Fix flaky wallet test", "Add dark mode to settings"], "newest first")
         XCTAssertEqual(sections[0].rows[0].id, "agent-mbp-7f3a/3f1c2a4e-8b7d-4c1e-9a2f-5d6e7f8a9b0c")
         XCTAssertEqual(sections[0].rows[0].subtitle, "Waiting for you · 1 approval waiting")
@@ -384,15 +382,22 @@ final class CodeModeTests: XCTestCase {
                                 CodeSessionSummary(sessionId: "s2", projectId: "gone", title: "Old thing", updatedAtMs: 1),
                             ])
         let all = CodeDrawerSource.sections([m], query: "")
-        XCTAssertEqual(all.map(\.title), ["Laptop · app", "Laptop · Other project"])
-        XCTAssertEqual(all[0].rows[0].subtitle, "Waiting for Laptop", "never \"Offline\" (docs/cloud-workspaces.md)")
+        XCTAssertEqual(all.map(\.title), ["app", "Other project"])
+        XCTAssertEqual(all[0].rows[0].subtitle, "Waiting for its desktop app", "never \"Offline\" nor the machine's name (docs/cloud-workspaces.md)")
         let fromPortal = CodeMachine(agentId: "a", name: "Laptop", online: false, controls: .on,
                                      projects: [CodeProject(projectId: "p", name: "app")],
                                      sessions: [CodeSessionSummary(sessionId: "s1", projectId: "p", title: "Fix login", updatedAtMs: 2)],
-                                     runnerText: "Waiting for Laptop: open EdgeCoder on it to continue")
-        XCTAssertEqual(CodeDrawerSource.sections([fromPortal], query: "")[0].rows[0].subtitle, "Waiting for Laptop: open EdgeCoder on it to continue")
+                                     runnerText: "Waiting for its desktop app: open EdgeCoder on it to continue")
+        XCTAssertEqual(CodeDrawerSource.sections([fromPortal], query: "")[0].rows[0].subtitle, "Waiting for its desktop app: open EdgeCoder on it to continue")
         XCTAssertEqual(CodeDrawerSource.sections([m], query: "LOGIN").flatMap(\.rows).map(\.title), ["Fix login"])
-        XCTAssertEqual(CodeDrawerSource.sections([m], query: "laptop").flatMap(\.rows).count, 2, "the computer's name matches too")
+        XCTAssertTrue(CodeDrawerSource.sections([m], query: "laptop").isEmpty, "the computer's name isn't shown, so it doesn't match")
+        // The same project on two computers is one section.
+        let other = CodeMachine(agentId: "b", name: "Studio", online: true, controls: .on,
+                                projects: [CodeProject(projectId: "q", name: "app")],
+                                sessions: [CodeSessionSummary(sessionId: "s3", projectId: "q", title: "Newest", updatedAtMs: 3)])
+        let merged = CodeDrawerSource.sections([m, other], query: "")
+        XCTAssertEqual(merged.map(\.title), ["app", "Other project"])
+        XCTAssertEqual(merged[0].rows.map(\.id), ["b/s3", "a/s1"])
         XCTAssertTrue(CodeDrawerSource.sections([m], query: "zzz").isEmpty)
     }
 

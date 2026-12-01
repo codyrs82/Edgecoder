@@ -129,7 +129,7 @@ describe("A session in the cloud, in the Code view", () => {
     render(CloudSessionPanel, { session: session() });
     expect(await screen.findByText("All green now.")).toBeTruthy();
     expect(screen.getByText(/acme\/app · from dev/)).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("In the cloud");
+    expect(screen.getByRole("status").textContent).toBe("Idle");
     expect(screen.getByText("edgecoder/cloud/3f2a9c10-111")).toBeTruthy();
     expect(document.body.textContent?.toLowerCase()).not.toContain("offline");
   });

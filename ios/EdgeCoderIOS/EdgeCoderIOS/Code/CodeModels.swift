@@ -127,8 +127,8 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
 
     var id: String { agentId }
 
-    /// What a session row says while this computer is away.
-    var awayText: String { runnerText ?? "Waiting for \(name)" }
+    /// What a session row says while this computer is away (never the machine's name).
+    var awayText: String { runnerText ?? "Waiting for its desktop app" }
 
     /// What the machine list says under its name.
     enum Availability: Equatable {

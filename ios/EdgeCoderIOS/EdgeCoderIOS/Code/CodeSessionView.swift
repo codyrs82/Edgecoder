@@ -177,9 +177,10 @@ struct CodeSessionView: View {
 
     /// "edgecoder · main" under the title.
     private var sessionSubtitle: String? {
-        guard let s = snapshot?.session else { return machine?.name }
+        // Never the machine's name: a session is an account item (machine names show only in Settings).
+        guard let s = snapshot?.session else { return nil }
         let line = [s.projectName, s.branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
-        return line.isEmpty ? machine?.name : line
+        return line.isEmpty ? nil : line
     }
 
     /// The newest turn that changed files (the "N files changed" chip above the composer).

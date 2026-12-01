@@ -585,6 +585,8 @@ export function budgetText(bot: Pick<Bot, "spentTodayCSats" | "budgetCSatsPerDay
  */
 export function readableSummary(summary: string | undefined): string {
   const s = (summary ?? "").trim();
+  // A failed call's "(Files used so far …)" note, kept as the summary by older versions: no line.
+  if (/^\(?Files used so far\b/.test(s)) return "";
   const t = s.replace(/^```\w*\s*/, "").trim();
   if (!/^[[{]/.test(t)) return s;
   const names = [...new Set([...t.matchAll(/"(?:name|tool|function)"\s*:\s*"([\w.-]{1,64})"/g)].map((m) => m[1]))];
@@ -617,12 +619,13 @@ export function botStatusLine(bot: Bot, now = Date.now()): string {
       if (bot.stuck) return "Stuck";
       // A paused bot whose last run failed: the short status, never the error sentence.
       if (bot.lastRun?.status === "failed") return "Paused";
-      return bot.lastRun?.summary ? `Paused · ${readableSummary(bot.lastRun.summary)}` : "Paused";
+      return readableSummary(bot.lastRun?.summary) ? `Paused · ${readableSummary(bot.lastRun?.summary)}` : "Paused";
     case "error":
       // Short and neutral: the banner in the bot's view has the full message and what to do.
       return FAILURE_STATUS[failureKind(bot.lastRun?.error ?? bot.lastRun?.summary)];
     default:
-      if (bot.lastRun?.summary) return readableSummary(bot.lastRun.summary);
+      if (readableSummary(bot.lastRun?.summary)) return readableSummary(bot.lastRun?.summary);
+      if (bot.lastRun?.summary) return "Idle";
       if (bot.nextRun) return bot.nextRun.atMs <= now + 30_000 ? "Starting work…" : `First run ${relativeTime(bot.nextRun.atMs, now)}`;
       if (bot.nextRunAtMs) return `First run ${relativeTime(bot.nextRunAtMs, now)}`;
       return "Message it to get it started";

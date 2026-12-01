@@ -12,7 +12,8 @@ describe("accountBits", () => {
     bots: [
       { id: "c1", runtime: "cloud", name: "Rick James", role: "", status: "idle", enabled: true },
       { id: "b1", runtime: "desktop", name: "Cyber SIMP", status: "idle", machine: { agentId: "mac-1", machineName: "This Mac" } },
-      { id: "r1", runtime: "desktop", name: "Harry", role: "Developer", status: "paused", lastRun: { summary: "Stopped after 40 steps", status: "cancelled", startedAtMs: 5 }, machine: { agentId: "mac-2", machineName: "Mac Studio" } },
+      { id: "r1", runtime: "desktop", name: "Harry", role: "Developer", status: "paused", lastRun: { summary: "Stopped after 40 steps", status: "cancelled", startedAtMs: 5 }, machine: { agentId: "mac-2", machineName: "Mac Studio", online: true } },
+      { id: "r2", runtime: "desktop", name: "Trader Boy", status: "idle", lastRun: { summary: "(Files used so far (exact paths, use these): a.ts.)", status: "failed", startedAtMs: 4 }, machine: { agentId: "mac-2", machineName: "Mac Studio", online: false } },
     ],
     desktopBits: [
       { id: "d1", name: "Mine", status: "idle", deviceId: "dev-me", machineName: "This Mac" },
@@ -21,15 +22,18 @@ describe("accountBits", () => {
     ],
   };
 
-  it("splits cloud bits from other machines' bits; this Mac's own (by id or device) and duplicates are left out", () => {
-    const { cloud, remote } = accountBits(res, new Set(["b1"]), "dev-me", "https://portal.test");
+  it("splits cloud bits from other desktops' bits; this Mac's own (by id or device) and duplicates are left out", () => {
+    const { cloud, remote } = accountBits(res, new Set(["b1"]), "dev-me");
     expect(cloud.map((b) => b.id)).toEqual(["c1"]);
-    expect(remote.map((b) => [b.id, b.machineName, b.statusLine])).toEqual([
-      ["r1", "Mac Studio", "Paused · Stopped after 40 steps"],
-      ["d2", "MacBook", "Waiting for a message"],
+    expect(remote.map((b) => [b.id, b.statusLine, b.agentId ?? null, b.connected])).toEqual([
+      ["r1", "Paused · Stopped after 40 steps", "mac-2", true],
+      // A failed call's "(Files used so far …)" note is never the line.
+      ["r2", "Idle", "mac-2", false],
+      ["d2", "Waiting for a message", null, false],
     ]);
-    expect(remote[0].href).toBe("https://portal.test/portal/bots?m=mac-2&b=r1");
     expect(remote[0].atMs).toBe(5);
+    // No machine names and no web links: a bit is an account item, opened in the app.
+    expect(JSON.stringify(remote)).not.toMatch(/Mac Studio|MacBook|This Mac|https?:/);
   });
 });
 
@@ -38,6 +42,9 @@ describe("desktopBitsReport", () => {
     const r = desktopBitsReport([bot({ lastRun: { id: "r", trigger: "heartbeat", startedAtMs: 10, endedAtMs: 20, status: "cancelled", summary: "Stopped after 40 steps", cSats: 0 } as never })], "Mac Studio", "dev-me", now);
     expect(r).toEqual({ deviceId: "dev-me", machineName: "Mac Studio", bits: [{ id: "b1", name: "Cyber SIMP", role: "Coder", color: "#0090ff", status: "paused", enabled: true, statusLine: "Paused · Stopped after 40 steps", atMs: 20 }] });
     expect(JSON.stringify(r)).not.toMatch(/secret plan|\/Users\/me/);
+    // With this Mac's agent: the portal drops the report when that agent leaves the account.
+    expect(desktopBitsReport([bot({})], "Mac Studio", "dev-me", now, "agent-1").agentId).toBe("agent-1");
+    expect(desktopBitsReport([bot({})], "Mac Studio", "dev-me", now, "bad id")).not.toHaveProperty("agentId");
   });
 
   it("is sent when it changes, else every few minutes", () => {

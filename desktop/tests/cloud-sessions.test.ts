@@ -32,10 +32,10 @@ describe("cloud sessions", () => {
   });
 
   it("status text comes from the runner and never says Offline", () => {
-    expect(cloudStatusText({ status: "idle", pendingApprovals: 0, runner: { state: "cloud", text: "In the cloud" } })).toBe("In the cloud");
-    expect(cloudStatusText({ status: "running", pendingApprovals: 0 })).toBe("Running in the cloud");
+    expect(cloudStatusText({ status: "idle", pendingApprovals: 0, runner: { state: "cloud", text: "In the cloud" } })).toBe("Idle");
+    expect(cloudStatusText({ status: "running", pendingApprovals: 0 })).toBe("Working…");
     expect(cloudStatusText({ status: "idle", pendingApprovals: 1 })).toBe("Waiting for your approval");
-    expect(cloudStatusText({ status: "idle", pendingApprovals: 0 })).toBe("In the cloud");
+    expect(cloudStatusText({ status: "idle", pendingApprovals: 0 })).toBe("Idle");
     for (const s of ["idle", "running", "waiting"] as const) expect(cloudStatusText({ status: s, pendingApprovals: 0 }).toLowerCase()).not.toContain("offline");
   });
 

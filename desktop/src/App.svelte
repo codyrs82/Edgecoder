@@ -58,8 +58,9 @@
   import type { RepoConnection } from "./lib/api";
   import BotView from "./pages/BotView.svelte";
   import CloudBotView from "./pages/CloudBotView.svelte";
+  import RemoteBitView from "./pages/RemoteBitView.svelte";
   import BotForm from "./components/BotForm.svelte";
-  import { bots, activeBotId, pollBots, refreshBots, cloudBots, activeCloudBotId } from "./lib/bots-store";
+  import { bots, activeBotId, pollBots, refreshBots, cloudBots, activeCloudBotId, remoteBits, activeRemoteBitId, forgetThisDesktop } from "./lib/bots-store";
   import type { Bot as BotRecord } from "./lib/bots";
   import OnboardingWizard from "./components/OnboardingWizard.svelte";
   import { stepFromRoute, type StepId } from "./lib/onboarding";
@@ -86,6 +87,8 @@
     settingsOpen = true;
   }
   function logout() {
+    // Before the token goes: this Mac's bits leave the account's other devices.
+    forgetThisDesktop();
     clearSessionToken();
     user = null;
     settingsOpen = false;
@@ -381,14 +384,24 @@
   const activeBot = $derived($bots.find((b) => b.id === $activeBotId) ?? null);
   /** A cloud bot open in place of the chat (read and message only here). */
   const activeCloudBot = $derived($cloudBots.find((b) => b.id === $activeCloudBotId) ?? null);
+  /** A bit on another of the account's desktops, open here (RemoteBitView: through the portal's relay). */
+  const activeRemoteBit = $derived($remoteBits.find((b) => b.id === $activeRemoteBitId) ?? null);
   function closeBots() {
     activeBotId.set(null);
     activeCloudBotId.set(null);
+    activeRemoteBitId.set(null);
   }
   function openCloudBot(id: string) {
     activeTab = "chat";
     activeBotId.set(null);
+    activeRemoteBitId.set(null);
     activeCloudBotId.set(id);
+  }
+  function openRemoteBit(id: string) {
+    activeTab = "chat";
+    activeBotId.set(null);
+    activeCloudBotId.set(null);
+    activeRemoteBitId.set(id);
   }
   /** What the title bar names: the open chat (or bot) in Chat, the project in Code. */
   let chatHeader = $state<{ title: string; detail: string | null }>({ title: "New chat", detail: null });
@@ -432,7 +445,7 @@
   /** The open terminal session's folder: the header names it (the open project may be another one). */
   const liveSessionRoot = $derived(liveSessionId ? liveSessions.find((x) => x.id === liveSessionId)?.projectRoot ?? null : null);
   const titleText = $derived(
-    activeTab === "editor" ? (activeCloudSession ? (activeCloudSession.repo ?? "Cloud") : liveSessionRoot ? folderName(liveSessionRoot) : projectName ?? "No project open") : activeBot ? activeBot.name : activeCloudBot ? activeCloudBot.name : chatHeader.title || "New chat",
+    activeTab === "editor" ? (activeCloudSession ? (activeCloudSession.repo ?? "Cloud") : liveSessionRoot ? folderName(liveSessionRoot) : projectName ?? "No project open") : activeBot ? activeBot.name : activeCloudBot ? activeCloudBot.name : activeRemoteBit ? activeRemoteBit.name : chatHeader.title || "New chat",
   );
   const titleDetail = $derived(activeTab === "editor" ? null : activeBot ? activeBot.role || null : chatHeader.detail);
   $effect(() => {
@@ -454,6 +467,7 @@
   function openBot(id: string) {
     activeTab = "chat";
     activeCloudBotId.set(null);
+    activeRemoteBitId.set(null);
     activeBotId.set(id);
   }
   async function botSaved(b: BotRecord) {
@@ -926,6 +940,8 @@
             activeBotId={$activeBotId}
             onSelectCloudBot={openCloudBot}
             activeCloudBotId={$activeCloudBotId}
+            onSelectRemoteBit={openRemoteBit}
+            activeRemoteBitId={$activeRemoteBitId}
             top={switchSpot === "chat-sidebar" ? viewSwitch : undefined}
           />
         </div>
@@ -937,8 +953,12 @@
           <div class="chat-main">
             <CloudBotView bot={activeCloudBot} />
           </div>
+        {:else if activeRemoteBit}
+          <div class="chat-main">
+            <RemoteBitView bit={activeRemoteBit} />
+          </div>
         {/if}
-        <div class="chat-main" class:hidden={!!activeBot || !!activeCloudBot}>
+        <div class="chat-main" class:hidden={!!activeBot || !!activeCloudBot || !!activeRemoteBit}>
           <ChatView bind:this={chatView} {webStatus} onWebChange={(choice) => (chatWeb = choice)} onWebStale={() => webRecheck++} onModeChange={(m) => (chatPermissionMode = m)} onFocusComposer={() => chatInput?.focus()} onHeaderChange={(h) => (chatHeader = h)} onOpenInEditor={handleOpenInEditor} {projectRoot} onRepoConnected={(r) => void repoConnected(r)} onStreamingChange={(v) => (chatStreaming = v)} onOpenPath={openInEditor} onPreview={previewInEditor} onQuote={(b) => void chatInput?.insertQuote(b)} onContextChange={(c) => (chatContext = c)} onTasksChange={(l) => (chatTasks = l)} />
           <div class="composer">
             <BackgroundTasks list={chatTasks} onStop={(t) => chatView?.stopBackgroundTask(t)} />

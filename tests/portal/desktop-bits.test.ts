@@ -50,6 +50,33 @@ describe("desktop bits store", () => {
     expect(desktopBitsView(devices, new Set(["a"])).map((b) => [b.id, b.machineName])).toEqual([["b", "Mac Studio"], ["c", "MacBook"]]);
   });
 
+  it("lists a bit two devices report once: the copy that ran most recently", () => {
+    const devices: DesktopBitsDevice[] = [
+      { deviceId: "dev-aaaaaaaa", machineName: "Mac Studio", reportedAtMs: T0, bits: [bit("harry", { atMs: T0 - 50_000, role: "Developer" })] as never },
+      { deviceId: "dev-bbbbbbbb", machineName: "MacBook", reportedAtMs: T0 - 1, bits: [bit("harry", { atMs: T0 - 10, role: "Lead Developer" })] as never },
+    ];
+    expect(desktopBitsView(devices, new Set()).map((b) => [b.id, b.role, b.deviceId])).toEqual([["harry", "Lead Developer", "dev-bbbbbbbb"]]);
+  });
+
+  it("drops the bits of a desktop whose agent left the account (older reports without an agent stay until they go stale)", () => {
+    const devices: DesktopBitsDevice[] = [
+      { deviceId: "dev-aaaaaaaa", machineName: "Kept", agentId: "agent-1", reportedAtMs: T0, bits: [bit("a")] as never },
+      { deviceId: "dev-bbbbbbbb", machineName: "Unlinked", agentId: "agent-2", reportedAtMs: T0, bits: [bit("b")] as never },
+      { deviceId: "dev-cccccccc", machineName: "Older app", reportedAtMs: T0, bits: [bit("c")] as never },
+    ];
+    expect(desktopBitsView(devices, new Set(), new Set(["agent-1"])).map((b) => b.id)).toEqual(["a", "c"]);
+  });
+
+  it("forgets a device that signed out", async () => {
+    const kv = memoryKeyedRows();
+    const s = new DesktopBits(kv.store, new ChatCipher(KEY, () => {}), () => T0);
+    await s.report("u1", { deviceId: "dev-aaaaaaaa", machineName: "A", bits: [bit("a")] });
+    await s.report("u1", { deviceId: "dev-bbbbbbbb", machineName: "B", bits: [bit("b")] });
+    expect(await s.forget("u1", "dev-aaaaaaaa")).toBe(true);
+    expect((await s.list("u1")).map((d) => d.deviceId)).toEqual(["dev-bbbbbbbb"]);
+    expect(await s.forget("u2", "dev-aaaaaaaa")).toBe(true);
+  });
+
   it("is removed with the account", () => {
     expect(USER_KEYED_ROW_PREFIXES).toContain(DESKTOP_BITS_KEY_PREFIX);
     expect(USER_DELETE_PLAN.some((s) => "keyPrefix" in s && s.keyPrefix === DESKTOP_BITS_KEY_PREFIX)).toBe(true);
@@ -84,6 +111,14 @@ describe("PUT /portal/api/bots/desktop and GET /portal/api/bots", () => {
     expect(mine.desktopBits[0]).not.toHaveProperty("instructions");
     const theirs = (await a.inject({ method: "GET", url: "/portal/api/bots", headers: { "x-test-user": "u2" } })).json();
     expect(theirs.desktopBits).toEqual([]);
+    // A desktop whose agent isn't one of the account's nodes (unlinked) is left out.
+    expect((await put("u1", { deviceId: "dev-bbbbbbbb", machineName: "Gone", agentId: "agent-gone", bits: [bit("sally")] })).statusCode).toBe(200);
+    expect((await a.inject({ method: "GET", url: "/portal/api/bots", headers: { "x-test-user": "u1" } })).json().desktopBits.map((b: { id: string }) => b.id)).toEqual(["harry"]);
+    // Signing out drops this device's bits.
+    expect((await a.inject({ method: "DELETE", url: "/portal/api/bots/desktop/dev-aaaaaaaa" })).statusCode).toBe(401);
+    expect((await a.inject({ method: "DELETE", url: "/portal/api/bots/desktop/bad%20id", headers: { "x-test-user": "u1" } })).statusCode).toBe(400);
+    expect((await a.inject({ method: "DELETE", url: "/portal/api/bots/desktop/dev-aaaaaaaa", headers: { "x-test-user": "u1" } })).statusCode).toBe(200);
+    expect((await a.inject({ method: "GET", url: "/portal/api/bots", headers: { "x-test-user": "u1" } })).json().desktopBits).toEqual([]);
     await a.close();
   });
 });

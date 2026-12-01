@@ -442,17 +442,18 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     const user = await deps.getCurrentUser(req as never);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const [machines, cloudBots] = await Promise.all([machinesFor(user.userId), cloud ? cloud.list(user.userId).catch(() => []) : Promise.resolve([])]);
-    const [pending, runners, reported] = await Promise.all([
+    const [pending, runners, reported, nodes] = await Promise.all([
       reconcile(user.userId, machines).catch(() => [] as PendingBot[]),
       runnersFor(user.userId, machines),
       desktopBits()?.list(user.userId).catch(() => []) ?? Promise.resolve([]),
+      agentNodes(user.userId).catch(() => [] as string[]),
     ]);
     const relayed = new Set([...cloudBots.map((b) => b.id), ...machines.flatMap((m) => m.bots.map((b) => b.id))]);
     reply.header("cache-control", "no-store");
     return reply.send({
       machines: machines.map((m) => m.machine),
-      // Bits a desktop app reported itself that no machine's relay lists (read-only here; opened on their Mac).
-      desktopBits: desktopBitsView(reported, relayed),
+      // Bits a desktop app reported itself that no relay lists, once each; a desktop whose agent left the account is dropped.
+      desktopBits: desktopBitsView(reported, relayed, new Set(nodes)),
       bots: [
         ...cloudBots.map(({ tail, instructions: _i, ...b }) => ({ ...b, ...lastPreview(tail) })),
         ...machines.flatMap((m) =>

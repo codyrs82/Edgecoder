@@ -267,7 +267,7 @@ describe("the page", () => {
     expect(dialog).not.toMatch(/\bMacs?\b|computer/);
     expect(html).toContain("/portal/api/bots/new");
     expect(html).toContain("data-cancel-pending");
-    expect(html).toContain("Needs folder: open the EdgeCoder app on");
+    expect(html).toContain("Needs folder: open the EdgeCoder desktop app and choose");
     for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) if (!/\bsrc=/.test(m[1])) expect(() => new vm.Script(m[2])).not.toThrow();
     // The shared helpers say "Needs folder" like the desktop.
     const ctx: Record<string, any> = { escapeHtml: (s: unknown) => String(s ?? "") };
@@ -275,7 +275,7 @@ describe("the page", () => {
     const helpers = [...html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes("function botAvatarHtml"))!;
     vm.runInContext(helpers.slice(helpers.indexOf("var BOT_SCHEDULE_PRESETS"), helpers.indexOf("async function loadBotsNav")), ctx);
     expect(vm.runInContext(`botStatusChip({ status: "needs_folder" }).text`, ctx)).toBe("Needs folder");
-    expect(vm.runInContext(`botAutoStatus({ status: "needs_folder", enabled: true, machine: { machineName: "MAW-MB-02" } }).text`, ctx)).toContain("set it up in the EdgeCoder app on MAW-MB-02");
+    expect(vm.runInContext(`botAutoStatus({ status: "needs_folder", enabled: true, machine: { machineName: "MAW-MB-02" } }).text`, ctx)).toBe("Needs folder · set it up in the EdgeCoder desktop app");
   });
 });
 

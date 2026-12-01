@@ -289,7 +289,7 @@ export class CodeFailover {
           pendingMessage: !!state.codeQueue?.[key], block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
         });
         // The session's own reason (CodeBlock), in the same words as bits.
-        out.set(s.sessionId, block ? { ...st, text: `Waiting for ${m.name || "your Mac"}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never } : st);
+        out.set(s.sessionId, block ? { ...st, text: `Waiting for its desktop app: ${CODE_BLOCK_TEXT[block]}`, reason: block as never } : st);
       }
     }
     return out;

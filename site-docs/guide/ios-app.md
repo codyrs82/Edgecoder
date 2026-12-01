@@ -104,14 +104,13 @@ See [Terminal: `edgecoder code`](/guide/terminal) for how sessions work on the c
 
 The same sessions are on the website. Sign in at [edgecoder.io](https://edgecoder.io/portal) with
 the account that is signed in on the computer, and pick **Code** in the **Chat / Code** switch at
-the top of the sidebar. The sidebar then lists your sessions by project, with each computer's name.
+the top of the sidebar. The sidebar then lists your sessions by project. No list names a machine.
 
-- **Code** lists your cloud sessions first (**New session** on the **Cloud** card starts one; see
-  [Code in the Cloud](/guide/cloud-code)), then each of your computers with its status (for example
-  **On MAW-MB-02**, **Waiting for MAW-MB-02 — continues in the cloud in 2 min** or **Running in the
-  cloud**; never "Offline") and whether **Code from your phone** is **On**, **View only** or **Off**.
-  Under each one are its trusted projects and their sessions, newest first. **New session** starts
-  one in a project, as on the phone.
+- **Code** lists all your sessions in one list, newest first, wherever they run. **New session**
+  starts one from a GitHub repository (see [Code in the Cloud](/guide/cloud-code)) or a project a
+  connected desktop app trusts. A note at the top says when a session is waiting for its desktop
+  app (for example **Continues in the cloud in 2 min**; never "Offline") or when **Code from your
+  phone** is **View only** or **Off** there.
 - Open a session to read the conversation: messages, each reply's tool steps (collapsed; a command
   the Mac ran in its Auto-mode sandbox is tagged **sandboxed**), the files a
   turn changed (open one to see its diff), and the session's model and cSats so far. It updates by

@@ -31,14 +31,15 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
         default: return { text: "Idle", tone: "muted" };
       }
     }
-    /* Where a bit runs, from the server's runner (docs/cloud-workspaces.md): null while it's on its
-       machine as usual (or a cloud bit); else "Running in the cloud" / "Waiting for <Mac> …". Never "offline". */
+    /* A bit's runner line (docs/cloud-workspaces.md), never a machine's name and never "offline": null while
+       a desktop app runs it or the cloud does (cloud is the default, so it isn't labeled); else the server's
+       neutral line ("Continues in the cloud in 3 min", "Waiting for its desktop app: …"). */
     function botRunnerText(b) {
       if (!b || b.runtime === "cloud") return null;
       var r = b.runner;
-      if (r && r.state !== "machine") return r.text;
-      if (r || (b.machine && b.machine.online)) return null;
-      return "Waiting for " + ((b.machine && b.machine.machineName) || "its machine");
+      if (r) return r.state === "machine" || r.state === "cloud" ? null : r.text;
+      if (b.machine && b.machine.online) return null;
+      return "Messages run when its desktop app is back";
     }
     function botLastHeard(b) {
       var ms = (b.runner && b.runner.lastHeardMs) || (b.machine && b.machine.reportedAtMs);
@@ -74,7 +75,7 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
       now = now || Date.now();
       if (b.status === "running") return { text: b.activity && !/^(Auto|Compute): /.test(b.activity) ? "Working: " + b.activity : "Working…", tone: "accent" };
       if (b.status === "needs_approval") return { text: "Waiting for your approval", tone: "warn" };
-      if (b.status === "needs_folder") return { text: "Needs folder · set it up in the EdgeCoder app on " + ((b.machine && b.machine.machineName) || "your machine"), tone: "warn" };
+      if (b.status === "needs_folder") return { text: "Needs folder · set it up in the EdgeCoder desktop app", tone: "warn" };
       if (!b.enabled) return { text: "Paused", tone: "muted" };
       if (b.status === "waiting_network") return { text: "Waiting for the network · retrying automatically", tone: "muted" };
       if (b.held === "cloud") return { text: "Finishing a run in the cloud", tone: "accent" };
@@ -149,5 +150,37 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
         var c = el.getAttribute("data-bot-color");
         if (c && /^#[0-9a-fA-F]{6}$/.test(c)) el.style.setProperty("--bot-color", c);
       });
+    }
+    /** A row's time: when it was last active (its row time, last message, last run, last update). */
+    function botRowAt(b) {
+      var r = b.lastRun;
+      return b.atMs || (b.last && b.last.atMs) || (r && (r.endedAtMs || r.startedAtMs)) || b.updatedAtMs || 0;
+    }
+    /**
+     * The account's bits as one list, one row per bit id, newest first. A bit is an account item: the same
+     * bit relayed or reported by two machines is one row (relayed beats reported; then the one whose desktop
+     * app is connected; then the most recent). Reported-only bits open in the Bits page read-only (?b=<id>).
+     */
+    function botAccountRows(bots, reported) {
+      var byId = {}, order = [];
+      function rank(r) { return (r.reported ? 0 : 2) + (!r.reported && (r.bot.runtime === "cloud" || (r.bot.machine && r.bot.machine.online)) ? 1 : 0); }
+      function put(r) {
+        var have = byId[r.bot.id];
+        if (!have) { byId[r.bot.id] = r; order.push(r.bot.id); return; }
+        if (rank(r) > rank(have) || (rank(r) === rank(have) && r.at > have.at)) byId[r.bot.id] = r;
+      }
+      (bots || []).forEach(function(b) {
+        var agent = b.runtime === "cloud" ? "cloud" : b.machine && b.machine.agentId;
+        if (agent) put({ bot: b, reported: false, agentId: agent, href: botHref(agent, b.id), at: botRowAt(b) });
+      });
+      (reported || []).forEach(function(b) { put({ bot: b, reported: true, agentId: null, href: "/portal/bots?b=" + encodeURIComponent(b.id), at: botRowAt(b) }); });
+      return order.map(function(id) { return byId[id]; }).sort(function(a, b) { return b.at - a.at; });
+    }
+    /** A bit only its desktop app reports (no relay lists it): its row, read-only, in the page. */
+    function botReportedHtml(b) {
+      return '<div class="inbox bot-cards" role="list"><div class="inbox-row bot-card" role="listitem">' + botAvatarHtml(b, false, "xl") +
+        '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> · ' + escapeHtml(b.role) + "</span>" : "") + "</span></span>" +
+        '<span class="ir-preview">' + escapeHtml(b.statusLine || botStatusChip(b).text) + '</span><span class="ir-where">Messages reach it when its desktop app is connected.</span></span></div></div>' +
+        '<p class="muted u-fs-12"><a href="/portal/bots">All bits</a></p>';
     }
 `;

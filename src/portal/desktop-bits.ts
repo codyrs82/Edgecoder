@@ -8,7 +8,13 @@
  * that agent runs and is enrolled to this account. The desktop app reports its own list straight to
  * the account it is signed in to, so the web's sidebar shows the same bits the Mac does. What is kept
  * is what the Mac's sidebar row shows (name, role, avatar, status, the one-line status, its time):
- * no instructions, folders or messages. These bits are read-only on the web; they are opened on their Mac.
+ * no instructions, folders or messages. Clients list them as ordinary bits (no machine name: owner,
+ * 2026-12-01) and open them in the app; a bit's conversation and controls come through the relay
+ * (routes/bots.ts) whenever its desktop app's agent is connected to this account.
+ *
+ * One bit, one row: a bit id reported by several devices is listed once (the most recently active
+ * copy), a bit a relay or the cloud already lists is left out, and a device whose agent was unlinked
+ * from the account (`agentId` no longer among its nodes) or that signed out (DELETE) is dropped.
  *
  * Kept in portal_onboarding under `desktopbits:<userId>` (no new table or migration), sealed at rest
  * with the chat key (chat-crypto.ts) bound to the account. A device that stops reporting is dropped
@@ -46,6 +52,8 @@ export type DesktopBit = z.infer<typeof desktopBitSchema>;
 export const desktopBitsReportSchema = z.object({
   deviceId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
   machineName: text(80).optional().default(""),
+  /** This desktop's hosting agent (its node id), when it has one: its report goes when that agent leaves the account. */
+  agentId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(),
   bits: z.array(desktopBitSchema).max(DESKTOP_BITS_MAX_PER_DEVICE),
 });
 export type DesktopBitsReport = z.infer<typeof desktopBitsReportSchema>;
@@ -53,6 +61,7 @@ export type DesktopBitsReport = z.infer<typeof desktopBitsReportSchema>;
 export interface DesktopBitsDevice {
   deviceId: string;
   machineName: string;
+  agentId?: string;
   reportedAtMs: number;
   bits: DesktopBit[];
 }
@@ -71,7 +80,7 @@ export function desktopBitsAad(userId: string): string {
 export function applyReport(devices: DesktopBitsDevice[], report: DesktopBitsReport, nowMs: number): DesktopBitsDevice[] {
   const cutoff = nowMs - DESKTOP_BITS_TTL_MS;
   const others = devices.filter((d) => d.deviceId !== report.deviceId && d.reportedAtMs > cutoff);
-  const mine: DesktopBitsDevice = { deviceId: report.deviceId, machineName: report.machineName || "Your Mac", reportedAtMs: nowMs, bits: report.bits };
+  const mine: DesktopBitsDevice = { deviceId: report.deviceId, machineName: report.machineName || "Your Mac", ...(report.agentId ? { agentId: report.agentId } : {}), reportedAtMs: nowMs, bits: report.bits };
   return [mine, ...others].sort((a, b) => b.reportedAtMs - a.reportedAtMs).slice(0, DESKTOP_BITS_MAX_DEVICES);
 }
 
@@ -110,9 +119,19 @@ export class DesktopBits {
 
   /** One device's list replaces what it reported before (a retry on a concurrent write). */
   async report(userId: string, report: DesktopBitsReport): Promise<boolean> {
+    return this.write(userId, (devices) => applyReport(devices, report, this.now()));
+  }
+
+  /** A device signed out: its bits go (the other devices' stay). */
+  async forget(userId: string, deviceId: string): Promise<boolean> {
+    return this.write(userId, (devices) => devices.filter((d) => d.deviceId !== deviceId));
+  }
+
+  private async write(userId: string, change: (devices: DesktopBitsDevice[]) => DesktopBitsDevice[]): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const { devices, version } = await this.read(userId);
-      const next = applyReport(devices, report, this.now());
+      if (version === null && devices.length === 0 && change([]).length === 0) return true;
+      const next = change(devices);
       const state = { v: 1, sealed: this.cipher.seal(JSON.stringify(next), desktopBitsAad(userId)) };
       if ((await this.rows.compareAndSetKeyedRow(this.key(userId), version, state, this.now())) !== null) return true;
     }
@@ -120,16 +139,25 @@ export class DesktopBits {
   }
 }
 
-/** What GET /portal/api/bots adds for the web: each reported bit no machine's relay already lists. */
-export function desktopBitsView(devices: DesktopBitsDevice[], listedIds: Set<string>): Array<DesktopBit & { deviceId: string; machineName: string; reportedAtMs: number }> {
-  const seen = new Set(listedIds);
-  const out: Array<DesktopBit & { deviceId: string; machineName: string; reportedAtMs: number }> = [];
+/**
+ * What GET /portal/api/bots adds: each reported bit no relay or cloud already lists (`listedIds`), once.
+ * A bit id two devices report (a copied bits file, or a Mac that got a new device id) is the copy
+ * that ran most recently. Devices whose agent left the account (`agentIds`, when given) are skipped.
+ */
+export function desktopBitsView(
+  devices: DesktopBitsDevice[],
+  listedIds: Set<string>,
+  agentIds?: Set<string>,
+): Array<DesktopBit & { deviceId: string; machineName: string; reportedAtMs: number }> {
+  const best = new Map<string, DesktopBit & { deviceId: string; machineName: string; reportedAtMs: number }>();
   for (const d of devices) {
+    if (agentIds && d.agentId && !agentIds.has(d.agentId)) continue;
     for (const b of d.bits) {
-      if (seen.has(b.id)) continue;
-      seen.add(b.id);
-      out.push({ ...b, deviceId: d.deviceId, machineName: d.machineName, reportedAtMs: d.reportedAtMs });
+      if (listedIds.has(b.id)) continue;
+      const have = best.get(b.id);
+      if (have && (have.atMs ?? 0) >= (b.atMs ?? 0)) continue;
+      best.set(b.id, { ...b, deviceId: d.deviceId, machineName: d.machineName, reportedAtMs: d.reportedAtMs });
     }
   }
-  return out;
+  return [...best.values()];
 }

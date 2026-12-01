@@ -2,7 +2,7 @@
   // The Code view's sidebar: projects (folders) with their coding chats nested under them, like
   // Claude groups chats by project. Chats without a project are listed last.
   import { tick, type Snippet } from "svelte";
-  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, FolderX, FolderSearch, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor, X, Cloud } from "@lucide/svelte";
+  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, FolderX, FolderSearch, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor, X } from "@lucide/svelte";
   import { drivenRemotely } from "../lib/view-switch";
   import { listConversationsBySource, deleteConversation, renameConversation } from "../lib/chat-store";
   import { chatListVersion, chatsChanged, groupByProject, hiddenProjects, loadRecentProjects, projectRemote, tildePath, type ProjectGroup } from "../lib/projects";
@@ -14,8 +14,7 @@
   import { sessionDelete, sessionRename, type AuthUser, type SessionSummary } from "../lib/api";
   import ProfileMenu from "./ProfileMenu.svelte";
   import { cloudStatusText, type CloudSessionSummary } from "../lib/cloud-sessions";
-  import { machineLine, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
-  import { Laptop } from "@lucide/svelte";
+  import { accountSessions, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
 
   interface Props {
     /** The open project folder. */
@@ -47,13 +46,13 @@
     onRemoveProject?: (root: string) => void;
     /** Clone a missing folder's repository again (its chats follow the clone). */
     onCloneProject?: (root: string, remoteUrl: string) => void;
-    /** Sessions that run in the cloud (a GitHub repository, no Mac), listed under Cloud. */
+    /** Sessions started from a GitHub repository (no desktop), listed under Sessions. */
     cloudSessions?: CloudSessionSummary[];
     activeCloudSessionId?: string | null;
     onSelectCloudSession?: (s: CloudSessionSummary) => void;
     /** The New session sheet, set to In the cloud. */
     onNewCloudSession?: () => void;
-    /** The account's sessions on its other machines (account-code.ts), listed under "On <Mac>". */
+    /** The account's sessions on its other machines (account-code.ts), in the same Sessions list (no machine names). */
     otherMachines?: RemoteCodeMachine[];
     /** The open one: "<agentId>/<sessionId>". */
     activeRemoteKey?: string | null;
@@ -62,6 +61,19 @@
     linkNote?: { text: string; action?: string; busy?: boolean; onAction?: () => void } | null;
   }
   let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject, cloudSessions = [], activeCloudSessionId = null, onSelectCloudSession, onNewCloudSession, otherMachines = [], activeRemoteKey = null, onSelectRemoteSession, linkNote = null }: Props = $props();
+
+  /**
+   * The account's sessions beyond this Mac's projects, one list newest first: started from a GitHub
+   * repository, or carried by another of its desktops. A session is an account item: no row names a
+   * machine or says Cloud (owner, 2026-12-01).
+   */
+  type SessionRow = { kind: "cloud"; key: string; at: number; s: CloudSessionSummary } | { kind: "remote"; key: string; at: number; m: RemoteCodeMachine; s: RemoteCodeSession };
+  const sessionRows = $derived.by((): SessionRow[] =>
+    [
+      ...cloudSessions.map((s): SessionRow => ({ kind: "cloud", key: `cloud/${s.sessionId}`, at: s.updatedAtMs, s })),
+      ...accountSessions(otherMachines).map((r): SessionRow => ({ kind: "remote", key: r.key, at: r.session.updatedAtMs, m: r.machine, s: r.session })),
+    ].sort((a, b) => b.at - a.at),
+  );
 
   /** Deleted or renamed here, until the next poll of the IDE server agrees. */
   let deletedSessions = $state<Record<string, true>>({});
@@ -426,53 +438,44 @@
       </ul>
     {/if}
 
-    {#if onNewCloudSession || cloudSessions.length > 0}
+    {#if onNewCloudSession || sessionRows.length > 0}
       <div class="group-label cloud-label">
-        <span>Cloud</span>
+        <span>Sessions</span>
         {#if onNewCloudSession}
-          <button class="row-btn add shown" type="button" aria-label="New session in the cloud" title="New session in the cloud: a GitHub repository, no Mac needed" onclick={onNewCloudSession}><Plus size={14} /></button>
+          <button class="row-btn add shown" type="button" aria-label="New session" title="New session from a GitHub repository" onclick={onNewCloudSession}><Plus size={14} /></button>
         {/if}
       </div>
-      {#if cloudSessions.length === 0}
+      {#if sessionRows.length === 0}
         <p class="no-chats">Start a session from a GitHub repository.</p>
       {:else}
-        <ul class="chats cloud" aria-label="Sessions in the cloud">
-          {#each cloudSessions as s (s.sessionId)}
-            <li class="chat-row" class:active={s.sessionId === activeCloudSessionId}>
-              <button class="chat-open cloud-open" type="button" data-cloud-session-id={s.sessionId} aria-current={s.sessionId === activeCloudSessionId ? "true" : undefined} title="{s.title} ({s.repo ?? 'cloud'})" onclick={() => onSelectCloudSession?.(s)}>
-                <Cloud size={13} aria-hidden="true" />
-                <span class="cloud-lines">
-                  <span class="chat-title">{s.title}</span>
-                  <span class="cloud-status">{cloudStatusText(s)}</span>
-                </span>
-              </button>
-            </li>
+        <!-- The account's sessions (the web's Code page and the iPhone list the same): open here through the portal. -->
+        <ul class="chats cloud" aria-label="Sessions">
+          {#each sessionRows as row (row.key)}
+            {#if row.kind === "cloud"}
+              {@const s = row.s}
+              <li class="chat-row" class:active={s.sessionId === activeCloudSessionId}>
+                <button class="chat-open cloud-open" type="button" data-cloud-session-id={s.sessionId} aria-current={s.sessionId === activeCloudSessionId ? "true" : undefined} title="{s.title}{s.repo ? ` (${s.repo})` : ''}" onclick={() => onSelectCloudSession?.(s)}>
+                  <span class="cloud-lines">
+                    <span class="chat-title">{s.title}</span>
+                    <span class="cloud-status">{s.repo ? `${s.repo.split("/").pop()} · ` : ""}{cloudStatusText(s)}</span>
+                  </span>
+                </button>
+              </li>
+            {:else}
+              {@const s = row.s}
+              <li class="chat-row" class:active={row.key === activeRemoteKey}>
+                <button class="chat-open cloud-open" type="button" data-remote-session-id={s.sessionId} aria-current={row.key === activeRemoteKey ? "true" : undefined} title={s.title} onclick={() => onSelectRemoteSession?.(row.m, s)}>
+                  <span class="cloud-lines">
+                    <span class="chat-title">{s.title}</span>
+                    <span class="cloud-status">{s.projectName ? `${s.projectName} · ` : ""}{sessionLine(s)}</span>
+                  </span>
+                </button>
+              </li>
+            {/if}
           {/each}
         </ul>
       {/if}
     {/if}
-
-    <!-- The account's sessions on its other Macs (the web's Code page and the iPhone list the same): open here through the portal. -->
-    {#each otherMachines as m (m.agentId)}
-      <div class="group-label machine-label" title="{m.name}: {machineLine(m)}">
-        <span class="machine-name">On {m.name}</span>
-        <span class="machine-state" class:live={m.online}>{machineLine(m)}</span>
-      </div>
-      <ul class="chats remote" aria-label="Sessions on {m.name}">
-        {#each m.sessions as s (s.sessionId)}
-          {@const key = `${m.agentId}/${s.sessionId}`}
-          <li class="chat-row" class:active={key === activeRemoteKey}>
-            <button class="chat-open cloud-open" type="button" data-remote-session-id={s.sessionId} aria-current={key === activeRemoteKey ? "true" : undefined} title="{s.title} on {m.name}" onclick={() => onSelectRemoteSession?.(m, s)}>
-              <Laptop size={13} aria-hidden="true" />
-              <span class="cloud-lines">
-                <span class="chat-title">{s.title}</span>
-                <span class="cloud-status">{s.projectName ? `${s.projectName} · ` : ""}{sessionLine(s)}</span>
-              </span>
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {/each}
   </div>
 
   {#if user && onOpenSettings && onLogout}
@@ -502,25 +505,6 @@
     cursor: pointer;
   }
   .link-note-action:disabled { opacity: 0.6; cursor: default; }
-  .machine-label {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-  }
-  .machine-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .machine-state {
-    flex-shrink: 0;
-    font-weight: 400;
-  }
-  .machine-state.live {
-    color: var(--green);
-  }
   .sessions .chat-open {
     gap: 6px;
   }

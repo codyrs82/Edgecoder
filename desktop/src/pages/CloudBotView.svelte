@@ -74,12 +74,12 @@
   }
 </script>
 
-<section class="cloud-bot" aria-label="{shown.name}, a cloud bit">
+<section class="cloud-bot" aria-label={shown.name}>
   <header class="cb-head">
     <BotAvatar name={shown.name} color={shown.color} shape={shown.avatarShape} status={working ? "running" : shown.status === "error" ? "error" : "idle"} size={32} decorative />
     <div class="cb-who">
       <h2>{shown.name}{#if shown.role}<span class="cb-role"> · {shown.role}</span>{/if}</h2>
-      <p class="cb-sub"><span class="cb-chip">Cloud</span> Runs on EdgeCoder's servers{shown.repository ? ` · ${shown.repository}` : ""}{working ? ` · ${shown.activity ?? "Working…"}` : shown.enabled ? "" : " · Paused"}</p>
+      <p class="cb-sub">{working ? (shown.activity ?? "Working…") : shown.enabled ? "Idle" : "Paused"}{shown.repository ? ` · ${shown.repository}` : ""}</p>
     </div>
   </header>
   <div class="cb-thread" aria-live="polite">
@@ -112,7 +112,6 @@
   .cb-who h2 { font-size: 15px; margin: 0; }
   .cb-role { color: var(--text-secondary); font-weight: 500; }
   .cb-sub { margin: 2px 0 0; font-size: 12px; color: var(--text-secondary); }
-  .cb-chip { font-size: 10px; font-weight: 600; padding: 0 6px; border-radius: 999px; border: 0.5px solid var(--border-strong); }
   .cb-thread { flex: 1; overflow-y: auto; padding: 12px 18px; max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
   .cb-msg { padding: 10px 0; border-bottom: 0.5px solid var(--border); font-size: 14px; }
   .cb-msg-head { font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; }

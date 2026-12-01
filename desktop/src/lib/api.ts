@@ -2850,8 +2850,33 @@ export async function putDesktopBits(report: unknown): Promise<void> {
   if (!loadSessionToken()) return;
   await portalJson<unknown>(`${portalBase()}/portal/api/bots/desktop`, { method: "PUT", body: JSON.stringify(report) });
 }
-/** A page on the portal, for opening in the browser. */
-export const portalPageBase = () => portalBase();
+/** This app signed out: its bits leave the account's other devices (DELETE /portal/api/bots/desktop/:deviceId). */
+export async function forgetDesktopBits(deviceId: string): Promise<void> {
+  if (!loadSessionToken()) return;
+  await portalJson<unknown>(`${portalBase()}/portal/api/bots/desktop/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+}
+/** A bit on another of the account's desktops, through the portal's relay (src/portal/routes/bots.ts, src/common/bot-relay.ts). */
+export interface RemoteBitDetail {
+  id: string;
+  name: string;
+  role: string;
+  color?: string;
+  avatarShape?: string;
+  status: string;
+  activity?: string;
+  enabled: boolean;
+  tail: CloudBotMessage[];
+  pending?: Array<{ callId: string; tool: string; detail?: string }>;
+}
+export interface RemoteBitAnswer {
+  bot: RemoteBitDetail;
+  machine: { online?: boolean; controls?: string };
+  runner?: { state?: string; text?: string; canMessage?: boolean };
+}
+const remoteBitPath = (agentId: string, botId: string, rest = "") => `${portalBase()}/portal/api/bots/${encodeURIComponent(agentId)}/${encodeURIComponent(botId)}${rest}`;
+export const getRemoteBit = (agentId: string, botId: string) => portalJson<RemoteBitAnswer>(remoteBitPath(agentId, botId));
+export const remoteBitCommand = (agentId: string, botId: string, action: "message" | "pause" | "resume" | "stop", args: Record<string, unknown> = {}) =>
+  portalJson<{ ok?: boolean; commandId?: string }>(remoteBitPath(agentId, botId, "/commands"), { method: "POST", body: JSON.stringify({ action, args }) });
 export async function listCloudBots(): Promise<CloudBotSummary[]> {
   if (!loadSessionToken()) return [];
   const r = await portalJson<{ bots?: Array<CloudBotSummary | { runtime?: string }> }>(`${portalBase()}/portal/api/bots`);

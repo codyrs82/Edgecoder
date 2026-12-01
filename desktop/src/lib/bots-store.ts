@@ -1,7 +1,8 @@
 // The bots list, shared by the sidebar and the bot page; refreshed every few seconds while the
 // app is open (a local call to :4304), faster while a bot is working.
 import { get, writable } from "svelte/store";
-import { botsMachine, fetchAccountBits, listBots, portalPageBase, putDesktopBits, type CloudBotSummary } from "./api";
+import { botsMachine, fetchAccountBits, forgetDesktopBits, listBots, putDesktopBits, type CloudBotSummary } from "./api";
+import { thisMacAgentId } from "./network-enrollment";
 import { accountBits, desktopBitsReport, desktopDeviceId, shouldReport, type RemoteBit } from "./account-bits";
 import { stuckText, type Bot } from "./bots";
 import { notify } from "./toast";
@@ -11,8 +12,10 @@ export const bots = writable<Bot[]>([]);
 export const activeBotId = writable<string | null>(null);
 /** The account's cloud bots (from the portal; they run on EdgeCoder's servers, not here). */
 export const cloudBots = writable<CloudBotSummary[]>([]);
-/** The account's bits on its other machines (account-bits.ts): read-only here, opened on the web. */
+/** The account's bits on its other desktops (account-bits.ts): opened here, driven through the portal's relay. */
 export const remoteBits = writable<RemoteBit[]>([]);
+/** The other desktop's bit open in the chat tab, or null. */
+export const activeRemoteBitId = writable<string | null>(null);
 /** The cloud bot open in the chat tab, or null. */
 export const activeCloudBotId = writable<string | null>(null);
 
@@ -25,7 +28,7 @@ export async function refreshCloudBots(): Promise<CloudBotSummary[]> {
       remoteBits.set([]);
       return [];
     }
-    const { cloud, remote } = accountBits(res, new Set(get(bots).map((b) => b.id)), desktopDeviceId(), portalPageBase());
+    const { cloud, remote } = accountBits(res, new Set(get(bots).map((b) => b.id)), desktopDeviceId());
     cloudBots.set(cloud);
     remoteBits.set(remote);
     return cloud;
@@ -35,17 +38,31 @@ export async function refreshCloudBots(): Promise<CloudBotSummary[]> {
 }
 
 let lastReport: { json: string; atMs: number } | null = null;
+/** This Mac's agent id (looked up once; null without an agent). */
+let agentId: Promise<string | null> | null = null;
 
 /** This Mac's bits to the account (so the web's sidebar lists them too): when they change, and every few minutes. */
 export async function reportBits(list: Bot[], now = Date.now()): Promise<void> {
   try {
-    const report = desktopBitsReport(list, botsMachine(), desktopDeviceId(), now);
+    agentId ??= thisMacAgentId().catch(() => null);
+    const report = desktopBitsReport(list, botsMachine(), desktopDeviceId(), now, await agentId);
     if (!shouldReport(report, lastReport, now)) return;
     await putDesktopBits(report);
     lastReport = { json: JSON.stringify(report), atMs: now };
   } catch {
     /* signed out or offline: tried again on the next poll */
   }
+}
+
+/**
+ * Signing out: this Mac's bits leave the account's other devices. Call before the session token is
+ * cleared (the request is made with it); the next sign-in reports again.
+ */
+export function forgetThisDesktop(): void {
+  lastReport = null;
+  void forgetDesktopBits(desktopDeviceId()).catch(() => {});
+  remoteBits.set([]);
+  activeRemoteBitId.set(null);
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;

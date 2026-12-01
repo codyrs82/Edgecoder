@@ -15,7 +15,7 @@ import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript 
 /**
  * Bots: the bots that live on your desktop machines, on the web (src/common/bot-relay.ts).
  *
- *   /portal/bots                  every bot on your machines (avatar, status, machine)
+ *   /portal/bots                  every bit on the account, one row each (avatar, status; never a machine)
  *   /portal/bots?m=<agent>&b=<bot> one bot, laid out like the desktop's bot page: the header
  *                                 status, the conversation (the shared markdown cap), a slim
  *                                 composer, a details panel (routines, triggers, compute, budget,
@@ -162,7 +162,7 @@ export function registerBotsPage(app: FastifyInstance): void {
     <section id="botList" aria-labelledby="botListHeading" hidden>
       <div class="bots-list-wrap">
         <h2 id="botListHeading" class="visually-hidden">Your bits</h2>
-        <div class="bots-toolbar"><p>Bits in the cloud and on your machines. <a href="${DOCS_SITE_URL}/guide/bots" target="_blank" rel="noreferrer">How bits work</a></p><button type="button" class="primary sm pill-btn" id="bnOpen" hidden>${icons.plus}<span>New bit</span></button></div>
+        <div class="bots-toolbar"><p>Your bits. <a href="${DOCS_SITE_URL}/guide/bots" target="_blank" rel="noreferrer">How bits work</a></p><button type="button" class="primary sm pill-btn" id="bnOpen" hidden>${icons.plus}<span>New bit</span></button></div>
         <div id="botCards"><div class="loading-state"><span class="loading-spinner sm"></span> Loading your bits…</div></div>
       </div>
       <dialog class="bot-edit" id="bnDialog" aria-labelledby="bnTitle">
@@ -354,8 +354,8 @@ const BOTS_PAGE_JS = String.raw`
     var listState = { targets: [], pending: [], timer: null, cloudGithub: false, computeLoaded: false };
     function pendingLine(p) {
       if (p.state === "failed") return "Couldn't create it" + (p.message ? ": " + p.message : p.error ? " (" + p.error + ")" : "");
-      if (p.state === "sent") return "Sending to " + (p.machineName || "your machine") + "…";
-      return p.target ? "Waiting for " + (p.machineName || p.target) + " to come online" : "Waiting for one of your machines to come online";
+      if (p.state === "sent") return "Setting it up…";
+      return "Waiting for a desktop app to come online";
     }
     /* The inbox time: its last message, else its last run, else its last update. */
     function botLastAt(b) { return (b.last && b.last.atMs) || (b.lastRun && b.lastRun.startedAtMs) || b.updatedAtMs || 0; }
@@ -375,28 +375,22 @@ const BOTS_PAGE_JS = String.raw`
         clearTimeout(listState.timer);
         if (pending.length) listState.timer = setTimeout(showList, 8000);
         if (!bots.length && !pending.length && !reported.length) {
-          box.innerHTML = '<div class="bots-empty"><div class="empty-icon">' + BOT_ICONS.bot + '</div><h3>No bits yet</h3><p>Make one with New bit, in the cloud or on one of your machines.</p></div>';
+          box.innerHTML = '<div class="bots-empty"><div class="empty-icon">' + BOT_ICONS.bot + '</div><h3>No bits yet</h3><p>Make one with New bit.</p></div>';
           return;
         }
         box.innerHTML = '<div class="inbox bot-cards" role="list">' + pending.map(function(p) {
           return '<div class="inbox-row pending bot-card" role="listitem" data-pending="' + escapeHtml(p.requestId) + '">' + botAvatarHtml({ name: p.name, color: p.color, status: "idle" }, false, "xl") +
             '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(botTitle(p)) + '</span><span class="ir-time">' + (p.state === "failed" ? "Not created" : "Pending") + '</span></span><span class="ir-preview">' + escapeHtml(pendingLine(p)) + "</span>" +
             '<span class="ir-actions"><button type="button" class="sm ghost" data-cancel-pending="' + escapeHtml(p.requestId) + '">' + (p.state === "failed" ? "Dismiss" : "Cancel") + "</button></span></span></div>";
-        }).join("") + bots.slice().sort(function(a, b) { return botLastAt(b) - botLastAt(a); }).map(function(b) {
-          var cloud = b.runtime === "cloud", online = cloud || b.machine.online;
-          // Away from its Mac: "Running in the cloud" or "Waiting for <Mac> …" (never "offline").
-          var away = botRunnerText(b);
-          var status = away ? away + (botLastHeard(b) ? " · " + botLastHeard(b) : "") : botAutoStatus(b).text;
+        }).join("") + botAccountRows(bots, reported).map(function(r) {
+          // A bit is an account item: one row, no machine's name and no "Cloud" label (where it runs is behind the scenes).
+          var b = r.bot, online = r.reported ? false : b.runtime === "cloud" || b.machine.online;
+          var away = r.reported ? "" : botRunnerText(b);
+          var status = r.reported ? b.statusLine || botStatusChip(b).text : away ? away + (botLastHeard(b) ? " · " + botLastHeard(b) : "") : botAutoStatus(b).text;
           var preview = b.last && b.last.content ? (b.last.role === "user" ? "You: " : "") + b.last.content : status;
-          var where = cloud ? "Cloud" : away ? b.machine.machineName : "on " + b.machine.machineName;
-          return '<a class="inbox-row bot-card" role="listitem" href="' + botHref(cloud ? "cloud" : b.machine.agentId, b.id) + '">' + botAvatarHtml(b, online, "xl") +
-            '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> \u00B7 ' + escapeHtml(b.role) + "</span>" : "") + '</span><span class="ir-time">' + escapeHtml(botListTime(botLastAt(b))) + "</span></span>" +
-            '<span class="ir-preview">' + escapeHtml(preview) + '</span><span class="ir-where">' + escapeHtml(where + (preview !== status ? " \u00B7 " + status : "")) + "</span></span></a>";
-        }).join("") + reported.map(function(b) {
-          // Reported by its desktop app (no hosting agent relays it): read-only here, opened on that Mac.
-          return '<div class="inbox-row bot-card" role="listitem" title="' + escapeHtml("On " + b.machineName + ": open EdgeCoder on that Mac to talk to it") + '">' + botAvatarHtml(b, false, "xl") +
-            '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> \u00B7 ' + escapeHtml(b.role) + "</span>" : "") + '</span><span class="ir-time">' + escapeHtml(botListTime(b.atMs || 0)) + "</span></span>" +
-            '<span class="ir-preview">' + escapeHtml(b.statusLine || botStatusChip(b).text) + '</span><span class="ir-where">' + escapeHtml("On " + b.machineName + " \u00B7 open it there") + "</span></span></div>";
+          return '<a class="inbox-row bot-card" role="listitem" href="' + r.href + '">' + botAvatarHtml(b, online, "xl") +
+            '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> \u00B7 ' + escapeHtml(b.role) + "</span>" : "") + '</span><span class="ir-time">' + escapeHtml(botListTime(r.at)) + "</span></span>" +
+            '<span class="ir-preview">' + escapeHtml(preview) + "</span>" + (preview !== status ? '<span class="ir-where">' + escapeHtml(status) + "</span>" : "") + "</span></a>";
         }).join("") + "</div>";
         paintBotAvatars(box);
       } catch (err) {
@@ -543,19 +537,33 @@ const BOTS_PAGE_JS = String.raw`
       if (params.get("new") === "1") { history.replaceState(null, "", location.pathname); openNew(); }
     }
 
+    /* A bit its desktop app reported itself (no relay lists it): opened here read-only; a relayed copy opens fully. */
+    async function initReported() {
+      document.getElementById("botList").hidden = false;
+      var box = document.getElementById("botCards");
+      try {
+        var res = await api("/portal/api/bots", { method: "GET", headers: {} });
+        var row = botAccountRows(res.bots || [], res.desktopBits || []).find(function(r) { return r.bot.id === botId; });
+        if (row && !row.reported) { location.replace(row.href); return; }
+        setPageTitle(row ? row.bot.name : "Bits", row ? row.bot.role || "" : "");
+        box.innerHTML = row ? botReportedHtml(row.bot) : '<div class="callout warn" role="alert">That bit isn\'t on your account any more. <a href="/portal/bots">All bits</a></div>';
+        paintBotAvatars(box);
+      } catch (err) { box.innerHTML = '<div class="callout danger" role="alert">Couldn\'t load that bit. ' + escapeHtml(err.message || "") + "</div>"; }
+    }
+
     /* ── One bot ── */
     function online() { return !!(state.machine && state.machine.online); }
     function canControl() { return online() && state.machine.controls === "on"; }
     /* The Mac is away and this bit continues in the cloud (now, or after the grace period): messages go there. */
     function cloudMessages() { return !isCloud && !online() && !!(state.runner && state.runner.canMessage); }
-    /* Away from its Mac: the server's status line (docs/cloud-workspaces.md), never "offline". */
-    function awayText() { return isCloud || online() ? "" : (state.runner && state.runner.text) || "Waiting for " + state.machine.machineName; }
-    function awayChip() { return state.runner && state.runner.state === "cloud" ? "In the cloud" : "Waiting"; }
+    /* Away from its desktop app: the server's neutral status line (docs/cloud-workspaces.md), never "offline" or a machine's name. */
+    function awayText() { return isCloud || online() ? "" : (state.runner && state.runner.text) || "Messages run when its desktop app is back"; }
+    function awayChip() { return state.runner && state.runner.state === "cloud" ? botStatusChip(state.bot).text : "Waiting"; }
 
     function renderHeader() {
       var b = state.bot, m = state.machine, chip = botStatusChip(b), auto = botAutoStatus(b);
       document.title = "EdgeCoder | " + b.name;
-      setPageTitle(b.name, [b.role, isCloud ? "Cloud" : m.machineName].filter(Boolean).join(" \u00B7 "));
+      setPageTitle(b.name, b.role || "");
       document.getElementById("bpAva").innerHTML = botAvatarHtml(b, online() || cloudMessages(), "lg");
       // The name opens its details and settings (the panel), like a chat's title.
       document.getElementById("bpName").innerHTML = '<button type="button" class="name-btn" data-open-details title="Details and settings">' + escapeHtml(b.name) + (b.role ? '<span class="role"> · ' + escapeHtml(b.role) + "</span>" : "") + "</button>";
@@ -563,8 +571,10 @@ const BOTS_PAGE_JS = String.raw`
       chipEl.textContent = online() || isCloud ? chip.text : awayChip();
       chipEl.className = "chip " + (online() || isCloud ? "tone-" + chip.tone : "");
       var where = document.getElementById("bpWhere");
-      where.textContent = isCloud ? "Runs in the cloud" : online() ? "on " + m.machineName : awayText() + (m.reportedAtMs ? " · " + m.machineName + " last heard " + botRelative(m.reportedAtMs) : "");
-      where.classList.toggle("offline", !online());
+      // At most a small neutral word: "Desktop connected" while a desktop app runs it; nothing for the cloud (the default).
+      var cloudNow = state.runner && state.runner.state === "cloud";
+      where.textContent = isCloud || cloudNow ? "" : online() ? "Desktop connected" : awayText();
+      where.classList.toggle("offline", !online() && !isCloud && !cloudNow);
       var pct = b.budgetCSatsPerDay ? Math.min(100, (b.spentTodayCSats / b.budgetCSatsPerDay) * 100) : 0;
       document.getElementById("bpMeta").innerHTML =
         '<span class="m" title="Routine">' + BOT_ICONS.clock + escapeHtml(botRoutineText(b) + (!b.enabled && (b.schedule || botChecksIn(b)) ? " · paused" : "")) + "</span><span aria-hidden=\"true\">·</span>" +
@@ -586,21 +596,21 @@ const BOTS_PAGE_JS = String.raw`
       var del = document.getElementById("bpDelete");
       del.hidden = !isCloud; del.disabled = state.busy;
       var note = document.getElementById("bpOffline");
-      if (!online()) {
+      if (!online() && !(state.runner && state.runner.state === "cloud")) {
         note.hidden = false;
-        note.textContent = awayText() + ". " + (cloudMessages() ? "Messages go to the cloud; " + m.machineName + " takes over again when it's back." : "This is the last conversation it shared; it carries on when the machine is back.");
+        note.textContent = awayText() + ". " + (cloudMessages() ? "Messages go to the cloud meanwhile." : "This is the last conversation it shared; messages run when its desktop app is back.");
       } else if (b.status === "needs_folder") {
         note.hidden = false;
-        note.textContent = "Needs folder: open the EdgeCoder app on " + m.machineName + " and choose " + b.name + "'s folder. It doesn't run until then." + (b.setup && b.setup.autoRequested ? " Auto mode is confirmed there too." : "");
+        note.textContent = "Needs folder: open the EdgeCoder desktop app and choose " + b.name + "'s folder. It doesn't run until then." + (b.setup && b.setup.autoRequested ? " Auto mode is confirmed there too." : "");
       } else if (m.controls !== "on") {
         note.hidden = false;
-        note.textContent = m.machineName + " shows its bits on the web read-only. Message, approve and change it on the machine.";
+        note.textContent = "This bit is shared read-only. Set Code from your phone to On in the EdgeCoder desktop app's Settings to message it here.";
       } else note.hidden = true;
       var input = document.getElementById("bpInput"), send = document.getElementById("bpSend");
       var noFolder = b.status === "needs_folder";
       var canSend = ctl || cloudMessages();
       input.disabled = !canSend || noFolder; send.disabled = !canSend || noFolder;
-      input.placeholder = noFolder ? "Choose its folder on the machine first" : ctl ? "Ask " + b.name + "…" : cloudMessages() ? "Ask " + b.name + " (in the cloud)…" : online() ? "Read-only: message it on the machine" : "Waiting for " + m.machineName + ": message it when it's back";
+      input.placeholder = noFolder ? "Choose its folder in the desktop app first" : ctl || cloudMessages() ? "Ask " + b.name + "…" : online() ? "Read-only: message it in the desktop app" : "Messages run when its desktop app is back";
       setText("bpWorking", busy && online() ? botAutoStatus(b).text : "");
       // The details panel header.
       document.getElementById("bpDAva").innerHTML = botAvatarHtml(b, online(), "md");
@@ -721,7 +731,7 @@ const BOTS_PAGE_JS = String.raw`
           : '<div class="d-sub">' + escapeHtml(botCSats(b.spentTodayCSats) + " cSats · no limit") + "</div>") +
         '<div class="d-sub muted">' + escapeHtml(b.runsToday + " of " + b.maxRunsPerDay + " runs it may start on its own today") + "</div></div>" +
         (lr ? '<div class="d-section"><div class="d-label">Last run</div><div class="d-sub">' + escapeHtml((BOT_RUN_STATUS_TEXT[lr.status] || lr.status) + " · " + botRelative(lr.startedAtMs) + (botRanOn(lr) ? " · " + botRanOn(lr) : "")) + "</div>" + (lr.summary ? '<div class="d-sub muted">' + escapeHtml(lr.summary) + "</div>" : "") + (lr.note ? '<div class="d-sub muted">' + escapeHtml(lr.note) + "</div>" : "") + "</div>" : "") +
-        '<div class="d-section"><div class="d-label">Where it runs</div><div class="d-sub">' + escapeHtml(isCloud ? "In EdgeCoder's cloud: no machine or folder. " + (b.cloud && b.cloud.web ? "It can search the web." : "No web access.") : "On " + state.machine.machineName + ", in its folder " + b.folderName + ".") + "</div></div>";
+        '<div class="d-section"><div class="d-label">Where it runs</div><div class="d-sub">' + escapeHtml(isCloud ? "No folder: it works from its repository. " + (b.cloud && b.cloud.web ? "It can search the web." : "No web access.") : "In its folder " + b.folderName + ", through the EdgeCoder desktop app.") + "</div></div>";
       var fill = document.getElementById("bpDMeterFill");
       if (fill) fill.style.width = pct + "%";
     }
@@ -754,7 +764,7 @@ const BOTS_PAGE_JS = String.raw`
           document.getElementById("botPage").hidden = true;
           var list = document.getElementById("botList");
           list.hidden = false;
-          document.getElementById("botCards").innerHTML = '<div class="callout warn" role="alert">' + (String(err.message) === "no_such_bot" ? "That bit isn't on any of your machines (or its machine hasn't shared it yet)." : "Couldn't load that bit: " + escapeHtml(err.message || "")) + ' <a href="/portal/bots">All bots</a></div>';
+          document.getElementById("botCards").innerHTML = '<div class="callout warn" role="alert">' + (String(err.message) === "no_such_bot" ? "That bit isn't on your account (or it hasn't been shared yet)." : "Couldn't load that bit: " + escapeHtml(err.message || "")) + ' <a href="/portal/bots">All bots</a></div>';
         }
       }
     }
@@ -885,7 +895,7 @@ const BOTS_PAGE_JS = String.raw`
       try {
         await command("update_settings", patch);
         document.getElementById("bpEditDialog").close();
-        showToast("Saved on " + state.machine.machineName);
+        showToast("Saved");
         await refresh();
       } catch (err) {
         var box = document.getElementById("bpEditError");
@@ -968,7 +978,7 @@ const BOTS_PAGE_JS = String.raw`
 
     (async function() {
       try { await requireAuth(); } catch { return; }
-      if (agentId && botId) initBot(); else initList();
+      if (agentId && botId) initBot(); else if (botId) initReported(); else initList();
     })();
 `;
 

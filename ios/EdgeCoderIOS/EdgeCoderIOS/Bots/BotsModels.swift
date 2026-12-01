@@ -15,8 +15,9 @@ struct BotMachine: Decodable, Equatable, Identifiable {
     var canControl: Bool { online && controls == "on" }
 }
 
-/// Where a desktop bit runs and its status line, from the portal (docs/cloud-workspaces.md): on its
-/// machine, "Running in the cloud", or "Waiting for <Mac> …". Never "offline". Absent on an older portal.
+/// Where a desktop bit runs and its status line, from the portal (docs/cloud-workspaces.md):
+/// "Desktop connected", "Running in the cloud", or "Waiting for its desktop app: …". Never "offline"
+/// and never a machine's name (machine names show only in Settings). Absent on an older portal.
 struct BotRunner: Decodable, Equatable {
     /// "machine", "cloud", "grace" or "waiting".
     let state: String
@@ -248,7 +249,7 @@ struct BotsListResponse: Decodable {
     /// Cloud bot features on this portal (absent: no cloud bots, or an older portal).
     let cloud: CloudFeatures?
     /// Bits a Mac's desktop app reports itself (src/portal/desktop-bits.ts) that no relay lists:
-    /// shown "On <Mac>" and read-only, as on the web. Absent on an older portal.
+    /// listed with the account's other bits (no machine name). Absent on an older portal.
     var desktopBits: [DesktopBit]? = nil
 
     struct CloudFeatures: Decodable, Equatable {
@@ -641,9 +642,9 @@ enum BotsFormat {
     static func pendingState(_ p: PendingBot) -> String {
         if let e = p.error ?? p.message, !e.isEmpty, p.state == "failed" { return "Couldn't create: \(e)" }
         switch p.state {
-        case "waiting": return "Waiting for \(p.machineName ?? "a machine") to come online"
-        case "sent", "delivered": return "Sent to \(p.machineName ?? "your machine"); pick its folder on that machine"
-        case "needs_folder": return "Pick its folder on \(p.machineName ?? "the machine")"
+        case "waiting": return "Waiting for a computer to come online"
+        case "sent", "delivered": return "Sent; pick its folder in the desktop app"
+        case "needs_folder": return "Pick its folder in the desktop app"
         case "created": return "Created"
         default: return p.state.replacingOccurrences(of: "_", with: " ")
         }

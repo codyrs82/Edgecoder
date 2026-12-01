@@ -277,7 +277,7 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
                         .font(.body)
                         .foregroundColor(Theme.textSecondary)
                         .frame(width: iconColumn)
-                        .accessibilityLabel(icon == "cloud" ? "Cloud" : "Your computer")
+                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {

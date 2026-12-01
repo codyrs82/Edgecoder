@@ -48,9 +48,8 @@ More in [Bits, cloud bits and web search](/guide/bots#web-search).
 ## Your conversations
 
 The sidebar has a **Chat / Code** switch at the top. **Chat** lists your web chats. **Code** lists
-your coding sessions, grouped by project, newest first: sessions in the cloud first, then those on
-computers running the EdgeCoder desktop app, each with the computer's name. A session runs on that
-computer or in a cloud workspace, never in your browser. See
+your coding sessions, grouped by project, newest first, wherever they run: a computer running the
+EdgeCoder desktop app or a cloud workspace, never your browser. Lists don't name machines. See
 [Code on edgecoder.io](/guide/ios-app#code-on-edgecoder-io) and [Code in the Cloud](/guide/cloud-code).
 
 **N running tasks** above the message box shows web searches and other work running beside a reply;

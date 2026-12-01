@@ -35,7 +35,7 @@ export type FailoverBlock =
   | "code_later";
 
 export const BLOCK_TEXT: Record<FailoverBlock, string> = {
-  server_off: "open EdgeCoder on it to continue",
+  server_off: "open it to continue",
   account_off: "cloud failover is off",
   paused: "paused",
   needs_folder: "it needs a folder",
@@ -44,7 +44,7 @@ export const BLOCK_TEXT: Record<FailoverBlock, string> = {
   no_token: "connect GitHub to continue in the cloud",
   github_off: "cloud GitHub isn't set up on this server",
   budget: "today's cloud budget is spent",
-  code_later: "open EdgeCoder on it to continue",
+  code_later: "open it to continue",
 };
 
 export interface RunnerStatus {
@@ -120,17 +120,19 @@ export function effectiveGraceMs(i: { graceMs: number; messageGraceMs?: number; 
 
 const minutesLeft = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 
-/** The one status line (see the table in docs/cloud-workspaces.md). */
+/**
+ * The one status line (see the table in docs/cloud-workspaces.md). It never names the machine
+ * (owner, 2026-12-01): bits and sessions are account items; where one runs is at most "Desktop connected".
+ */
 export function runnerStatus(i: StatusInput): RunnerStatus {
-  const name = i.machineName || "your Mac";
   const lastHeardMs = i.lastHeardMs ?? null;
   // While the cloud holds the lease (also while handing back to a Mac that just came online).
   if (i.cloudLease) return { state: "cloud", text: "Running in the cloud", lastHeardMs, canMessage: true };
-  if (i.online) return { state: "machine", text: `On ${name}`, lastHeardMs, canMessage: false };
-  if (i.block) return { state: "waiting", text: `Waiting for ${name}: ${BLOCK_TEXT[i.block]}`, lastHeardMs, reason: i.block, canMessage: false };
+  if (i.online) return { state: "machine", text: "Desktop connected", lastHeardMs, canMessage: false };
+  if (i.block) return { state: "waiting", text: `Waiting for its desktop app: ${BLOCK_TEXT[i.block]}`, lastHeardMs, reason: i.block, canMessage: false };
   const failoverAtMs = (lastHeardMs ?? i.nowMs) + effectiveGraceMs(i);
   if (i.nowMs < failoverAtMs) {
-    return { state: "grace", text: `Waiting for ${name} — continues in the cloud in ${minutesLeft(failoverAtMs - i.nowMs)} min`, lastHeardMs, failoverAtMs, canMessage: true };
+    return { state: "grace", text: `Continues in the cloud in ${minutesLeft(failoverAtMs - i.nowMs)} min`, lastHeardMs, failoverAtMs, canMessage: true };
   }
   // Past the grace period with nothing due yet: the cloud is on duty.
   return { state: "cloud", text: "Running in the cloud", lastHeardMs, canMessage: true };
