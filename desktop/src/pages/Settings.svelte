@@ -20,6 +20,7 @@
   import ChatE2ESettings from "../components/ChatE2ESettings.svelte";
   import CloudFailoverSettings from "../components/CloudFailoverSettings.svelte";
   import { chatE2EAvailable } from "../lib/chat-e2e-app";
+  import OssLicenses from "../components/OssLicenses.svelte";
   // End-to-end encryption for synced chats (docs/chat-e2e.md): hidden unless a build or dev switch shows it.
   const showChatE2E = chatE2EAvailable();
 
@@ -422,6 +423,7 @@
       projectsFolderMsg = { ok: false, text: (e as Error).message };
     }
   }
+  let showLicenses = $state(false);
 </script>
 
 <!-- Cursor-style: a title, then groups of rows in cards (title and one-line description on the
@@ -780,9 +782,15 @@
           </div>
         </div>
       {/if}
+      <div class="sp-row">
+        <div class="sp-text"><span class="sp-title">Open-source licenses</span></div>
+        <div class="sp-controls"><button onclick={() => (showLicenses = true)}>View</button></div>
+      </div>
     </div>
   </section>
 </div>
+
+{#if showLicenses}<OssLicenses onClose={() => (showLicenses = false)} />{/if}
 
 <style>
   .general .mesh-line { margin: 2px 0; font-size: var(--fs-sm); }
