@@ -66,7 +66,7 @@ import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./deskto
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
 import { referenceReplyCost } from "../../common/reply-cost.js";
 import { createPreviewServer, PREVIEW_DEFAULT_PORT } from "./preview-server.js";
-import { NewProjectError, PROJECT_TEMPLATES, createNewProject } from "./new-project.js";
+import { NewProjectError, PROJECT_TEMPLATES, createNewProject, createScratchProject, moveScratchProject } from "./new-project.js";
 import type { IdeStreamEvent, ToolName } from "./tool-types.js";
 import { defaultPermissionsFile, PermissionStore, riskOf, type PermissionMode } from "./permissions.js";
 import { decideToolCall, suggestToolRules, type Decision } from "./permission-policy.js";
@@ -1168,12 +1168,29 @@ app.post("/v1/ide/projects/new", async (req, reply) => {
     folder: z.string().min(1).max(200).optional(),
     template: z.enum(PROJECT_TEMPLATES).default("empty"),
     git: z.boolean().default(true),
+    /** A Code session started with no project: <projects folder>/Scratch/<short id>, git-initialized. */
+    scratch: z.boolean().default(false),
   }).safeParse(req.body ?? {});
   if (!b.success) return reply.status(400).send({ error: "invalid", message: zodMessage(b.error) });
   try {
-    const { name, ...opts } = b.data;
-    const projectRoot = createNewProject(name, opts);
+    const { name, scratch, ...opts } = b.data;
+    const projectRoot = scratch ? createScratchProject() : createNewProject(name, opts);
     activeProjectRoot = projectRoot;
+    return reply.send({ projectRoot });
+  } catch (err) {
+    if (err instanceof NewProjectError) return reply.status(err.code === "exists" ? 409 : 400).send({ error: err.code, message: err.message });
+    throw err;
+  }
+});
+
+// "Choose project" on a chat that started in a scratch folder: the folder moves to <parentDir>/<folder>
+// and becomes the open project (the desktop then moves its chats and sessions: sessions/reroot).
+app.post("/v1/ide/projects/move-scratch", async (req, reply) => {
+  const b = z.object({ from: z.string().min(1).max(4096), parentDir: z.string().min(1).max(4096), folder: z.string().min(1).max(200) }).strict().safeParse(req.body ?? {});
+  if (!b.success) return reply.status(400).send({ error: "invalid", message: zodMessage(b.error) });
+  try {
+    const projectRoot = moveScratchProject(b.data.from, b.data.parentDir, b.data.folder);
+    if (activeProjectRoot === b.data.from) activeProjectRoot = projectRoot;
     return reply.send({ projectRoot });
   } catch (err) {
     if (err instanceof NewProjectError) return reply.status(err.code === "exists" ? 409 : 400).send({ error: err.code, message: err.message });

@@ -13,13 +13,6 @@ struct DrawerRow: Identifiable, Equatable {
     var markerLabel: String? = nil
 }
 
-/// A quick link at the top of the drawer to one of the app's main areas (Code, Bits, Wallet, ...).
-struct DrawerNavItem: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let systemImage: String
-}
-
 /// A titled group of rows ("Today", "Yesterday", ...).
 struct DrawerSection: Identifiable, Equatable {
     let id: String

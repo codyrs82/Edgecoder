@@ -17,8 +17,10 @@
  *   desktop shows with Pull), the workspace is destroyed and the lease deleted. The desktop also
  *   asks for the lease before running a turn after being away (leaseAsk), so there's no gap.
  * - Sessions can also start in the cloud, with no Mac (createCloudSession: a GitHub repository and
- *   branch). They're listed under the `cloud-workspaces` "machine", run at once (no grace period)
- *   and are never handed back by the sweep; a Mac can still take one over through the lease ask.
+ *   branch, or no repository at all: an empty git repository, nothing pushed until the owner
+ *   chooses a repo with attachRepo). They're listed under the `cloud-workspaces` "machine", run at
+ *   once (no grace period) and are never handed back by the sweep; a Mac can still take one over
+ *   through the lease ask.
  * - A workspace is made only for a turn, for verified, funded accounts, within the caps (logic.ts codeBlock).
  */
 
@@ -103,6 +105,11 @@ const TAIL_MESSAGES = 12;
 const CLOUD_CMD_PREFIX = "cloud-";
 /** A turn stopped (or not started) because a charge for workspace time found the wallet empty. */
 export const WALLET_SPENT_TEXT = "Your cSats balance is spent. Add cSats to continue in the cloud.";
+/** codeBlock's repo for a cloud session with no repository (it needs none to run). */
+const NO_REPO = "(none)";
+/** The project name a cloud session with no repository is listed under. */
+export const NO_REPO_NAME = "No repo yet";
+export const NO_REPO_PUSH_TEXT = "Committed in the cloud. Choose a repo to push it.";
 
 /** A cloud session's "project": its repository and branch, as a 16-hex id like the Mac's. */
 export function cloudProjectId(c: Pick<CloudSession, "repo" | "branch">): string {
@@ -227,9 +234,12 @@ export class CodeFailover {
   async blockFor(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike): Promise<CodeBlock | null> {
     const key = sessionKeyOf(s);
     const project = m.projects.find((p) => p.projectId === s.projectId);
+    // A cloud session with no repository yet needs no GitHub (nothing is cloned or pushed).
+    const repoless = m.agentId === CLOUD_SESSIONS_AGENT_ID && !project?.remote;
+    const repo = repoless ? NO_REPO : projectRepo(project?.remote);
     const quick = codeBlock({
       failoverEnabled: this.d.failover.enabled, workspacesEnabled: this.d.workspacesEnabled && !!this.d.manager?.available, accountEnabled: state.enabled,
-      machineControls: m.controls, repo: projectRepo(project?.remote), synced: true, e2e: false, hasGithubConnection: true, secretsEnabled: this.d.secretsEnabled,
+      machineControls: m.controls, repo, synced: true, e2e: false, hasGithubConnection: true, secretsEnabled: repoless || this.d.secretsEnabled,
       verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
     });
     if (quick) return quick;
@@ -238,8 +248,8 @@ export class CodeFailover {
     const mgr = this.d.manager!;
     const [spent, counts, live] = await Promise.all([mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key)]);
     return codeBlock({
-      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: projectRepo(project?.remote),
-      synced: c.owner === userId, e2e: c.e2e, hasGithubConnection: !!token, secretsEnabled: this.d.secretsEnabled,
+      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo,
+      synced: c.owner === userId, e2e: c.e2e, hasGithubConnection: repoless || !!token, secretsEnabled: repoless || this.d.secretsEnabled,
       verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: spent.session, accountSpentToday: spent.account,
       accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: await this.caps(userId),
     });
@@ -396,8 +406,8 @@ export class CodeFailover {
     const { state } = await this.load(userId);
     if (!state.code?.[key] && (await this.blockFor(userId, state, m, s))) return;
     const project = m.projects.find((p) => p.projectId === s.projectId);
-    const repo = projectRepo(project?.remote);
-    if (!repo) return;
+    const repo = projectRepo(project?.remote) ?? (m.agentId === CLOUD_SESSIONS_AGENT_ID && !project?.remote ? "" : null);
+    if (repo === null) return;
     const nowMs = this.now();
     const saved = await this.mutate(userId, (st) => {
       const queued = st.codeQueue?.[key];
@@ -458,8 +468,9 @@ export class CodeFailover {
       });
     };
     try {
-      const token = await this.d.githubToken(userId).catch(() => null);
-      if (!token) throw new StopTurn("GitHub isn't connected on your account, so the cloud can't open the repository.");
+      // No repository yet: nothing to clone or push, so no GitHub needed.
+      const token = lease.repo ? await this.d.githubToken(userId).catch(() => null) : null;
+      if (lease.repo && !token) throw new StopTurn("GitHub isn't connected on your account, so the cloud can't open the repository.");
       // Before a workspace is made or started: a charge for workspace time found the wallet empty.
       if (await this.walletSpent(userId)) throw new StopTurn(WALLET_SPENT_TEXT);
       const opened = await mgr.open({ userId, sessionKey: key, repo: lease.repo, branch: lease.branch, workBranch: lease.workBranch, leaseEpoch: epoch, token });
@@ -469,7 +480,7 @@ export class CodeFailover {
         const projectId = m.sessions.find((x) => sessionKeyOf(x) === key)?.projectId;
         const project = m.projects.find((p) => p.projectId === projectId);
         const first = lease.agentId === CLOUD_SESSIONS_AGENT_ID
-          ? cloudStartText({ repo: lease.repo, branch: lease.branch, mode: lease.mode })
+          ? cloudStartText({ repo: lease.repo || null, branch: lease.branch, mode: lease.mode })
           : continuingText({ machineName: lease.machineName, branch: lease.branch, ahead: project?.ahead, dirty: project?.dirty, mode: lease.mode });
         await this.say(userId, key, "system", first, { cloudNotice: "continuing", workBranch: lease.workBranch });
         await this.patchLease(userId, key, epoch, { noted: true });
@@ -558,8 +569,14 @@ export class CodeFailover {
       if (outcome.changed && !ac.signal.aborted) {
         const firstLine = history.filter((h) => h.role === "user").pop()?.content.split("\n")[0].slice(0, 72) || "Changes from EdgeCoder in the cloud";
         const c = await mgr.call<{ committed: boolean }>(ws, "/v1/git/commit", { message: `${firstLine}\n\nMade in the cloud while ${lease.machineName} was away.` }).catch((err) => ({ committed: false, error: (err as Error).message }));
-        if (c.committed) {
-          const pushed = await mgr.call<{ commits: number }>(ws, "/v1/git/push", { token }).catch((err) => ({ commits: -1, error: (err as Error).message }));
+        // The repository may have been chosen during the turn (attachRepo).
+        const repoNow = lease.repo || (await this.lease(userId, key))?.repo || "";
+        const pushToken = repoNow ? token ?? (await this.d.githubToken(userId).catch(() => null)) : null;
+        if (c.committed && !pushToken) {
+          commits = 1;
+          outcome.text += `\n\n_${repoNow ? "Committed in the cloud; connect GitHub to push it." : NO_REPO_PUSH_TEXT}_`;
+        } else if (c.committed) {
+          const pushed = await mgr.call<{ commits: number }>(ws, "/v1/git/push", { token: pushToken }).catch((err) => ({ commits: -1, error: (err as Error).message }));
           if (pushed.commits >= 0) commits = 1;
           else outcome.text += `\n\n_The changes are committed in the cloud but couldn't be pushed: ${(pushed as { error?: string }).error ?? "push failed"}._`;
         } else if ((c as { error?: string }).error) outcome.text += `\n\n_The changes couldn't be committed: ${(c as { error?: string }).error}._`;
@@ -698,7 +715,11 @@ export class CodeFailover {
     const projects = new Map<string, CodeMachineLike["projects"][number] & { name: string; parent: string }>();
     for (const [, c] of sessions) {
       const id = cloudProjectId(c);
-      if (!projects.has(id)) projects.set(id, { projectId: id, branch: c.branch ?? undefined, remote: c.repo, name: c.repo.split("/")[1], parent: c.repo.split("/")[0] });
+      if (!projects.has(id)) {
+        projects.set(id, c.repo
+          ? { projectId: id, branch: c.branch ?? undefined, remote: c.repo, name: c.repo.split("/")[1], parent: c.repo.split("/")[0] }
+          : { projectId: id, name: NO_REPO_NAME, parent: "" });
+      }
     }
     return {
       agentId: CLOUD_SESSIONS_AGENT_ID,
@@ -727,17 +748,20 @@ export class CodeFailover {
    * workspace from its first message. Verified, funded accounts with GitHub connected; the
    * workspace caps and budgets apply when it runs.
    */
-  async createCloudSession(userId: string, input: { repo: string; branch?: string | null; title?: string; mode?: string; text?: string; via?: string }): Promise<Answer> {
+  async createCloudSession(userId: string, input: { repo?: string | null; branch?: string | null; title?: string; mode?: string; text?: string; via?: string }): Promise<Answer> {
     if (!this.enabled) return { status: 404, body: { error: "cloud_sessions_off", message: "Code in the cloud isn't on for this server." } };
-    const repo = projectRepo(input.repo);
-    if (!repo) return { status: 400, body: { error: "bad_repo", message: "Use a GitHub repository as owner/repo." } };
+    // No repository: the session starts on an empty git repository; pushes wait for attachRepo.
+    const repoless = !input.repo?.trim();
+    const repo = repoless ? "" : projectRepo(input.repo);
+    if (repo === null) return { status: 400, body: { error: "bad_repo", message: "Use a GitHub repository as owner/repo." } };
+    if (repoless && input.branch?.trim()) return { status: 400, body: { error: "bad_branch", message: "A branch needs a repository." } };
     const branch = input.branch?.trim() || null;
     if (branch && !/^(?!-)(?!.*\.\.)[A-Za-z0-9._\/-]{1,255}$/.test(branch)) return { status: 400, body: { error: "bad_branch", message: "That isn't a branch name." } };
     const [acct, e2e, walletSpent] = await Promise.all([this.eligible(userId), this.d.conversations.accountE2E(userId).catch(() => true), this.walletSpent(userId)]);
     const { state } = await this.load(userId);
     const block = codeBlock({
-      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo, synced: true, e2e, hasGithubConnection: acct.github,
-      secretsEnabled: this.d.secretsEnabled, verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: 0, accountSpentToday: (await this.d.manager!.spentToday(userId, "")).account,
+      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: repo || NO_REPO, synced: true, e2e, hasGithubConnection: repoless || acct.github,
+      secretsEnabled: repoless || this.d.secretsEnabled, verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: 0, accountSpentToday: (await this.d.manager!.spentToday(userId, "")).account,
       accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
     });
     if (block) return { status: 409, body: { error: block, message: `Can't start it in the cloud: ${CODE_BLOCK_TEXT[block]}.` } };
@@ -746,7 +770,7 @@ export class CodeFailover {
     const nowMs = this.now();
     const mode = ["ask", "auto-edits", "plan", "auto", "full"].includes(String(input.mode)) ? String(input.mode) : "ask";
     const title = (input.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
-    await this.d.conversations.create(userId, id, title || `${repo}${branch ? ` (${branch})` : ""}`);
+    await this.d.conversations.create(userId, id, title || (repo ? `${repo}${branch ? ` (${branch})` : ""}` : "New session"));
     this.convCache.delete(id);
     const session: CloudSession = { repo, branch, title, mode, createdAtMs: nowMs, updatedAtMs: nowMs };
     const saved = await this.mutate(userId, (st) => ({ ...st, cloudSessions: { ...st.cloudSessions, [id]: session } }));
@@ -754,6 +778,55 @@ export class CodeFailover {
     this.d.log?.info({ userId, sessionId: id }, "cloud_code_session_created");
     if (input.text?.trim()) await this.message(userId, this.cloudMachine(saved), this.cloudMachine(saved).sessions.find((s) => s.sessionId === id)!, input.text, input.via ?? "web");
     return { status: 201, body: { sessionId: id, agentId: CLOUD_SESSIONS_AGENT_ID } };
+  }
+
+  /**
+   * Choose the repository for a cloud session that started with none: it's recorded on the session
+   * (and its lease), and a live workspace gets it as origin and pushes what's committed so far to
+   * the session's edgecoder/cloud/* branch. A session's repository is set once. `canPush` is the
+   * caller's check that the account's GitHub connection can push to it.
+   */
+  async attachRepo(userId: string, sessionId: string, input: { repo: string }): Promise<Answer> {
+    if (!this.enabled) return { status: 404, body: { error: "cloud_sessions_off", message: "Code in the cloud isn't on for this server." } };
+    const repo = projectRepo(input.repo);
+    if (!repo) return { status: 400, body: { error: "bad_repo", message: "Use a GitHub repository as owner/repo." } };
+    const { state } = await this.load(userId);
+    const cs = state.cloudSessions?.[sessionId];
+    if (!cs) return { status: 404, body: { error: "unknown_session", message: "That session isn't one of your cloud sessions." } };
+    if (cs.repo) return cs.repo === repo ? { status: 200, body: { repo, workBranch: workBranchFor(sessionId), pushed: false } } : { status: 409, body: { error: "has_repo", message: `This session already pushes to ${cs.repo}.` } };
+    const token = await this.d.githubToken(userId).catch(() => null);
+    if (!token) return { status: 409, body: { error: "no_token", message: "Connect GitHub to choose a repo to push." } };
+    const saved = await this.mutate(userId, (st) => {
+      const cur = st.cloudSessions?.[sessionId];
+      if (!cur || cur.repo) return null;
+      const lease = st.code?.[sessionId];
+      return {
+        ...st,
+        cloudSessions: { ...st.cloudSessions, [sessionId]: { ...cur, repo, updatedAtMs: this.now() } },
+        ...(lease ? { code: { ...st.code, [sessionId]: { ...lease, repo } } } : {}),
+      };
+    });
+    if (!saved) return { status: 409, body: { error: "busy", message: "Try again." } };
+    const workBranch = workBranchFor(sessionId);
+    let pushed = false;
+    let note = "";
+    const ws = await this.d.manager?.store.liveForSession(userId, sessionId).catch(() => null);
+    if (ws && this.d.manager) {
+      try {
+        await this.d.manager.store.update(ws.id, { repo });
+        await this.d.manager.call(ws, "/v1/git/remote", { repo });
+        const st = await this.d.manager.call<{ commits: number }>(ws, "/v1/git/status", {});
+        if (st.commits > 0) {
+          await this.d.manager.call(ws, "/v1/git/push", { token });
+          pushed = true;
+        }
+      } catch (err) {
+        note = (err as Error).message.slice(0, 200);
+      }
+    }
+    await this.say(userId, sessionId, "system", `This session now pushes to ${repo}, on ${workBranch}.${pushed ? " Pushed what's committed so far." : ""}${note ? ` The push will be tried after the next turn (${note}).` : ""}`, { cloudNotice: "repo", workBranch, repo }).catch(() => undefined);
+    this.d.log?.info({ userId, sessionId, pushed }, "cloud_code_repo_attached");
+    return { status: 200, body: { repo, workBranch, pushed } };
   }
 
   /** Today's day start (for callers showing the caps). */

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The app's main areas (the tabs). The drawer's quick links and the side tab rail use the same list.
+/// The app's main areas (the tabs): the system tab bar and the side tab rail use this list.
 enum AppTab: String, CaseIterable, Identifiable {
     case chat
     case bots

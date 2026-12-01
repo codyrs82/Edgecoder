@@ -17,8 +17,10 @@
     onScratch?: () => void;
     /** Run a session in the cloud instead (a GitHub repository, no Mac). */
     onCloud?: () => void;
+    /** The chat can start without a project (the first message makes a scratch folder): picking one is optional. */
+    startsNow?: boolean;
   }
-  let { compact = false, onPick, onNewProject, onOpenFolder, onClone, onScratch, onCloud }: Props = $props();
+  let { compact = false, startsNow = false, onPick, onNewProject, onOpenFolder, onClone, onScratch, onCloud }: Props = $props();
   const uid = $props.id();
 
   const recent = $derived(loadRecentProjects().slice(0, compact ? 4 : 6));
@@ -28,6 +30,9 @@
   {#if compact}
     <h2 id="{uid}-title">This chat isn't linked to a project</h2>
     <p>Pick one to keep going.</p>
+  {:else if startsNow}
+    <h2 id="{uid}-title">Type to start, or pick a project</h2>
+    <p>With no project it works in a new scratch folder you can move later.</p>
   {:else}
     <h2 id="{uid}-title">Pick a project to start</h2>
     <p>The agent works in its folder and repository. <DocLink path="guide/ide-integration">Learn more</DocLink></p>
@@ -51,7 +56,7 @@
     <button type="button" class="btn btn--primary btn--lg" onclick={onNewProject}><FolderPlus size={15} /> New project</button>
     <button type="button" class="btn btn--lg" onclick={onClone}><FolderGit2 size={15} /> Clone from GitHub</button>
     <button type="button" class="btn btn--lg" onclick={onOpenFolder}><FolderOpen size={15} /> Open folder</button>
-    {#if onScratch && !compact}
+    {#if onScratch && !compact && !startsNow}
       <button type="button" class="btn btn--lg" onclick={onScratch} title="Work in a new scratch folder"><FolderDot size={15} /> No project</button>
     {/if}
     {#if onCloud && !compact}

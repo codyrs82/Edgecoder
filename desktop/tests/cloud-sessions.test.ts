@@ -51,6 +51,8 @@ describe("cloud sessions", () => {
     expect(cloudStartBody({ repo: "https://github.com/acme/app", branch: "main", defaultBranch: "main", text: "  fix it  ", mode: "ask" })).toEqual({ repo: "acme/app", mode: "ask", text: "fix it" });
     expect(cloudStartBody({ repo: "acme/app", branch: "dev", defaultBranch: "main", text: "" })).toEqual({ repo: "acme/app", branch: "dev" });
     expect(cloudStartBody({ repo: "acme/app", branch: " ", defaultBranch: null })).toEqual({ repo: "acme/app" });
+    // No repository: an empty project; a branch means nothing without one.
+    expect(cloudStartBody({ repo: "", branch: "dev", defaultBranch: null, text: "Make a page" })).toEqual({ text: "Make a page" });
   });
 
   it("turns the portal's refusals into friendly lines", () => {
