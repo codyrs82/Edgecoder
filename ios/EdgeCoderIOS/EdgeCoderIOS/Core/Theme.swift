@@ -29,6 +29,11 @@ enum Theme {
     static let red = Color.adaptive(dark: 0xf0616d, light: 0xc23442)
     static let yellow = Color.adaptive(dark: 0xe9b949, light: 0x7d5205)
 
+    // Hardware kinds on the network map (CPU, GPU and hosted API, Apple silicon), as on the web and desktop.
+    static let hwCpu = Color.adaptive(dark: 0x2ec4b6, light: 0x0b6b63)
+    static let hwGpu = Color.adaptive(dark: 0xff6fa3, light: 0xb0215a)
+    static let hwApple = Color.adaptive(dark: 0xa58cff, light: 0x5b3fc4)
+
     // Border (cool grey, matches the desktop tokens)
     static let border = Color.adaptive(dark: 0xaab3c0, light: 0x0d1014, darkOpacity: 0.10, lightOpacity: 0.10)
     static let borderStrong = Color.adaptive(dark: 0xaab3c0, light: 0x0d1014, darkOpacity: 0.18, lightOpacity: 0.16)

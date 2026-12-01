@@ -59,6 +59,14 @@ interface CoordinatorMachine {
   memory?: unknown;
   /** Newer coordinators: the agent's software version from its last registration. */
   version?: unknown;
+  /** Newer coordinators: its compute class (cpu, apple, gpu, gpu.dc, cloud = a hosted-API host) and OS. */
+  computeClass?: unknown;
+  os?: unknown;
+}
+
+/** A short lowercase id from a coordinator answer (compute class, OS), else null. */
+function shortId(v: unknown): string | null {
+  return typeof v === "string" && /^[a-z0-9._-]{1,32}$/i.test(v) ? v.toLowerCase() : null;
 }
 
 const MAX_COORDINATORS = 8;
@@ -219,6 +227,9 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
         ...(Array.isArray(m?.ownerModels) ? { ownerModels: (m!.ownerModels as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 200) } : {}),
         ...(machineMemory(m?.memory) ? { memory: machineMemory(m?.memory) } : {}),
         version: typeof m?.version === "string" ? m.version.slice(0, 40) : null,
+        // What it computes on and its OS (newer coordinators; null when not connected anywhere).
+        computeClass: shortId(m?.computeClass),
+        os: shortId(m?.os),
         updateAvailable: agentUpdateAvailable(m?.version, latestAgentVersion),
         // "Automatic" context window / slots: only for agents that take it (older ones would refuse it).
         settingsAuto: agentSupportsSettingsAuto(m?.version, m?.state),

@@ -68,6 +68,9 @@
   --green: #0f6e3a;
   --red: #c23442;
   --yellow: #7d5205;
+  --hw-cpu: #0b6b63;
+  --hw-gpu: #b0215a;
+  --hw-apple: #5b3fc4;
   --on-accent: #ffffff;
   --card: rgba(255, 255, 255, 0.96);
   --selection: #fce4c4;
@@ -96,6 +99,9 @@
   --green: #3ecf8e;
   --red: #f0616d;
   --yellow: #e9b949;
+  --hw-cpu: #2ec4b6;
+  --hw-gpu: #ff6fa3;
+  --hw-apple: #a58cff;
   --on-accent: #0d1014;
   --card: rgba(18, 22, 28, 0.96);
   --selection: #2a2114;
@@ -125,6 +131,9 @@
     --green: #3ecf8e;
     --red: #f0616d;
     --yellow: #e9b949;
+    --hw-cpu: #2ec4b6;
+    --hw-gpu: #ff6fa3;
+    --hw-apple: #a58cff;
     --on-accent: #0d1014;
     --card: rgba(18, 22, 28, 0.96);
     --selection: #2a2114;

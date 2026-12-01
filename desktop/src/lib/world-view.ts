@@ -321,6 +321,38 @@ export function nodeRadius(a: WorldAgent): number {
   return 5 + Math.min(a.slots, 8) * 0.9 + (a.computeClass.startsWith("gpu") ? 2 : 0);
 }
 
+export type HardwareKind = "cpu" | "gpu" | "apple" | "api";
+/** The map's hardware kinds in legend order, with their names (the iOS app's HardwareKind matches). */
+export const HARDWARE_KINDS: Array<[HardwareKind, string]> = [["cpu", "CPU"], ["gpu", "GPU"], ["apple", "Apple silicon"], ["api", "Hosted API"]];
+
+/**
+ * What a machine computes on, from its compute class (cpu, apple, gpu, gpu.dc, cloud; older
+ * coordinators also sent gpu-apple and the legacy ids): drawn in its own colour (--hw-cpu,
+ * --hw-gpu, --hw-apple; a hosted API is GPU-class and shares --hw-gpu) and its own shape
+ * (kindShapeSvg), so the map never relies on colour alone.
+ */
+export function hardwareKind(computeClass: string | null | undefined, os?: string | null): HardwareKind {
+  const c = String(computeClass ?? "").toLowerCase();
+  if (c === "cloud") return "api";
+  if (c.indexOf("apple") === 0 || c === "gpu-apple") return "apple";
+  if (c.indexOf("gpu") === 0) return "gpu";
+  if (String(os ?? "").toLowerCase() === "ios") return "apple";
+  return "cpu";
+}
+
+/** SVG for a machine of radius r centred on 0,0: CPU a square, GPU a diamond, Apple silicon a circle, a hosted API a triangle. */
+export function kindShapeSvg(kind: HardwareKind, r: number, cls: string): string {
+  const f = (n: number) => Math.round(n * 10) / 10;
+  if (kind === "apple") return "<circle class='" + cls + "' r='" + f(r) + "'/>";
+  if (kind === "cpu") {
+    const s = r * 0.92;
+    return "<rect class='" + cls + "' x='" + f(-s) + "' y='" + f(-s) + "' width='" + f(2 * s) + "' height='" + f(2 * s) + "' rx='" + f(s * 0.36) + "'/>";
+  }
+  const d = r * 1.08;
+  const pts = kind === "gpu" ? [[0, -d], [d, 0], [0, d], [-d, 0]] : [[0, -d], [d, r], [-d, r]];
+  return "<polygon class='" + cls + "' points='" + pts.map((p) => f(p[0]) + "," + f(p[1])).join(" ") + "'/>";
+}
+
 /**
  * Coordinators as hubs (west to east, three to a row), each machine on a ring around its
  * coordinator at a distance set by the coordinator's round trip to it, spread evenly by region.

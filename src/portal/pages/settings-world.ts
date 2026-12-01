@@ -46,6 +46,7 @@ export const WORLD_VIEW_BROWSER_LIB = [
   `var LABEL_FONT = ${W.LABEL_FONT}, SMALL_FONT = ${W.SMALL_FONT}, RING_FONT = ${W.RING_FONT}, LABEL_CHAR_EM = ${W.LABEL_CHAR_EM}, LABEL_MAX_CHARS = ${W.LABEL_MAX_CHARS}, LABEL_ALL_MAX = ${W.LABEL_ALL_MAX};`,
   `var HUB_R = ${W.HUB_R}, MESH_BAND = ${W.MESH_BAND}, LINE_CLEAR = ${W.LINE_CLEAR}, MIN_STEP = ${W.MIN_STEP};`,
   `var LABEL_DIRS = ${JSON.stringify(W.LABEL_DIRS)};`,
+  `var HARDWARE_KINDS = ${JSON.stringify(W.HARDWARE_KINDS)};`,
   ...[
     W.lanMs,
     W.estimateMs,
@@ -64,6 +65,8 @@ export const WORLD_VIEW_BROWSER_LIB = [
     W.ringRadius,
     W.lanDistance,
     W.nodeRadius,
+    W.hardwareKind,
+    W.kindShapeSvg,
     W.worldLayout,
     W.shortMachineName,
     W.mapLabelText,
@@ -145,11 +148,14 @@ export const WORLD_RENDER_SCRIPT = `
     var SORTS = [["latency", "Nearest"], ["region", "Region"], ["model", "Model"], ["status", "Status"]];
     function wvStatusText(st) { return st === "busy" ? "Busy" : st === "idle" ? "Idle" : "Not seen lately"; }
     function wvPlural(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+    function wvKindOf(a) { return hardwareKind(a.computeClass, a.os); }
+    function wvKindText(k) { var e = HARDWARE_KINDS.find(function (x) { return x[0] === k; }); return e ? e[1] : "CPU"; }
+    function wvKindMark(k) { return "<svg class='wv-kmark k-" + k + "' viewBox='-6 -6 12 12' width='10' height='10' aria-hidden='true'>" + kindShapeSvg(k, 4.6, "wv-shape") + "</svg>"; }
     function wvNodeLabel(r) {
       var a = r.agent;
       var who = a.mine ? "Your machine " + displayName(a) : "Machine " + a.label;
       var lat = r.estimateMs === null ? "latency unknown" : "about " + r.estimateMs + " ms from you";
-      return who + ", " + wvStatusText(a.status).toLowerCase() + ", " + regionText(a) + ", " + wvPlural(a.models.length, "model") + ", " + lat;
+      return who + ", " + wvKindText(wvKindOf(a)) + ", " + wvStatusText(a.status).toLowerCase() + ", " + regionText(a) + ", " + wvPlural(a.models.length, "model") + ", " + lat;
     }
     function wvCoordName(view, id) {
       var c = view.coordinators.find(function (x) { return x.id === id; });
@@ -246,9 +252,9 @@ export const WORLD_RENDER_SCRIPT = `
         var a = node.row.agent;
         var lbl = L.labels[i];
         var sel = s.selectedId === a.id;
-        out.push("<g data-node='" + escapeHtml(a.id) + "' data-index='" + i + "' class='wv-node st-" + escapeHtml(a.status) + (a.mine ? " mine" : "") + (sel ? " selected" : "") +
+        out.push("<g data-node='" + escapeHtml(a.id) + "' data-index='" + i + "' class='wv-node st-" + escapeHtml(a.status) + " k-" + wvKindOf(a) + (a.mine ? " mine" : "") + (sel ? " selected" : "") +
           "' transform='translate(" + node.x + " " + node.y + ")' role='button' tabindex='" + (i === focus ? "0" : "-1") + "' aria-pressed='" + sel + "' aria-label='" + escapeHtml(wvNodeLabel(node.row)) + "'>" +
-          "<title>" + escapeHtml(lbl.full) + "</title><circle r='" + node.r + "'/>" + (a.mine ? "<circle class='wv-mine-ring' r='" + (node.r + 4) + "'/>" : "") +
+          "<title>" + escapeHtml(lbl.full) + "</title>" + kindShapeSvg(wvKindOf(a), node.r, "wv-shape") + (a.mine ? "<circle class='wv-mine-ring' r='" + (node.r + 4) + "'/>" : "") +
           (path.machines.indexOf(a.id) >= 0 ? "<circle class='wv-serving-ring' r='" + (node.r + (a.mine ? 8 : 5)) + "'/>" : "") +
           "</g>");
       });
@@ -277,7 +283,8 @@ export const WORLD_RENDER_SCRIPT = `
       out.push("</svg>");
       out.push("<p class='wv-vh' id='wvActivity'>" + escapeHtml(activitySummary(view)) + "</p>");
       out.push("<div class='wv-legend' aria-hidden='true'>" + (still ? "<span class='wv-live'><i class='wv-dot idle'></i>Live</span>" : "") +
-        "<span><i class='wv-dot idle'></i>Idle</span><span><i class='wv-dot busy'></i>Busy</span><span><i class='wv-dot stale'></i>Not seen lately</span><span><i class='wv-dot mine'></i>Yours</span>" +
+        HARDWARE_KINDS.map(function (k) { return "<span>" + wvKindMark(k[0]) + k[1] + "</span>"; }).join("") +
+        "<span><i class='wv-dot busy'></i>Busy</span><span><i class='wv-dot stale'></i>Not seen lately</span><span><i class='wv-dot mine'></i>Yours</span>" +
         "<span><i class='wv-dot pulse'></i>" + (still ? "Thicker line: more calls" : "Moving dots: calls in flight") + "</span><span><i class='wv-dot path'></i>Your request</span>" +
         "<span>Distance from a coordinator: its round trip to the machine. Size: model slots.</span></div>");
       return out.join("");
@@ -301,7 +308,7 @@ export const WORLD_RENDER_SCRIPT = `
         "<dl>" +
         "<dt>Latency to you</dt><dd>" + escapeHtml(formatMs(row.estimateMs, true)) + " <span class='muted'>estimate</span></dd>" +
         "<dt>Region</dt><dd>" + escapeHtml(regionText(a) + (a.continent ? " · " + continentName(a.continent) : "")) + "</dd>" +
-        "<dt>Class</dt><dd>" + escapeHtml(a.computeClass + (a.tier ? " · " + a.tier : "") + (a.vramGb ? " · " + a.vramGb + " GB" : "")) + "</dd>" +
+        "<dt>Class</dt><dd>" + wvKindMark(wvKindOf(a)) + " " + escapeHtml(wvKindText(wvKindOf(a)) + " · " + a.computeClass + (a.tier ? " · " + a.tier : "") + (a.vramGb ? " · " + a.vramGb + " GB" : "")) + "</dd>" +
         "<dt>Load</dt><dd>" + a.slotsUsed + " of " + wvPlural(a.slots, "slot") + " in use</dd>" +
         "<dt>Coordinator</dt><dd>" + escapeHtml(wvCoordName(view, a.coordinatorId) + " · " + formatMs(a.rttMs)) + "</dd>" +
         "<dt>Models</dt><dd class='wv-models'>" + wvChips(a, a.models.length) + "</dd>" +
@@ -320,7 +327,7 @@ export const WORLD_RENDER_SCRIPT = `
           (a.mine ? "<span class='wv-pill yours'>Yours</span>" : "") +
           "<span class='wv-lat near-" + nearness(r.estimateMs) + "' title='Estimated: your round trip to its coordinator plus the coordinator&#39;s to the machine'>" + escapeHtml(formatMs(r.estimateMs, true)) + "</span></div>" +
           "<div class='wv-wmeta'><span>" + wvStatusText(a.status) + " · " + a.slotsUsed + "/" + a.slots + " slots</span><span>" + escapeHtml(regionText(a)) + "</span>" +
-          "<span>" + escapeHtml(a.computeClass + (a.tier ? " · " + a.tier : "")) + "</span><span>via " + escapeHtml(c ? c.region || hostOf(c.url) : "") + "</span></div>" +
+          "<span>" + wvKindMark(wvKindOf(a)) + " " + escapeHtml(wvKindText(wvKindOf(a)) + (a.tier ? " · " + a.tier : "")) + "</span><span>via " + escapeHtml(c ? c.region || hostOf(c.url) : "") + "</span></div>" +
           "<div class='wv-models'>" + wvChips(a, 4) + "</div></li>";
       }).join("") + "</ul>";
     }
@@ -414,20 +421,25 @@ export function worldPageContent(): string {
       .wv-hub-region { fill: var(--on-accent); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
       .wv-hub-host { fill: var(--text); font-size: 11px; font-weight: 500; }
       .wv-node { cursor: pointer; outline: none; }
-      .wv-node circle { stroke: var(--bg-surface); stroke-width: 1.5; }
-      .wv-node.st-idle circle { fill: var(--green); }
-      .wv-node.st-busy circle { fill: var(--yellow); }
-      .wv-node.st-stale circle { fill: var(--muted); }
+      /* Machines by hardware kind: colour (--hw-*) and shape (square CPU, diamond GPU, circle Apple
+         silicon, triangle hosted API); a yellow edge while busy, faded when not seen lately. */
+      .wv-shape { stroke: var(--bg-surface); stroke-width: 1.5; fill: var(--hw-cpu); }
+      .k-gpu .wv-shape, .k-api .wv-shape { fill: var(--hw-gpu); }
+      .k-apple .wv-shape { fill: var(--hw-apple); }
+      .wv-node.st-busy .wv-shape { stroke: var(--yellow); stroke-width: 2.5; }
+      .wv-node.st-stale .wv-shape { fill-opacity: 0.35; }
       .wv-node .wv-mine-ring { fill: none; stroke: var(--text); stroke-width: 2; }
-      .wv-node.selected circle:first-child, .wv-node:focus-visible circle:first-child { stroke: var(--text); stroke-width: 3; }
-      .wv-node:focus-visible circle:first-child { stroke: var(--focus-ring); }
+      .wv-node.selected .wv-shape, .wv-node:focus-visible .wv-shape { stroke: var(--text); stroke-width: 3; }
+      .wv-node:focus-visible .wv-shape { stroke: var(--focus-ring); }
+      .wv-kmark { flex: none; overflow: visible; }
+      .wv-kmark .wv-shape { stroke: none; }
       .wv-you circle { fill: var(--text); stroke: var(--bg-surface); stroke-width: 3; }
       .wv-you-label { fill: var(--text); font-size: 11px; font-weight: 600; }
       .wv-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 8px 2px; font-size: var(--fs-2xs); color: var(--text-secondary); }
       .wv-legend span { display: inline-flex; align-items: center; gap: 5px; }
       .wv-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
       .wv-dot.idle { background: var(--green); }
-      .wv-dot.busy { background: var(--yellow); }
+      .wv-dot.busy { background: none; box-shadow: inset 0 0 0 2px var(--yellow); }
       .wv-dot.mine { background: none; box-shadow: inset 0 0 0 2px var(--text); }
       .wv-dot.pulse { width: 6px; height: 6px; background: var(--accent-secondary); }
       .wv-dot.path { width: 14px; height: 3px; border-radius: 2px; background: var(--brand); }

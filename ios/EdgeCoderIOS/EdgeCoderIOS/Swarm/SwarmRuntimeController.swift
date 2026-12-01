@@ -128,7 +128,10 @@ final class SwarmRuntimeController: ObservableObject {
         if let value = UserDefaults.standard.string(forKey: DefaultsKey.coordinatorURL), !value.isEmpty {
             // Migrate away from defunct coordinator URLs that no longer resolve.
             let defunct = [
-                "control.edgecoder.io"
+                "control.edgecoder.io",
+                // The retired SIN and JNB test coordinators (shut down; never reach them again).
+                "edgecoder-coord-sin",
+                "edgecoder-coord3-jnb"
             ]
             // The same coordinators under their public names (same tokens, nothing to re-enroll).
             let publicNames = [
@@ -290,6 +293,7 @@ final class SwarmRuntimeController: ObservableObject {
                 headers: ["Authorization": "Bearer \(registrationToken)"]
             )
             guard let url = payload.coordinatorUrl, !url.isEmpty else {
+                discoveredCoordinators = []
                 statusText = "No coordinator is available right now; keeping \(selectedCoordinatorURL)."
                 appendEvent("Coordinator discovery: \(payload.reason ?? "none offered").")
                 return
@@ -311,6 +315,7 @@ final class SwarmRuntimeController: ObservableObject {
             if !registrationToken.isEmpty { await discoverCoordinators(retried: true) }
         } catch {
             statusText = "Coordinator discovery failed: \(error.localizedDescription)"
+            discoveredCoordinators = []
             appendEvent(statusText)
         }
     }

@@ -17,6 +17,9 @@ struct PortalMachine: Decodable, Equatable {
     /// the network and kept for you only (too big to share).
     var networkModels: [String]? = nil
     var ownerModels: [String]? = nil
+    /// Newer coordinators: cpu, apple, gpu, gpu.dc, or cloud (a hosted-API host), and its OS.
+    var computeClass: String? = nil
+    var os: String? = nil
 }
 
 /// The machine's own report (agent-supplied).
@@ -43,12 +46,31 @@ struct MachineRow: Equatable, Identifiable {
     let model: String?
     /// nil when the bots list wasn't available.
     let botCount: Int?
+    /// What it computes on ("Hosted API" for a cloud host on a provider's API key); nil when no
+    /// coordinator has reported it.
+    var kind: HardwareKind? = nil
+    /// The device running this app.
+    var isThisDevice = false
+    /// False only for this device when it isn't one of the account's machines (see `thisDeviceNote`).
+    var onAccount = true
+    /// This device only: it holds a hosting registration, for an account it isn't listed in.
+    var enrolledElsewhere = false
+}
+
+/// The device running the app, as the Machines tab lists it.
+struct ThisDevice: Equatable {
+    /// Its hosting agent id (SwarmRuntimeController.agentId).
+    let agentId: String
+    /// The device's own name ("Cody's iPhone").
+    let name: String
+    /// It holds a hosting registration (a token from POST /nodes/enroll).
+    let enrolled: Bool
 }
 
 enum MachinesDirectory {
     /// The machines list, named and counted from the bots list (GET /portal/api/bots) when it has
     /// them: online first, then by name.
-    static func rows(machines: MachinesListResponse, bots: BotsListResponse?) -> [MachineRow] {
+    static func rows(machines: MachinesListResponse, bots: BotsListResponse?, thisDevice: ThisDevice? = nil) -> [MachineRow] {
         var names: [String: String] = [:]
         for t in bots?.targets ?? [] { names[t.agentId] = t.machineName }
         for m in bots?.machines ?? [] { names[m.agentId] = m.machineName }
@@ -56,21 +78,42 @@ enum MachinesDirectory {
         var counts: [String: Int] = [:]
         for b in bots?.bots ?? [] { if let a = b.machine?.agentId { counts[a, default: 0] += 1 } }
 
-        let rows = machines.machines.map { m -> MachineRow in
-            let name = names[m.agentId].flatMap { $0.isEmpty ? nil : $0 } ?? m.agentId
+        var rows = machines.machines.map { m -> MachineRow in
+            let isThis = thisDevice.map { $0.agentId == m.agentId } ?? false
+            let fallback = isThis ? thisDevice!.name : m.agentId
+            let name = names[m.agentId].flatMap { $0.isEmpty ? nil : $0 } ?? fallback
             let online = (m.connected ?? false) || (botMachines[m.agentId]?.online ?? false)
             let seen = [m.lastSeenMs, m.stateAtMs, m.state?.reportedAtMs, botMachines[m.agentId]?.reportedAtMs].compactMap { $0 }.max()
             let model = m.state?.activeModel.flatMap { $0.isEmpty ? nil : $0 }
+            var kind: HardwareKind? = m.computeClass.map { HardwareKind.of(computeClass: $0, os: m.os) }
+            if kind == nil && (isThis || m.os?.lowercased() == "ios") { kind = .apple }
             return MachineRow(agentId: m.agentId, name: name, online: online, lastSeenMs: seen, model: model,
-                              botCount: bots == nil ? nil : counts[m.agentId, default: 0])
+                              botCount: bots == nil ? nil : counts[m.agentId, default: 0], kind: kind, isThisDevice: isThis)
         }
-        return rows.sorted { ($0.online ? 0 : 1, $0.name.lowercased()) < ($1.online ? 0 : 1, $1.name.lowercased()) }
+        // This device even when it isn't one of the account's machines: said plainly, never listed as one.
+        if let d = thisDevice, !d.agentId.isEmpty, !rows.contains(where: { $0.isThisDevice }) {
+            rows.append(MachineRow(agentId: d.agentId, name: d.name, online: false, lastSeenMs: nil, model: nil, botCount: nil,
+                                   kind: .apple, isThisDevice: true, onAccount: false, enrolledElsewhere: d.enrolled))
+        }
+        // This device first, then online, then by name.
+        return rows.sorted {
+            ($0.isThisDevice ? 0 : 1, $0.online ? 0 : 1, $0.name.lowercased()) < ($1.isThisDevice ? 0 : 1, $1.online ? 0 : 1, $1.name.lowercased())
+        }
+    }
+
+    /// Why this device isn't in the account's list, in one line; nil when it is.
+    static func thisDeviceNote(_ row: MachineRow) -> String? {
+        guard row.isThisDevice, !row.onAccount else { return nil }
+        return row.enrolledElsewhere
+            ? "Set up for hosting on another account you signed in with."
+            : "Not set up for hosting yet."
     }
 
     static let emptyMessage = "No machines yet. Add one from the EdgeCoder desktop app or a Linux/GPU server — see edgecoder.io/docs"
 
     /// "Online", or "Last seen 5 min ago" / "Not connected yet" (never "Offline").
     static func status(_ row: MachineRow, now: Date = Date()) -> String {
+        if row.isThisDevice && !row.onAccount { return "Not on this account" }
         if row.online { return "Online" }
         guard let ms = row.lastSeenMs, ms > 0 else { return "Not connected yet" }
         return "Last seen \(ago(ms: ms, now: now))"

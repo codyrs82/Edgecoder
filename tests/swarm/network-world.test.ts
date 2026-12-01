@@ -351,6 +351,32 @@ describe("outside coordinators (signature-only peers on Fly sin and Azure jnb)",
     resetPeerSeen();
   });
 
+  it("drops at once a peer that never answered since start and failed a probe (no 30 minutes after each restart)", async () => {
+    resetPeerSeen();
+    const t0 = Date.now();
+    expect(peerAlive("coord-retired", t0)).toBe(true);
+    setPeerProbeFetch(async () => {
+      throw new Error("ENOTFOUND");
+    });
+    try {
+      expect(await probePeer({ peerId: "coord-retired", url: "https://retired.example" })).toBeNull();
+      expect(peerAlive("coord-retired", Date.now())).toBe(false);
+      // A peer that answered before keeps the 30-minute grace through one failed probe.
+      setPeerProbeFetch(async () => ({ status: 200, json: { peerId: "coord-live" } }));
+      expect(await probePeer({ peerId: "coord-live", url: "https://live.example" })).not.toBeNull();
+      setPeerProbeFetch(async () => ({ status: 503, json: null }));
+      expect(await probePeer({ peerId: "coord-live", url: "https://live.example" })).toBeNull();
+      expect(peerAlive("coord-live", Date.now())).toBe(true);
+      // The retired one answers again: back on the map.
+      setPeerProbeFetch(async () => ({ status: 200, json: { peerId: "coord-retired" } }));
+      expect(await probePeer({ peerId: "coord-retired", url: "https://retired.example" })).not.toBeNull();
+      expect(peerAlive("coord-retired", Date.now())).toBe(true);
+    } finally {
+      setPeerProbeFetch(null);
+      resetPeerSeen();
+    }
+  });
+
   it("marks your machine as yours on an outside coordinator, by its owner tag", () => {
     const self = world("coord-us", "https://coordinator.example", [facts("someone-else", { ownerAccountId: "acct-other" })]);
     const outside = world("coord-jnb-azure", "https://jnb.example", [facts("maw-mb-02", { ownerAccountId: "acct-maw", os: "linux", region: "jnb", countryCode: "ZA" })]);

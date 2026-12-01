@@ -19,6 +19,7 @@ import { verifiedAccountOf } from "../agent-accounts.js";
 import { agentCapabilities } from "../agent-state.js";
 import { ownerOnlyModels, routableModels } from "../../model-catalog.js";
 import { agentMemory } from "../memory-admission.js";
+import { effectiveHardware } from "../economy.js";
 import { acceptModelControlReport, machineView, sendModelControlCommand } from "../model-control.js";
 
 const accountId = z.string().min(1).max(160).regex(/^acct-[A-Za-z0-9_-]+$/);
@@ -110,6 +111,10 @@ export function registerModelControlRoutes(app: CoordinatorApp): void {
         ...(mem ? { memory: { budgetBytes: mem.budgetBytes, ownerModels: mem.ownerModels ?? [], models: mem.models.map((m) => ({ name: m.name, bytes: m.bytes })) } } : {}),
         // The agent's software version from its last /register (release installs report their tag).
         version: typeof cap?.version === "string" && cap.version !== "mesh-peer" ? cap.version.slice(0, 40) : null,
+        // What it computes on (cpu, apple, gpu, gpu.dc; cloud for a hosted-API host) and its OS,
+        // so the apps can tell a Mac, an iPhone, a GPU server and a hosted API apart.
+        computeClass: (cap ? effectiveHardware(agentId, cap)?.computeClass ?? cap.computeClass : null) ?? null,
+        os: typeof cap?.os === "string" ? cap.os.slice(0, 32) : null,
         coordinatorId: identity.peerId
       });
     }

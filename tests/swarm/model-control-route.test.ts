@@ -137,6 +137,9 @@ describe("only the owning account can control a machine", () => {
     expect(res.json().machines.map((m: any) => m.agentId)).toEqual([mine.peerId]);
     // What a target "mine" call could run there (the portal's web chat Auto reads it): nothing reported yet.
     expect(res.json().machines[0].models).toEqual([]);
+    // Its class and OS go out with it (null until it has registered here), for the apps' Machines lists.
+    expect(res.json().machines[0]).toHaveProperty("computeClass");
+    expect(res.json().machines[0]).toHaveProperty("os");
   });
 });
 

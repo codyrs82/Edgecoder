@@ -357,3 +357,24 @@ describe("four coordinators: two outside ones (Fly sin, Azure jnb) peered by sig
     expect(lib.hubBadge({ region: "jnb", country: "ZA" })).toBe("JNB");
   });
 });
+
+describe("hardware kinds on the map (CPU, GPU, Apple silicon, Hosted API)", () => {
+  it("come from the compute class, with an iPhone as Apple silicon", () => {
+    const cases: Array<[string | null, string | null, W.HardwareKind]> = [
+      ["cpu", "linux", "cpu"], ["cpu.std", null, "cpu"], ["gpu", null, "gpu"], ["gpu.dc", null, "gpu"], ["gpu.c24", null, "gpu"],
+      ["apple", "macos", "apple"], ["apple.m.hi", null, "apple"], ["gpu-apple", null, "apple"], ["cloud", "linux", "api"],
+      ["cpu", "ios", "apple"], [null, null, "cpu"]
+    ];
+    for (const [cls, os, kind] of cases) expect(W.hardwareKind(cls, os), `${cls}/${os}`).toBe(kind);
+    expect(W.HARDWARE_KINDS.map((k) => k[1])).toEqual(["CPU", "GPU", "Apple silicon", "Hosted API"]);
+  });
+
+  it("each kind has its own shape, so the map never relies on colour alone", () => {
+    const tags = W.HARDWARE_KINDS.map(([k]) => W.kindShapeSvg(k, 6, "s"));
+    expect(tags[0]).toMatch(/^<rect /);
+    expect(tags[1]).toMatch(/^<polygon /);
+    expect(tags[2]).toMatch(/^<circle /);
+    expect(tags[3]).toMatch(/^<polygon /);
+    expect(new Set(tags).size).toBe(4);
+  });
+});
