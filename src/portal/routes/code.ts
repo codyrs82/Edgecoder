@@ -327,11 +327,13 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     return reply.code(out.status).send(out.body);
   });
 
-  // The New session pickers (the Mac and iPhone apps): the repositories and branches the account's
-  // GitHub connection can read. Only GitHub is asked, with the account's own token; nothing is kept.
+  // The repository pickers (New session, and every bit's GitHub settings on the web, Mac and
+  // iPhone): the repositories and branches the account's GitHub connection can read. Only GitHub is
+  // asked, with the account's own token; nothing is kept. Bits use them too, so they don't need
+  // cloud sessions to be on.
   async function githubFor(userId: string, reply: FastifyReply): Promise<GithubHttp | null> {
-    if (!deps.codeFailover) {
-      void reply.code(404).send({ error: "cloud_sessions_off", message: "Code in the cloud isn't on for this server." });
+    if (!deps.githubToken) {
+      void reply.code(404).send({ error: "github_off", message: "GitHub isn't set up on this server." });
       return null;
     }
     const token = deps.githubToken ? await deps.githubToken(userId).catch(() => null) : null;

@@ -957,7 +957,7 @@
     {/if}
 
     {#if botForm}
-      <BotForm bot={botForm === "new" ? null : botForm} defaultProject={projectRoot} onClose={() => (botForm = null)} onSaved={botSaved} />
+      <BotForm bot={botForm === "new" ? null : botForm} defaultProject={projectRoot} onClose={() => (botForm = null)} onSaved={botSaved} onConnectGitHub={() => { botForm = null; openSettings("integrations"); }} />
     {/if}
 
     {#if settingsOpen}

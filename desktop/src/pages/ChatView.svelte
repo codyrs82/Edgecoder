@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { chatSpend } from "../lib/chat-spend";
   import { NO_VISION, attachmentLabel, attachmentsText, type AttachmentPayload } from "../lib/attachments";
   import { applyAgentEvent, markApproval } from "../lib/agent-events";
   import { setBusy as setRestartBusy, clearBusy as clearRestartBusy } from "../lib/auto-restart";
@@ -455,11 +456,14 @@
             "chat",
             attachments,
             useWeb,
+            undefined,
+            undefined,
+            chatSpend(conversation.title),
           );
         } else {
           if (inlineText !== text) apiMessages[apiMessages.length - 1] = { role: "user", content: inlineText };
           try {
-            await streamIdeWebChat(apiMessages, onEvent, abortController.signal, get(computeChoice));
+            await streamIdeWebChat(apiMessages, onEvent, abortController.signal, get(computeChoice), { chatId: conversation.id, ...chatSpend(conversation.title) });
           } catch (err) {
             // Web wasn't offered for this reply after all (no cSats since the last check): answer without it.
             if (!(err instanceof WebOffError)) throw err;

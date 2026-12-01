@@ -16,6 +16,7 @@ import type { RoutingHints } from "../../inference-api/job-descriptor.js";
 import type { CoordinatorChoice } from "../../common/coordinator-choice.js";
 import { normalizeComputeClass } from "../../economy/compute-classes.js";
 import { cleanCacheKey } from "../../common/prompt-cache-key.js";
+import { cleanSpendOrigin, type SpendOrigin } from "../../common/spend-origin.js";
 
 /** Routing hints without the client's raw session id (a cache key stands in for it). */
 function withoutSessionId(h: RoutingHints): RoutingHints {
@@ -201,6 +202,8 @@ export interface NetworkTarget {
    * coordinator sends the call to the host that served its previous call when that host is ready.
    */
   cacheKey?: string;
+  /** What spent it (src/common/spend-origin.ts): kept on the buyer's own usage record for the Wallet's Activity. */
+  origin?: SpendOrigin;
 }
 
 /**
@@ -355,6 +358,7 @@ async function* streamSubmitted(
   signal?: AbortSignal,
 ): AsyncGenerator<CompletionPiece> {
   const cacheKey = cleanCacheKey(req.cacheKey);
+  const origin = cleanSpendOrigin(req.origin);
   const submitBody = {
     taskId,
     submitterAccountId: d.agentId,
@@ -381,6 +385,7 @@ async function* streamSubmitted(
     ...(req.redirected && !req.target && !req.reservationId ? { redirected: true } : {}),
     ...(req.coordinatorChoice ? { coordinatorChoice: req.coordinatorChoice } : {}),
     ...(cacheKey ? { cacheKey } : {}),
+    ...(origin ? { origin } : {}),
   };
   // A draining coordinator that names a peer: a caller that allows redirects goes there now (#524 test 6).
   const sub = await submitRetryingDrain(d, submitBody, signal, undefined, Boolean(req.routeRedirect), Boolean(req.drainFailover));
@@ -495,8 +500,12 @@ export interface ComputeOverview {
   account?: {
     accountId: string;
     cSats: number;
+    /** Plans (newer coordinators): plan cSats (spent first, lapse) and bought cSats; cSats is their total. */
+    planCSats?: number;
+    boughtCSats?: number;
+    nextPlanExpiry?: { atMs: number; credits: number } | null;
     earnedSats: number;
-    recent: Array<{ type: string; cSats: number; reason: string; taskId?: string; atMs: number }>;
+    recent: Array<{ type: string; cSats: number; reason: string; taskId?: string; atMs: number; bucket?: "plan"; expiresAtMs?: number }>;
     machines?: Array<{ agentId: string; online: boolean; lastSeenMs: number; computeClass: string; tier: string | null; activeModel: string | null; models: string[]; reservedUntilMs: number | null }>;
     networkAgents?: number;
     coordinator?: { peerId: string; url: string };

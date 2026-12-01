@@ -16,6 +16,7 @@
  * that fails says so in the conversation.
  */
 
+import { cleanSpendOrigin } from "../../common/spend-origin.js";
 import { randomUUID } from "node:crypto";
 import { backendChat, runAgentLoop, type ChatMessage } from "../../apps/ide/agent-loop.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
@@ -74,6 +75,8 @@ export interface CloudRunnerDeps {
   web?: CloudWeb | null;
   /** GitHub client for a token (tests: a fake). */
   github?: (token: string) => GithubHttp;
+  /** The account's GitHub connection: what a bit without its own (older, per-bit) token uses. */
+  accountGithubToken?: (userId: string) => Promise<string | null>;
   limits?: Partial<CloudRunnerLimits>;
   now?: () => number;
   log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
@@ -208,6 +211,15 @@ export class CloudBotRunner {
     return queued;
   }
 
+  /** The bit's GitHub token: its own sealed one (bits made before the account connection), else the account's connection. */
+  private async githubToken(bot: CloudBot): Promise<string | null> {
+    if (bot.hasGithubToken && this.d.secrets.enabled) {
+      const own = this.d.secrets.decrypt(await this.d.store.getGithubTokenSealed(bot.id), bot.id);
+      if (own) return own;
+    }
+    return this.d.accountGithubToken ? await this.d.accountGithubToken(bot.userId).catch(() => null) : null;
+  }
+
   /** Due GitHub polls: new events for each bot's triggers start a run (deduped by event id). */
   async pollTick(): Promise<number> {
     const nowMs = this.now();
@@ -216,7 +228,7 @@ export class CloudBotRunner {
     for (const bot of due) {
       const gh = bot.config.github;
       if (!gh || !gh.triggers.some((t) => t.enabled)) continue;
-      const token = this.d.secrets.decrypt(await this.d.store.getGithubTokenSealed(bot.id), bot.id);
+      const token = await this.githubToken(bot);
       if (!token) continue;
       const prev = (await this.d.store.getGithubState(bot.id)) ?? {};
       try {
@@ -306,6 +318,7 @@ export class CloudBotRunner {
           web = new WebToolSession({
             call,
             signal: ac.signal,
+            origin: cleanSpendOrigin({ kind: "bit", id: bot.id, title: bot.name }),
             allow: overBudget,
             emit: (e) => {
               if (e.type === "web") spent += e.addedCSats;
@@ -314,8 +327,8 @@ export class CloudBotRunner {
           });
         }
       }
-      if (bot.config.github && bot.hasGithubToken && this.d.secrets.enabled) {
-        const token = this.d.secrets.decrypt(await this.d.store.getGithubTokenSealed(bot.id), bot.id);
+      if (bot.config.github) {
+        const token = await this.githubToken(bot);
         if (token) gh = new GithubTools((this.d.github ?? githubHttp)(token), bot.config.github.repo, bot.config.failover ? { branchPrefix: "edgecoder/cloud/" } : {});
       }
       const opened = await this.d.inference.open({ userId: bot.userId, compute: bot.compute, signal: ac.signal, maxCSats: () => Math.max(0, budgetLeft()) });
@@ -362,7 +375,7 @@ export class CloudBotRunner {
       };
 
       await runAgentLoop({
-        chat: backendChat(backend, undefined, ac.signal, { cacheKey: promptCacheKey("cloud-bit", bot.id) }),
+        chat: backendChat(backend, undefined, ac.signal, { cacheKey: promptCacheKey("cloud-bit", bot.id), origin: cleanSpendOrigin({ kind: "bit", id: bot.id, title: bot.name }) }),
         systemPrompt: () => cloudSystemPrompt(bot, { web: !!web, github: gh?.repo ?? null }),
         messages: modelHistory(items) as ChatMessage[],
         sendEvent: (e) => {

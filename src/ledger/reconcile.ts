@@ -44,7 +44,7 @@ import { jobCostMsat, splitJobCost } from "../economy/job-pricing.js";
 
 export interface ReconcileInput {
   /** Per account: earned and spent credits (NUMERIC sums as strings or numbers) and row count. */
-  balances: Array<{ accountId: string; earned: string | number; spent: string | number; rows: number }>;
+  balances: Array<{ accountId: string; earned: string | number; spent: string | number; rows: number; plan?: string | number }>;
   /** compute_contribution_reports. */
   reports: Array<{ reportId: string; accountId: string; taskId: string }>;
   /** stats_ledger_records with event_type = earnings_accrual. */
@@ -73,6 +73,7 @@ export interface ReconcileInput {
 
 export type DiscrepancyKind =
   | "negative_balance"
+  | "plan_bucket_out_of_range"
   | "earnings_projection_mismatch"
   | "accrual_missing_ledger_record"
   | "duplicate_accrual_record"
@@ -136,6 +137,11 @@ export function reconcileLedger(input: ReconcileInput, opts: { maxDiscrepancies?
   for (const b of input.balances) {
     const balance = micro(b.earned) - micro(b.spent);
     if (balance < 0) flag({ kind: "negative_balance", accountId: b.accountId, detail: { balance: balance / 1e6, earned: Number(b.earned), spent: Number(b.spent) } });
+    // Plans (src/db/plan-ledger.ts): the plan part of a balance is never below 0 nor above the balance.
+    if (b.plan !== undefined) {
+      const plan = micro(b.plan);
+      if (plan < 0 || plan > Math.max(0, balance)) flag({ kind: "plan_bucket_out_of_range", accountId: b.accountId, detail: { plan: plan / 1e6, balance: balance / 1e6 } });
+    }
   }
 
   // ── Accrual records by report id ──

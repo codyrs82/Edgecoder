@@ -67,6 +67,7 @@ import {
 } from "../economy.js";
 import { registerRestrictedRoutes } from "./restricted.js";
 import { servedBy } from "../served-by-route.js";
+import { spendOriginSchema } from "../../../common/spend-origin.js";
 import { isFrontierModelId } from "../../../inference-api/frontier-models.js";
 import { taskIdInUse, pricingInFlight, settleTaskIfDone, refundTaskSubmit, LATE_RESULT_GRACE_MS, reclaimLateInferenceResult } from "../results.js";
 import { registerInferenceCancelRoute, requesterCancelled } from "../inference-cancel.js";
@@ -887,6 +888,12 @@ const inferenceSubmitSchema = z.object({
    * of its id, src/common/prompt-cache-key.ts), so its next call can go to the host holding its prefix.
    */
   cacheKey: z.string().regex(PROMPT_CACHE_KEY_RE).optional(),
+  /**
+   * What spent it (src/common/spend-origin.ts): the buyer's chat, session, Bit, API key or helper,
+   * kept on the buyer's own usage record for the Wallet's Activity. Never put on the subtask, never
+   * logged, never sent to a host or a peer.
+   */
+  origin: spendOriginSchema.optional(),
 });
 
 /**
@@ -1662,6 +1669,7 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     usagePending.set(body.taskId, {
       id: body.taskId, accountId, atMs: Date.now(), kind: "inference", placement: reservationId ? "reserved" : onlyAccountId ? "mine" : "network",
       model: body.model, ...(taskClass !== "any" ? { computeClass: taskClass } : {}), ok: false, durationMs: 0, costMsat: 0, ...(body.source ? { source: body.source } : {}),
+      ...(body.origin ? { origin: body.origin } : {}),
       ...(routed ? { routing: routed.summary.line.slice(0, 300) } : {}),
     });
     const marketBid = billed ? orderBook.postBid(body.taskId, taskClass, resolved.msatPerCredit, MARKET_DEFAULT_BID_PREMIUM_BPS, Date.now(), {}) : undefined;

@@ -201,13 +201,15 @@ export async function openIntentCountFor(accountId: string, nowMs = Date.now()):
 export const purchaseSignals = new PurchaseSignals();
 
 /** A Lightning invoice that buys cSats for an account: 1 cSat per sat, after the coordinator fee. */
-export async function createPaymentIntent(accountId: string, amountSats: number, walletType: WalletType = "lightning"): Promise<PaymentIntent> {
-  const { feeSats, netSats } = computeIntentFee(amountSats, COORDINATOR_FEE_BPS);
+export async function createPaymentIntent(accountId: string, amountSats: number, walletType: WalletType = "lightning", opts: { plan?: boolean } = {}): Promise<PaymentIntent> {
+  // A plan invoice (src/portal/plans/): no purchase fee and no cSats quoted, so settling it credits
+  // nothing by itself; the plan's allowances are granted against it (/account/plan/grant).
+  const { feeSats, netSats } = opts.plan ? { feeSats: 0, netSats: amountSats } : computeIntentFee(amountSats, COORDINATOR_FEE_BPS);
   let invoice: Awaited<ReturnType<typeof lightningProvider.createInvoice>>;
   try {
     invoice = await lightningProvider.createInvoice({
       amountSats,
-      memo: `edgecoder_credits:${accountId}`,
+      memo: opts.plan ? `edgecoder_plan:${accountId}` : `edgecoder_credits:${accountId}`,
       expiresInSeconds: Math.floor(PAYMENT_INTENT_TTL_MS / 1000)
     });
   } catch (error) {
@@ -224,11 +226,11 @@ export async function createPaymentIntent(accountId: string, amountSats: number,
     invoiceRef: invoice.invoiceRef,
     paymentHash: invoice.paymentHash,
     amountSats,
-    coordinatorFeeBps: COORDINATOR_FEE_BPS,
+    coordinatorFeeBps: opts.plan ? 0 : COORDINATOR_FEE_BPS,
     coordinatorFeeSats: feeSats,
     netSats,
-    // 1 cSat = 1 sat of prepaid compute: the net sats, after the coordinator fee.
-    quotedCredits: netSats,
+    // 1 cSat = 1 sat of prepaid compute: the net sats, after the coordinator fee. A plan: none.
+    quotedCredits: opts.plan ? 0 : netSats,
     status: "created",
     createdAtMs: Date.now()
   };

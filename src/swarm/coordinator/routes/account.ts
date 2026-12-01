@@ -6,11 +6,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { activityItems, spendByCategory, usageWindowStart, type ActivityItem, type LedgerRow } from "../../../economy/activity-items.js";
 import {
   accruePricedJob,
+  creditBuckets,
   creditEngine,
   earnedMsat,
-  grantCreditsIdempotent,
+  grantRefundIdempotent,
   rewardAccountForAgent,
   spendCredits
 } from "../../../credits/store.js";
@@ -112,7 +114,7 @@ async function endReservation(id: string, reason: ReservationEndReason, atMs = D
       },
       { agentMsat, feeMsat }
     );
-    if ((r.refundMsat ?? 0) > 0) await grantCreditsIdempotent(r.accountId, msatToCSats(r.refundMsat!), `reservation_refund:${r.id}`, `reservation_refund:${r.id}`);
+    if ((r.refundMsat ?? 0) > 0) await grantRefundIdempotent(r.accountId, msatToCSats(r.refundMsat!), `reservation_refund:${r.id}`, `reservation_refund:${r.id}`, r.id);
   } catch (err) {
     app.log.error({ err, reservationId: r.id }, "reservation_settle_failed");
   }
@@ -139,6 +141,13 @@ setInterval(async () => {
   for (const [id, u] of usagePending) if (now - u.atMs > 86_400_000) usagePending.delete(id);
 }, 30_000).unref?.();
 
+/** The Activity list's items; without usage records (a database error) the rows still collapse. */
+async function activityItemsFor(accountId: string, history: LedgerRow[], coordinatorFor: (taskId: string) => string | undefined): Promise<ActivityItem[]> {
+  const since = usageWindowStart(history);
+  const usage = pgStore ? await pgStore.listUsage(accountId, since, 2_000).catch(() => []) : memoryUsage.forAccount(accountId, since);
+  return activityItems({ history, usage, coordinatorFor });
+}
+
 export function registerAccountRoutes(app: CoordinatorApp): void {
   /** The signing agent's owner account: cSats balance, earnings and recent activity (for the app's Compute page). */
   app.post("/account/summary", async (req, reply) => {
@@ -146,11 +155,19 @@ export function registerAccountRoutes(app: CoordinatorApp): void {
     if ("error" in caller) return reply.code(caller.status).send({ error: caller.error });
     const accountId = caller.accountId;
     const balance = pgStore ? await pgStore.creditBalance(accountId) : creditEngine.balance(accountId);
+    // Plans (src/db/plan-ledger.ts): plan cSats (spent first, lapse) and bought cSats; cSats stays the total.
+    const buckets = await creditBuckets(accountId);
     const history = pgStore ? await pgStore.creditHistory(accountId) : creditEngine.history(accountId);
     // Routing-fee rows (an operator's share of the calls its coordinator routed) name that coordinator.
     const routingTasks = [...new Set(history.map((t) => (routingFeeTaskId(t.reason) ? t.relatedTaskId ?? routingFeeTaskId(t.reason)! : null)).filter((x): x is string => !!x))];
     const routedBy = routingTasks.length > 0 && pgStore ? await pgStore.ledgerServiceTaskPeers(routingTasks).catch(() => new Map<string, string>()) : new Map<string, string>();
     const { recent, routingFeeSats } = accountActivity(history, (taskId) => {
+      const peerId = routedBy.get(taskId);
+      return peerId ? coordinatorLabel(peerId, registryTrust.member(peerId)) : undefined;
+    });
+    // One row per thing (activity-items.ts): a call's set-aside and its return as one net cost, with
+    // what spent it, model, class, where and tokens from the account's own usage records.
+    const items = await activityItemsFor(accountId, history, (taskId) => {
       const peerId = routedBy.get(taskId);
       return peerId ? coordinatorLabel(peerId, registryTrust.member(peerId)) : undefined;
     });
@@ -189,18 +206,22 @@ export function registerAccountRoutes(app: CoordinatorApp): void {
       });
     let networkAgents = 0;
     for (const cap of agentCapabilities.values()) if (now - cap.lastSeenMs < 2 * 60_000) networkAgents++;
-    return reply.send({ accountId, cSats: Number(balance.toFixed(3)), earnedSats: Math.floor((await earnedMsat(accountId)) / 1000), routingFeeSats, recent, machines, networkAgents, coordinator: { peerId: identity.peerId, url: COORDINATOR_PUBLIC_URL } });
+    return reply.send({ accountId, cSats: Number(balance.toFixed(3)), planCSats: Number(buckets.plan.toFixed(3)), boughtCSats: Number(buckets.bought.toFixed(3)), nextPlanExpiry: buckets.nextExpiry, earnedSats: Math.floor((await earnedMsat(accountId)) / 1000), routingFeeSats, recent, items, machines, networkAgents, coordinator: { peerId: identity.peerId, url: COORDINATOR_PUBLIC_URL } });
   });
 
   /** Your usage over the last N days: totals, per day, per model / class / source / placement, newest records. */
   app.post("/account/usage", async (req, reply) => {
-    const body = z.object({ accountId: z.string().max(200).optional(), days: z.number().int().min(1).max(90).default(30) }).parse(req.body ?? {});
+    // sinceMs (optional, at most 90 days back): the start of a period (this month, the plan's period) instead of `days`.
+    const body = z.object({ accountId: z.string().max(200).optional(), days: z.number().int().min(1).max(90).default(30), sinceMs: z.number().int().nonnegative().optional() }).parse(req.body ?? {});
     const caller = await callerAccount(req, "/account/usage", body.accountId);
     if ("error" in caller) return reply.code(caller.status).send({ error: caller.error });
     const now = Date.now();
-    const since = now - body.days * 86_400_000;
+    const since = body.sinceMs !== undefined ? Math.max(now - 90 * 86_400_000, Math.min(now, body.sinceMs)) : now - body.days * 86_400_000;
     const records = pgStore ? await pgStore.listUsage(caller.accountId, since) : memoryUsage.forAccount(caller.accountId, since);
-    return reply.send(summarizeUsage(records, since, now));
+    // Where the period's cSats went, by compute class, cloud workspace time and web tools (the Wallet's Usage card).
+    const history = pgStore ? await pgStore.creditHistory(caller.accountId) : creditEngine.history(caller.accountId);
+    const byCategory = spendByCategory({ history, usage: records, sinceMs: since, nowMs: now });
+    return reply.send({ ...summarizeUsage(records, since, now), byCategory });
   });
 
   /** Your leases, and what you could reserve now per class (cheapest agent and how many are free). */

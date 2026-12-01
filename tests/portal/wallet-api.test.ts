@@ -10,6 +10,7 @@ async function fakeCoordinator(opts: { payouts?: boolean } = {}) {
   const co = Fastify();
   const note = (req: any) => seen.push({ method: req.method, path: req.url, body: req.body, token: req.headers["x-portal-service-token"] });
   co.post("/account/summary", async (req) => (note(req), { accountId: (req.body as any).accountId, cSats: 19700, earnedSats: 1234, routingFeeSats: 2.4, recent: [{ type: "earn", cSats: 19700, reason: "credit_purchase:pi-1", atMs: 1 }, { type: "earn", cSats: 2.4, reason: "routing_fee:t1", taskId: "t1", atMs: 2, coordinator: "coord.example.org" }] }));
+  co.post("/account/usage", async (req) => (note(req), { sinceMs: 1, totals: { requests: 3, promptTokens: 10, outputTokens: 5 }, byCategory: { sinceMs: (req.body as any).sinceMs ?? 1, untilMs: 9, totalCSats: 12, categories: [{ key: "gpu", cSats: 9, pct: 75, count: 2 }, { key: "web", cSats: 3, pct: 25, count: 1 }] } }));
   co.get("/inference/models", async (req) => (note(req), { models: [{ model: "qwen3.5:9b", agents: 2, classes: ["gpu"], cSatsPerMTokens: { input: 40, output: 100 } }], classes: { gpu: { label: "GPU", cSatsPerSecondBaseTier: 0.05 } } }));
   co.get("/economy/rates/current", async (req) => (note(req), { epoch: { btcUsd: 100000, createdAtMs: 5 }, stale: false }));
   co.get("/economy/market/book", async (req) => (note(req), { books: [], networkFeeBps: 500, purchaseFeeBps: 150 }));
@@ -166,6 +167,52 @@ describe("wallet top-up rate limit", () => {
     expect(rateLimitFor("/portal/api/wallet/topup", "POST")).toEqual(TOPUP_RATE_LIMIT);
     expect(rateLimitFor("/v1/account/topup", "POST")).toEqual(TOPUP_RATE_LIMIT);
     expect(rateLimitFor("/portal/api/wallet/topup/abc", "GET")).toBeUndefined();
+  });
+});
+
+describe("Activity and Usage (docs/wallet-activity.md)", () => {
+  it("GET /portal/api/wallet/spend: the period's spend by class, from sinceMs or days", async () => {
+    const coord = await fakeCoordinator();
+    const app = await portal(coord.url);
+    const r = await app.inject({ url: "/portal/api/wallet/spend?sinceMs=1000", headers: { cookie: "session" } });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json()).toMatchObject({ sinceMs: 1000, totalCSats: 12, requests: 3, categories: [{ key: "gpu", pct: 75 }, { key: "web", pct: 25 }] });
+    expect(coord.seen.find((s) => s.path === "/account/usage")?.body).toMatchObject({ sinceMs: 1000 });
+    await app.inject({ url: "/portal/api/wallet/spend?days=7", headers: { cookie: "session" } });
+    expect(coord.seen.filter((s) => s.path === "/account/usage").at(-1)?.body).toMatchObject({ days: 7 });
+    expect((await app.inject({ url: "/portal/api/wallet/spend?days=500", headers: { cookie: "session" } })).statusCode).toBe(400);
+    expect((await app.inject({ url: "/portal/api/wallet/spend" })).statusCode).toBe(401);
+    await app.close();
+    await coord.co.close();
+  });
+
+  it("the overview passes the items on (null from older coordinators) and the workspace hour price", () => {
+    const items = [{ id: "task:a", kind: "model_call", cSats: 9.42 }];
+    expect(walletOverviewView({ fallbackNetwork: "bitcoin", overview: { connected: true, account: { cSats: 1, items } }, rates: null, book: null, payouts: null }).items).toEqual(items);
+    expect(walletOverviewView({ fallbackNetwork: "bitcoin", overview: { connected: true, account: { cSats: 1 } }, rates: null, book: null, payouts: null }).items).toBeNull();
+    expect(walletOverviewView({ fallbackNetwork: "bitcoin", overview: null, rates: null, book: null, payouts: null, workspaceCSatsPerHour: 48 }).workspaceCSatsPerHour).toBe(48);
+  });
+
+  it("the page's row helpers: one short line, net amount, details, groups, plan coverage", async () => {
+    const { WALLET_ACTIVITY_LIB } = await import("../../src/portal/pages/wallet-activity-script.js");
+    const f = new Function(`const fmtNum = (n, d) => Number(n).toFixed(d === undefined ? 2 : d).replace(/\\.?0+$/, ""); const activityText = (t) => "row:" + t.reason; ${WALLET_ACTIVITY_LIB}; return { itemTitle, itemSecondary, itemAmount, itemDetail, groupItems, groupLine, planCoverage, fmtHours, usagePeriodStart, originTitle };`)();
+    const call = { kind: "model_call", type: "spend", cSats: 9.421, setAsideCSats: 36.449, returnedCSats: 27.028, model: "qwen3.5:27b", computeClass: "gpu", origin: { kind: "chat", id: "c-1", title: "BTIG proposal" }, basis: "tokens", promptTokens: 1200, outputTokens: 300, atMs: 5 };
+    expect(f.itemTitle(call)).toBe("Model call");
+    expect(f.itemSecondary(call)).toBe("BTIG proposal · qwen3.5:27b · GPU");
+    expect(f.itemAmount(call)).toBe("−9.421");
+    expect(f.itemAmount({ ...call, status: "in_progress" })).toBe("in progress (set aside 36.449)");
+    expect(f.itemDetail(call).map((d: string[]) => d[0])).toEqual(["Used by", "Set aside", "Returned", "Model", "Compute", "Tokens", "Priced"]);
+    expect(f.itemSecondary({ ...call, origin: { kind: "chat", encrypted: true } })).toBe("Encrypted chat · qwen3.5:27b · GPU");
+    expect(f.originTitle({ kind: "helper", title: "write tests", parentTitle: "BTIG proposal" })).toBe("write tests · Helper of BTIG proposal");
+    expect(f.itemTitle({ kind: "entry", reason: "credit_purchase" })).toBe("row:credit_purchase");
+    const groups = f.groupItems([call, { ...call, cSats: 1, atMs: 9 }, { kind: "web_search", type: "spend", cSats: 0.5, atMs: 7, reason: "tool:web_search" }]);
+    expect(f.groupLine(groups.find((g: { key: string }) => g.key === "chat:c-1"))).toBe("BTIG proposal · 2 items · 10.421 cSats");
+    const cover = f.planCoverage(3600, { cpu: { cSatsPerSecondBaseTier: 0.01 }, gpu: { cSatsPerSecondBaseTier: 0.1 } }, 48);
+    expect(cover.map((c: { key: string; hours: number }) => [c.key, c.hours])).toEqual([["cpu", 100], ["gpu", 10], ["workspace", 75]]);
+    expect(f.planCoverage(0, {}, 48)).toEqual([]);
+    const now = new Date(2026, 10, 30, 12).getTime();
+    expect(f.usagePeriodStart(null, now)).toEqual({ sinceMs: new Date(2026, 10, 1).getTime(), label: "This month" });
+    expect(f.usagePeriodStart({ current: { tier: "pro", termEndMs: new Date(2026, 11, 15).getTime() } }, now)).toEqual({ sinceMs: new Date(2026, 10, 15).getTime(), label: "This plan period" });
   });
 });
 

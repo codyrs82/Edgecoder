@@ -51,7 +51,7 @@ function fakeFly() {
   return { fetch, calls, machines };
 }
 
-function setup(over: Partial<ReturnType<typeof workspaceConfigFromEnv>> = {}) {
+function setup(over: Partial<ReturnType<typeof workspaceConfigFromEnv>> = {}, extra: { maxPerAccountFor?: (userId: string) => Promise<number | null> } = {}) {
   let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
   const fly = fakeFly();
   const config = { ...workspaceConfigFromEnv({ CLOUD_WORKSPACES_ENABLED: "on", FLY_WORKSPACES_TOKEN: "fly-token" }), ...over };
@@ -63,6 +63,7 @@ function setup(over: Partial<ReturnType<typeof workspaceConfigFromEnv>> = {}) {
     secrets: new BotSecrets(KEY),
     fetch: fly.fetch,
     now: () => clock,
+    ...extra,
   });
   const open = (sessionKey = "conv-aaaaaaaa", userId = "u1") =>
     manager.open({ userId, sessionKey, repo: "acme/site", branch: "main", workBranch: workBranchFor(sessionKey), leaseEpoch: 1, token: "gho_secret" });
@@ -103,6 +104,16 @@ describe("workspace manager (Fly Machines API mocked)", () => {
     expect(third).toMatchObject({ ok: false, reason: "account_full" });
     expect((await t.open("conv-4aaaaaaa", "u2")).ok).toBe(true);
     expect(await t.open("conv-5aaaaaaa", "u3")).toMatchObject({ ok: false, reason: "service_full" });
+  });
+
+  it("plans: the account's workspaces at once come from its plan (src/portal/plans/)", async () => {
+    const t = setup({ maxPerAccount: 2, maxTotal: 20 }, { maxPerAccountFor: async (userId) => (userId === "u1" ? 1 : userId === "u2" ? 4 : null) });
+    expect((await t.open("conv-1aaaaaaa")).ok).toBe(true);
+    expect(await t.open("conv-2aaaaaaa")).toMatchObject({ ok: false, reason: "account_full" });
+    for (const k of ["conv-3aaaaaaa", "conv-4aaaaaaa", "conv-5aaaaaaa"]) expect((await t.open(k, "u2")).ok).toBe(true);
+    expect((await t.open("conv-6aaaaaaa", "u3")).ok).toBe(true);
+    expect((await t.open("conv-7aaaaaaa", "u3")).ok).toBe(true);
+    expect(await t.open("conv-8aaaaaaa", "u3")).toMatchObject({ ok: false, reason: "account_full" });
   });
 
   it("is off without the flag, the Fly token or the secrets key", async () => {

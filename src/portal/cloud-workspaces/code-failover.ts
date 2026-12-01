@@ -24,6 +24,7 @@
  * - A workspace is made only for a turn, for verified, funded accounts, within the caps (logic.ts codeBlock).
  */
 
+import { cleanSpendOrigin } from "../../common/spend-origin.js";
 import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
 import type { CloudInference } from "../cloud-bots/runner.js";
@@ -77,6 +78,8 @@ export interface CodeFailoverDeps {
   account: (userId: string) => Promise<{ verified: boolean; funded: boolean }>;
   inference: CloudInference;
   caps: { sessionCSatsPerDay: number; accountCSatsPerDay: number; maxPerAccount: number; maxTotal: number };
+  /** Plans (src/portal/plans/): the account's daily cloud cap and workspaces at once by its plan; null: `caps`. */
+  capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null>;
   /** Phase 2b: turns get run_shell (the workspace runs it sandboxed). */
   shell?: boolean;
   /** After a fix, a failed command re-runs once in Auto (docs/failure-digest.md). */
@@ -221,6 +224,12 @@ export class CodeFailover {
     return v;
   }
 
+  /** The caps for an account: its plan's (Plans), else the service's. */
+  private async caps(userId: string): Promise<CodeFailoverDeps["caps"]> {
+    const plan = await this.d.capsFor?.(userId).catch(() => null);
+    return plan ? { ...this.d.caps, ...plan } : this.d.caps;
+  }
+
   /** Why this session can't continue in the cloud, or null. */
   async blockFor(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike): Promise<CodeBlock | null> {
     const key = sessionKeyOf(s);
@@ -242,7 +251,7 @@ export class CodeFailover {
       failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo,
       synced: c.owner === userId, e2e: c.e2e, hasGithubConnection: repoless || !!token, secretsEnabled: repoless || this.d.secretsEnabled,
       verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: spent.session, accountSpentToday: spent.account,
-      accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: this.d.caps,
+      accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: await this.caps(userId),
     });
   }
 
@@ -477,7 +486,8 @@ export class CodeFailover {
         await this.patchLease(userId, key, epoch, { noted: true });
       }
       const spentBefore = await mgr.spentToday(userId, key);
-      const budgetLeft = () => Math.min(this.d.caps.sessionCSatsPerDay - spentBefore.session, this.d.caps.accountCSatsPerDay - spentBefore.account) - spent;
+      const accountCap = (await this.caps(userId)).accountCSatsPerDay;
+      const budgetLeft = () => Math.min(this.d.caps.sessionCSatsPerDay - spentBefore.session, accountCap - spentBefore.account) - spent;
       if (budgetLeft() <= 0) throw new StopTurn("Today's cloud budget is spent. It resets at 00:00 UTC.");
       const opened2 = await this.d.inference.open({ userId, compute: "auto", signal: ac.signal, maxCSats: () => Math.max(0, budgetLeft()) });
       if ("error" in opened2) throw new StopTurn(opened2.error);
@@ -532,6 +542,8 @@ export class CodeFailover {
       const backend = opened2.backend;
       outcome = await runCloudTurn({
         cacheKey: promptCacheKey("cloud-session", `${userId}:${key}`),
+        // The portal names the session from its own chats when the Activity is read (wallet-activity.ts).
+        origin: cleanSpendOrigin({ kind: "cloud-code", id: key }),
         history,
         mode: cloudMode(lease.mode),
         fullAccess: lease.mode === "full",

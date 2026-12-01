@@ -25,13 +25,14 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { creditEngine, grantCreditsIdempotent, spendCredits } from "../../../credits/store.js";
+import { creditEngine, debitTxId, grantRefundIdempotent, spendCredits } from "../../../credits/store.js";
+import { spendOriginSchema } from "../../../common/spend-origin.js";
 import { pgStore } from "../../../db/store.js";
 import { WebToolService, webToolConfigFromEnv } from "../../../web-tool/service.js";
 import type { CoordinatorApp } from "../app.js";
 import { callerAccount, requireAgentSelf } from "../auth.js";
 import { CC, coordinatorKeys, identity, saveUsage } from "../context.js";
-import { freeWebUsageRecord, ownMachineBasis } from "../../../web-tool/basis.js";
+import { freeWebUsageRecord, ownMachineBasis, paidWebUsageRecord } from "../../../web-tool/basis.js";
 import { localWebResultSchema, type LocalWebResult } from "../../../web-tool/local-web.js";
 import { accountsFor } from "../agent-accounts.js";
 import { acceptLocalWebResult, defaultLocalWebDeps, LocalWebRelay } from "../local-web.js";
@@ -46,13 +47,15 @@ export const localWebRelay = new LocalWebRelay(
 
 export const webToolService = new WebToolService(webToolConfigFromEnv(CC), {
   debit: async (accountId, cSats, reason, key) => {
-    await spendCredits(accountId, cSats, reason, undefined, { idempotencyKey: key });
+    // The key is the related id too, so the refund below finds this debit (plan cSats go back to the plan).
+    await spendCredits(accountId, cSats, reason, key, { idempotencyKey: key });
   },
   refund: async (accountId, cSats, reason, key) => {
-    await grantCreditsIdempotent(accountId, cSats, reason, key);
+    await grantRefundIdempotent(accountId, cSats, reason, key, key.startsWith("refund:") ? key.slice("refund:".length) : key);
   },
   balance: async (accountId) => (pgStore ? await pgStore.creditBalance(accountId) : creditEngine.balance(accountId)),
   recordFree: (accountId, count) => saveUsage(freeWebUsageRecord(accountId, count, identity.peerId)),
+  recordPaid: (accountId, c) => saveUsage(paidWebUsageRecord(accountId, { tool: c.tool, cSats: c.cSats, ledgerTxId: debitTxId(c.key), ...(c.origin ? { origin: c.origin } : {}) })),
   local: {
     available: (accountId, requester) => localWebRelay.available(accountId, requester),
     search: (accountId, query, count, requester) => localWebRelay.search(accountId, query, count, requester),
@@ -60,7 +63,10 @@ export const webToolService = new WebToolService(webToolConfigFromEnv(CC), {
   },
 });
 
-const base = { accountId: z.string().max(200).optional(), requestId: z.string().min(1).max(100).optional(), ownMachine: z.boolean().optional() };
+const base = { accountId: z.string().max(200).optional(), requestId: z.string().min(1).max(100).optional(), ownMachine: z.boolean().optional(), origin: spendOriginSchema.optional() };
+
+/** The call's basis, with what spent it (kept on the account's own usage record only). */
+const withOrigin = <B extends object>(basis: B, origin: unknown) => (origin ? { ...basis, origin: origin as never } : basis);
 
 export function registerWebToolRoutes(app: CoordinatorApp, service: WebToolService = webToolService): void {
   app.post("/v1/tools/web/status", async (req, reply) => {
@@ -76,7 +82,7 @@ export function registerWebToolRoutes(app: CoordinatorApp, service: WebToolServi
     if (!body.success) return reply.code(400).send({ error: "invalid_request", message: "Send {query, count?}." });
     const caller = await callerAccount(req, "/v1/tools/web/search", body.data.accountId);
     if ("error" in caller) return reply.code(caller.status).send({ error: caller.error });
-    const r = await service.search(caller.accountId, body.data.query, body.data.count ?? 5, body.data.requestId ?? randomUUID(), ownMachineBasis(caller, body.data.ownMachine));
+    const r = await service.search(caller.accountId, body.data.query, body.data.count ?? 5, body.data.requestId ?? randomUUID(), withOrigin(ownMachineBasis(caller, body.data.ownMachine), body.data.origin));
     if (!r.ok) return reply.code(r.status).send({ error: r.error, message: r.message });
     req.log.info({ accountId: caller.accountId, results: r.value.results.length, cSats: r.cSats, free: r.free === true, local: r.local === true }, "web_search");
     return reply.send({ ...r.value, cSats: r.cSats, ...(r.free ? { free: true } : {}), ...(r.local ? { local: true } : {}) });
@@ -87,7 +93,7 @@ export function registerWebToolRoutes(app: CoordinatorApp, service: WebToolServi
     if (!body.success) return reply.code(400).send({ error: "invalid_request", message: "Send {url}." });
     const caller = await callerAccount(req, "/v1/tools/web/read", body.data.accountId);
     if ("error" in caller) return reply.code(caller.status).send({ error: caller.error });
-    const r = await service.read(caller.accountId, body.data.url, body.data.requestId ?? randomUUID(), ownMachineBasis(caller, body.data.ownMachine));
+    const r = await service.read(caller.accountId, body.data.url, body.data.requestId ?? randomUUID(), withOrigin(ownMachineBasis(caller, body.data.ownMachine), body.data.origin));
     if (!r.ok) return reply.code(r.status).send({ error: r.error, message: r.message });
     // The host only: page URLs can carry tokens in their query strings.
     req.log.info({ accountId: caller.accountId, host: new URL(r.value.url).hostname, chars: r.value.text.length, cSats: r.cSats, free: r.free === true, local: r.local === true }, "read_page");

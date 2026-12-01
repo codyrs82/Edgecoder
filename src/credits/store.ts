@@ -10,6 +10,7 @@ import { splitJobCost, type FeeRounding } from "../economy/job-pricing.js";
 import { LedgerServiceError, type LedgerServiceClient } from "../ledger-service/client.js";
 import type { BuyerProof } from "../ledger-service/protocol.js";
 import type { SignedAgentReceiptClaim } from "../receipts/receipt.js";
+import type { CreditBuckets } from "../db/plan-ledger.js";
 
 /**
  * Phase 4: an outside coordinator bills through EdgeCoder's ledger service (src/ledger-service)
@@ -451,7 +452,41 @@ export async function refundTaskReserve(accountId: string, taskId: string, unuse
     await remote.refund(taskId);
     return;
   }
-  if (unusedMsat > 0) await grantCreditsIdempotent(accountId, Math.round(unusedMsat) / 1000, `task_submit_refund:${taskId}`, refundTxId(taskId));
+  if (unusedMsat > 0) await grantRefundIdempotent(accountId, Math.round(unusedMsat) / 1000, `task_submit_refund:${taskId}`, refundTxId(taskId), taskId);
+}
+
+/**
+ * grantCreditsIdempotent for a refund of earlier spends: with Postgres, the part of it that came
+ * from the account's plan cSats goes back to the plan (src/db/plan-ledger.ts), so a reserve and its
+ * refund never turn expiring plan cSats into bought ones. `link` is the spends' task id (their
+ * related task), else the spend's tx id.
+ */
+export async function grantRefundIdempotent(accountId: string, credits: number, reason: string, txId: string, link: string) {
+  if (credits === 0) return null;
+  assertAmount(credits);
+  if (!txId.trim()) throw new Error("invalid_tx_id");
+  const tx: CreditTransaction = { txId, accountId, type: "earn", credits: roundCredits(credits), reason, timestampMs: Date.now() };
+  if (pgStore) {
+    await pgStore.grantRefund(tx, link);
+    return tx;
+  }
+  return creditEngine.addIfAbsent(tx);
+}
+
+/** Plans: an account's plan and bought cSats (in-memory ledgers have no plans: all bought). */
+export async function creditBuckets(accountId: string): Promise<CreditBuckets> {
+  if (pgStore) return pgStore.creditBuckets(accountId);
+  const total = creditEngine.balance(accountId);
+  return { total, plan: 0, bought: total, nextExpiry: null };
+}
+
+/**
+ * Plans: grant plan cSats (spent first, lapsing at `expiresAtMs`). Idempotent on `key`. Postgres
+ * only: the in-memory ledger has no buckets.
+ */
+export async function grantPlanCredits(input: { accountId: string; key: string; paidCredits: number; bonusCredits: number; expiresAtMs: number }) {
+  if (!pgStore) throw new Error("plans_need_postgres");
+  return pgStore.grantPlanCredits(input);
 }
 
 export type MeteredChargeStatus = "charged" | "partial" | "empty" | "unknown" | "duplicate";

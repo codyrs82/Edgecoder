@@ -92,6 +92,23 @@ describe("workspace billing: windows and keys", () => {
     expect(st).toMatchObject({ billedMs: 13.5 * MIN, chargedCSats: 10.8, shortCSats: 0, pending: null });
   });
 
+  it("plans: the month's included hours are used first (free), then per minute; a new UTC month starts again", async () => {
+    const u = user(100);
+    const rows = new MemoryRows();
+    const l = ledger();
+    let now = Date.UTC(2026, 11, 31, 23, 0);
+    // 7 minutes included a month.
+    const b = new WorkspaceBilling({ rows, charge: l.charge, rate: RATE, now: () => now, includedMsFor: async () => 7 * MIN });
+    expect(await b.settle(ws(u.userId, 5 * MIN))).toMatchObject({ chargedCSats: 0 });
+    expect(l.calls).toHaveLength(0); // all of it included: no charge sent
+    expect(await b.settle(ws(u.userId, 10 * MIN))).toMatchObject({ chargedCSats: 2.4 }); // 2 included + 3 charged
+    expect((await b.state(u.userId)).state.included).toEqual({ month: "2026-12", usedMs: 7 * MIN });
+    now = Date.UTC(2027, 0, 1, 0, 5);
+    expect(await b.settle(ws(u.userId, 15 * MIN))).toMatchObject({ chargedCSats: 0 });
+    expect((await b.state(u.userId)).state.included).toEqual({ month: "2027-01", usedMs: 5 * MIN });
+    expect(u.balance()).toBeCloseTo(100 - 2.4, 6);
+  });
+
   it("a lost answer, then a restart: the same key goes again and the ledger takes it once", async () => {
     const u = user(50);
     const rows = new MemoryRows();

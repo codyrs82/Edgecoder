@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { peerAlive, probePeer, resetPeerSeen, setPeerProbeFetch, WORLD_PEER_DROP_MS } from "../../src/swarm/coordinator/routes/network-world.js";
 import {
   MASKED_LABEL_RE,
   WORLD_MAX_AGENTS,
@@ -329,6 +330,25 @@ describe("outside coordinators (signature-only peers on Fly sin and Azure jnb)",
     // The region a peer reports in its own view wins over the hint.
     const own = toPublicWorld(self, [{ url: "https://x.example", id: "coord-x", world: world("coord-x", "https://x.example", []), rttMs: null, place: sinPlace }], null, NOW);
     expect(own.coordinators[1].region).toBe("iad");
+  });
+
+  it("leaves a peer off the map after WORLD_PEER_DROP_MS without an answer, and brings it back when it answers", async () => {
+    resetPeerSeen();
+    const t0 = 1_000_000;
+    // First listed: kept while it may still answer.
+    expect(peerAlive("coord-gone", t0)).toBe(true);
+    expect(peerAlive("coord-gone", t0 + WORLD_PEER_DROP_MS - 1)).toBe(true);
+    // Never answered in that long (a coordinator that was shut down): dropped.
+    expect(peerAlive("coord-gone", t0 + WORLD_PEER_DROP_MS)).toBe(false);
+    // It answers its /identity again: back on the map.
+    setPeerProbeFetch(async () => ({ status: 200, json: { peerId: "coord-gone", region: "sin" } }));
+    try {
+      expect(await probePeer({ peerId: "coord-gone", url: "https://gone.example" })).not.toBeNull();
+    } finally {
+      setPeerProbeFetch(null);
+    }
+    expect(peerAlive("coord-gone", Date.now())).toBe(true);
+    resetPeerSeen();
   });
 
   it("marks your machine as yours on an outside coordinator, by its owner tag", () => {

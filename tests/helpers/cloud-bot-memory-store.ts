@@ -178,7 +178,7 @@ export class MemoryCloudBotStore implements CloudBotStore {
     return due.map((b) => this.view(b));
   }
   async claimDuePolls(nowMs: number, limit: number, intervalMs: number) {
-    const due = [...this.bots.values()].filter((b) => !b.paused && b.tokenSealed && b.nextPollAtMs !== null && b.nextPollAtMs <= nowMs).slice(0, limit);
+    const due = [...this.bots.values()].filter((b) => !b.paused && b.nextPollAtMs !== null && b.nextPollAtMs <= nowMs).slice(0, limit);
     for (const b of due) b.nextPollAtMs = nowMs + intervalMs;
     return due.map((b) => this.view(b));
   }

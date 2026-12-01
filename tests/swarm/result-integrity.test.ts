@@ -204,8 +204,8 @@ describe("/result integrity (#44)", () => {
       test("covered: report, buyer's lock, balance, spend, earn, COMMIT", async () => {
         const { store, calls } = overflowStore("50.000000");
         expect(await store.persistContributionWithOverflow(input as any, build, overflow)).toEqual({ inserted: true, coveredMsat: 3_000 });
-        expect(calls.map((c) => c.sql)).toEqual(["BEGIN", "INSERT INTO compute_contribution_reports", "SELECT pg_advisory_xact_lock($1, hashtext($2))", "SELECT COALESCE(SUM(CASE WHEN", "INSERT INTO credit_transactions", "INSERT INTO credit_transactions", "COMMIT"]);
-        expect(calls[2].params?.[1]).toBe("buyer");
+        // The buyer's lock goes with the plan expiry (one round trip), the plan draw after the spend (src/db/plan-ledger.ts).
+        expect(calls.map((c) => c.sql)).toEqual(["BEGIN", "INSERT INTO compute_contribution_reports", "SELECT pg_advisory_xact_lock(1162018817, hashtext('buyer'));", "SELECT COALESCE(SUM(CASE WHEN", "INSERT INTO credit_transactions", "WITH p_pl AS", "INSERT INTO credit_transactions", "COMMIT"]);
         expect(calls[4].params).toEqual(["debit:ovf", "buyer", "3.000", "inference_reserve", "t", 1]);
       });
 

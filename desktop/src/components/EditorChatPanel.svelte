@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { chatSpend } from "../lib/chat-spend";
   import { NO_VISION, attachmentLabel, attachmentsText, visionFor, type AttachmentPayload } from "../lib/attachments";
   import { ChevronDown, Plus, PanelRight } from "@lucide/svelte";
   import IconButton from "./sleek/IconButton.svelte";
@@ -616,6 +617,7 @@
           false,
           { sessionId: conversation.id, ...helpers },
           conversation.id,
+          chatSpend(conversation.title),
         );
       }
       await stopAutosave();

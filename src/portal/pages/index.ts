@@ -15,6 +15,7 @@ import { registerReviewsPage } from "./reviews.js";
 import { registerBotsPage } from "./bots.js";
 import { registerCodePage } from "./code.js";
 import { registerSettingsPages } from "./settings.js";
+import { registerPlansPage } from "./plans.js";
 import { registerWelcomePages } from "./welcome.js";
 
 /** #16: every server-rendered HTML page of the portal (API routes stay in server.ts for now). */
@@ -35,6 +36,7 @@ export function registerPortalPages(app: FastifyInstance, deps: PublicPagesDeps 
   registerDashboardPages(app);
   registerAccountPages(app);
   registerSettingsPages(app);
+  registerPlansPage(app);
   // Getting started (/portal/welcome): the same steps as the desktop app's wizard.
   registerWelcomePages(app);
   registerReviewsPage(app);

@@ -108,7 +108,10 @@ struct BotsView: View {
             .navigationDestination(isPresented: $fixtureDetail) {
                 BotDetailView(agentId: BotTarget.cloudId, botId: "b-brief", title: "Daily Briefing")
             }
-            .onAppear { if BitsFixture.opensDetail { fixtureDetail = true } }
+            .onAppear {
+                if BitsFixture.opensDetail { fixtureDetail = true }
+                if BitsFixture.opensNew { showNew = true }
+            }
         }
     }
 
@@ -227,9 +230,8 @@ struct BotDetailView: View {
     @State private var waitingReply = false
     @State private var note: (ok: Bool, text: String)?
     @State private var loadError = ""
-    @State private var confirmDelete = false
-    /// The settings rows under Status are folded away so the conversation leads.
-    @State private var showDetails = false
+    /// Bit settings (status, controls, GitHub, Delete): the title pill opens it.
+    @State private var showSettings = false
     @FocusState private var draftFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Whether a reply that arrives scrolls into view (see ReplyFollow).
@@ -253,118 +255,67 @@ struct BotDetailView: View {
     /// Its Mac is away and it continues in the cloud (now or after the grace period): messages go there.
     private var cloudMessages: Bool { !isCloud && machine?.online == false && runner?.canMessage == true }
 
+    /// Under the name in the title pill: Cloud, its Mac's runner line while away (never "offline"), or its machine.
+    private var titleSubtitle: String? {
+        if isCloud { return "Cloud" }
+        if let r = runner ?? bot?.runner, r.isAway { return r.text }
+        return machine?.machineName ?? bot?.machine?.machineName
+    }
+
+    /// The working row's text while a run goes (or a reply is awaited).
+    private var workingText: String? {
+        guard let bot else { return nil }
+        if bot.isRunning { return bot.activity.flatMap { $0.isEmpty ? nil : $0 } ?? "Working…" }
+        if waitingReply { return "Waiting for a reply…" }
+        return nil
+    }
+
+    // A bit's screen is its chat: the conversation, the approvals it waits on, a working row while it
+    // runs, and the composer. Status, controls and settings are in Bit settings (tap the title).
     var body: some View {
       ScrollViewReader { proxy in
         List {
-            if !loadError.isEmpty { Text(loadError).foregroundColor(Theme.red) }
+            if !loadError.isEmpty { Text(loadError).foregroundColor(Theme.red).listRowBackground(Color.clear) }
             if let bot {
-                Section {
-                  DisclosureGroup(isExpanded: $showDetails) {
-                    LabeledContent("Runs on", value: isCloud ? "Cloud" : (machine?.machineName ?? bot.machine?.machineName ?? "Your machine"))
-                    if let folder = bot.folderName, !folder.isEmpty { LabeledContent("Folder", value: folder) }
-                    if let c = bot.cloud {
-                        LabeledContent("Model", value: c.modelLabel)
-                        if let web = c.web { LabeledContent("Search the web", value: web ? "On" : "Off") }
-                        if let repo = c.github?.repo, !repo.isEmpty { LabeledContent("GitHub", value: repo) }
-                    }
-                    if let schedule = bot.schedule, !schedule.isEmpty { LabeledContent("Schedule", value: schedule) }
-                    if let runs = bot.runsToday { LabeledContent("Runs today", value: "\(runs)\(bot.maxRunsPerDay.map { " of \($0)" } ?? "")") }
-                    if let spent = bot.spentTodayCSats {
-                        LabeledContent("Spent today", value: ChatFailures.formatCSats(spent) + (bot.budgetCSatsPerDay.map { " of \(ChatFailures.formatCSats($0))" } ?? ""))
-                    }
-                    if let run = bot.lastRun, let summary = run.summary, !summary.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Last run").font(.caption).foregroundColor(Theme.textMuted)
-                            Text(summary).font(.footnote).foregroundColor(Theme.textPrimary)
-                        }
-                    }
-                    if isCloud && canControl {
-                        Button("Delete bit", role: .destructive) { confirmDelete = true }
-                            .disabled(sending)
-                    }
-                  } label: {
-                    LabeledContent("Status", value: BotsFormat.status(bot))
-                  }
-                  .tint(Theme.textMuted)
-                    if canControl {
-                        HStack {
-                            Button(bot.isPaused ? "Resume" : "Pause") { Task { await command(bot.isPaused ? "resume" : "pause") } }
-                                .buttonStyle(.bordered)
-                            if bot.isRunning {
-                                Button("Stop", role: .destructive) { Task { await command("stop") } }
-                                    .buttonStyle(.bordered)
-                            } else {
-                                Button("Check now") { Task { await command("check_now") } }
-                                    .buttonStyle(.bordered)
-                                    .disabled(bot.isPaused)
-                            }
-                        }
-                        .disabled(sending)
-                    } else {
-                        Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its machine")." : "View only: control this bit on its machine.")
+                let tail = bot.tail ?? []
+                if tail.isEmpty {
+                    VStack(spacing: 8) {
+                        BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
+                            .frame(width: 56, height: 56)
+                            .accessibilityHidden(true)
+                        Text("No messages yet").font(.headline).foregroundColor(Theme.textPrimary)
+                        Text(canControl || cloudMessages ? "Ask \(bot.name) anything, or tap its name for its settings." : "Tap its name for its settings.")
                             .font(.footnote).foregroundColor(Theme.textSecondary)
+                            .multilineTextAlignment(.center)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+                ForEach(tail) { m in
+                    BitMessageRow(message: m, botName: bot.name)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                 }
                 if let pending = bot.pending, !pending.isEmpty {
-                    Section("Waiting for approval") {
-                        ForEach(pending) { call in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(call.tool).font(.caption.weight(.semibold)).foregroundColor(Theme.textPrimary)
-                                Text(call.detail).font(.system(.caption, design: .monospaced)).foregroundColor(Theme.textSecondary)
-                                if canControl && call.tool == "use_frontier" {
-                                    // The bot asks to use your own frontier key: this run, every run today, or no.
-                                    HStack {
-                                        Button("This run") { Task { await command("approve_frontier", args: ["callId": call.callId, "scope": "run"]) } }
-                                            .buttonStyle(.borderedProminent).tint(Theme.accent)
-                                        Button("Today") { Task { await command("approve_frontier", args: ["callId": call.callId, "scope": "day"]) } }
-                                            .buttonStyle(.bordered)
-                                        Button("Decline", role: .destructive) { Task { await command("decline_frontier", args: ["callId": call.callId]) } }
-                                            .buttonStyle(.bordered)
-                                    }
-                                    .disabled(sending)
-                                } else if canControl {
-                                    HStack {
-                                        Button("Approve") { Task { await command("approve", args: call.approveArgs(approved: true)) } }
-                                            .buttonStyle(.borderedProminent).tint(Theme.accent)
-                                        Button("Deny", role: .destructive) { Task { await command("approve", args: call.approveArgs(approved: false)) } }
-                                            .buttonStyle(.bordered)
-                                    }
-                                    .disabled(sending)
-                                    if let caption = call.allowRunCaption {
-                                        Button("Allow for this run") { Task { await command("approve", args: call.approveArgs(approved: true, forRun: true)) } }
-                                            .buttonStyle(.bordered).tint(Theme.accent)
-                                            .disabled(sending)
-                                            .accessibilityHint(caption)
-                                        Text(caption).font(.caption).foregroundColor(Theme.textSecondary)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Section {
-                    let tail = bot.tail ?? []
-                    if tail.isEmpty {
-                        Text("No messages yet.").font(.footnote).foregroundColor(Theme.textSecondary)
-                            .listRowSeparator(.hidden)
-                    }
-                    ForEach(tail) { m in
-                        BitMessageRow(message: m, botName: bot.name)
+                    ForEach(pending) { call in
+                        pendingCard(call)
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     }
-                    if waitingReply {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Waiting for a reply…").font(.caption).foregroundColor(Theme.textSecondary)
-                        }
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
+                }
+                if let workingText {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(workingText).font(.caption).foregroundColor(Theme.textSecondary).lineLimit(2)
                     }
-                } header: {
-                    Text("Messages").font(.footnote.weight(.semibold)).foregroundColor(Theme.textMuted).textCase(nil)
+                    .accessibilityElement(children: .combine)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                 }
                 Color.clear.frame(height: 1)
                     .id(Self.bottomId)
@@ -372,9 +323,10 @@ struct BotDetailView: View {
                     .listRowBackground(Color.clear)
                     .accessibilityHidden(true)
             } else if loadError.isEmpty {
-                ProgressView().frame(maxWidth: .infinity)
+                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Theme.bgBase)
         .transcriptScrollTracking($scrollState, follow: $follow)
@@ -392,6 +344,10 @@ struct BotDetailView: View {
                 scrollTo(proxy, last.id, anchor: .top)
             }
         }
+        .onChange(of: workingText != nil) { _, working in
+            // The working row appears at the end: keep it in view when you're following along.
+            if working && scrollState.atBottom { scrollTo(proxy, Self.bottomId, anchor: .bottom) }
+        }
         .overlay(alignment: .bottomTrailing) {
             if !scrollState.atBottom && bot?.tail?.isEmpty == false {
                 JumpToLatestButton {
@@ -408,40 +364,50 @@ struct BotDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                FloatingTitlePill(title: title, subtitle: isCloud ? "Cloud" : (machine?.machineName ?? bot?.machine?.machineName)) {
-                    if let bot {
-                        BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
-                            .frame(width: 26, height: 26)
-                            .accessibilityHidden(true)
+                Button { showSettings = true } label: {
+                    FloatingTitlePill(title: bot?.name ?? title, subtitle: titleSubtitle) {
+                        if let bot {
+                            BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
+                                .frame(width: 26, height: 26)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(bot?.name ?? title), \(titleSubtitle ?? "")")
+                .accessibilityHint("Bit settings")
+                .accessibilityIdentifier("bitSettingsButton")
             }
         }
         .toolbarBackground(Theme.bgBase, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .confirmationDialog("Delete \(title)?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete bit", role: .destructive) {
-                Task {
-                    if await command("delete", reload: false) {
-                        onChanged()
-                        dismiss()
+        .sheet(isPresented: $showSettings) {
+            if let bot {
+                BitSettingsSheet(
+                    bot: bot, machine: machine, runner: runner ?? bot.runner, isCloud: isCloud, canControl: canControl, busy: sending,
+                    note: note,
+                    onCommand: { action in await command(action) },
+                    onSaveGitHub: { update in await saveGitHub(update) },
+                    onDelete: {
+                        if await command("delete", reload: false) {
+                            showSettings = false
+                            onChanged()
+                            dismiss()
+                        }
                     }
-                }
+                )
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The bit and its messages are removed. This can't be undone.")
         }
         .safeAreaInset(edge: .bottom) {
             if canControl || cloudMessages {
                 VStack(alignment: .leading, spacing: 4) {
-                    if let note {
+                    if let note, !showSettings, !(note.ok && note.text == "Sent.") {
                         Text(note.text).font(.caption).foregroundColor(note.ok ? Theme.green : Theme.red)
                             .padding(.horizontal, 12)
                     }
                     ComposerPill(
                         text: $draft,
-                        placeholder: cloudMessages ? "Ask \(title) (in the cloud)" : "Ask \(title)",
+                        placeholder: cloudMessages ? "Ask \(bot?.name ?? title) (in the cloud)" : "Ask \(bot?.name ?? title)",
                         focused: $draftFocused,
                         canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending,
                         onSend: {
@@ -454,10 +420,76 @@ struct BotDetailView: View {
                 }
                 .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 8)
                 .background(ComposerBackdrop())
+            } else if bot != nil {
+                Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its machine")." : "View only: message this bit on its machine.")
+                    .font(.footnote).foregroundColor(Theme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(ComposerBackdrop())
             }
         }
         .refreshable { await load() }
-        .task { await load() }
+        .task {
+            await load()
+            if BitsFixture.opensSettings { showSettings = true }
+        }
+    }
+
+    /// One call the bit waits on, in the conversation like a chat's approval.
+    @ViewBuilder
+    private func pendingCard(_ call: BotPendingCall) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(call.tool == "use_frontier" ? "\(bot?.name ?? title) asks to use your frontier key" : "\(bot?.name ?? title) asks to run \(call.tool)")
+                .font(.caption.weight(.semibold)).foregroundColor(Theme.textPrimary)
+            Text(call.detail).font(.system(.caption, design: .monospaced)).foregroundColor(Theme.textSecondary)
+            if canControl && call.tool == "use_frontier" {
+                // The bot asks to use your own frontier key: this run, every run today, or no.
+                HStack {
+                    Button("This run") { Task { await command("approve_frontier", args: ["callId": call.callId, "scope": "run"]) } }
+                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                    Button("Today") { Task { await command("approve_frontier", args: ["callId": call.callId, "scope": "day"]) } }
+                        .buttonStyle(.bordered)
+                    Button("Decline", role: .destructive) { Task { await command("decline_frontier", args: ["callId": call.callId]) } }
+                        .buttonStyle(.bordered)
+                }
+                .disabled(sending)
+            } else if canControl {
+                HStack {
+                    Button("Approve") { Task { await command("approve", args: call.approveArgs(approved: true)) } }
+                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                    Button("Deny", role: .destructive) { Task { await command("approve", args: call.approveArgs(approved: false)) } }
+                        .buttonStyle(.bordered)
+                }
+                .disabled(sending)
+                if let caption = call.allowRunCaption {
+                    Button("Allow for this run") { Task { await command("approve", args: call.approveArgs(approved: true, forRun: true)) } }
+                        .buttonStyle(.bordered).tint(Theme.accent)
+                        .disabled(sending)
+                        .accessibilityHint(caption)
+                    Text(caption).font(.caption).foregroundColor(Theme.textSecondary)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bgSurface))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.borderStrong, lineWidth: 0.5))
+    }
+
+    /// A cloud bit's repository and triggers (Bit settings). nil: saved; else the line to show.
+    private func saveGitHub(_ update: BitGitHubUpdate) async -> String? {
+        sending = true
+        defer { sending = false }
+        do {
+            let r = try await APIClient.shared.requestRaw(baseURL: portal, path: "\(basePath)/commands", method: "POST", body: update)
+            let res = try? JSONDecoder().decode(BotCommandResponse.self, from: r.data)
+            guard r.status == 200, res?.accepted == true else { return BotsFormat.commandError(res?.error, message: res?.message) }
+        } catch {
+            return "Couldn't save: \(error.localizedDescription)"
+        }
+        await load()
+        return nil
     }
 
     private func load() async {
@@ -593,6 +625,307 @@ extension Color {
     }
 }
 
+/// Bit settings (tap the title pill on a bit's chat): its status and controls, what it runs on and
+/// with, its GitHub repository and triggers (editable for a cloud bit), and Delete.
+private struct BitSettingsSheet: View {
+    let bot: BotSummary
+    let machine: BotMachine?
+    let runner: BotRunner?
+    let isCloud: Bool
+    let canControl: Bool
+    let busy: Bool
+    let note: (ok: Bool, text: String)?
+    let onCommand: (String) async -> Bool
+    let onSaveGitHub: (BitGitHubUpdate) async -> String?
+    let onDelete: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+    // A cloud bit's GitHub, edited here and saved with Save.
+    @State private var repo = ""
+    @State private var onPr = false
+    @State private var onCi = false
+    @State private var onIssue = false
+    @State private var issueLabel = "bot"
+    @State private var loaded = false
+    @State private var savingGitHub = false
+    @State private var gitHubError = ""
+
+    private var savedRepo: String { bot.cloud?.github?.repo ?? bot.repository ?? "" }
+    private var savedSwitches: (pr: Bool, ci: Bool, issue: Bool, label: String) { BitGitHub.switches(bot.cloud?.github?.triggers ?? bot.triggers ?? []) }
+    private var gitHubChanged: Bool {
+        let s = savedSwitches
+        return repo != savedRepo || onPr != s.pr || onCi != s.ci || onIssue != s.issue || (onIssue && issueLabel.trimmingCharacters(in: .whitespaces) != s.label)
+    }
+
+    private var statusText: String {
+        if !isCloud, let r = runner, r.isAway { return r.text }
+        return BotsFormat.status(bot)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Status", value: statusText)
+                    if !isCloud, let r = runner, r.isAway, BotsFormat.status(bot) != "Idle" {
+                        LabeledContent("Bit", value: BotsFormat.status(bot))
+                    }
+                    if canControl {
+                        Button(bot.isPaused ? "Resume" : "Pause") { Task { await onCommand(bot.isPaused ? "resume" : "pause") } }
+                            .disabled(busy)
+                        if bot.isRunning {
+                            Button("Stop", role: .destructive) { Task { await onCommand("stop") } }
+                                .disabled(busy)
+                        } else {
+                            Button("Check now") { Task { _ = await onCommand("check_now"); dismiss() } }
+                                .disabled(busy || bot.isPaused)
+                        }
+                    } else {
+                        Text(machine?.online == false ? "\(runner?.text ?? "Waiting for its machine")." : "View only: control this bit on its machine.")
+                            .font(.footnote).foregroundColor(Theme.textSecondary)
+                    }
+                } footer: {
+                    if let note, !(note.ok && note.text == "Sent.") {
+                        Text(note.text).foregroundColor(note.ok ? Theme.green : Theme.red)
+                    }
+                }
+
+                Section("Runs") {
+                    LabeledContent("Runs on", value: isCloud ? "Cloud" : (machine?.machineName ?? bot.machine?.machineName ?? "Your machine"))
+                    if let folder = bot.folderName, !folder.isEmpty { LabeledContent("Folder", value: folder) }
+                    if let c = bot.cloud {
+                        LabeledContent("Model", value: c.modelLabel)
+                        if let web = c.web { LabeledContent("Search the web", value: web ? "On" : "Off") }
+                    }
+                    LabeledContent("Schedule", value: (bot.schedule?.isEmpty == false ? bot.schedule! : "Messages and triggers only"))
+                    if let runs = bot.runsToday { LabeledContent("Runs today", value: "\(runs)\(bot.maxRunsPerDay.map { " of \($0)" } ?? "")") }
+                    if let spent = bot.spentTodayCSats {
+                        LabeledContent("Spent today", value: ChatFailures.formatCSats(spent) + (bot.budgetCSatsPerDay.map { " of \(ChatFailures.formatCSats($0)) cSats" } ?? " cSats"))
+                    }
+                    if let run = bot.lastRun, let summary = run.summary, !summary.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Last run").font(.caption).foregroundColor(Theme.textMuted)
+                            Text(summary).font(.footnote).foregroundColor(Theme.textPrimary)
+                        }
+                    }
+                }
+
+                if (bot.role?.isEmpty == false) || (bot.instructions?.isEmpty == false) {
+                    Section("Instructions") {
+                        if let role = bot.role, !role.isEmpty { LabeledContent("Role", value: role) }
+                        if let i = bot.instructions, !i.isEmpty { Text(i).font(.footnote).foregroundColor(Theme.textPrimary) }
+                    }
+                }
+
+                if isCloud && canControl {
+                    Section {
+                        GitHubRepoRow(repo: $repo)
+                        BitTriggerSwitches(onPr: $onPr, onCi: $onCi, onIssue: $onIssue, issueLabel: $issueLabel, enabled: BotSchedule.normalizeRepo(repo) != nil)
+                        if gitHubChanged {
+                            Button(savingGitHub ? "Saving…" : "Save GitHub") { Task { await saveGitHub() } }
+                                .disabled(savingGitHub || busy)
+                        }
+                    } header: {
+                        Text("GitHub")
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !gitHubError.isEmpty { Text(gitHubError).foregroundColor(Theme.red) }
+                            Text(cloudGitHubFooter)
+                        }
+                    }
+                } else if !savedRepo.isEmpty || !(bot.triggers ?? []).isEmpty {
+                    Section {
+                        if !savedRepo.isEmpty { LabeledContent("Repository", value: savedRepo) }
+                        ForEach(bot.triggers ?? []) { t in LabeledContent(t.text, value: t.enabled ? "On" : "Off") }
+                    } header: {
+                        Text("GitHub")
+                    } footer: {
+                        Text(isCloud ? "" : "Change its repository and triggers on its machine.")
+                    }
+                }
+
+                if isCloud && canControl {
+                    Section {
+                        Button("Delete bit", role: .destructive) { confirmDelete = true }
+                            .disabled(busy)
+                    }
+                }
+            }
+            .navigationTitle("Bit settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .confirmationDialog("Delete \(bot.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete bit", role: .destructive) { Task { await onDelete() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The bit and its messages are removed. This can't be undone.")
+            }
+            .onAppear {
+                guard !loaded else { return }
+                loaded = true
+                repo = savedRepo
+                let s = savedSwitches
+                onPr = s.pr; onCi = s.ci; onIssue = s.issue; issueLabel = s.label
+            }
+        }
+    }
+
+    private var cloudGitHubFooter: String {
+        let g = bot.cloud?.github
+        if g?.available == false { return "GitHub isn't set up for cloud bits yet." }
+        if g?.hasToken == true { return "This bit keeps the GitHub token it was given." }
+        if g?.connected == false && !savedRepo.isEmpty { return "Connect GitHub so this bit can use its repository." }
+        return "Uses your GitHub connection."
+    }
+
+    private func saveGitHub() async {
+        savingGitHub = true
+        gitHubError = ""
+        defer { savingGitHub = false }
+        let update: BitGitHubUpdate
+        if repo.trimmingCharacters(in: .whitespaces).isEmpty {
+            update = BitGitHubUpdate(github: nil)
+        } else if let r = BotSchedule.normalizeRepo(repo) {
+            update = BitGitHubUpdate(github: .init(repo: r, triggers: BitGitHub.triggers(pr: onPr, ci: onCi, issue: onIssue, label: issueLabel)))
+        } else {
+            gitHubError = "Pick a repository, or type it as owner/name."
+            return
+        }
+        if let error = await onSaveGitHub(update) { gitHubError = error }
+    }
+}
+
+/// The trigger switches; off (and greyed) until a repository is chosen.
+private struct BitTriggerSwitches: View {
+    @Binding var onPr: Bool
+    @Binding var onCi: Bool
+    @Binding var onIssue: Bool
+    @Binding var issueLabel: String
+    let enabled: Bool
+
+    var body: some View {
+        Group {
+            Toggle("Pull request opened", isOn: $onPr)
+            Toggle("CI failed", isOn: $onCi)
+            Toggle("Issue labeled", isOn: $onIssue)
+            if onIssue {
+                TextField("Label (default: bot)", text: $issueLabel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    // Not a sign-in field: no password or username suggestions.
+                    .textContentType(.none)
+            }
+        }
+        .disabled(!enabled)
+    }
+}
+
+/// "Repository: owner/name >": opens the picker. Empty means no repository.
+private struct GitHubRepoRow: View {
+    @Binding var repo: String
+
+    var body: some View {
+        NavigationLink {
+            GitHubRepoPicker(selection: $repo)
+        } label: {
+            LabeledContent("Repository") {
+                Text(repo.isEmpty ? "None" : repo)
+                    .font(repo.isEmpty ? .body : .system(.callout, design: .monospaced))
+                    .foregroundColor(repo.isEmpty ? Theme.textSecondary : Theme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .accessibilityIdentifier("bitRepoRow")
+    }
+}
+
+/// The repositories the account's GitHub connection can read, newest push first, searchable; "Use
+/// owner/repo" for one it can't list; and Connect GitHub (on the web) when it isn't connected.
+private struct GitHubRepoPicker: View {
+    @Binding var selection: String
+    var client = CodeCloudClient()
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var repos: [CodeCloud.Repo]?
+    @State private var problem: CodeCloudError?
+    @State private var query = ""
+
+    private var shown: [CodeCloud.Repo] { BitGitHub.filter(repos ?? [], query: query) }
+    private var typed: String? { BitGitHub.typedChoice(query, in: repos ?? []) }
+
+    var body: some View {
+        List {
+            if let typed {
+                Button { pick(typed) } label: { Label("Use \(typed)", systemImage: "plus") }
+            }
+            if repos == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading your repositories…").foregroundColor(Theme.textSecondary)
+                }
+            }
+            if let problem {
+                Section {
+                    if problem.needsGitHub {
+                        Text("GitHub isn't connected. Connect it on the web (Settings > Profile > Connect GitHub), then come back. You can still type owner/name above.")
+                            .font(.footnote).foregroundColor(Theme.textSecondary)
+                        Button("Connect GitHub") { openURL(BitGitHub.connectURL(portal: APIClient.shared.config.portalBaseURL)) }
+                    } else {
+                        Text("\(problem.text) You can type owner/name above.").font(.footnote).foregroundColor(Theme.textSecondary)
+                    }
+                }
+            }
+            if !selection.isEmpty {
+                Button("No repository", role: .destructive) { pick("") }
+            }
+            ForEach(shown) { r in
+                Button { pick(r.fullName) } label: {
+                    HStack {
+                        Text(r.fullName).font(.system(.callout, design: .monospaced)).foregroundColor(Theme.textPrimary).lineLimit(1)
+                        if r.isPrivate { Text("Private").font(.caption2).foregroundColor(Theme.textMuted) }
+                        Spacer()
+                        if r.fullName == selection { Image(systemName: "checkmark").foregroundColor(Theme.accent) }
+                    }
+                }
+            }
+            if let repos, !repos.isEmpty, shown.isEmpty, typed == nil {
+                Text("No repository matches.").foregroundColor(Theme.textSecondary)
+            }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search, or type owner/name")
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .navigationTitle("Repository")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+
+    private func pick(_ r: String) {
+        selection = r
+        dismiss()
+    }
+
+    private func load() async {
+        guard repos == nil else { return }
+        do {
+            repos = try await client.repos()
+            problem = nil
+        } catch let e as CodeCloudError {
+            repos = []
+            problem = e
+        } catch {
+            repos = []
+            problem = CodeCloudError(code: nil, text: (error as? CodeError)?.sentence ?? "Couldn't list your repositories.")
+        }
+    }
+}
+
 /// Create a bot from the phone. In the cloud it is made at once and needs no machine; on one of your
 /// machines it waits on the portal until that machine takes it (#414), and its folder is picked there.
 private struct NewBotSheet: View {
@@ -616,9 +949,8 @@ private struct NewBotSheet: View {
     @State private var scheduleKind: ScheduleKind = .none
     @State private var everyHours = 4
     @State private var dailyTime = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
+    /// owner/name, picked from the account's GitHub connection (or typed in the picker); "" for none.
     @State private var repo = ""
-    /// Sent once with the request; never written to the device.
-    @State private var token = ""
     @State private var onPrOpened = false
     @State private var onCiFailed = false
     @State private var onIssueLabeled = false
@@ -634,11 +966,8 @@ private struct NewBotSheet: View {
     private var repoTrimmed: String { repo.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var normalizedRepo: String? { BotSchedule.normalizeRepo(repo) }
     private var labelTrimmed: String { issueLabel.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var tokenTrimmed: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
-    /// GitHub can't be used: a cloud bot on a portal without the token store.
+    /// GitHub can't be used: a cloud bot on a portal without GitHub for cloud bits.
     private var gitHubUnavailable: Bool { isCloud && !cloudGitHub }
-    /// A machine uses the GitHub account signed in there; the token is for cloud bots.
-    private var showsToken: Bool { isCloud }
 
     private var schedule: BotScheduleChoice {
         switch scheduleKind {
@@ -652,12 +981,7 @@ private struct NewBotSheet: View {
 
     private var github: NewBotRequest.GitHub? {
         guard !gitHubUnavailable, let repo = normalizedRepo else { return nil }
-        var triggers: [BotGitHubTrigger] = []
-        if onPrOpened { triggers.append(.prOpened) }
-        if onCiFailed { triggers.append(.ciFailed) }
-        if onIssueLabeled { triggers.append(.issueLabeled(String(labelTrimmed.prefix(50)))) }
-        let t = showsToken ? tokenTrimmed : ""
-        return .init(repo: repo, token: t.isEmpty ? nil : t, triggers: triggers)
+        return .init(repo: repo, triggers: BitGitHub.triggers(pr: onPrOpened, ci: onCiFailed, issue: onIssueLabeled, label: labelTrimmed))
     }
 
     private var invalidReason: String? {
@@ -665,8 +989,7 @@ private struct NewBotSheet: View {
         if !hasTargets { return "" }
         if case .everyHours(let h) = schedule, h * 60 < BotSchedule.minEveryMinutes { return "A schedule runs at most every 15 minutes." }
         if gitHubUnavailable { return nil }
-        if !repoTrimmed.isEmpty && normalizedRepo == nil { return "Enter the repository as owner/name." }
-        if showsToken && normalizedRepo != nil && !tokenTrimmed.isEmpty && !BotSchedule.isPlausibleToken(tokenTrimmed) { return "That doesn't look like a GitHub token." }
+        if !repoTrimmed.isEmpty && normalizedRepo == nil { return "Pick a repository, or type it as owner/name." }
         return nil
     }
 
@@ -732,39 +1055,21 @@ private struct NewBotSheet: View {
                     }
                 }
                 Section {
-                    TextField("Repository (owner/name)", text: $repo)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .disabled(gitHubUnavailable)
-                    if showsToken {
-                        SecureField("Token (optional)", text: $token)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .disabled(normalizedRepo == nil || gitHubUnavailable)
+                    if gitHubUnavailable {
+                        LabeledContent("Repository", value: "Not available")
+                    } else {
+                        GitHubRepoRow(repo: $repo)
                     }
-                    Group {
-                        Toggle("Pull request opened", isOn: $onPrOpened)
-                        Toggle("CI failed", isOn: $onCiFailed)
-                        Toggle("Issue labeled", isOn: $onIssueLabeled)
-                        if onIssueLabeled {
-                            TextField("Label (default: bot)", text: $issueLabel)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        }
-                    }
-                    .disabled(normalizedRepo == nil || gitHubUnavailable)
+                    BitTriggerSwitches(onPr: $onPrOpened, onCi: $onCiFailed, onIssue: $onIssueLabeled, issueLabel: $issueLabel, enabled: normalizedRepo != nil && !gitHubUnavailable)
                 } header: {
                     Text("GitHub (optional)")
                 } footer: {
                     if gitHubUnavailable {
                         Text("GitHub isn't set up for cloud bits yet.")
                     } else if repoTrimmed.isEmpty {
-                        Text("Add a repository to use triggers.")
-                    } else if normalizedRepo == nil {
-                        Text("Enter the repository as owner/name.")
-                    } else if showsToken {
-                        Text("The token is sent once to create the bit and isn't saved on this device.")
+                        Text("Pick a repository to use triggers.")
+                    } else if isCloud {
+                        Text("Uses your GitHub connection.")
                     } else {
                         Text("The machine uses the GitHub account signed in there.")
                     }
@@ -777,7 +1082,7 @@ private struct NewBotSheet: View {
             .navigationTitle("New bit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { token = ""; dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "Creating…" : "Create") { Task { await create() } }
                         .disabled(invalidReason != nil || saving)
@@ -787,7 +1092,6 @@ private struct NewBotSheet: View {
                 if target == nil && cloudTarget != nil { target = BotTarget.cloudId }
             }
             .task { await loadModels() }
-            .onDisappear { token = "" }
         }
     }
 
@@ -823,7 +1127,6 @@ private struct NewBotSheet: View {
                 error = BotsFormat.commandError(res?.error, message: res?.message)
                 return
             }
-            token = ""
             onCreated()
             dismiss()
         } catch {

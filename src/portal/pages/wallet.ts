@@ -14,6 +14,7 @@
  *
  * Under the CSP: styles in one nonce'd block, no style attributes, no inline handlers.
  */
+import { WALLET_ACTIVITY_CSS, WALLET_ACTIVITY_LIB, WALLET_ACTIVITY_RENDER } from "./wallet-activity-script.js";
 import * as BL from "../../common/buy-limits.js";
 import * as O from "../../common/onboarding.js";
 import { CSP_NONCE } from "../csp-nonce.js";
@@ -98,23 +99,7 @@ export const WALLET_CSS = `
     .wl-err { margin-top: 10px; color: var(--danger-ink); font-size: 13px; }
     .wl-testnote { margin-top: 10px; font-size: 12.5px; color: var(--yellow); display: flex; gap: 6px; align-items: flex-start; }
     .wl-testnote svg { flex: none; margin-top: 2px; }
-    /* Where your sats go */
-    .wl-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 10px 0 14px; }
-    @media (max-width: 760px) { .wl-flow { grid-template-columns: 1fr; } }
-    .wl-flow > div { padding: 12px 14px; border: 1px solid var(--card-border); background: var(--bg-surface); position: relative; }
-    .wl-flow > div:first-child { border-radius: 10px 0 0 10px; }
-    .wl-flow > div:last-child { border-radius: 0 10px 10px 0; }
-    @media (max-width: 760px) { .wl-flow > div:first-child { border-radius: 10px 10px 0 0; } .wl-flow > div:last-child { border-radius: 0 0 10px 10px; } }
-    .wl-flow .k { font-size: 12px; color: var(--muted); }
-    .wl-flow .v { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 2px 0; }
-    .wl-flow .d { font-size: 12px; color: var(--text-secondary); }
-    .wl-split { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--bg-elevated); margin: 8px 0 6px; }
-    .wl-split .owner { background: var(--ok); }
-    .wl-split .net { background: var(--brand); }
-    .wl-split-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-secondary); }
-    .wl-split-legend > span { display: inline-flex; align-items: center; gap: 6px; }
-    .wl-split-legend i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
-    .wl-split-legend i.owner { background: var(--ok); } .wl-split-legend i.net { background: var(--brand); }
+${WALLET_ACTIVITY_CSS}
     /* Earnings */
     .wl-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 12px 0 14px; }
     @media (max-width: 860px) { .wl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -176,6 +161,7 @@ export const WALLET_CONTENT = `
         <div class="wl-eyebrow" id="balanceLabel">${icon("wallet", 14)}On-demand balance (cSats)</div>
         <div class="wl-amount"><span class="big" id="balanceValue"><span class="wl-skel">00,000</span></span><span class="unit">cSats</span></div>
         <div class="wl-sub" id="balanceUsd">&nbsp;</div>
+        <div class="wl-faint" id="balancePlanNote"></div>
         <div class="wl-mini">
           <div><div class="k">Earned by your machines</div><div class="v" id="balanceEarned">–</div><div class="wl-faint" id="balanceEarnedNote"></div></div>
           <div><div class="k">Available to withdraw</div><div class="v" id="balancePayable">–</div></div>
@@ -298,21 +284,25 @@ export const WALLET_CONTENT = `
       </div>
     </div>
 
-    <div class="wl-card">
-      <h3>Where your sats go</h3>
-      <div class="wl-faint">Adding funds is free. When you use compute on someone else's machine, 95 % goes to that machine's owner and EdgeCoder keeps 5 %. Nothing else is taken.</div>
-      <div class="wl-flow">
-        <div><div class="k">You pay</div><div class="v" id="flowPay">20,000 sats</div><div class="d">From any Lightning wallet</div></div>
-        <div><div class="k" id="flowFeeLabel">Purchase fee · free</div><div class="v" id="flowFee">0 sats</div><div class="d" id="flowFeeDesc">Buying cSats costs nothing</div></div>
-        <div><div class="k">Your balance</div><div class="v" id="flowGet">20,000 cSats</div><div class="d">Spent per token on model calls, per second on jobs</div></div>
+    <div class="wl-two">
+      <div class="wl-card" id="usageCard">
+        <div class="wl-usage-head"><h3>Usage</h3>
+          <div class="wl-seg" role="radiogroup" aria-label="Period">
+            <button type="button" role="radio" aria-checked="true" data-period="current" id="usagePeriodCurrent">This month</button>
+            <button type="button" role="radio" aria-checked="false" data-period="7">7 days</button>
+            <button type="button" role="radio" aria-checked="false" data-period="30">30 days</button>
+          </div>
+        </div>
+        <div class="wl-sub" id="usageTotal">&nbsp;</div>
+        <div class="wl-usage-bar" id="usageBar" role="img" aria-label="Spend by compute"></div>
+        <ul class="wl-usage-list" id="usageList"><li class="muted">Loading…</li></ul>
       </div>
-      <div class="wl-sub">When you spend cSats on someone else's machine</div>
-      <div class="wl-split" role="img" id="splitBar" aria-label="95 % to the machine's owner, 5 % kept by EdgeCoder"><span class="owner" id="splitOwner"></span><span class="net" id="splitNet"></span></div>
-      <div class="wl-split-legend">
-        <span><i class="owner"></i><span id="splitOwnerText">95 % to the machine's owner (the compute host)</span></span>
-        <span><i class="net"></i><span id="splitNetText">5 % kept by EdgeCoder (the network fee)</span></span>
+      <div class="wl-card hidden" id="planBudgetCard">
+        <h3>Plan budget</h3>
+        <div class="wl-amount"><span class="big" id="planLeft">–</span><span class="unit">cSats left this month</span></div>
+        <div class="wl-faint" id="planLeftNote">&nbsp;</div>
+        <ul class="wl-usage-list" id="planCoverList"></ul>
       </div>
-      <div class="wl-faint u-mt-8">Work on your own machines costs nothing. Failed work is not charged.</div>
     </div>
 
 ${WALLET_DIRECT_CONTENT}
@@ -408,7 +398,7 @@ ${WALLET_DIRECT_CONTENT}
     <p class="set-lead">Every change to your balance, newest first.</p>
     <div class="wl-two">
       <div class="wl-card">
-        <h3>Balance changes</h3>
+        <div class="wl-usage-head"><h3>Balance changes</h3><label class="wl-group-toggle"><input type="checkbox" id="activityGroup"> Group by chat</label></div>
         <div class="wl-table-wrap">
           <table>
             <thead><tr><th>Time</th><th>What</th><th class="num">cSats</th></tr></thead>
@@ -482,9 +472,9 @@ export const WALLET_PRICE_LIB = [
   ...[BL.buyLimit, BL.clampBuyAmount, BL.buyAmountFits, BL.buyRangeLabel, BL.buyLimitText, BL.buyErrorText].map((f) => f.toString())
 ].join("\n");
 
-export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + WALLET_PRICE_LIB + `
+export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + WALLET_PRICE_LIB + WALLET_ACTIVITY_LIB + `
     const $ = (id) => document.getElementById(id);
-    const state = { overview: null, destView: null, amount: 20000, intent: null, poll: null, tick: null, expiresAt: 0, net: null, feeBps: null };
+    const state = { overview: null, destView: null, amount: 20000, intent: null, poll: null, tick: null, expiresAt: 0, net: null, feeBps: null, items: null, groupActivity: false, plan: null, usagePeriod: null };
     function fmtTime(ms) { return ms ? new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "–"; }
     const KINDS = { withdraw: "Withdrawal", auto: "Automatic", fee_pool: "Host share", onchain: "On-chain batch" };
     const REASONS = {
@@ -492,7 +482,8 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
       task_submit_refund: "Unused set-aside returned", compute_reservation: "Reserved a machine", cloud_workspace: "Cloud workspace time", reservation_refund: "Reservation time returned",
       compute_contribution: "Earned running jobs", reservation_earning: "Earned from a reservation", payout: "Withdrawal",
       payout_refund: "Withdrawal returned", payout_fee_excess: "Withdrawal routing fee", fee_pool_distribution: "Infrastructure host share", faucet: "Test sats grant",
-      routing_fee: "Routing fee"
+      routing_fee: "Routing fee",
+      plan_grant: "Plan allowance", plan_bonus: "Plan bonus", plan_expiry: "Plan cSats expired", plan_renewal: "Plan renewed from cSats"
     };
     function reasonText(r) { if (/^credit_purchase:onchain:/.test(String(r || ""))) return "Bitcoin deposit"; const base = String(r || "").replace(/:.*/, ""); return REASONS[base] || base.replace(/_/g, " ") || "–"; }
     /** A ledger row in words; a routing fee names the coordinator that routed the call. */
@@ -533,11 +524,6 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
       $("bdFeeLabel").textContent = "Purchase fee (" + pct(feeBps()) + ")";
       $("bdFee").textContent = valid ? "− " + approx + fmtSats(p.fee) + " sats" : "–";
       $("bdGet").textContent = valid ? (charged ? approx : "") + fmtSats(p.get) + " cSats" : "–";
-      $("flowPay").textContent = valid ? fmtSats(a) + " sats" : "–";
-      $("flowFeeLabel").textContent = "Purchase fee · " + (charged ? pct(feeBps()) : "free");
-      $("flowFeeDesc").textContent = charged ? "Set by this coordinator and kept by it" : "Buying cSats costs nothing";
-      $("flowFee").textContent = valid ? fmtSats(p.fee) + " sats" : "–";
-      $("flowGet").textContent = valid ? fmtSats(p.get) + " cSats" : "–";
       // What the amount buys on a 30B coder, from live network prices (hidden without prices).
       const o = state.overview || {};
       const calls = valid ? callsForCSats(p.get, FUND_EXAMPLE_CLASS, { models: o.models || [], btcUsd: o.btcUsd || null }) : null;
@@ -759,14 +745,12 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
       // Routing fees (an operator's share of the calls its coordinator routed) count as earnings and pay out the same way.
       $("balanceEarnedNote").textContent = routingNote(Number(o.routingFeeSats) || 0);
       $("payoutEarnedNote").textContent = routingNote(Number(o.routingFeeSats) || 0) || "All time";
-      const nf = o.fees && o.fees.networkFeeBps !== null && o.fees.networkFeeBps !== undefined ? o.fees.networkFeeBps : 500;
-      $("splitOwnerText").textContent = pct(10000 - nf) + " to the machine's owner (the compute host)";
-      $("splitNetText").textContent = pct(nf) + " kept by EdgeCoder (the network fee)";
-      $("splitBar").setAttribute("aria-label", pct(10000 - nf) + " to the machine's owner, " + pct(nf) + " kept by EdgeCoder");
-      // The bar's proportions: flex-grow set through CSSOM (allowed under the CSP; no style attribute in markup).
-      $("splitOwner").style.flexGrow = String(10000 - nf); $("splitNet").style.flexGrow = String(nf);
+      // Plan vs bought cSats (plans; null from older coordinators).
+      $("balancePlanNote").textContent = typeof o.planCSats === "number" && typeof o.boughtCSats === "number" && o.planCSats > 0 ? fmtNum(o.planCSats) + " plan · " + fmtNum(o.boughtCSats) + " bought" : "";
+      renderPlanBudget(o);
       renderPayouts(o.payouts);
-      renderLedger(o.recent || []);
+      state.items = Array.isArray(o.items) ? o.items : null;
+      if (state.items) renderActivity(); else renderLedger(o.recent || []);
       renderBreakdown();
     }
     function renderPayouts(p) {
@@ -808,6 +792,7 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
         : (legacy || []).map((t) => "<tr><td>" + escapeHtml(fmtTime(t.timestampMs)) + "</td><td>" + escapeHtml(reasonText(t.reason) + " · " + t.type) + "</td><td class='num'>" + escapeHtml(t.credits) + "</td></tr>");
       $("creditHistoryBody").innerHTML = rows.length ? rows.join("") : "<tr><td colspan='3' class='muted'>Nothing yet. Buy cSats or connect a machine to get started.</td></tr>";
     }
+${WALLET_ACTIVITY_RENDER}
     async function loadOverview() {
       const r = await call("/portal/api/wallet/overview").catch(() => null);
       if (!r || !r.ok) {
@@ -829,7 +814,7 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
         return "<tr><td>" + escapeHtml(fmtTime(p.createdAtMs)) + "</td><td class='num'>" + escapeHtml(fmtSats(p.amountSats)) + "</td><td class='num'>" + escapeHtml(fmtNum(p.quotedCredits || 0, 3)) + "</td><td>" + statusBadge(label, tone) + "</td></tr>";
       });
       $("paymentIntentsBody").innerHTML = rows.length ? rows.join("") : "<tr><td colspan='4' class='muted'>No top-ups yet.</td></tr>";
-      if (!state.overview || !(state.overview.recent || []).length) renderLedger([], ws.creditHistory || []);
+      if (!state.overview || (!(state.overview.recent || []).length && !(state.overview.items || []).length)) renderLedger([], ws.creditHistory || []);
     }
     async function loadSendRequests() {
       const payload = await api("/wallet/send/requests", { method: "GET", headers: {} }).catch(() => ({ requests: [] }));
@@ -978,7 +963,18 @@ ${WALLET_DIRECT_SCRIPT}
       loadPayoutDestination().catch(() => undefined);
       loadSendRequests().catch(() => undefined);
       loadDirect().catch(() => undefined);
+      loadPlan().catch(() => undefined).then(() => loadSpend("current")).catch(() => undefined);
     }).catch(() => undefined);
+    // Activity: a row opens its detail (click, Enter or Space); "Group by chat" sums by what spent it.
+    $("creditHistoryBody").addEventListener("click", (e) => { const tr = e.target && e.target.closest ? e.target.closest("tr.wl-act") : null; if (tr) toggleActivityRow(tr); });
+    $("creditHistoryBody").addEventListener("keydown", (e) => { const tr = e.target && e.target.closest ? e.target.closest("tr.wl-act") : null; if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleActivityRow(tr); } });
+    try { state.groupActivity = localStorage.getItem("edgecoder-wallet-group") === "1"; } catch { state.groupActivity = false; }
+    $("activityGroup").checked = !!state.groupActivity;
+    $("activityGroup").addEventListener("change", () => { state.groupActivity = $("activityGroup").checked; try { localStorage.setItem("edgecoder-wallet-group", state.groupActivity ? "1" : "0"); } catch { /* per-viewer only */ } if (state.items) renderActivity(); });
+    for (const b of document.querySelectorAll("#usageCard .wl-seg button")) b.addEventListener("click", () => {
+      for (const o of document.querySelectorAll("#usageCard .wl-seg button")) o.setAttribute("aria-checked", o === b ? "true" : "false");
+      loadSpend(b.getAttribute("data-period")).catch(() => undefined);
+    });
     // Keep the balance and earnings fresh while the page is open (not while an invoice is polling).
     setInterval(() => { if (!state.poll && !document.hidden) loadOverview().catch(() => undefined); }, 60000);
 `;
