@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { activityItems, usageWindowStart, type ActivityItem, type LedgerRow } from "../../../economy/activity-items.js";
+import { activityItems, spendByCategory, usageWindowStart, type ActivityItem, type LedgerRow } from "../../../economy/activity-items.js";
 import {
   accruePricedJob,
   creditEngine,
@@ -208,13 +208,17 @@ export function registerAccountRoutes(app: CoordinatorApp): void {
 
   /** Your usage over the last N days: totals, per day, per model / class / source / placement, newest records. */
   app.post("/account/usage", async (req, reply) => {
-    const body = z.object({ accountId: z.string().max(200).optional(), days: z.number().int().min(1).max(90).default(30) }).parse(req.body ?? {});
+    // sinceMs (optional, at most 90 days back): the start of a period (this month, the plan's period) instead of `days`.
+    const body = z.object({ accountId: z.string().max(200).optional(), days: z.number().int().min(1).max(90).default(30), sinceMs: z.number().int().nonnegative().optional() }).parse(req.body ?? {});
     const caller = await callerAccount(req, "/account/usage", body.accountId);
     if ("error" in caller) return reply.code(caller.status).send({ error: caller.error });
     const now = Date.now();
-    const since = now - body.days * 86_400_000;
+    const since = body.sinceMs !== undefined ? Math.max(now - 90 * 86_400_000, Math.min(now, body.sinceMs)) : now - body.days * 86_400_000;
     const records = pgStore ? await pgStore.listUsage(caller.accountId, since) : memoryUsage.forAccount(caller.accountId, since);
-    return reply.send(summarizeUsage(records, since, now));
+    // Where the period's cSats went, by compute class, cloud workspace time and web tools (the Wallet's Usage card).
+    const history = pgStore ? await pgStore.creditHistory(caller.accountId) : creditEngine.history(caller.accountId);
+    const byCategory = spendByCategory({ history, usage: records, sinceMs: since, nowMs: now });
+    return reply.send({ ...summarizeUsage(records, since, now), byCategory });
   });
 
   /** Your leases, and what you could reserve now per class (cheapest agent and how many are free). */

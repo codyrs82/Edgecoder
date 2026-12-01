@@ -59,6 +59,21 @@ export const TOPUP_MAX_SATS = 1_000_000;
 type Json = Record<string, unknown>;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
+/** The response of GET /portal/api/wallet/spend: the coordinator's byCategory and the period's totals (null from older coordinators). */
+export function walletSpendView(usage: Json) {
+  const b = (usage.byCategory ?? null) as Json | null;
+  const totals = (usage.totals ?? null) as Json | null;
+  return {
+    sinceMs: num(b?.sinceMs) ?? num(usage.sinceMs),
+    untilMs: num(b?.untilMs),
+    totalCSats: num(b?.totalCSats),
+    categories: Array.isArray(b?.categories) ? (b!.categories as unknown[]) : null,
+    requests: num(totals?.requests),
+    promptTokens: num(totals?.promptTokens),
+    outputTokens: num(totals?.outputTokens),
+  };
+}
+
 /** The response of GET /portal/api/wallet/overview (pure, so the shape is tested without a coordinator). */
 export function walletOverviewView(input: {
   fallbackNetwork: string;
@@ -68,6 +83,8 @@ export function walletOverviewView(input: {
   payouts: Json | null;
   /** The account's items after the portal named them (enrichActivityItems); else the coordinator's as sent. */
   items?: unknown[] | null;
+  /** cSats an hour of cloud workspace time costs (CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE × vCPUs × 60), when configured. */
+  workspaceCSatsPerHour?: number | null;
 }) {
   const acct = input.overview?.account ?? null;
   const epoch = (input.rates?.epoch ?? null) as Json | null;
@@ -89,6 +106,8 @@ export function walletOverviewView(input: {
      * older coordinators (the apps then show `recent`).
      */
     items: Array.isArray(input.items) ? input.items : Array.isArray(acct?.items) ? (acct!.items as unknown[]) : null,
+    /** For "what your plan cSats cover": an hour of cloud workspace time in cSats (null when unknown). */
+    workspaceCSatsPerHour: num(input.workspaceCSatsPerHour ?? null),
     btcUsd: num(epoch?.btcUsd),
     rateAsOfMs: num(epoch?.createdAtMs),
     rateStale: input.rates?.stale === true,
@@ -128,7 +147,25 @@ export function registerWalletApiRoutes(app: FastifyInstance, deps: WalletApiDep
     ]);
     const rawItems = (overview as { account?: Json } | null)?.account?.items;
     const items = Array.isArray(rawItems) ? await enrichActivityItems(rawItems, user.userId, { conversations: deps.store ? (uid) => deps.store!.listConversations(uid, 200) : undefined, ...(deps.activity ?? {}) }).catch(() => rawItems) : null;
-    return reply.send(walletOverviewView({ fallbackNetwork: deps.fallbackNetwork, overview: overview as never, rates, book, payouts, items }));
+    const wr = deps.activity?.workspaceRate;
+    const workspaceCSatsPerHour = wr && wr.cSatsPerVcpuMinute > 0 ? Math.round(wr.cSatsPerVcpuMinute * wr.vcpus * 60 * 1000) / 1000 : null;
+    return reply.send(walletOverviewView({ fallbackNetwork: deps.fallbackNetwork, overview: overview as never, rates, book, payouts, items, workspaceCSatsPerHour }));
+  });
+
+  /**
+   * GET /portal/api/wallet/spend?sinceMs=…|days=…: where the period's cSats went, by compute class,
+   * cloud workspace time and web tools (the Wallet's Usage card). The period starts at `sinceMs`
+   * (this month, the plan's period; at most 90 days back), else the last `days` (default 30).
+   */
+  app.get("/portal/api/wallet/spend", async (req, reply) => {
+    const user = await userOf(req, reply);
+    if (!user) return reply;
+    const q = z.object({ sinceMs: z.coerce.number().int().nonnegative().optional(), days: z.coerce.number().int().min(1).max(90).optional() }).safeParse(req.query ?? {});
+    if (!q.success) return reply.code(400).send({ error: "invalid_period" });
+    const body = q.data.sinceMs !== undefined ? { sinceMs: q.data.sinceMs } : { days: q.data.days ?? 30 };
+    const r = await portalCoordinatorTransport(deps, accountIdFor(user.userId))("POST", "/account/usage", body).catch(() => unreachable);
+    if (r.status !== 200) return reply.code(r.status === 0 ? 502 : r.status).send(r.json);
+    return reply.send(walletSpendView(r.json as Json));
   });
 
   // Direct payments (docs/design/noncustodial-payments.md): pass-through to the coordinator's

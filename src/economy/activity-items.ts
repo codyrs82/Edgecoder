@@ -17,6 +17,7 @@
 
 import type { SpendOrigin } from "../common/spend-origin.js";
 import type { UsageRecord, UsageWhere } from "./usage.js";
+import { normalizeComputeClass } from "./compute-classes.js";
 
 export interface LedgerRow {
   txId?: string;
@@ -196,4 +197,56 @@ export function usageWindowStart(history: LedgerRow[], limit = 40): number {
   const times = history.map((t) => t.timestampMs).sort((a, b) => b - a);
   const oldest = times[Math.min(times.length, limit * 4) - 1] ?? Date.now();
   return oldest - 86_400_000;
+}
+
+/** Where a period's spend went (the Wallet's Usage card): compute classes, cloud workspace time, web tools. */
+export const SPEND_CATEGORIES = ["cpu", "apple", "gpu", "gpu.dc", "cloud", "workspace", "web", "other"] as const;
+export type SpendCategory = (typeof SPEND_CATEGORIES)[number];
+
+export interface SpendBreakdown {
+  sinceMs: number;
+  untilMs: number;
+  totalCSats: number;
+  /** Every category with a spend, largest first; `pct` of the total (one decimal; they may not add to exactly 100). */
+  categories: Array<{ key: SpendCategory; cSats: number; pct: number; count: number }>;
+}
+
+/**
+ * The account's net spend since `sinceMs` by category: model calls and jobs by the class that ran
+ * them (their usage record; "other" when unknown), cloud workspace time, web searches and page reads,
+ * and machine reservations by their class (reservation refunds count against them).
+ */
+export function spendByCategory(input: { history: LedgerRow[]; usage: UsageRecord[]; sinceMs: number; nowMs?: number }): SpendBreakdown {
+  const nowMs = input.nowMs ?? Date.now();
+  const items = activityItems({ history: input.history.filter((t) => t.timestampMs >= input.sinceMs - IN_PROGRESS_MAX_MS), usage: input.usage, nowMs, limit: Number.MAX_SAFE_INTEGER });
+  const reservationClass = new Map<string, string>();
+  for (const u of input.usage) if (u.kind === "reservation" && u.computeClass) reservationClass.set(u.id.replace(/^usage-/, ""), u.computeClass);
+  const totals = new Map<SpendCategory, { cSats: number; count: number }>();
+  const add = (k: SpendCategory, cSats: number, count: number) => {
+    const t = totals.get(k) ?? { cSats: 0, count: 0 };
+    t.cSats += cSats;
+    t.count += count;
+    totals.set(k, t);
+  };
+  const classKey = (c: string | undefined): SpendCategory => {
+    const n = normalizeComputeClass(c);
+    return n ?? "other";
+  };
+  for (const it of items) {
+    if (it.atMs < input.sinceMs || it.atMs > nowMs) continue;
+    const b = base(it.reason);
+    const signed = it.type === "spend" ? it.cSats : -it.cSats;
+    if (it.kind === "model_call" || it.kind === "code_job") add(classKey(it.computeClass), signed, 1);
+    else if (it.kind === "cloud_workspace") add("workspace", signed, 1);
+    else if (it.kind === "web_search" || it.kind === "page_read" || (b === "tool" && it.type !== "spend")) add("web", signed, it.type === "spend" ? 1 : 0);
+    else if (b === "compute_reservation" || b === "reservation_refund") add(classKey(reservationClass.get(it.taskId ?? String(it.reason).slice(String(it.reason).indexOf(":") + 1))), signed, b === "compute_reservation" ? 1 : 0);
+  }
+  const rows = [...totals.entries()].map(([key, t]) => ({ key, cSats: r3(Math.max(0, t.cSats)), count: t.count })).filter((r) => r.cSats > 0);
+  const total = rows.reduce((n, r) => n + r.cSats, 0);
+  return {
+    sinceMs: input.sinceMs,
+    untilMs: nowMs,
+    totalCSats: r3(total),
+    categories: rows.map((r) => ({ ...r, pct: total > 0 ? Math.round((r.cSats / total) * 1000) / 10 : 0 })).sort((a, b) => b.cSats - a.cSats),
+  };
 }
