@@ -9,6 +9,8 @@ struct EdgeCoderIOSApp: App {
     @StateObject private var conversationStore: ConversationStore
     /// Chat sync with your account (the desktop's Chat and Code history; chats made here go up).
     @StateObject private var conversationSync: ConversationSync
+    /// Files shared to EdgeCoder from other apps (the share extension), and its list of your chats.
+    @StateObject private var shareInbox: ShareInbox
     @StateObject private var chatRouter = ChatRouter(
         modelManager: SwarmRuntimeController.shared.modelManager,
         swarmRuntime: SwarmRuntimeController.shared,
@@ -36,6 +38,7 @@ struct EdgeCoderIOSApp: App {
             ChatE2EClient.shared.onChange = { [weak sync] in Task { await sync?.flush() } }
         }
         _conversationSync = StateObject(wrappedValue: sync)
+        _shareInbox = StateObject(wrappedValue: ShareInbox(store: store, sync: sync))
         // Register background tasks for BLE mesh and inference
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: "io.edgecoder.ble-mesh",
@@ -62,6 +65,11 @@ struct EdgeCoderIOSApp: App {
                 .environmentObject(swarmRuntime)
                 .environmentObject(conversationStore)
                 .environmentObject(conversationSync)
+                .environmentObject(shareInbox)
+                .onOpenURL { url in
+                    // The share extension opens edgecoder://share once your files are waiting.
+                    if url.scheme == ShareHandoff.openURL.scheme, url.host == ShareHandoff.openURL.host { shareInbox.check() }
+                }
                 .environmentObject(chatRouter)
                 .environmentObject(purchasePolicy)
                 .environmentObject(networkStatus)
@@ -83,6 +91,8 @@ struct EdgeCoderIOSApp: App {
                 print("[App] entered background — BLE background modes active, task scheduled")
             case .active:
                 print("[App] entered foreground")
+                // Files shared to EdgeCoder while it wasn't open.
+                shareInbox.check()
             default:
                 break
             }

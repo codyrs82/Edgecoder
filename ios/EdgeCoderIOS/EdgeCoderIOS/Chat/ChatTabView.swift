@@ -12,6 +12,7 @@ enum ChatCommand: Equatable {
 struct ChatTabView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var networkStatus: NetworkStatusStore
+    @EnvironmentObject private var shareInbox: ShareInbox
 
     @AppStorage(WorkspaceMode.storageKey) private var mode: WorkspaceMode = WorkspaceMode.defaultValue
     @StateObject private var drawer = SideDrawerState()
@@ -61,6 +62,12 @@ struct ChatTabView: View {
         }
         .background(Theme.bgBase)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: drawer.isOpen)
+        .onChange(of: shareInbox.draft) { _, draft in
+            // Files shared from another app go to a chat: Chat mode, the drawer out of the way.
+            guard draft != nil else { return }
+            mode = .chat
+            if !drawer.isPersistent { drawer.close() }
+        }
         .onAppear {
             #if DEBUG
             // Screenshots: -drawerOpen starts with the drawer out, -drawerHidden with the iPad sidebar hidden.

@@ -1,10 +1,13 @@
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @EnvironmentObject private var chatRouter: ChatRouter
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var conversationSync: ConversationSync
+    @EnvironmentObject private var shareInbox: ShareInbox
 
     /// Requests from the drawer and header (ChatTabView): open a chat, start a new one.
     @Binding var command: ChatCommand?
@@ -18,6 +21,16 @@ struct ChatView: View {
     @State private var streamProgress: StreamProgress?
     @State private var showModelPicker = false
     @State private var streamStatus = ""
+    /// Files on the composer (Attach file, Photo library, Take photo, or shared from another app).
+    @State private var attachments: [ChatAttachment] = []
+    /// Files still being read (a PDF's or an image's text).
+    @State private var reading = 0
+    /// Why a file couldn't be attached, or a message with its files is too long.
+    @State private var attachError: String?
+    @State private var showFileImporter = false
+    @State private var showPhotoPicker = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showCamera = false
     @EnvironmentObject private var purchasePolicy: PurchasePolicy
     @EnvironmentObject private var networkStatus: NetworkStatusStore
     @Environment(\.openURL) private var openURL
@@ -168,6 +181,24 @@ struct ChatView: View {
             case .newChat: newChat()
             }
         }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): attachFiles(urls)
+            case .failure(let error): attachError = error.localizedDescription
+            }
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: ChatAttachmentFormat.maxAttachments, matching: .images)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            attachPhotos(items)
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in attachCameraPhoto(image) }
+                .ignoresSafeArea()
+        }
+        .onAppear { applySharedDraft() }
+        .onChange(of: shareInbox.draft) { _, _ in applySharedDraft() }
         .sheet(isPresented: $showModelPicker) {
             ModelPickerSheet(
                 selectedModel: $conversation.selectedModel,
@@ -261,11 +292,37 @@ struct ChatView: View {
     // MARK: - Input Bar
 
     private var canSend: Bool {
-        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStreaming
+        (!inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !isStreaming && reading == 0
     }
 
     private var inputBar: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !attachments.isEmpty || reading > 0 {
+                AttachmentChipsRow(attachments: attachments, reading: reading) { id in
+                    attachments.removeAll { $0.id == id }
+                    attachError = nil
+                }
+            }
+            if let attachError {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle")
+                        .accessibilityHidden(true)
+                    Text(attachError)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button {
+                        self.attachError = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss")
+                }
+                .font(.caption)
+                .foregroundColor(Theme.red)
+                .padding(.horizontal, 6)
+                .accessibilityIdentifier("attachError")
+            }
             ComposerPill(
                 text: $inputText,
                 placeholder: "Message\u{2026}",
@@ -286,9 +343,28 @@ struct ChatView: View {
         .background(ComposerBackdrop())
     }
 
-    /// The composer's "+" menu: the model, web search and a new chat.
+    /// The composer's "+" menu: files and photos, the model and web search (a new chat is the
+    /// header's compose button).
     @ViewBuilder
     private var plusMenuItems: some View {
+        Button {
+            showFileImporter = true
+        } label: {
+            Label("Attach file", systemImage: "paperclip")
+        }
+        Button {
+            showPhotoPicker = true
+        } label: {
+            Label("Photo library", systemImage: "photo.on.rectangle")
+        }
+        if CameraPicker.isAvailable {
+            Button {
+                showCamera = true
+            } label: {
+                Label("Take photo", systemImage: "camera")
+            }
+        }
+        Divider()
         Button {
             showModelPicker = true
         } label: {
@@ -301,11 +377,73 @@ struct ChatView: View {
                 Label(webOn ? "Turn web search off" : "Turn web search on", systemImage: "globe")
             }
         }
-        Button {
-            newChat()
-        } label: {
-            Label("New chat", systemImage: "square.and.pencil")
+    }
+
+    // MARK: - Attachments
+
+    /// Room for more files on this message, else the note why not.
+    private func roomForFiles() -> Int {
+        let room = ChatAttachmentFormat.maxAttachments - attachments.count - reading
+        if room <= 0 { attachError = Self.tooManyFiles }
+        return max(0, room)
+    }
+
+    private static let tooManyFiles = "A message can have up to \(ChatAttachmentFormat.maxAttachments) files."
+
+    private func attachFiles(_ urls: [URL]) {
+        let room = roomForFiles()
+        for url in urls.prefix(room) {
+            read { await ChatAttachmentReader.read(url: url) }
         }
+        if urls.count > room, room > 0 { attachError = Self.tooManyFiles }
+    }
+
+    private func attachPhotos(_ items: [PhotosPickerItem]) {
+        let room = roomForFiles()
+        for (i, item) in items.prefix(room).enumerated() {
+            let name = "Photo\(items.count > 1 ? " \(i + 1)" : "").\(item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg")"
+            read {
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    return .failure(.init(message: "That photo couldn't be loaded."))
+                }
+                return await ChatAttachmentReader.read(imageData: data, name: name)
+            }
+        }
+    }
+
+    private func attachCameraPhoto(_ image: UIImage) {
+        guard roomForFiles() > 0, let data = image.jpegData(compressionQuality: 0.85) else { return }
+        read { await ChatAttachmentReader.read(imageData: data, name: "Photo.jpg") }
+    }
+
+    /// Reads one file off the main thread and puts it on the composer (or says why it can't).
+    private func read(_ work: @escaping @Sendable () async -> Result<ChatAttachment, ChatAttachmentReader.Failure>) {
+        reading += 1
+        attachError = nil
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { await work() }.value
+            reading -= 1
+            switch result {
+            case .success(let a): attachments.append(a)
+            case .failure(let e): attachError = e.message
+            }
+        }
+    }
+
+    /// A share from another app (ShareInbox): its chat opens with the files on the composer, ready
+    /// for you to send.
+    private func applySharedDraft() {
+        guard let draft = shareInbox.draft, !isStreaming else { return }
+        shareInbox.draft = nil
+        if let id = draft.chatId, conversationStore.load(id: id) != nil {
+            if id != conversation.id { loadConversation(id: id) }
+        } else {
+            newChat()
+        }
+        attachments = Array(draft.attachments.prefix(ChatAttachmentFormat.maxAttachments))
+        if !draft.note.isEmpty { inputText = draft.note }
+        attachError = draft.errors.isEmpty ? nil : draft.errors.joined(separator: "\n")
+        inputFocused = true
     }
 
     /// Web search for this chat (on unless turned off here or in Settings).
@@ -356,10 +494,21 @@ struct ChatView: View {
     }
 
     private func sendMessage(retrying: String? = nil) {
-        let text = (retrying ?? inputText).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isStreaming else { return }
+        let typed = (retrying ?? inputText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = retrying == nil ? attachments : []
+        guard !typed.isEmpty || !files.isEmpty, !isStreaming, reading == 0 else { return }
+        // The files go inside the message, as the desktop sends them (ChatAttachmentFormat).
+        let text = ChatAttachmentFormat.compose(typed: typed, attachments: files)
+        if let tooLong = ChatAttachmentFormat.sizeError(text) {
+            attachError = tooLong
+            return
+        }
 
-        if retrying == nil { inputText = "" }
+        if retrying == nil {
+            inputText = ""
+            attachments = []
+            attachError = nil
+        }
         let isRetry = retrying != nil && conversation.messages.last(where: { $0.role == .user })?.content == text
         if !isRetry { conversation.addMessage(role: .user, content: text) }
 
@@ -429,7 +578,9 @@ struct ChatView: View {
                 convId = id
                 conversation.portalConversationId = id
             } else {
-                convId = try await PortalChatClient.shared.createConversation(title: String(text.prefix(60)))
+                let shown = ChatAttachmentFormat.split(text)
+                let title = shown.text.isEmpty ? (shown.files.first ?? "New chat") : shown.text
+                convId = try await PortalChatClient.shared.createConversation(title: String(title.prefix(60)))
                 conversation.portalConversationId = convId
                 e2eWebChat = e2eOn
             }

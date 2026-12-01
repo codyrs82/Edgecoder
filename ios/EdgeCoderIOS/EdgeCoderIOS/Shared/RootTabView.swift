@@ -8,6 +8,7 @@ struct RootTabView: View {
     @EnvironmentObject private var chatRouter: ChatRouter
     @EnvironmentObject private var purchasePolicy: PurchasePolicy
     @EnvironmentObject private var networkStatus: NetworkStatusStore
+    @EnvironmentObject private var shareInbox: ShareInbox
     @State private var selectedTab: AppTab = .chat
     @State private var showLoginSheet = false
 
@@ -96,6 +97,10 @@ struct RootTabView: View {
                 // Unlocked end-to-end chat keys are forgotten (the device key stays in the keychain).
                 ChatE2EClient.shared.unload()
             }
+        }
+        .onChange(of: shareInbox.draft) { _, draft in
+            // Files shared from another app open in the Chat tab.
+            if draft != nil { selectedTab = .chat }
         }
         .onReceive(NotificationCenter.default.publisher(for: .edgeCoderBalanceChanged)) { _ in
             Task { await networkStatus.refresh() }

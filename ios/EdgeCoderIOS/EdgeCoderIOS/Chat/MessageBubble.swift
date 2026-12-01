@@ -54,11 +54,18 @@ struct MessageBubble: View {
                     }
                     if !streaming && !message.content.isEmpty { actionRow }
                 } else {
-                    Text(message.content)
-                        .font(.body)
-                        .lineSpacing(3)
-                        .foregroundColor(Theme.textPrimary)
-                        .textSelection(.enabled)
+                    // Attached files show as chips, not their text (ChatAttachmentFormat).
+                    let shown: (text: String, files: [String]) = message.role == .user ? ChatAttachmentFormat.split(message.content) : (message.content, [])
+                    if !shown.text.isEmpty {
+                        Text(shown.text)
+                            .font(.body)
+                            .lineSpacing(3)
+                            .foregroundColor(Theme.textPrimary)
+                            .textSelection(.enabled)
+                    }
+                    if !shown.files.isEmpty {
+                        SentAttachmentChips(names: shown.files)
+                    }
                 }
 
                 // Streaming progress indicator
