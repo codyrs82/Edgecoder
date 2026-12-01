@@ -62,9 +62,9 @@ struct ChatTabView: View {
         }
         .background(Theme.bgBase)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: drawer.isOpen)
-        .onChange(of: shareInbox.draft) { _, draft in
+        .onChange(of: shareInbox.deliveries) { _, _ in
             // Files shared from another app go to a chat: Chat mode, the drawer out of the way.
-            guard draft != nil else { return }
+            openedListOnLaunch = true
             mode = .chat
             if !drawer.isPersistent { drawer.close() }
         }
@@ -96,6 +96,8 @@ struct ChatTabView: View {
             // already show it as a sidebar.
             guard !openedListOnLaunch else { return }
             openedListOnLaunch = true
+            // Opened for files shared from another app: straight to that chat.
+            if shareInbox.busy || shareInbox.deliveries > 0 { return }
             #if DEBUG
             if ChatFixture.isEnabled || CodeFixture.isEnabled || ProcessInfo.processInfo.arguments.contains("-drawerHidden") { return }
             #endif

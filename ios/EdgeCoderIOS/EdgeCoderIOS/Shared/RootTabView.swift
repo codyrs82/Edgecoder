@@ -98,9 +98,9 @@ struct RootTabView: View {
                 ChatE2EClient.shared.unload()
             }
         }
-        .onChange(of: shareInbox.draft) { _, draft in
+        .onChange(of: shareInbox.deliveries) { _, _ in
             // Files shared from another app open in the Chat tab.
-            if draft != nil { selectedTab = .chat }
+            selectedTab = .chat
         }
         .onReceive(NotificationCenter.default.publisher(for: .edgeCoderBalanceChanged)) { _ in
             Task { await networkStatus.refresh() }

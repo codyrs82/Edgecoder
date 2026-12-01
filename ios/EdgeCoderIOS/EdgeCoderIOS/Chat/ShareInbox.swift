@@ -17,6 +17,11 @@ struct SharedDraft: Equatable {
 @MainActor
 final class ShareInbox: ObservableObject {
     @Published var draft: SharedDraft?
+    /// Counts shares handed to the chat (the Chat tab shows the chat for each, even when the chat
+    /// screen took the draft in the same update).
+    @Published private(set) var deliveries = 0
+    /// A share is being read or waits for the chat screen.
+    var busy: Bool { draft != nil || checking }
 
     private let root: URL?
     private var cancellables: Set<AnyCancellable> = []
@@ -38,6 +43,8 @@ final class ShareInbox: ObservableObject {
         // The list is written from what is loaded; load it once so the extension has it from the start.
         store.loadAll()
         ShareHandoff.observeWaiting { [weak self] in self?.check() }
+        // A share waiting at launch is taken before the Chat tab decides what to show.
+        check()
     }
 
     /// Takes the oldest waiting share, if any (and none is showing yet).
@@ -50,6 +57,7 @@ final class ShareInbox: ObservableObject {
             try? FileManager.default.removeItem(at: next.folder)
             checking = false
             draft = d
+            deliveries += 1
         }
     }
 
