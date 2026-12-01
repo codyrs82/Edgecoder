@@ -505,3 +505,32 @@ final class CodeRoutingTests: XCTestCase {
         XCTAssertEqual(BitRouting.newBitNote(hasCloud: true), "Runs in the cloud. Uses a connected desktop app when it needs one.")
     }
 }
+
+/// "Ran on Desktop" / "Ran in the cloud" under each reply (the portal's run-routing.ts ranNote).
+final class RanNoteTests: XCTestCase {
+    private func message(_ json: String) throws -> CodeMessage {
+        try JSONDecoder().decode(CodeMessage.self, from: Data(json.utf8))
+    }
+
+    func testBitReplies() {
+        XCTAssertEqual(RanNote.forBitReply(agentId: BotTarget.cloudId, messageId: "m1"), "Ran in the cloud")
+        XCTAssertEqual(RanNote.forBitReply(agentId: "agent-mac", messageId: "cloud-42"), "Ran in the cloud")
+        XCTAssertEqual(RanNote.forBitReply(agentId: "agent-mac", messageId: "m1"), "Ran on Desktop")
+    }
+
+    func testDecodesRanIn() throws {
+        XCTAssertEqual(try message(#"{"id":"a","role":"assistant","content":"hi","at":1,"ranIn":"cloud"}"#).ranIn, "cloud")
+        XCTAssertNil(try message(#"{"id":"a","role":"assistant","content":"hi","at":1}"#).ranIn)
+    }
+
+    func testCodeReplies() throws {
+        let mac = try message(#"{"id":"a","role":"assistant","content":"hi","at":1}"#)
+        let cloudTurn = try message(#"{"id":"b","role":"assistant","content":"hi","at":1,"ranIn":"cloud"}"#)
+        let cloudId = try message(#"{"id":"cloud-1","role":"assistant","content":"hi","at":1}"#)
+        XCTAssertEqual(RanNote.forCodeReply(agentId: "agent-mac", machineIsCloud: false, message: mac), "Ran on Desktop")
+        XCTAssertEqual(RanNote.forCodeReply(agentId: "agent-mac", machineIsCloud: false, message: cloudTurn), "Ran in the cloud")
+        XCTAssertEqual(RanNote.forCodeReply(agentId: "agent-mac", machineIsCloud: false, message: cloudId), "Ran in the cloud")
+        XCTAssertEqual(RanNote.forCodeReply(agentId: CodeCloud.agentId, machineIsCloud: false, message: mac), "Ran in the cloud")
+        XCTAssertEqual(RanNote.forCodeReply(agentId: "hosted", machineIsCloud: true, message: mac), "Ran in the cloud")
+    }
+}

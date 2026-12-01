@@ -13,6 +13,8 @@
   import { usageText } from "../lib/compute-choice";
   import { servedBreakdown, servedLine, type CallUsage } from "../lib/served";
   import type { ToolEvent } from "../lib/types";
+  import type { RanWhere } from "../lib/ran-note";
+  import RanNote from "./RanNote.svelte";
   import ActivityLine from "./sleek/ActivityLine.svelte";
   import type { ToolStep } from "../lib/tool-groups";
   import { replyWork, workLine } from "../lib/reply-work";
@@ -65,13 +67,15 @@
     onAddKey?: () => void;
     /** How long the turn took ("Worked for 2m 10s" on its work line). */
     workedMs?: number;
+    /** Where the reply ran (lib/ran-note.ts): a muted "Ran on Desktop" / "Ran in the cloud" under it. */
+    ranWhere?: RanWhere;
   }
   /** The footer's tooltip: each model call (machine, hardware, region, timings, cost). */
   function usageTitle(u: { cSats: number; where?: string; calls?: CallUsage[] }): string {
     return u.calls?.length ? `Where this reply ran:\n${servedBreakdown(u.calls)}` : "Where this reply ran and what it cost";
   }
 
-  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onAddKey, workedMs }: Props = $props();
+  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onAddKey, workedMs, ranWhere }: Props = $props();
 
   /** The reply's work (notes and tool calls) folded into one line, and its final answer (reply-work.ts). */
   let work = $derived(role === "assistant" ? replyWork(content, toolEvents, streaming) : null);
@@ -232,6 +236,7 @@
       {:else if usage && !streaming && usageText(usage)}
         <div class="reply-footer"><span class="reply-usage" title={usageTitle(usage)}>{servedLine(usage.calls) ?? usageText(usage)}</span></div>
       {/if}
+      {#if ranWhere && !streaming}<RanNote where={ranWhere} />{/if}
     </div>
   {/if}
 </div>

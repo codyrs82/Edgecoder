@@ -29,10 +29,11 @@ import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
 import { taskTitle, type BackgroundTask } from "../../common/background-tasks.js";
 import type { CloudInference } from "../cloud-bots/runner.js";
-import { failoverDue, LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
+import { LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
 import { FAILOVER_KEY_PREFIX, type FailoverConfig, type KeyedRows } from "../cloud-failover/service.js";
 import { parseAccountState, emptyAccountState, DEFAULT_MESSAGE_GRACE_MS } from "../cloud-failover/logic.js";
 import { runCloudTurn, type TurnOutcome } from "./agent.js";
+import { boundTurn, type TurnDecision } from "../run-routing.js";
 import { createHash } from "node:crypto";
 import {
   CLOUD_SESSIONS_AGENT_ID, MAX_CLOUD_SESSIONS, cloudMode, cloudStartText, codeBlock, continuingText, handbackText, projectRepo, workBranchFor, type CodeBlock, CODE_BLOCK_TEXT, utcDay,
@@ -155,6 +156,11 @@ export class CodeFailover {
 
   private get messageGraceMs(): number {
     return Math.min(this.d.failover.graceMs, this.d.failover.messageGraceMs ?? DEFAULT_MESSAGE_GRACE_MS);
+  }
+
+  /** A session's next turn (run-routing.ts, the one rule): its Mac while connected, else the cloud once a waiting message's grace is over. */
+  private turnFor(m: CodeMachineLike, nowMs: number): TurnDecision {
+    return boundTurn({ agentId: m.agentId, online: m.online, lastHeardMs: m.updatedAtMs || null, nowMs, graceMs: this.d.failover.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: true });
   }
 
   attach(io: CodeFailoverIo): void {
@@ -309,7 +315,7 @@ export class CodeFailover {
     const key = sessionKeyOf(s);
     const { state } = await this.load(userId);
     const lease = state.code?.[key];
-    if (m.online) {
+    if (this.turnFor(m, this.now()).where === "desktop") {
       if (!lease) return null;
       // The Mac is back: hand back first; while the cloud's turn is still stopping, wait.
       if (lease.turn && lease.turn.untilMs > this.now()) {
@@ -374,7 +380,8 @@ export class CodeFailover {
       role: x.role === "system" ? ("event" as const) : x.role,
       content: x.content.length > 4_000 ? `${x.content.slice(0, 3_999)}…` : x.content,
       at: x.createdAtMs,
-      ...(x.extra?.ranIn === "cloud" ? { by: "remote" as const } : {}),
+      // ranIn: the clients' "Ran in the cloud" note (run-routing.ts ranNote).
+      ...(x.extra?.ranIn === "cloud" ? { by: "remote" as const, ranIn: "cloud" as const } : {}),
       ...(typeof x.extra?.turnId === "string" ? { turnId: x.extra.turnId } : {}),
       ...(Array.isArray(x.extra?.steps) ? { steps: (x.extra!.steps as RemoteToolStep[]).slice(0, 50) } : {}),
     }));
@@ -416,7 +423,7 @@ export class CodeFailover {
       if (lease) return { ...st, code: { ...st.code, [key]: { ...lease, pendingAtMs: nowMs } } };
       return { ...st, codeQueue: { ...st.codeQueue, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: st.codeQueue?.[key]?.atMs ?? nowMs } } };
     });
-    if (failoverDue({ nowMs, lastHeardMs: m.updatedAtMs || null, graceMs: this.d.failover.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: true })) {
+    if (this.turnFor(m, nowMs).where === "cloud") {
       await this.takeOver(userId, m, s).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_code_takeover_failed"));
     }
     return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}msg-${s.sessionId}` } };
@@ -678,7 +685,7 @@ export class CodeFailover {
     for (const [key, lease] of Object.entries(state.code ?? {})) {
       const m = byAgent.get(lease.agentId) ?? null;
       const s = m?.sessions.find((x) => sessionKeyOf(x) === key);
-      if (!m || m.online || !s) {
+      if (!m || !s || this.turnFor(m, nowMs).where === "desktop") {
         // Back (or gone): stop a running turn, then hand back.
         if (lease.turn && lease.turn.untilMs > nowMs) await this.patchLease(userId, key, lease.epoch, { cancel: true });
         else await this.handBack(userId, key, lease, m);
@@ -692,7 +699,7 @@ export class CodeFailover {
     for (const [key, q] of Object.entries(state.codeQueue ?? {})) {
       const m = byAgent.get(q.agentId);
       const s = m?.sessions.find((x) => x.sessionId === q.sessionId);
-      if (!m || !s || m.online) {
+      if (!m || !s || this.turnFor(m, nowMs).where === "desktop") {
         // The Mac came back within the grace period (the message is in the conversation) or the session is gone.
         await this.mutate(userId, (st) => {
           if (!st.codeQueue?.[key]) return null;
@@ -702,7 +709,7 @@ export class CodeFailover {
         });
         continue;
       }
-      if (failoverDue({ nowMs, lastHeardMs: m.updatedAtMs || null, graceMs: this.d.failover.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: true })) {
+      if (this.turnFor(m, nowMs).where === "cloud") {
         await this.takeOver(userId, m, s).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_code_takeover_failed"));
       }
     }

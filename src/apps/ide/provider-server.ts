@@ -2453,7 +2453,7 @@ registerTaskRoutes(app, sessions, {
 });
 // Coding sessions driven from the phone, this Mac's side (code-remote.ts): trusted folders only, no paths out.
 setRemoteSessionBundles(sessionBundles);
-registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
+registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, permissions: permissionStore, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
 
 // Cloud workspaces hand-back (docs/cloud-workspaces.md, Phase 2), from the desktop only: Pull the
 // edgecoder/cloud/* branch a Code session's cloud turns pushed into its folder (a trusted project),

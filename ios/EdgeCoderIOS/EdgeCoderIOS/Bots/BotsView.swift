@@ -371,7 +371,7 @@ struct BotDetailView: View {
                     .listRowBackground(Color.clear)
                 }
                 ForEach(tail) { m in
-                    BitMessageRow(message: m, botName: bot.name)
+                    BitMessageRow(message: m, botName: bot.name, ranNote: RanNote.forBitReply(agentId: agentId, messageId: m.id))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
@@ -1208,6 +1208,8 @@ private struct NewBotSheet: View {
 private struct BitMessageRow: View {
     let message: BotMessage
     let botName: String
+    /// "Ran on Desktop" / "Ran in the cloud" (RanNote), under the bit's replies.
+    var ranNote: String? = nil
 
     var body: some View {
         switch message.role {
@@ -1250,6 +1252,11 @@ private struct BitMessageRow: View {
                     .foregroundColor(Theme.textPrimary)
                     .textSelection(.enabled)
                     .accessibilityLabel("\(botName): \(message.content)")
+                if let ranNote {
+                    Text(ranNote)
+                        .font(.caption2)
+                        .foregroundColor(Theme.textMuted)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

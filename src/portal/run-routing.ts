@@ -103,6 +103,39 @@ export function routeTurn(i: TurnInput): TurnDecision {
   return due ? { where: "cloud" } : { where: "wait" };
 }
 
+/** One desktop an item is bound to, as the failover services and the relays see it. */
+export interface BoundTurnInput {
+  agentId: string;
+  online: boolean;
+  /** Its last report (ms); null: never. */
+  lastHeardMs: number | null;
+  nowMs: number;
+  graceMs: number;
+  messageGraceMs?: number;
+  pendingMessage: boolean;
+  nextDueMs?: number | null;
+  /** The failover services are the cloud, so it's there unless a caller says otherwise. */
+  cloudAvailable?: boolean;
+}
+
+/**
+ * `routeTurn` for an item bound to one desktop: the one place the cloud failover services
+ * (cloud-failover/service.ts, cloud-workspaces/code-failover.ts) and the bot and code relays
+ * (routes/bots.ts, routes/code.ts) decide whether a turn goes to the desktop, waits, or runs in the cloud.
+ */
+export function boundTurn(i: BoundTurnInput): TurnDecision {
+  return routeTurn({
+    boundAgentId: i.agentId,
+    devices: [{ agentId: i.agentId, connected: i.online, lastActiveMs: i.lastHeardMs }],
+    cloudAvailable: i.cloudAvailable ?? true,
+    nowMs: i.nowMs,
+    graceMs: i.graceMs,
+    messageGraceMs: i.messageGraceMs,
+    pendingMessage: i.pendingMessage,
+    nextDueMs: i.nextDueMs,
+  });
+}
+
 /** The one neutral note about where something ran (never a machine's name). */
 export function ranNote(d: { where: string }): string {
   return d.where === "desktop" ? "Ran on Desktop" : d.where === "cloud" ? "Ran in the cloud" : "";

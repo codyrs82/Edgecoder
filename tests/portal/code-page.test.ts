@@ -95,6 +95,18 @@ describe("the Code page's browser helpers", () => {
     expect(["ask", "auto-edits", "plan", "auto", "full"].map(label)).toEqual(["Manual", "Accept edits", "Plan", "Auto", "Full access"]);
   });
 
+  it("notes where each reply ran: Ran on Desktop, or Ran in the cloud (cloud session, hosted machine, or a cloud turn)", () => {
+    const ctx = helpers();
+    const note = (m: object, machine: object | null, session: object | null = null) => vm.runInContext(`codeRanNote(${JSON.stringify(m)}, ${JSON.stringify(machine)}, ${JSON.stringify(session)})`, ctx);
+    const mac = { agentId: "agent-mac", name: "MAW-MB-02" };
+    expect(note({ role: "assistant" }, mac)).toBe("Ran on Desktop");
+    expect(note({ role: "assistant", ranIn: "cloud" }, mac)).toBe("Ran in the cloud");
+    expect(note({ role: "assistant" }, { agentId: "cloud-workspaces" })).toBe("Ran in the cloud");
+    expect(note({ role: "assistant" }, { agentId: "agent-h", hosting: "cloud" })).toBe("Ran in the cloud");
+    expect(note({ role: "assistant" }, mac, { cloud: true })).toBe("Ran in the cloud");
+    expect(note({ role: "user" }, mac)).toBe("");
+  });
+
   it("markdown escapes HTML from the Mac and keeps code blocks as text", () => {
     const ctx = helpers();
     const html = vm.runInContext(`renderMarkdown("<img src=x onerror=alert(1)> **bold**\\n\\n\\u0060\\u0060\\u0060js\\n<script>alert(1)</script>\\n\\u0060\\u0060\\u0060")`, ctx);

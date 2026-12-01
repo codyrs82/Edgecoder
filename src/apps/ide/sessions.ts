@@ -944,26 +944,7 @@ export class SessionHub {
    * The owner's own turns in Auto or Full access run like the Mac's (decide).
    */
   private remoteDecision(s: SessionData, tool: ToolName, args: Record<string, unknown>): Decision {
-    const branch = () => this.env.branch?.(s.projectRoot) ?? s.branch;
-    // Not the owner's turn: a Full access session runs it under the remote rules as Accept edits.
-    const mode: PermissionMode = s.mode === "full" ? "auto-edits" : s.mode;
-    const base = decideToolCall(tool, args, { mode, root: s.projectRoot, branch });
-    if (tool === "run_shell") {
-      if (mode === "plan") return base;
-      const cls = classifyCommand(args.command, { root: s.projectRoot, branch: branch() });
-      if (cls.category === "outside") return { action: "refuse", reason: `Refused from the phone: ${cls.reason}. Run it from the Mac.` };
-      if (cls.action === "refuse") return { action: "refuse", reason: `Refused from the phone: ${cls.reason}.` };
-      if (cls.action === "run" && cls.category === "read") return { action: "run", reason: cls.reason };
-      return { action: "ask", reason: cls.reason };
-    }
-    if (tool === "write_file" || tool === "edit_file") {
-      const path = args.path;
-      if (typeof path === "string" && (path.startsWith("~") || !isWithin(s.projectRoot, resolve(s.projectRoot, path)))) {
-        return { action: "refuse", reason: "Refused from the phone: a file outside the project." };
-      }
-    }
-    // Never offer the phone an "always allow" rule ("Allow for this session" is added by decide).
-    return { action: base.action, reason: base.reason };
+    return remoteToolDecision(s.mode, s.projectRoot, tool, args, () => this.env.branch?.(s.projectRoot) ?? s.branch);
   }
 
   /** The session's owner: the account recorded when it was created, else the one signed in here. */
@@ -1446,4 +1427,31 @@ export class SessionHub {
     this.emit(id, { type: "note", entry, cSats: s.cSats });
     return entry;
   }
+}
+
+/**
+ * The remote rules (SessionHub.remoteDecision; a cloud bit's step on this computer, code-remote-step.ts):
+ * in `mode`, with no "always allow" rule and no Auto safe class, only read-only commands run; a
+ * command or edit that reaches outside the project, or one the classifier refuses, is refused rather
+ * than asked. Full access is judged as Accept edits. Edits inside the project follow the mode.
+ */
+export function remoteToolDecision(sessionMode: PermissionMode, root: string, tool: ToolName, args: Record<string, unknown>, branch: () => string | null | undefined, from = "the phone"): Decision {
+  const mode: PermissionMode = sessionMode === "full" ? "auto-edits" : sessionMode;
+  const base = decideToolCall(tool, args, { mode, root, branch: () => branch() ?? null });
+  if (tool === "run_shell") {
+    if (mode === "plan") return base;
+    const cls = classifyCommand(args.command, { root, branch: branch() ?? null });
+    if (cls.category === "outside") return { action: "refuse", reason: `Refused from ${from}: ${cls.reason}. Run it from the Mac.` };
+    if (cls.action === "refuse") return { action: "refuse", reason: `Refused from ${from}: ${cls.reason}.` };
+    if (cls.action === "run" && cls.category === "read") return { action: "run", reason: cls.reason };
+    return { action: "ask", reason: cls.reason };
+  }
+  if (tool === "write_file" || tool === "edit_file") {
+    const path = args.path;
+    if (typeof path === "string" && (path.startsWith("~") || !isWithin(root, resolve(root, path)))) {
+      return { action: "refuse", reason: `Refused from ${from}: a file outside the project.` };
+    }
+  }
+  // Never offer an "always allow" rule ("Allow for this session" is added by SessionHub.decide).
+  return { action: base.action, reason: base.reason };
 }

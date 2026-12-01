@@ -156,12 +156,28 @@ export type CodeClient = z.infer<typeof codeClientSchema>;
 const model = z.string().min(1).max(200);
 
 /** Every action of code-remote.ts, with its arguments (never `requestedBy`: the frame names it). */
-export const CODE_CONTROL_ACTIONS = ["projects", "sessions", "snapshot", "changes", "messages", "create", "message", "approve", "cancel", "undo", "plan", "settings", "unqueue", "stop_task", "update_checkout", "restore_changes"] as const;
+export const CODE_CONTROL_ACTIONS = ["projects", "sessions", "snapshot", "changes", "messages", "create", "message", "approve", "cancel", "undo", "plan", "settings", "unqueue", "stop_task", "update_checkout", "restore_changes", "run_step"] as const;
 export type CodeControlAction = (typeof CODE_CONTROL_ACTIONS)[number];
 /** Actions that only read (their own, larger rate limit). */
 export const CODE_READ_ACTIONS: ReadonlySet<CodeControlAction> = new Set(["projects", "sessions", "snapshot", "changes", "messages"]);
 
 const none = z.object({}).strict().default({});
+
+/**
+ * run_step: one step of a cloud bit's run that needs a computer, on a connected desktop that has the
+ * project open to EdgeCoder (src/portal/cloud-bots/local-steps.ts picks it; src/apps/ide/code-remote-step.ts
+ * runs it). Only the portal's cloud runner sends it (clients can't). Paths in `args` are relative to the
+ * project and stay inside it (the tool executor refuses the rest); the desktop's own mode for that
+ * project decides, under the remote rules: what would ask is not run.
+ */
+export const CODE_STEP_TOOLS = ["read_file", "list_directory", "search_files", "git_status", "git_diff", "git_log", "write_file", "edit_file", "run_shell"] as const;
+export type CodeStepTool = (typeof CODE_STEP_TOOLS)[number];
+/** A step's arguments, encoded (a write_file's content is most of it). */
+export const CODE_STEP_MAX_ARGS_BYTES = 256 * 1024;
+export const codeStepArgsSchema = z
+  .record(z.string().regex(/^[a-z_]{1,40}$/), z.union([z.string().max(CODE_STEP_MAX_ARGS_BYTES), z.number().finite(), z.boolean()]))
+  .refine((o) => Object.keys(o).length <= 10, "at most 10 arguments")
+  .refine((o) => Buffer.byteLength(JSON.stringify(o)) <= CODE_STEP_MAX_ARGS_BYTES, "arguments too large");
 /** A background task's id: a tool call (`tc_…`), a helper (`t…`), a queued message or a turn (UUIDs). */
 export const codeTaskIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 /** Strict throughout: no field an action doesn't name (no paths, ever). */
@@ -185,7 +201,9 @@ export const codeControlRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("stop_task"), args: z.object({ sessionId, taskId: codeTaskIdSchema }).strict() }).strict(),
   // Fast-forward the checkout, or put back the session's lost changes: newer Macs only (`checkoutActions: true`).
   z.object({ action: z.literal("update_checkout"), args: z.object({ sessionId }).strict() }).strict(),
-  z.object({ action: z.literal("restore_changes"), args: z.object({ sessionId }).strict() }).strict()
+  z.object({ action: z.literal("restore_changes"), args: z.object({ sessionId }).strict() }).strict(),
+  // A cloud bit's step on this computer (newer desktops; an older one refuses the action). `bit`: its name, for the desktop's log.
+  z.object({ action: z.literal("run_step"), args: z.object({ projectId: projectIdSchema, tool: z.enum(CODE_STEP_TOOLS), args: codeStepArgsSchema, bit: z.string().trim().min(1).max(60) }).strict() }).strict()
 ]);
 export type CodeControlRequest = z.infer<typeof codeControlRequestSchema>;
 

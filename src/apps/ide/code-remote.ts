@@ -46,6 +46,7 @@ import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachmen
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
 import { createScratchProject } from "./new-project.js";
+import { runRemoteStep, runStepCommandSchema, type RunStepDeps } from "./code-remote-step.js";
 import { checkFreshness, CheckoutError, fastForward, peekFreshness, turnsIn, updateBlocker } from "./checkout-freshness.js";
 import { peekLostFiles, restoreSessionCheckpoint, SessionCheckpointError } from "./session-checkpoints.js";
 import { isProjectOpenToPhone, listTrustedProjects, markCodeProject, projectIdOf, trustedRootForId, type ProjectGitInfo, type TrustedProject } from "./workspace-trust.js";
@@ -389,6 +390,7 @@ export const codeRemoteCommandSchema = z.discriminatedUnion("action", [
   z.object({ requestedBy: account, action: z.literal("stop_task"), sessionId, taskId: codeTaskIdSchema }).strict(),
   z.object({ requestedBy: account, action: z.literal("update_checkout"), sessionId }).strict(),
   z.object({ requestedBy: account, action: z.literal("restore_changes"), sessionId }).strict(),
+  runStepCommandSchema,
 ]);
 export type CodeRemoteCommand = z.infer<typeof codeRemoteCommandSchema>;
 
@@ -400,6 +402,8 @@ export interface CodeRemoteOutcome {
 }
 
 export interface CodeRemoteDeps {
+  /** A cloud bit's step on this computer (code-remote-step.ts): the project's "always" answers, read for its mode. */
+  permissions?: RunStepDeps["permissions"];
   /** The EdgeCoder account signed in on this computer (null: unknown, so nothing from the phone runs). */
   account: () => Promise<string | null>;
   /** Each turn's file changes (the provider's CheckpointStore). */
@@ -433,6 +437,8 @@ export function runCodeRemoteCommand(hub: SessionHub, cmd: CodeRemoteCommand, de
     if (cmd.action === "projects") return { status: "done", data: { projects: listTrustedProjects(salt, deps.branch) } };
     if (cmd.action === "sessions") return { status: "done", data: { sessions: visible(hub, by).slice(0, MAX_REMOTE_SESSIONS).map((s) => summaryOf(hub, s, salt)) } };
     if (cmd.action === "create") return createSession(hub, cmd, salt, client);
+    // A cloud bit's step is async (registerCodeRemoteRoutes runs it, code-remote-step.ts).
+    if (cmd.action === "run_step") return { status: "refused", error: "invalid_request" };
     // Every other action names a session the account may see.
     const s = visible(hub, by).find((x) => x.id === cmd.sessionId);
     if (!s) return NO_SESSION;
@@ -574,6 +580,7 @@ export function registerCodeRemoteRoutes(app: FastifyInstance, hub: SessionHub, 
     const cmd = codeRemoteCommandSchema.safeParse(body);
     if (!cmd.success) return reply.status(400).send({ status: "refused", error: "invalid_request", message: cmd.error.issues[0]?.message });
     if (cmd.data.action === "update_checkout" || cmd.data.action === "restore_changes") return runCheckoutCommand(hub, cmd.data, deps.machineSalt);
+    if (cmd.data.action === "run_step") return runRemoteStep(cmd.data, { machineSalt: deps.machineSalt, scrub: scrubPaths, permissions: deps.permissions, branch: deps.branch, log: (m) => req.log.info(m) });
     return runCodeRemoteCommand(hub, cmd.data, deps);
   });
 }

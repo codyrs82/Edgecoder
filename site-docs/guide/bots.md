@@ -134,7 +134,14 @@ active connected desktop app, where you pick its folder.)
 request from a new `edgecoder/…` branch (at most 10 files and 200 KB). It never pushes to the default
 branch, merges, deletes or force-pushes, and it refuses to touch `.github/`, `.git` and
 `.gitmodules`. After it has read a web page in a run, its GitHub writes are refused for the rest of
-that run. It has no shell and no file system.
+that run. It has no shell and no file system of its own.
+
+**When a step needs your computer** (a file in your project, a local command), a cloud bit runs that
+step on one of your connected desktop apps or terminals that has the project open to EdgeCoder. The
+desktop's own permission mode for that project decides: only read-only commands run, edits follow
+the mode, and a step the mode would ask about doesn't run (the bit tells you). With no such desktop
+connected, the bit carries on without that step. Each reply shows "Ran in the cloud" or "Ran on
+Desktop".
 
 **GitHub access** comes from your account's GitHub connection, stored encrypted (AES-256-GCM) and
 never returned to the apps. A bit made earlier with its own token keeps using that token. Text in

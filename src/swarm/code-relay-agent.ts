@@ -44,8 +44,12 @@ export interface ProviderCodeSnapshot {
 export interface CodeProviderClient {
   /** null: the provider refused (another account is signed in on the Mac, or none). */
   snapshot(account: string): Promise<ProviderCodeSnapshot | null>;
-  command(body: Record<string, unknown> & { requestedBy: string; action: string }): Promise<Omit<CodeControlResult, "commandId">>;
+  /** `timeoutMs`: a longer wait than the default (a cloud bit's step, run_step). */
+  command(body: Record<string, unknown> & { requestedBy: string; action: string }, opts?: { timeoutMs?: number }): Promise<Omit<CodeControlResult, "commandId">>;
 }
+
+/** How long the agent waits for a cloud bit's step on the provider (it stops its own at 60 s). */
+export const RUN_STEP_PROVIDER_TIMEOUT_MS = 75_000;
 
 export interface CodeRelayAgentDeps {
   agentId: string;
@@ -207,7 +211,7 @@ export class CodeRelayAgent {
     this.log(`code: ${request.action} for ${command.requestedBy} (command ${command.id})`);
     try {
       // The provider's body is flat ({ requestedBy, action, ...args }); args never carry those two keys (strict schemas).
-      const r = await this.deps.provider.command({ ...(request.args as Record<string, unknown>), requestedBy: command.requestedBy, action: request.action });
+      const r = await this.deps.provider.command({ ...(request.args as Record<string, unknown>), requestedBy: command.requestedBy, action: request.action }, request.action === "run_step" ? { timeoutMs: RUN_STEP_PROVIDER_TIMEOUT_MS } : undefined);
       return finish(r);
     } catch (e) {
       return finish({ status: "failed", error: "provider_unreachable", message: String((e as Error)?.message ?? e).slice(0, 200) });
@@ -229,8 +233,9 @@ export function httpCodeProviderClient(input: { baseUrl: string; token: () => st
       }
       return (await res.body.json()) as ProviderCodeSnapshot;
     },
-    async command(body) {
-      const res = await input.request(`${input.baseUrl}/v1/ide/code/remote/command`, { method: "POST", headers: headers(), body: JSON.stringify(body), headersTimeout: t, bodyTimeout: t });
+    async command(body, opts) {
+      const wait = opts?.timeoutMs ?? t;
+      const res = await input.request(`${input.baseUrl}/v1/ide/code/remote/command`, { method: "POST", headers: headers(), body: JSON.stringify(body), headersTimeout: wait, bodyTimeout: wait });
       const j = (await res.body.json().catch(() => ({}))) as Omit<CodeControlResult, "commandId">;
       if (j && typeof j.status === "string") return j;
       return { status: "failed", error: `provider_${res.statusCode}` };

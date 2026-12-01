@@ -618,7 +618,7 @@ const BOTS_PAGE_JS = String.raw`
     function messageHtml(m) {
       if (m.role === "event") return '<div class="msg sleek-msg event">' + escapeHtml(m.content) + " · " + escapeHtml(when(m.atMs)) + "</div>";
       var who = m.role === "user" ? "You" : state.bot.name;
-      return '<article class="msg sleek-msg ' + escapeHtml(m.role) + '"><div class="msg-head"><span class="msg-who">' + escapeHtml(who) + "</span><time>" + escapeHtml(when(m.atMs)) + '</time></div>' + stepsHtml(m.steps) + '<div class="msg-body" data-quotable>' + renderMarkdown(m.content || "") + "</div>" + botServedHtml(m, BOT_ICONS.cpu) + "</article>";
+      return '<article class="msg sleek-msg ' + escapeHtml(m.role) + '"><div class="msg-head"><span class="msg-who">' + escapeHtml(who) + "</span><time>" + escapeHtml(when(m.atMs)) + '</time></div>' + stepsHtml(m.steps) + '<div class="msg-body" data-quotable>' + renderMarkdown(m.content || "") + "</div>" + botServedHtml(m, BOT_ICONS.cpu) + botRanHtml(m, isCloud) + "</article>";
     }
     function renderConversation() {
       var b = state.bot, tail = b.tail || [];
