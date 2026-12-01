@@ -45,7 +45,9 @@ import { ConnectionManager } from "./connections.js";
 import { registerRemoteBotRoutes } from "./bot-remote.js";
 import { allowanceOffer, sharedAllowances, withAllowances } from "./session-allowances.js";
 import { BotManager, agentBotRunner, botBranchPrefix, botComputeChat, botWorkRoot, registerBotRoutes, type ApprovalEntry } from "./bots.js";
-import { autoBackend, localBackend, networkBackend } from "../../inference-api/backends.js";
+import { autoBackend, localBackend, networkBackend, networkCacheKey } from "../../inference-api/backends.js";
+import { promptCacheKey } from "../../common/prompt-cache-key.js";
+import { routingHintsFrom } from "../../inference-api/job-descriptor.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
 import { defaultDeviceName, loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
 import { registerCompatRoutes, respondWith } from "../../inference-api/routes.js";
@@ -504,7 +506,9 @@ app.post("/v1/chat/completions", async (req, reply) => {
     }
     const abort = new AbortController();
     reply.raw.on("close", () => { if (!reply.raw.writableEnded) abort.abort(); });
-    const pieces = streamNetworkCompletion(networkDeps, { ...network, messages: body.messages, maxTokens: body.max_tokens, temperature: body.temperature }, abort.signal);
+    // Prompt cache affinity: the client's own session id (x-session-id, `user`, edgecoder.sessionId), as a key.
+    const cacheKey = networkCacheKey(networkDeps, {}, { hints: routingHintsFrom(req.body, req.headers as Record<string, unknown>) });
+    const pieces = streamNetworkCompletion(networkDeps, { ...network, messages: body.messages, maxTokens: body.max_tokens, temperature: body.temperature, ...(cacheKey ? { cacheKey } : {}) }, abort.signal);
     if (!body.stream) {
       let text = "";
       let spent: number | undefined;
@@ -1545,10 +1549,14 @@ function sessionModelId(compute: NonNullable<z.infer<typeof ideChatSchema>["comp
   return `network/${model}${compute.computeClass && compute.computeClass !== "any" ? `@${compute.computeClass}` : ""}`;
 }
 
-/** The agent's model calls, on the compute the chat picked. */
-function chatFnFor(compute: z.infer<typeof ideChatSchema>["compute"], model: string, ollamaHost: string, sendEvent: (e: IdeStreamEvent) => void, signal: AbortSignal, source = "EdgeCoder chat", frontierAuto?: Omit<FrontierRequest, "onWarn" | "onCost">) {
+/**
+ * The agent's model calls, on the compute the chat picked. `cacheKey`: the conversation's prompt
+ * cache key (src/common/prompt-cache-key.ts), so its network calls go back to the host holding its prefix.
+ */
+function chatFnFor(compute: z.infer<typeof ideChatSchema>["compute"], model: string, ollamaHost: string, sendEvent: (e: IdeStreamEvent) => void, signal: AbortSignal, source = "EdgeCoder chat", frontierAuto?: Omit<FrontierRequest, "onWarn" | "onCost">, cacheKey?: string) {
+  const keyed = { cacheKey };
   if (compute?.target === "auto" && !networkDeps && hosted) {
-    return backendChat(hostedBackend(hosted, "auto"), (cSats, served) => sendEvent({ type: "usage", cSats, where: "Auto (hosted)", ...(served ? { served } : {}) }), signal);
+    return backendChat(hostedBackend(hosted, "auto"), (cSats, served) => sendEvent({ type: "usage", cSats, where: "Auto (hosted)", ...(served ? { served } : {}) }), signal, keyed);
   }
   if (compute?.target === "auto") {
     // Auto picks the model too; each step of the agent may land somewhere else (cheapest that fits).
@@ -1582,12 +1590,12 @@ function chatFnFor(compute: z.infer<typeof ideChatSchema>["compute"], model: str
         })
       : auto;
     // A frontier call's served line carries its estimated USD (the user's own key, not cSats).
-    return backendChat(backend, (cSats, served) => sendEvent({ type: "usage", cSats, where, ...(reason ? { reason } : {}), ...(routeModel ? { model: routeModel } : {}), ...(served ? { served } : {}), ...(served?.usd !== undefined ? { usd: served.usd } : {}) }), signal);
+    return backendChat(backend, (cSats, served) => sendEvent({ type: "usage", cSats, where, ...(reason ? { reason } : {}), ...(routeModel ? { model: routeModel } : {}), ...(served ? { served } : {}), ...(served?.usd !== undefined ? { usd: served.usd } : {}) }), signal, keyed);
   }
   if (compute && compute.target !== "local" && !networkDeps && hosted) {
     // No enrolled agent here, but an API key: the network through the hosted endpoint.
     const id = sessionModelId(compute, model);
-    return backendChat(hostedBackend(hosted, id), (cSats, served) => sendEvent({ type: "usage", cSats, where: `${id} (hosted)`, model: id, ...(served ? { served } : {}) }), signal);
+    return backendChat(hostedBackend(hosted, id), (cSats, served) => sendEvent({ type: "usage", cSats, where: `${id} (hosted)`, model: id, ...(served ? { served } : {}) }), signal, keyed);
   }
   if (!compute || compute.target === "local" || !networkDeps) {
     // This computer: free, and the footer says so ("This computer (Apple M1 Max)").
@@ -1613,7 +1621,7 @@ function chatFnFor(compute: z.infer<typeof ideChatSchema>["compute"], model: str
     ...(compute.target === "reserved" ? { reservationId: compute.reservationId } : {}),
     source,
   });
-  return backendChat(backend, (cSats, served) => sendEvent({ type: "usage", cSats, where, model, ...(served ? { served } : {}) }), signal);
+  return backendChat(backend, (cSats, served) => sendEvent({ type: "usage", cSats, where, model, ...(served ? { served } : {}) }), signal, keyed);
 }
 
 /** What the agent's system prompt says about the models here. */
@@ -1641,12 +1649,27 @@ async function agentPromptContext(chatModel: string): Promise<SystemPromptContex
 // (cached a minute per project, ~2 s at most, nothing when offline) and the project's other chats.
 // EDGECODER_BRIEFING=0 turns it off; tests never ask GitHub (the GitHub tools' tests count calls).
 const repoActivity = new RepoActivityCache((root) => (process.env.VITEST ? Promise.resolve(null) : fetchRepoActivity(root, { creds: githubCreds })));
+// Prompt cache affinity (docs/prompt-cache-affinity.md): the briefing is in the system prompt, ahead
+// of the whole conversation, and its "5 min ago" times change between turns, which made every turn's
+// prompt differ from the previous one right there, so no host could reuse the cached conversation.
+// A chat's briefing is kept for BRIEFING_STABLE_MS, so turns within that window send the same prefix.
+const BRIEFING_STABLE_MS = 10 * 60_000;
+const briefingsShown = new Map<string, { text: string; atMs: number }>();
 async function workstreamBriefing(projectRoot: string, exclude: { sessionId?: string; chatId?: string }, appChats: Array<BriefingChat & { key: string }> = []): Promise<string> {
   if (process.env.EDGECODER_BRIEFING === "0") return "";
+  const key = exclude.sessionId || exclude.chatId ? `${projectRoot}\u0000${exclude.sessionId ?? ""}\u0000${exclude.chatId ?? ""}` : undefined;
+  const nowMs = Date.now();
+  const kept = key ? briefingsShown.get(key) : undefined;
+  if (kept && nowMs - kept.atMs < BRIEFING_STABLE_MS) return kept.text;
   try {
     const repo = await repoActivity.get(projectRoot);
     const chats = mergeBriefingChats([appChats.filter((c) => c.key !== exclude.chatId), sessions.briefingChats(projectRoot, exclude)]);
-    return formatBriefing({ repo, chats, now: Date.now() });
+    const text = formatBriefing({ repo, chats, now: nowMs });
+    if (key) {
+      briefingsShown.set(key, { text, atMs: nowMs });
+      for (const [k, v] of briefingsShown) if (nowMs - v.atMs >= BRIEFING_STABLE_MS) briefingsShown.delete(k);
+    }
+    return text;
   } catch {
     return "";
   }
@@ -1780,7 +1803,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
     await runAgentLoop({
       chat: isFrontierModelId(chatModel)
         ? frontierChatFn(chatModel, { sessionKey: `chat:${turnId}` }, sendEvent, abort.signal)
-        : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined),
+        : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined, promptCacheKey("ide-chat", body.chatId ?? body.helpers?.sessionId)),
       systemPrompt: helpersOn ? withTentacleGuidance(basePrompt, true, tentacles.unreported(helperId!)) : basePrompt,
       messages,
       contextWindow: () => sessionContextWindow(lead),
@@ -2008,7 +2031,7 @@ function sessionChat(s: SessionData, id: string, emit: (e: IdeStreamEvent) => vo
   const p = parseModelIdForChat(id);
   const model = p.compute.target === "local" ? p.model || process.env.OLLAMA_MODEL || "qwen3.5:9b" : p.model;
   // Only the lead may let Auto pick the frontier key (when the user opted in); worker calls never do.
-  return chatFnFor({ target: p.compute.target as "local", computeClass: p.compute.computeClass as never, reservationId: p.compute.reservationId }, model, ollamaHost, emit, signal, source, p.compute.target === "auto" && role === "lead" ? who : undefined);
+  return chatFnFor({ target: p.compute.target as "local", computeClass: p.compute.computeClass as never, reservationId: p.compute.reservationId }, model, ollamaHost, emit, signal, source, p.compute.target === "auto" && role === "lead" ? who : undefined, promptCacheKey(`session-${role}`, s.id));
 }
 
 // --- Tentacles (tentacles.ts, docs/tentacles.md): helper agents a session's lead delegates to ---

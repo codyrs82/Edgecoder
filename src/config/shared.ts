@@ -271,6 +271,23 @@ export const hardwareVerificationEnv = {
   HARDWARE_TIER_MIN_JSON: envJson()
 };
 
+/**
+ * Prompt cache affinity, coordinator side (src/swarm/coordinator/prompt-cache-affinity.ts): a
+ * conversation's next model call goes to the host holding its prompt prefix when that host is ready.
+ */
+export const promptCacheAffinityEnv = {
+  /** Default on; `off` (or 0, false, no) only measures, never prefers a host. */
+  PROMPT_CACHE_AFFINITY: envFlag({ off: ["off", "0", "false", "no"], ci: true }),
+  PROMPT_CACHE_AFFINITY_TTL_MS: envInt(undefined, { min: 0, max: 7_200_000 }),
+  PROMPT_CACHE_AFFINITY_HOLD_MS: envInt(undefined, { min: 0, max: 10_000 }),
+  PROMPT_CACHE_AFFINITY_MAX_ACTIVE: envInt(undefined, { min: 0, max: 16 }),
+};
+
+/** Prompt cache keys, caller side (src/common/prompt-cache-key.ts): the HMAC secret; unset = random per process. */
+export const promptCacheKeyEnv = {
+  PROMPT_CACHE_KEY_SECRET: str(),
+};
+
 /** Best-fit routing for model "auto" (src/swarm/coordinator/best-fit.ts, src/inference-api/job-complexity.ts). */
 export const bestFitEnv = {
   BEST_FIT_W_QUALITY: envNumber(undefined, { min: 0, max: 10 }),

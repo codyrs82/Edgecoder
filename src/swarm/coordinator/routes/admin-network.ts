@@ -34,6 +34,7 @@ import { agentCapabilities, activeBlacklistRecord, AGENT_CONNECTED_WINDOW_MS } f
 import { authorizeAdmin } from "../auth.js";
 import { agentContextWindow, agentLastPullMs, agentLoadReport, agentSocketConnected, freeModelSlots, pickupStats } from "../dispatch.js";
 import { agentSocketLost } from "../agent-liveness.js";
+import { promptCacheAffinity } from "../prompt-cache-affinity.js";
 import { effectiveHardware, hardwareVerifier } from "../economy.js";
 import { routableModels } from "../../model-catalog.js";
 import { noteCallEnded, noteDecodeRate, noteServiceTime } from "../start-eta.js";
@@ -486,6 +487,12 @@ export function registerAdminNetworkRoutes(app: CoordinatorApp): void {
       if (!parsed.success) return reply.code(400).send({ error: "invalid_range", allowed: Object.keys(SERIES_RANGES) });
       reply.header("cache-control", "no-store");
       return networkSnapshot(parsed.data.range);
+    });
+    // Prompt cache affinity (prompt-cache-affinity.ts): hit rate and prefill time, hits against misses.
+    admin.get("/admin/prompt-cache", async (req, reply) => {
+      if (!authorizeAdmin(req, reply)) return;
+      reply.header("cache-control", "no-store");
+      return promptCacheAffinity.stats();
     });
   });
 }

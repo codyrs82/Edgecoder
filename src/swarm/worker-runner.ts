@@ -502,7 +502,9 @@ async function refreshEngine(why: string): Promise<void> {
   if (key === engineLogKey) return;
   engineLogKey = key;
   if (s.ok && s.model) {
-    console.log(`[agent:${AGENT_ID}] ${ENGINE_LABEL} at ${OPENAI_ENGINE.url} serves ${s.model.id} as ${s.model.tag} (${why}): context ${CONTEXT_WINDOW}${s.model.maxModelLen ? ` (max_model_len ${s.model.maxModelLen})` : ""}, ${MAX_PARALLEL_INFERENCE} slot(s)${s.kvCacheTokens ? `, KV cache ${s.kvCacheTokens} tokens` : ""}`);
+    console.log(`[agent:${AGENT_ID}] ${ENGINE_LABEL} at ${OPENAI_ENGINE.url} serves ${s.model.id} as ${s.model.tag} (${why}): context ${CONTEXT_WINDOW}${s.model.maxModelLen ? ` (max_model_len ${s.model.maxModelLen})` : ""}, ${MAX_PARALLEL_INFERENCE} slot(s)${s.kvCacheTokens ? `, KV cache ${s.kvCacheTokens} tokens` : ""}${s.prefixCaching !== undefined ? `, prefix caching ${s.prefixCaching ? "on" : "off"}` : ""}`);
+    // A conversation's calls come back to this host to reuse their prompt prefix (prompt cache affinity): without it each one is read in full.
+    if (s.prefixCaching === false) console.warn(`[agent:${AGENT_ID}] ${ENGINE_LABEL} runs without prefix caching: start it with --enable-prefix-caching (docs/inference-engines.md)`);
   } else {
     console.warn(`[agent:${AGENT_ID}] ${ENGINE_LABEL} not serving (${why}): ${s.problem}; taking no model calls until it is`);
   }

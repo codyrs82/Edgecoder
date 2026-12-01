@@ -21,6 +21,8 @@ export interface CoordinatorMetricSources {
   dispatch?: () => { count: number; p50: number; p90: number; nudges: number };
   /** Task privacy (src/swarm/envelope-policy.ts): envelope deliveries since start. */
   envelope?: () => { encrypted: number; plaintext: number; encryptFailed: number; rederived: number; decryptFailed: number };
+  /** Prompt cache affinity (coordinator/prompt-cache-affinity.ts): model calls with a cache key since start. */
+  promptCache?: () => { served: number; repeat: number; hits: number; preferred: number };
 }
 
 /** ReconcileResult["status"], plus "never_run" until the first run completes. */
@@ -45,6 +47,13 @@ export function registerCoordinatorMetrics(metrics: ServiceMetrics, sources: Coo
     metrics.gauge("edgecoder_envelope_encrypt_failures_total", "Envelope builds that failed since start; the subtask was handed back, nothing sent.", () => e().encryptFailed);
     metrics.gauge("edgecoder_envelope_key_rederived_total", "Encrypted results opened with a re-derived key (e.g. after a coordinator restart) since start.", () => e().rederived);
     metrics.gauge("edgecoder_envelope_decrypt_failures_total", "Encrypted results that could not be opened since start.", () => e().decryptFailed);
+  }
+  if (sources.promptCache) {
+    const p = sources.promptCache;
+    metrics.gauge("edgecoder_prompt_cache_calls_total", "Model calls with a prompt cache key served since start.", () => p().served);
+    metrics.gauge("edgecoder_prompt_cache_repeat_calls_total", "Of those, calls whose key had a previous host (not a conversation's first call here).", () => p().repeat);
+    metrics.gauge("edgecoder_prompt_cache_hits_total", "Repeat calls that ran on the key's previous host (its prefix cache could be reused).", () => p().hits);
+    metrics.gauge("edgecoder_prompt_cache_preferred_total", "Calls held for the key's previous host at submit.", () => p().preferred);
   }
   metrics.stateGauge(
     "edgecoder_payout_reconcile_status",

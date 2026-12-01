@@ -88,6 +88,7 @@ import { initCoordinator } from "./coordinator/init.js";
 import { onClaimable, pickupStats } from "./coordinator/dispatch.js";
 import { noteAgentLapse } from "./coordinator/memory-admission.js";
 import { envelopeStats } from "./envelope-policy.js";
+import { promptCacheAffinity } from "./coordinator/prompt-cache-affinity.js";
 import { cancelUnclaimedForDrain, onInferenceClaimable } from "./coordinator/routes/inference.js";
 import { startLostAgentSweep } from "./coordinator/lost-agent-claims.js";
 
@@ -98,7 +99,8 @@ registerCoordinatorMetrics(metrics, {
   knownAgents: () => agentCapabilities.size,
   payoutReconcile: () => payoutReconciler.last(),
   dispatch: () => pickupStats(),
-  envelope: () => envelopeStats
+  envelope: () => envelopeStats,
+  promptCache: () => promptCacheAffinity.counters()
 });
 
 // Fast dispatch: a subtask that becomes claimable is announced to idle eligible agents (dispatch.ts).

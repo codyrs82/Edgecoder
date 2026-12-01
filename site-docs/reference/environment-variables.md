@@ -607,6 +607,18 @@ A request with `model: "auto"` is routed by the coordinator: it describes the jo
 | `AUTO_REASONING_MIN_TOKENS` | unset (no filter) | Reasoning models and the smallest `max_tokens` a call needs before Auto (best fit) places it on them. Off by default: the cloud host asks the provider for `max_tokens` plus a reasoning allowance (`CLOUD_HOST_REASONING_ALLOWANCE`), so a small cap no longer ends inside the thinking. Keep it for a cloud host without the allowance: a number sets every built-in reasoning model (`glm-5.3`, `deepseek-v4.1-flash`; e.g. `2048`); `model=n` pairs, comma-separated, set those models (`model=0` removes one); `off` or `0`: none. A call without `max_tokens` is not filtered. Set the same value on every coordinator. |
 | `BEST_FIT_COMPLEXITY_WEIGHTS_JSON` | built-in table | JSON object of complexity signal weights (0 to 1 each), for example `{"reasoning": 0.25, "files": 0.15}`. Signals: `length`, `turns`, `code`, `files`, `languages`, `diff`, `trace`, `tools`, `agentSteps`, `reasoning`, `output`, `simple` (subtracted). |
 
+## Prompt cache affinity
+
+A conversation's model calls carry an opaque `cacheKey` (an HMAC of its id, never its content); the coordinator sends its next call back to the host that served the previous one while that host is ready, so the host reuses the prompt prefix it already holds. See `docs/prompt-cache-affinity.md`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `PROMPT_CACHE_AFFINITY` | on | Coordinator. `off` (or `0`, `false`, `no`) never prefers a host for a key; calls are still measured (hit rate, prefill) so the effect can be compared. Model `auto` then also stops using the key as its best-fit session. |
+| `PROMPT_CACHE_AFFINITY_TTL_MS` | `1200000` | Coordinator. How long a key remembers the host of its last call (0 to 7200000). The model usually leaves the host's memory after its keep-alive (5 to 30 minutes) anyway. |
+| `PROMPT_CACHE_AFFINITY_HOLD_MS` | `2500` | Coordinator. How long other agents leave a named call to the key's host before any eligible agent may take it (0 to 10000). The hold is set only when that host could claim the call right then. |
+| `PROMPT_CACHE_AFFINITY_MAX_ACTIVE` | `1` | Coordinator. The key's host is preferred only while it runs at most this many other model calls (0 to 16; `0`: only when idle). |
+| `PROMPT_CACHE_KEY_SECRET` | random per process | Portal and IDE provider. The HMAC secret cache keys are made with. Unset, each process makes its own (keys then change on restart and differ between portal machines: only affinity is lost). Set the same value on every portal machine. Never share it with coordinators. |
+
 ## Coordinator: pricing, payout and anchoring limits
 
 Amounts must be numbers of 0 or more. A value the reader's own limit rejects (noted per row) uses the default.
@@ -979,6 +991,7 @@ Every service writes one JSON object per line to stdout (pino): `level`, `time`,
 | `edgecoder_queue_depth`, `edgecoder_queue_results` | `service` | coordinator |
 | `edgecoder_connected_agents` | `service` | coordinator |
 | `edgecoder_dispatch_pickup_p50_ms`, `edgecoder_dispatch_pickup_p90_ms`, `edgecoder_dispatch_nudges_sent` | `service` | coordinator: time from a subtask becoming claimable to an agent claiming it (last 1000 claims), and `work_available` nudges sent |
+| `edgecoder_prompt_cache_calls_total`, `edgecoder_prompt_cache_repeat_calls_total`, `edgecoder_prompt_cache_hits_total`, `edgecoder_prompt_cache_preferred_total` | `service` | coordinator: model calls with a prompt cache key served since start, those that were not a conversation's first call here, those that ran on the key's previous host, and those held for it at submit (`docs/prompt-cache-affinity.md`; prefill times at `GET /admin/prompt-cache`) |
 | `edgecoder_payout_reconcile_status` | `service`, `status` (`ok`, `alert`, `tripped`, `error`, `unsupported`, `never_run`; 1 for the current one) | coordinator |
 | `edgecoder_payout_reconcile_last_run_timestamp_seconds` | `service` | coordinator |
 | `edgecoder_anchor_proxy_bitcoind_reachable`, `edgecoder_anchor_proxy_block_height`, `edgecoder_anchor_proxy_last_health_check_timestamp_seconds` | `service` | anchor proxy (updated by its health check) |

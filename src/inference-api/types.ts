@@ -55,6 +55,11 @@ export interface ChatRequest {
    * sent to is told so, and judges it without exploration (it refuses at once what it cannot finish).
    */
   redirected?: boolean;
+  /**
+   * Prompt cache affinity: the conversation's opaque key (src/common/prompt-cache-key.ts), so a
+   * network call can go to the host that holds its prompt prefix. Never derived from the content.
+   */
+  cacheKey?: string;
 }
 
 /** What a backend yields: text as it is generated, the tool calls, then the end. */

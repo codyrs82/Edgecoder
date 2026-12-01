@@ -18,6 +18,7 @@
 
 import { randomUUID } from "node:crypto";
 import { backendChat, runAgentLoop, type ChatMessage } from "../../apps/ide/agent-loop.js";
+import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { IdeStreamEvent, ToolName } from "../../apps/ide/tool-types.js";
 import type { ChatBackend } from "../../inference-api/types.js";
 import { toolSteps } from "../../common/bot-relay.js";
@@ -361,7 +362,7 @@ export class CloudBotRunner {
       };
 
       await runAgentLoop({
-        chat: backendChat(backend, undefined, ac.signal),
+        chat: backendChat(backend, undefined, ac.signal, { cacheKey: promptCacheKey("cloud-bit", bot.id) }),
         systemPrompt: () => cloudSystemPrompt(bot, { web: !!web, github: gh?.repo ?? null }),
         messages: modelHistory(items) as ChatMessage[],
         sendEvent: (e) => {

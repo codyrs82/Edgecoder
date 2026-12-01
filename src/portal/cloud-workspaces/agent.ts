@@ -89,6 +89,8 @@ export interface TurnInput {
   shell?: boolean;
   /** A session started in the cloud (no Mac behind it). */
   cloudNative?: boolean;
+  /** The session's prompt cache key (src/common/prompt-cache-key.ts): its calls go back to the host holding its prefix. */
+  cacheKey?: string;
 }
 
 export interface TurnOutcome {
@@ -138,7 +140,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
   };
   try {
     await runAgentLoop({
-      chat: backendChat(backend, undefined, t.signal),
+      chat: backendChat(backend, undefined, t.signal, { cacheKey: t.cacheKey }),
       systemPrompt: () => cloudSystemPrompt({ machineName: t.machineName, repo: t.repo, branch: t.branch, mode: t.mode, fullAccess: t.fullAccess, shell: !!t.shell, cloudNative: t.cloudNative }),
       messages: t.history as ChatMessage[],
       sendEvent: (e) => {

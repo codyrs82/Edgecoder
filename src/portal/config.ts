@@ -6,7 +6,7 @@ import { alertingEnv } from "../alerting/config.js";
 import { socialEnv } from "../social/config.js";
 import { growthEnv } from "../growth/config.js";
 import { envEnum, envEnumCi, envFlag, envInt, envNumber, envUrl } from "../common/config.js";
-import { computeClassEnv, discoveryEnv, reservesEnv, observabilityEnv, onchainEnv, postgresPoolEnv, rotationEnv, serviceUrlsEnv, webReplyEnv } from "../config/shared.js";
+import { computeClassEnv, discoveryEnv, reservesEnv, observabilityEnv, onchainEnv, postgresPoolEnv, promptCacheKeyEnv, rotationEnv, serviceUrlsEnv, webReplyEnv } from "../config/shared.js";
 import { parseSigningKey, parseVerifyKeys } from "../security/portal-action.js";
 
 /*
@@ -32,6 +32,7 @@ export const portalConfigSchema = z.object({
   ...discoveryEnv,
   ...computeClassEnv,
   ...reservesEnv,
+  ...promptCacheKeyEnv,
   NODE_ENV: z.string().default("development"),
   PORTAL_PUBLIC_URL: envUrl("http://127.0.0.1:4310"),
   PORTAL_SERVICE_TOKEN: optStr,
