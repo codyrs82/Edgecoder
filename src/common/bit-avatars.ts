@@ -22,6 +22,12 @@ export function randomBitAvatarId(rand: () => number = Math.random): BitAvatarId
 /** The palette new bits get a colour from (desktop/src/lib/bot-avatar.ts AVATAR_COLORS). */
 export const BIT_AVATAR_COLORS = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff", "#6e56cf", "#d6409f"] as const;
 
+/**
+ * A classic bit character's face (eyes, pupils, the visor and its ink): the same fixed colours on
+ * every theme as the desktop's BotAvatar.svelte, drawn over the bit's own colour, never the page.
+ */
+export const BIT_FACE_COLORS = { eye: "#fff", pupil: "#1d1d1f", darkInk: "#1d1d1f", lightInk: "#ffffff" } as const;
+
 /** A small stable hash of a bit's name (FNV-1a; desktop/src/lib/bot-avatar.ts nameHash). */
 export function bitNameHash(name: string): number {
   let h = 0x811c9dc5;

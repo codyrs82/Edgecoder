@@ -61,25 +61,10 @@ async function enroll(d: EnrollmentDeps, nodeId: string): Promise<EnrollmentStat
   return { state: "enrolled", ...saved };
 }
 
-/**
- * This Mac's agent stays enrolled to the account that first set it up: signing in to the app as
- * another account doesn't move it (ensureNetworkEnrollment keeps an existing enrollment), so its Code
- * sessions are listed for that other account only (account-code.ts linkState). This links it to the
- * account signed in now. The portal refuses a machine another account still holds
- * ("node_owned_by_another_user"): remove it there first (Settings › Nodes on the web).
- */
-export async function linkThisMac(user: { emailVerified: boolean }, deps?: EnrollmentDeps): Promise<EnrollmentStatus> {
-  const d = deps ?? (await defaultDeps());
-  if (!d) return { state: "unavailable" };
-  if (!user.emailVerified) return { state: "needs_verified_email" };
-  try {
-    const existing = await d.invoke<{ nodeId: string; coordinatorUrl: string } | null>("get_network_enrollment");
-    const nodeId = existing?.nodeId ?? (await d.invoke<string>("get_network_node_id"));
-    return await enroll(d, nodeId);
-  } catch (err) {
-    return { state: "error", message: err instanceof Error ? err.message : String(err) };
-  }
-}
+// This Mac's agent stays enrolled to the account that first set it up (hosting: earning cSats for
+// network jobs). That never decides whose bits, chats or Code sessions the app shows: the account
+// signed in to the app relays them itself (src/apps/ide/app-relay-client.ts; owner, 2026-12-01), so
+// there is no "link this Mac" step.
 
 /** This Mac's agent id on the network (its enrolled node id), or null when not enrolled / not in the app. */
 export async function thisMacAgentId(deps?: Pick<EnrollmentDeps, "invoke">): Promise<string | null> {

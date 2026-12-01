@@ -140,8 +140,6 @@ struct BotSummary: Decodable, Equatable, Identifiable {
         case runtime, agentId, cloud, runner, instructions, repository, triggers
     }
 
-    /// The asset catalog image for its Bits avatar (Assets.xcassets/Bits), or nil for a classic shape.
-    var bitAvatarImageName: String? { avatarShape.flatMap { BotsFormat.bitAvatarIds.contains($0) ? "bit-\($0)" : nil } }
 
     /// Runs in the cloud, not on one of your machines.
     var isCloud: Bool { runtime == "cloud" || agentId == BotTarget.cloudId || machine?.agentId == BotTarget.cloudId }
@@ -613,9 +611,83 @@ struct BotCommandResponse: Decodable {
     var accepted: Bool { error == nil && (ok == true || botId != nil || commandId != nil) }
 }
 
+/// The classic avatar shapes from before Bits, drawn in the bit's own colour
+/// (desktop/src/lib/bot-avatar.ts CLASSIC_SHAPES, BotAvatar.svelte).
+enum ClassicBitShape: String, CaseIterable, Equatable {
+    case robot, orb, hex, block
+}
+
+/// What a bit's avatar draws, the same choice as the web and the Mac (bot-avatar.ts shapeFor): a Bits
+/// character (its asset image), else a classic shape. A bit with no known shape gets the classic
+/// shape picked from its name, so an avatar is never a letter.
+enum BitAvatarKind: Equatable {
+    /// A Bits character: the asset catalog image name ("bit-coin").
+    case character(imageName: String)
+    case classic(ClassicBitShape)
+
+    static func of(shape: String?, name: String = "") -> BitAvatarKind {
+        let s = (shape ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if BotsFormat.bitAvatarIds.contains(s) { return .character(imageName: "bit-\(s)") }
+        if let c = ClassicBitShape(rawValue: s) { return .classic(c) }
+        let all = ClassicBitShape.allCases
+        return .classic(all[Int(nameHash(name) % UInt32(all.count))])
+    }
+
+    /// FNV-1a of the trimmed, lowercased name (bot-avatar.ts nameHash).
+    static func nameHash(_ name: String) -> UInt32 {
+        var h: UInt32 = 0x811c9dc5
+        for u in name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().unicodeScalars {
+            h ^= u.value
+            h = h &* 0x01000193
+        }
+        return h
+    }
+
+    /// The face's mood from the bit's status (bot-avatar.ts moodFor).
+    enum Mood: Equatable { case idle, working, needs, failed, asleep }
+
+    static func mood(status: String?) -> Mood {
+        switch status ?? "" {
+        case "running": return .working
+        case "needs_approval", "waiting_approval", "awaiting_approval": return .needs
+        case "error": return .failed
+        case "paused", "over_budget", "out_of_csats": return .asleep
+        default: return .idle
+        }
+    }
+
+    /// Dark ink on a light colour, white on a dark one (bot-avatar.ts inkFor): true for dark ink.
+    static func darkInk(on hex: String?) -> Bool {
+        var s = (hex ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let n = UInt32(s, radix: 16) else { return false }
+        let r = Double((n >> 16) & 255), g = Double((n >> 8) & 255), b = Double(n & 255)
+        return 0.299 * r + 0.587 * g + 0.114 * b > 170
+    }
+}
+
 enum BotsFormat {
     /// The Bits avatars (src/common/bit-avatars.ts BIT_AVATAR_IDS), drawn from Assets.xcassets/Bits/bit-<id>.
     static let bitAvatarIds: Set<String> = ["coin", "bolt", "stack", "chain", "miner", "node", "pill", "vault", "moon", "key", "hash", "jar"]
+
+    /// A bit's line without the run's "(Files used so far …)" note: the text before it, trimmed.
+    /// The portal strips it too; this keeps an older portal's or a cached line clean.
+    static func withoutFilesNote(_ text: String) -> String {
+        guard let r = text.range(of: "Files used so far", options: .caseInsensitive) else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var head = text[..<r.lowerBound]
+        while let last = head.last, last.isWhitespace { head = head.dropLast() }
+        if head.last == "(" { head = head.dropLast() }
+        return head.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `withoutFilesNote`, nil when nothing is left.
+    static func cleanLine(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let s = withoutFilesNote(text)
+        return s.isEmpty ? nil : s
+    }
 
     /// Plain words for a bot command refusal from the portal or coordinator.
     static func commandError(_ code: String?, message: String? = nil) -> String {

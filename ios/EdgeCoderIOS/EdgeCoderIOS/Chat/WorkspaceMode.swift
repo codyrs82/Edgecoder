@@ -17,6 +17,10 @@ enum WorkspaceMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The drawer's Bits section (with +): on the Chat side only, as on the web and the Mac. The Code
+    /// side is New session, Search and sessions by project.
+    var showsBits: Bool { self == .chat }
+
     /// Unknown or missing stored values fall back to Chat.
     static func load(from defaults: UserDefaults = .standard) -> WorkspaceMode {
         defaults.string(forKey: storageKey).flatMap(WorkspaceMode.init(rawValue:)) ?? defaultValue

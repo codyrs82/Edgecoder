@@ -142,6 +142,13 @@ final class SideDrawerTests: XCTestCase {
         XCTAssertEqual(WorkspaceMode.load(from: defaults), .chat)
     }
 
+    /// The web's and the Mac's layout: Bits (with +) on the Chat drawer only; the Code drawer is
+    /// New session, Search and sessions by project, with no Bits section.
+    func testBitsOnTheChatDrawerOnly() {
+        XCTAssertTrue(WorkspaceMode.chat.showsBits)
+        XCTAssertFalse(WorkspaceMode.code.showsBits)
+    }
+
     // MARK: - Tab rail
 
     func testSideRailOnlyWhenTheSystemChromeSitsInOneSideColumn() {

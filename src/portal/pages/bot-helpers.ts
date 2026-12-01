@@ -8,7 +8,7 @@
  * Every value from a bot goes through escapeHtml before it reaches innerHTML; the avatar colour is
  * set through the CSSOM (no style attributes: the portal's style-src has no 'unsafe-inline').
  */
-import { BIT_AVATAR_IDS } from "../../common/bit-avatars.js";
+import { BIT_AVATAR_IDS, BIT_FACE_COLORS } from "../../common/bit-avatars.js";
 
 export const CLIENT_BOT_HELPERS_JS = String.raw`
     var BOT_SCHEDULE_PRESETS = [["", "No fixed schedule (check-ins)"], ["every 30 minutes", "Every 30 minutes"], ["hourly", "Every hour"], ["every 6 hours", "Every 6 hours"], ["daily at 09:00", "Daily at 09:00"], ["0 9 * * 1-5", "Weekdays at 09:00"]];
@@ -154,9 +154,31 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
       if (BIT_AVATAR_IDS.indexOf(b.avatarShape) >= 0) {
         return '<span class="bot-ava bit-ava' + (size ? " " + size : "") + '" aria-hidden="true"><img src="/assets/bits/' + b.avatarShape + '.svg" alt="" width="40" height="40" />' + dot;
       }
-      var shape = /^(robot|orb|hex|block)$/.test(b.avatarShape || "") ? " shape-" + b.avatarShape : "";
       var color = /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : "";
+      // A classic character (robot, orb, hex, block) in the bit's colour, drawn as the desktop draws it (BotAvatar.svelte).
+      if (color && /^(robot|orb|hex|block)$/.test(b.avatarShape || "")) {
+        return '<span class="bot-ava bit-ava' + (size ? " " + size : "") + '" aria-hidden="true">' + botClassicSvg(b.avatarShape, color, /^(paused|over_budget|out_of_csats)$/.test(b.status || "") || b.enabled === false) + dot;
+      }
+      var shape = /^(robot|orb|hex|block)$/.test(b.avatarShape || "") ? " shape-" + b.avatarShape : "";
       return '<span class="bot-ava' + shape + (size ? " " + size : "") + '" data-bot-color="' + escapeHtml(color) + '" aria-hidden="true">' + escapeHtml(botInitial(b.name)) + dot;
+    }
+    /** desktop/src/lib/bot-avatar.ts inkFor: dark on light colours, white on dark ones. */
+    var BIT_FACE = ${JSON.stringify(BIT_FACE_COLORS)};
+    function botInk(hex) {
+      var n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, bl = n & 255;
+      return 0.299 * r + 0.587 * g + 0.114 * bl > 170 ? BIT_FACE.darkInk : BIT_FACE.lightInk;
+    }
+    /** The desktop's classic body and an idle (or asleep) face, 48x48 (BotAvatar.svelte); color is a checked #rrggbb. */
+    function botClassicSvg(shape, color, asleep) {
+      var c = color, ink = botInk(color), W = BIT_FACE.eye, D = BIT_FACE.pupil, body;
+      if (shape === "robot") body = '<line x1="24" y1="12" x2="24" y2="6" stroke="' + c + '" stroke-width="2.4" stroke-linecap="round"/><circle cx="24" cy="5" r="3" fill="' + c + '"/><rect x="7" y="12" width="34" height="30" rx="10" fill="' + c + '"/><rect x="4" y="22" width="4" height="9" rx="2" fill="' + c + '" opacity="0.75"/><rect x="40" y="22" width="4" height="9" rx="2" fill="' + c + '" opacity="0.75"/>';
+      else if (shape === "orb") body = '<circle cx="11" cy="13" r="4.5" fill="' + c + '" opacity="0.8"/><circle cx="37" cy="13" r="4.5" fill="' + c + '" opacity="0.8"/><circle cx="24" cy="26" r="18" fill="' + c + '"/><circle cx="17" cy="15" r="2.4" fill="' + W + '" opacity="0.35"/>';
+      else if (shape === "hex") body = '<polygon points="24,6 40,15 40,35 24,44 8,35 8,15" fill="' + c + '" stroke="' + c + '" stroke-width="5" stroke-linejoin="round"/><circle cx="24" cy="10.5" r="2" fill="' + W + '" opacity="0.4"/>';
+      else body = '<rect x="6" y="8" width="36" height="35" rx="14" fill="' + c + '"/><rect x="17" y="10.5" width="14" height="3" rx="1.5" fill="' + W + '" opacity="0.3"/>';
+      var face = asleep
+        ? '<path d="M15.5 25.5 q3 2.6 6 0" stroke="' + W + '" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M26.5 25.5 q3 2.6 6 0" stroke="' + W + '" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M21 37 h6" stroke="' + ink + '" stroke-width="2" stroke-linecap="round"/>'
+        : '<ellipse cx="18.5" cy="25.5" rx="3.2" ry="3.4" fill="' + W + '"/><ellipse cx="29.5" cy="25.5" rx="3.2" ry="3.4" fill="' + W + '"/><circle cx="19" cy="26" r="1.5" fill="' + D + '"/><circle cx="30" cy="26" r="1.5" fill="' + D + '"/><path d="M19.5 35.5 q4.5 3.6 9 0" stroke="' + ink + '" stroke-width="2" fill="none" stroke-linecap="round"/>';
+      return '<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" data-shape="' + shape + '">' + body + '<rect x="12" y="19" width="24" height="13" rx="6.5" fill="' + D + '" opacity="0.22"/>' + face + "</svg>";
     }
     function paintBotAvatars(root) {
       (root || document).querySelectorAll("[data-bot-color]").forEach(function(el) {

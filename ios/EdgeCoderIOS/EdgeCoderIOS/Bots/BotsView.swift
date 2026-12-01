@@ -152,20 +152,112 @@ struct BotsView: View {
     }
 }
 
-/// A bit's round avatar: its Bits character, or its colour with its initial.
+/// A bit's avatar, the same as the web's and the Mac's (BotAvatar.svelte): its Bits character, or a
+/// classic shape (robot, orb, hex, block) in its colour with a face. Never a letter.
 struct BitAvatar: View {
     let name: String
-    let imageName: String?
+    let shape: String?
     let color: String?
+    /// Its status, for the classic face (asleep when paused, a flat mouth while working).
+    var status: String? = nil
 
     var body: some View {
-        if let imageName {
+        switch BitAvatarKind.of(shape: shape, name: name) {
+        case .character(let imageName):
             Image(imageName).resizable().scaledToFit()
                 .padding(6)
                 .background(Circle().fill((Color(hex: color) ?? Theme.accent).opacity(0.18)))
-        } else {
-            InitialAvatar(name: name, color: Color(hex: color) ?? Theme.accent)
+        case .classic(let form):
+            ClassicBitAvatar(form: form, color: color, mood: BitAvatarKind.mood(status: status))
+                .aspectRatio(1, contentMode: .fit)
         }
+    }
+}
+
+/// A classic avatar drawn on BotAvatar.svelte's 48×48 grid: the body in the bit's colour, a soft
+/// visor and the face.
+private struct ClassicBitAvatar: View {
+    let form: ClassicBitShape
+    let color: String?
+    let mood: BitAvatarKind.Mood
+
+    private static let dark = Color(red: 0x1d / 255, green: 0x1d / 255, blue: 0x1f / 255)
+
+    var body: some View {
+        Canvas { ctx, size in
+            let side = min(size.width, size.height)
+            ctx.translateBy(x: (size.width - side) / 2, y: (size.height - side) / 2)
+            ctx.scaleBy(x: side / 48, y: side / 48)
+            let body = Color(hex: color) ?? Theme.accent
+            let ink: Color = BitAvatarKind.darkInk(on: color) ? Self.dark : .white
+            func rr(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> Path {
+                Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r)
+            }
+            func circle(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+            }
+            func ellipse(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
+            }
+            let round = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+
+            switch form {
+            case .robot:
+                var antenna = Path(); antenna.move(to: CGPoint(x: 24, y: 12)); antenna.addLine(to: CGPoint(x: 24, y: 6))
+                ctx.stroke(antenna, with: .color(body), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                ctx.fill(circle(24, 5, 3), with: .color(body))
+                ctx.fill(rr(7, 12, 34, 30, 10), with: .color(body))
+                ctx.fill(rr(4, 22, 4, 9, 2), with: .color(body.opacity(0.75)))
+                ctx.fill(rr(40, 22, 4, 9, 2), with: .color(body.opacity(0.75)))
+            case .orb:
+                ctx.fill(circle(11, 13, 4.5), with: .color(body.opacity(0.8)))
+                ctx.fill(circle(37, 13, 4.5), with: .color(body.opacity(0.8)))
+                ctx.fill(circle(24, 26, 18), with: .color(body))
+                ctx.fill(circle(17, 15, 2.4), with: .color(.white.opacity(0.35)))
+            case .hex:
+                var hex = Path()
+                hex.addLines([CGPoint(x: 24, y: 6), CGPoint(x: 40, y: 15), CGPoint(x: 40, y: 35),
+                              CGPoint(x: 24, y: 44), CGPoint(x: 8, y: 35), CGPoint(x: 8, y: 15)])
+                hex.closeSubpath()
+                ctx.fill(hex, with: .color(body))
+                ctx.stroke(hex, with: .color(body), style: StrokeStyle(lineWidth: 5, lineJoin: .round))
+                ctx.fill(circle(24, 10.5, 2), with: .color(.white.opacity(0.4)))
+            case .block:
+                ctx.fill(rr(6, 8, 36, 35, 14), with: .color(body))
+                ctx.fill(rr(17, 10.5, 14, 3, 1.5), with: .color(.white.opacity(0.3)))
+            }
+            // The face: a soft visor so the eyes read on any colour.
+            ctx.fill(rr(12, 19, 24, 13, 6.5), with: .color(Self.dark.opacity(0.22)))
+
+            switch mood {
+            case .asleep:
+                for x in [15.5, 26.5] as [CGFloat] {
+                    var lid = Path(); lid.move(to: CGPoint(x: x, y: 25.5))
+                    lid.addQuadCurve(to: CGPoint(x: x + 6, y: 25.5), control: CGPoint(x: x + 3, y: 28.1))
+                    ctx.stroke(lid, with: .color(.white), style: round)
+                }
+                var mouth = Path(); mouth.move(to: CGPoint(x: 21, y: 37)); mouth.addLine(to: CGPoint(x: 27, y: 37))
+                ctx.stroke(mouth, with: .color(ink), style: round)
+            default:
+                ctx.fill(ellipse(18.5, 25.5, 3.2, 3.4), with: .color(.white))
+                ctx.fill(ellipse(29.5, 25.5, 3.2, 3.4), with: .color(.white))
+                ctx.fill(circle(19, 26, 1.5), with: .color(Self.dark))
+                ctx.fill(circle(30, 26, 1.5), with: .color(Self.dark))
+                var mouth = Path()
+                switch mood {
+                case .working:
+                    mouth.move(to: CGPoint(x: 20.5, y: 36.5)); mouth.addLine(to: CGPoint(x: 27.5, y: 36.5))
+                case .failed:
+                    mouth.move(to: CGPoint(x: 19.5, y: 38.5))
+                    mouth.addQuadCurve(to: CGPoint(x: 28.5, y: 38.5), control: CGPoint(x: 24, y: 35.1))
+                default:
+                    mouth.move(to: CGPoint(x: 19.5, y: 35.5))
+                    mouth.addQuadCurve(to: CGPoint(x: 28.5, y: 35.5), control: CGPoint(x: 24, y: 39.1))
+                }
+                ctx.stroke(mouth, with: .color(ink), style: round)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -182,7 +274,7 @@ private struct BotRow: View {
         // Away from its computer: the portal's words ("Running in the cloud", "Waiting for its desktop app: …"; never "offline", never a machine's name).
         if let r = bot.runner, r.isAway { return r.text }
         let status = BotsFormat.status(bot)
-        let summary = bot.lastRun?.summary.flatMap { $0.isEmpty ? nil : $0 }
+        let summary = BotsFormat.cleanLine(bot.lastRun?.summary)
         if bot.isPaused || bot.isRunning || (bot.pending?.isEmpty == false) || summary == nil {
             return summary.map { "\(status) \u{00B7} \($0)" } ?? status
         }
@@ -198,7 +290,7 @@ private struct BotRow: View {
             time: lastAt.map { InboxRow<EmptyView>.timeLabel($0) },
             badge: bot.pending.flatMap { $0.isEmpty ? nil : "\($0.count) to approve" }
         ) {
-            BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
+            BitAvatar(name: bot.name, shape: bot.avatarShape, color: bot.color, status: bot.status)
                 .overlay(alignment: .bottomTrailing) {
                     if bot.isRunning {
                         Circle().fill(Theme.green).frame(width: 13, height: 13)
@@ -221,7 +313,7 @@ private struct ReportedBitRow: View {
             previewColor: bit.needsAttention ? Theme.yellow : Theme.textSecondary,
             time: bit.atMs.map { InboxRow<EmptyView>.timeLabel(Date(timeIntervalSince1970: $0 / 1000)) }
         ) {
-            BitAvatar(name: bit.name, imageName: bit.bitAvatarImageName, color: bit.color)
+            BitAvatar(name: bit.name, shape: bit.avatarShape, color: bit.color, status: bit.status)
                 .overlay(alignment: .bottomTrailing) {
                     if bit.status == "running" {
                         Circle().fill(Theme.green).frame(width: 13, height: 13)
@@ -243,7 +335,7 @@ private struct ReportedBitSheet: View {
         NavigationStack {
             List {
                 HStack(spacing: 12) {
-                    BitAvatar(name: bit.name, imageName: bit.bitAvatarImageName, color: bit.color)
+                    BitAvatar(name: bit.name, shape: bit.avatarShape, color: bit.color, status: bit.status)
                         .frame(width: 52, height: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bit.name).font(.headline).foregroundColor(Theme.textPrimary)
@@ -357,7 +449,7 @@ struct BotDetailView: View {
                 let tail = bot.tail ?? []
                 if tail.isEmpty {
                     VStack(spacing: 8) {
-                        BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
+                        BitAvatar(name: bot.name, shape: bot.avatarShape, color: bot.color, status: bot.status)
                             .frame(width: 56, height: 56)
                             .accessibilityHidden(true)
                         Text("No messages yet").font(.headline).foregroundColor(Theme.textPrimary)
@@ -444,7 +536,7 @@ struct BotDetailView: View {
                 Button { showSettings = true } label: {
                     FloatingTitlePill(title: bot?.name ?? title, subtitle: titleSubtitle) {
                         if let bot {
-                            BitAvatar(name: bot.name, imageName: bot.bitAvatarImageName, color: bot.color)
+                            BitAvatar(name: bot.name, shape: bot.avatarShape, color: bot.color, status: bot.status)
                                 .frame(width: 26, height: 26)
                                 .accessibilityHidden(true)
                         }
@@ -782,7 +874,7 @@ private struct BitSettingsSheet: View {
                     if let spent = bot.spentTodayCSats {
                         LabeledContent("Spent today", value: ChatFailures.formatCSats(spent) + (bot.budgetCSatsPerDay.map { " of \(ChatFailures.formatCSats($0)) cSats" } ?? " cSats"))
                     }
-                    if let run = bot.lastRun, let summary = run.summary, !summary.isEmpty {
+                    if let summary = BotsFormat.cleanLine(bot.lastRun?.summary) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Last run").font(.caption).foregroundColor(Theme.textMuted)
                             Text(summary).font(.footnote).foregroundColor(Theme.textPrimary)

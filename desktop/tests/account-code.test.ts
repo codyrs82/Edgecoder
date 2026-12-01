@@ -1,8 +1,7 @@
 // The account's Code sessions on its other Macs (account-code.ts): one list in the Code sidebar with
-// no machine names, never "Offline", and a line when this Mac's agent is on another account.
-import { describe, expect, it, vi } from "vitest";
-import { accountSessions, linkState, machineLine, otherMachines, sessionLine } from "../src/lib/account-code";
-import { linkThisMac, type EnrollmentDeps } from "../src/lib/network-enrollment";
+// no machine names, never "Offline", and never this Mac's own sessions as another desktop's.
+import { describe, expect, it } from "vitest";
+import { accountSessions, machineLine, otherMachines, sessionLine } from "../src/lib/account-code";
 
 const now = Date.UTC(2026, 11, 1, 12, 0, 0);
 const answer = {
@@ -47,44 +46,23 @@ describe("otherMachines", () => {
   });
 });
 
-describe("linkState", () => {
-  it("is other_account when this Mac's agent isn't among the signed-in account's machines", () => {
-    expect(linkState(answer, "desktop-studio")).toBe("linked");
-    expect(linkState(answer, "desktop-elsewhere")).toBe("other_account");
-    expect(linkState(answer, null)).toBe("unknown");
-    expect(linkState(null, "desktop-studio")).toBe("unknown");
-  });
-});
+describe("this Mac's own sessions (the signed-in account is the identity)", () => {
+  const withApps = {
+    machines: [
+      ...answer.machines,
+      // This app's own relay, and an older copy of one of its sessions under a hosting agent.
+      { agentId: "app-d_thismac0001", name: "This Mac", online: true, controls: "on", hosting: "machine", updatedAtMs: now, projects: [{ projectId: "p9", name: "Edgecoder" }], sessions: [{ sessionId: "mine-1", projectId: "p9", title: "EdgeCoder Main", status: "idle", updatedAtMs: now }] },
+      { agentId: "desktop-old-enrollment", name: "Old", online: false, controls: "on", hosting: "machine", updatedAtMs: now - 3_600_000, projects: [], sessions: [{ sessionId: "mine-2", title: "Set up X conversion tracking", status: "idle", updatedAtMs: now - 3_600_000, runner: { state: "waiting", text: "Waiting for its desktop app" } }] },
+      { agentId: "app-d_othermac002", name: "Other Mac", online: true, controls: "on", hosting: "machine", updatedAtMs: now, projects: [], sessions: [{ sessionId: "theirs-1", title: "Docs", status: "idle", updatedAtMs: now }] },
+    ],
+  };
 
-describe("linkThisMac", () => {
-  function deps(status: number, body: unknown) {
-    const calls: string[] = [];
-    const d: EnrollmentDeps = {
-      invoke: (async (cmd: string) => {
-        calls.push(cmd);
-        if (cmd === "get_network_enrollment") return { nodeId: "desktop-studio", coordinatorUrl: "https://c" };
-        if (cmd === "save_network_enrollment") return { nodeId: "desktop-studio", coordinatorUrl: "https://c" };
-        throw new Error(cmd);
-      }) as EnrollmentDeps["invoke"],
-      fetch: vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch,
-      portal: "https://edgecoder.invalid",
-      coordinator: "https://c",
-      sessionToken: "sess",
-    };
-    return { d, calls };
-  }
-
-  it("enrolls the same node to the signed-in account (the app restarts the agent on it)", async () => {
-    const { d, calls } = deps(200, { registrationToken: "f".repeat(64), nodeId: "desktop-studio" });
-    expect(await linkThisMac({ emailVerified: true }, d)).toEqual({ state: "enrolled", nodeId: "desktop-studio", coordinatorUrl: "https://c" });
-    const [, init] = (d.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(JSON.parse(init.body)).toEqual({ nodeId: "desktop-studio", nodeKind: "agent" });
-    expect(calls).toContain("save_network_enrollment");
-  });
-
-  it("says when the other account still holds it (never moved without its owner)", async () => {
-    const { d, calls } = deps(409, { error: "node_owned_by_another_user" });
-    expect(await linkThisMac({ emailVerified: true }, d)).toEqual({ state: "error", message: "node_owned_by_another_user" });
-    expect(calls).not.toContain("save_network_enrollment");
+  it("never lists this app's own relay, nor a session this app has, as another desktop's", () => {
+    const list = otherMachines(withApps, null, { deviceId: "d_thismac0001", localSessionIds: new Set(["mine-1", "mine-2"]) });
+    const ids = accountSessions(list).map((r) => r.session.sessionId);
+    expect(ids).toContain("theirs-1");
+    expect(ids).not.toContain("mine-1");
+    expect(ids).not.toContain("mine-2");
+    expect(list.some((m) => m.agentId === "app-d_thismac0001")).toBe(false);
   });
 });

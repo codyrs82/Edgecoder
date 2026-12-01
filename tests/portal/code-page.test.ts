@@ -185,7 +185,7 @@ describe("the sidebar's Code mode list", () => {
     { agentId: "mac-2", name: "Laptop", online: false, controls: "off", projects: [], sessions: [{ sessionId: "hidden", projectId: "p9", title: "Not shared", status: "idle", updatedAtMs: 9000 }] },
   ];
 
-  it("groups sessions by project, newest first, with the remote-computer icon and never a machine's name; escapes what the Mac sends", () => {
+  it("groups sessions by project, newest first, with no computer icon and never a machine name; escapes what the Mac sends", () => {
     const { ctx } = sidebarCtx(null);
     vm.runInContext(sidebarModeJs("code"), ctx);
     ctx.machines = machines;
@@ -198,7 +198,7 @@ describe("the sidebar's Code mode list", () => {
     expect(html).not.toContain("Studio");
     expect(html).toContain('<span class="waiting">Waiting for you</span>');
     expect(html).toContain('href="/portal/code/mac-1/s-mid" aria-current="page"');
-    expect(html.match(/<rect x="2" y="3" width="20" height="14"/g)).toHaveLength(3);
+    expect(html).not.toMatch(/<rect x="2" y="3" width="20" height="14"/);
     // Search matches the title or the project (not the machine).
     const site: string = vm.runInContext(`codeNavHtml(machines, "site", "")`, ctx);
     expect(site).toContain("&lt;b&gt;New");

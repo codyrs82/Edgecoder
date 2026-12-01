@@ -287,6 +287,72 @@ final class CrossDeviceSyncTests: XCTestCase {
         }
     }
 
+    // MARK: - Bit lines and avatars
+
+    func testFilesUsedSoFarNoteIsCut() {
+        XCTAssertEqual(BotsFormat.withoutFilesNote("Fixed the build (Files used so far: a.ts, b.ts)"), "Fixed the build")
+        XCTAssertEqual(BotsFormat.withoutFilesNote("Fixed the build\n\n(Files used so far: a.ts)"), "Fixed the build")
+        XCTAssertEqual(BotsFormat.withoutFilesNote("Done. Files used so far: x"), "Done.")
+        XCTAssertEqual(BotsFormat.withoutFilesNote("  Plain line  "), "Plain line")
+        XCTAssertEqual(BotsFormat.withoutFilesNote("(Files used so far: a.ts)"), "")
+        XCTAssertNil(BotsFormat.cleanLine("(Files used so far: a.ts)"))
+        XCTAssertNil(BotsFormat.cleanLine(nil))
+        XCTAssertEqual(BotsFormat.cleanLine("Paused · Stopped (files used so far: z)"), "Paused · Stopped")
+
+        // In the rows: a reported bit's line, a relayed bit's summary, a cloud bit's activity.
+        let json = #"""
+        {"machines":[],"bots":[
+           {"id":"r1","name":"Sally","status":"idle","enabled":true,"machine":{"agentId":"app-dev-1","machineName":"Mac Studio","online":true,"controls":"on"},
+            "lastRun":{"startedAtMs":3000,"status":"done","summary":"Wrote the docs (Files used so far: a.md)"}},
+           {"id":"c1","name":"Rick","status":"running","activity":"Reading (Files used so far: x)","enabled":true,"runtime":"cloud","agentId":"cloud",
+            "lastRun":{"startedAtMs":2000}}
+         ],
+         "desktopBits":[
+           {"id":"d1","name":"Harry","status":"paused","statusLine":"Paused · Stopped (Files used so far: q.ts)","atMs":9000,"deviceId":"dev-1"},
+           {"id":"d2","name":"Odd","status":"idle","statusLine":"(Files used so far: q.ts)","atMs":1000,"deviceId":"dev-1"}
+         ]}
+        """#
+        let rows = AccountBits.rows(try! JSONDecoder().decode(BotsListResponse.self, from: Data(json.utf8)))
+        let byName = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0) })
+        XCTAssertEqual(byName["Harry"]?.line, "Paused · Stopped")
+        XCTAssertEqual(byName["Odd"]?.line, "Idle", "nothing left: the status word")
+        XCTAssertEqual(byName["Sally"]?.line, "Wrote the docs")
+        XCTAssertEqual(byName["Sally"]?.agentId, "app-dev-1", "a desktop app's bit opens through its agent id like any machine's")
+        XCTAssertEqual(byName["Rick"]?.line, "Reading")
+        for row in rows { XCTAssertFalse(row.line.lowercased().contains("files used so far"), row.line) }
+    }
+
+    func testAvatarKindForBitsCharactersAndClassicShapes() {
+        XCTAssertEqual(BitAvatarKind.of(shape: "coin"), .character(imageName: "bit-coin"))
+        for id in BotsFormat.bitAvatarIds { XCTAssertEqual(BitAvatarKind.of(shape: id), .character(imageName: "bit-\(id)")) }
+        XCTAssertEqual(BitAvatarKind.of(shape: "robot"), .classic(.robot))
+        XCTAssertEqual(BitAvatarKind.of(shape: "orb"), .classic(.orb))
+        XCTAssertEqual(BitAvatarKind.of(shape: "hex"), .classic(.hex))
+        XCTAssertEqual(BitAvatarKind.of(shape: "block"), .classic(.block))
+        // No known shape: the classic shape picked from the name (bot-avatar.ts shapeFor), never a letter.
+        XCTAssertEqual(BitAvatarKind.nameHash(""), 0x811c9dc5)
+        XCTAssertEqual(BitAvatarKind.nameHash("a"), 0xe40c292c, "FNV-1a, as the desktop's nameHash")
+        XCTAssertEqual(BitAvatarKind.nameHash("  Harry "), BitAvatarKind.nameHash("harry"))
+        let byName = BitAvatarKind.of(shape: nil, name: "Harry")
+        XCTAssertEqual(byName, .classic(ClassicBitShape.allCases[Int(BitAvatarKind.nameHash("harry") % 4)]))
+        XCTAssertEqual(BitAvatarKind.of(shape: "unknown-shape", name: "Harry"), byName)
+
+        XCTAssertEqual(BitAvatarKind.mood(status: "paused"), .asleep)
+        XCTAssertEqual(BitAvatarKind.mood(status: "running"), .working)
+        XCTAssertEqual(BitAvatarKind.mood(status: nil), .idle)
+        XCTAssertTrue(BitAvatarKind.darkInk(on: "#ffc53d"))
+        XCTAssertFalse(BitAvatarKind.darkInk(on: "#6e56cf"))
+        XCTAssertFalse(BitAvatarKind.darkInk(on: nil))
+
+        // Reported bits carry their shape and status into the same avatar.
+        let list = ##"{"machines":[],"bots":[],"desktopBits":[{"id":"d","name":"Harry","color":"#0090ff","avatarShape":"hex","status":"paused","deviceId":"dev"}]}"##
+        let row = AccountBits.rows(try! JSONDecoder().decode(BotsListResponse.self, from: Data(list.utf8)))[0]
+        XCTAssertNotNil(row.reported)
+        XCTAssertEqual(row.avatarShape, "hex")
+        XCTAssertEqual(BitAvatarKind.of(shape: row.avatarShape, name: row.name), .classic(.hex))
+        XCTAssertEqual(row.status, "paused")
+    }
+
     func testAccountBitsStoreKeepsTheLastListWhenALoadFails() async {
         var fail = false
         let store = AccountBitsStore(fetch: {

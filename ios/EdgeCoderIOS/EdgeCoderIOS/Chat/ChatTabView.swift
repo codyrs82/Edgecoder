@@ -191,7 +191,7 @@ struct ChatTabView: View {
                 mode: $mode,
                 showsNewButton: !drawer.isPersistent,
                 onClose: closeAction,
-                accessory: bitsSection,
+                accessory: bitsSection(for: .chat),
                 onSelect: { id in
                     chatCommand = .select(id)
                     drawer.didSelect()
@@ -208,7 +208,7 @@ struct ChatTabView: View {
                 mode: $mode,
                 showsNewButton: !drawer.isPersistent,
                 onClose: closeAction,
-                accessory: bitsSection,
+                accessory: bitsSection(for: .code),
                 onSelect: { id in
                     if let r = CodeDrawerSource.parse(id) {
                         codePath = [.session(agentId: r.agentId, sessionId: r.sessionId)]
@@ -224,9 +224,10 @@ struct ChatTabView: View {
         }
     }
 
-    /// Bits (with +) in the drawer, as in the web's and the Mac's sidebar; they open on the Bits tab.
-    private var bitsSection: AnyView? {
-        guard sessionStore.isAuthenticated else { return nil }
+    /// Bits (with +) in the Chat drawer, as in the web's and the Mac's sidebar; they open on the Bits
+    /// tab. Never on the Code drawer (WorkspaceMode.showsBits).
+    private func bitsSection(for drawerMode: WorkspaceMode) -> AnyView? {
+        guard drawerMode.showsBits, sessionStore.isAuthenticated else { return nil }
         return AnyView(DrawerBitsSection(
             store: accountBits,
             onOpen: { row in

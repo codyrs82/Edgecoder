@@ -2616,6 +2616,8 @@ const sessionPost = <T>(id: string, action: string, body: Record<string, unknown
 
 /** Sessions shown live in the app (published from a terminal). */
 export const listPublishedSessions = () => fsCall<{ sessions: SessionSummary[] }>("GET", "/v1/ide/sessions?published=1").then((r) => r.sessions);
+/** Every session this computer's provider has (its Code chats' mirrors too): this app's own, never listed as another desktop's. */
+export const listLocalSessionIds = () => fsCall<{ sessions: Array<{ id: string }> }>("GET", "/v1/ide/sessions").then((r) => new Set(r.sessions.map((s) => s.id)));
 /** Every session on the IDE server (auto-restart checks for running turns); older servers may 404. */
 export const listAllSessions = () => fsCall<{ sessions: SessionSummary[] }>("GET", "/v1/ide/sessions").then((r) => r.sessions ?? []);
 export const getSession = (id: string) => fsCall<SessionSnapshotView>("GET", `/v1/ide/sessions/${id}`);
@@ -2878,6 +2880,24 @@ export async function putDesktopBits(report: unknown): Promise<void> {
 export async function forgetDesktopBits(deviceId: string): Promise<void> {
   if (!loadSessionToken()) return;
   await portalJson<unknown>(`${portalBase()}/portal/api/bots/desktop/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+}
+/**
+ * Who is signed in to this app, for the provider (src/apps/ide/app-relay-client.ts): this computer's
+ * bits and Code sessions are that account's, and the provider relays them to it with this app's
+ * session, whatever account the hosting agent is enrolled to (owner, 2026-12-01). null: signed out
+ * (the provider takes this app off the account's lists).
+ */
+export async function ideSetAppIdentity(id: { accountId: string; deviceId: string; machineName: string; agentId: string | null } | null): Promise<void> {
+  const token = loadSessionToken();
+  if (!id || !token) {
+    await ideFetch(`${ideBase()}/v1/ide/app/identity`, { method: "DELETE" });
+    return;
+  }
+  await ideFetch(`${ideBase()}/v1/ide/app/identity`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ portalUrl: portalBase(), token, accountId: id.accountId, deviceId: id.deviceId, machineName: id.machineName.slice(0, 80), ...(id.agentId ? { agentId: id.agentId } : {}) }),
+  });
 }
 /** A bit on another of the account's desktops, through the portal's relay (src/portal/routes/bots.ts, src/common/bot-relay.ts). */
 export interface RemoteBitDetail {

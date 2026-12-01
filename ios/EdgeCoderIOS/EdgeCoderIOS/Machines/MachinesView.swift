@@ -3,15 +3,13 @@ import UIKit
 
 /// The signed-in account's machines (the web's Settings → Nodes): each one's name, what it computes
 /// on (CPU, GPU, Apple silicon, Hosted API), whether it is online, when it was last seen, the model it
-/// serves and how many bits run on it. This iPhone or iPad is always listed first: as one of the
-/// account's machines when it is enrolled to this account, else with why it isn't and a way to add it.
+/// serves and how many bits run on it. This iPhone or iPad is listed first when it is one of them.
 struct MachinesView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @ObservedObject private var swarmRuntime = SwarmRuntimeController.shared
     @State private var rows: [MachineRow] = []
     @State private var loading = false
     @State private var loaded = false
-    @State private var linking = false
     @State private var error = ""
 
     private var portal: URL { APIClient.shared.config.portalBaseURL }
@@ -23,7 +21,7 @@ struct MachinesView: View {
                     Text("Sign in to see your machines.").foregroundColor(Theme.textSecondary)
                 } else if !error.isEmpty {
                     Text(error).foregroundColor(Theme.red)
-                } else if loaded && rows.allSatisfy({ $0.isThisDevice && !$0.onAccount }) {
+                } else if loaded && rows.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("No machines yet").font(.headline).foregroundColor(Theme.textPrimary)
                         Text(MachinesDirectory.emptyMessage)
@@ -32,9 +30,7 @@ struct MachinesView: View {
                     .accessibilityIdentifier("machinesEmpty")
                 }
                 ForEach(rows) { row in
-                    MachineRowView(row: row, deviceLabel: Self.deviceLabel, linking: linking) {
-                        Task { await addThisDevice() }
-                    }
+                    MachineRowView(row: row, deviceLabel: Self.deviceLabel)
                 }
             }
             .overlay { if loading && !loaded { ProgressView() } }
@@ -48,8 +44,7 @@ struct MachinesView: View {
 
     private var thisDevice: ThisDevice {
         ThisDevice(agentId: swarmRuntime.agentId.trimmingCharacters(in: .whitespacesAndNewlines),
-                   name: UIDevice.current.name,
-                   enrolled: !swarmRuntime.registrationToken.isEmpty)
+                   name: UIDevice.current.name)
     }
 
     private func load() async {
@@ -68,15 +63,6 @@ struct MachinesView: View {
             self.error = "Couldn't load your machines: \(error.localizedDescription)"
         }
     }
-
-    /// Enrolls this device to the signed-in account (the Mac's "Link to this account"). An ID another
-    /// account holds stays that account's: enrollment then gives this device a new ID on this one.
-    private func addThisDevice() async {
-        linking = true
-        defer { linking = false }
-        await swarmRuntime.ensureEnrollment(force: true)
-        await load()
-    }
 }
 
 private func loadBots() async -> BotsListResponse? {
@@ -87,8 +73,6 @@ private func loadBots() async -> BotsListResponse? {
 private struct MachineRowView: View {
     let row: MachineRow
     let deviceLabel: String
-    let linking: Bool
-    let onAdd: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -101,11 +85,7 @@ private struct MachineRowView: View {
                         if row.isThisDevice { Pill(text: deviceLabel, color: Theme.accent) }
                     }
                     Text(MachinesDirectory.status(row)).font(.caption).foregroundColor(row.online ? Theme.green : Theme.textSecondary)
-                    if let note = MachinesDirectory.thisDeviceNote(row) {
-                        Text(note).font(.caption).foregroundColor(Theme.textSecondary)
-                    } else {
-                        Text(row.model.map { "Model: \($0)" } ?? "Model: not reported").font(.caption).foregroundColor(Theme.textSecondary)
-                    }
+                    Text(row.model.map { "Model: \($0)" } ?? "Model: not reported").font(.caption).foregroundColor(Theme.textSecondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
@@ -116,15 +96,6 @@ private struct MachineRowView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            if MachinesDirectory.thisDeviceNote(row) != nil {
-                Button(linking ? "Adding…" : "Add to this account", action: onAdd)
-                    .font(.caption.weight(.medium))
-                    .foregroundColor(Theme.accent)
-                    .disabled(linking)
-                    .buttonStyle(.borderless)
-                    .padding(.leading, 19)
-                    .accessibilityIdentifier("machinesAddThisDevice")
-            }
         }
     }
 }

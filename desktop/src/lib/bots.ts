@@ -584,9 +584,11 @@ export function budgetText(bot: Pick<Bot, "spentTodayCSats" | "budgetCSatsPerDay
  * Mirrors summarize() in src/apps/ide/bots.ts, which now does this when the run ends.
  */
 export function readableSummary(summary: string | undefined): string {
-  const s = (summary ?? "").trim();
-  // A failed call's "(Files used so far …)" note, kept as the summary by older versions: no line.
-  if (/^\(?Files used so far\b/.test(s)) return "";
+  // A failed call's "(Files used so far …)" note (kept as the summary or at its end by older versions): never shown.
+  const raw = (summary ?? "").trim();
+  const cut = raw.search(/\(?Files used so far\b/);
+  const s = (cut < 0 ? raw : raw.slice(0, cut)).trim();
+  if (!s) return "";
   const t = s.replace(/^```\w*\s*/, "").trim();
   if (!/^[[{]/.test(t)) return s;
   const names = [...new Set([...t.matchAll(/"(?:name|tool|function)"\s*:\s*"([\w.-]{1,64})"/g)].map((m) => m[1]))];
