@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { logout, getMe, updateProfile } from "../lib/api";
-  import type { AuthUser } from "../lib/api";
+  import { open as openUrl } from "@tauri-apps/plugin-shell";
+  import { logout, getMe, updateProfile, getAccountDeletion, sendAccountDeletionCode, requestAccountDeletion, cancelAccountDeletion, portalWebUrl } from "../lib/api";
+  import type { AuthUser, AccountDeletionStatus } from "../lib/api";
 
   interface Props {
     user: AuthUser;
@@ -50,6 +51,44 @@
       saving = false;
     }
   }
+
+  // ── Delete account (7-day grace; the portal signs out other sessions) ──
+  let del: AccountDeletionStatus | null = $state(null);
+  let delOpen = $state(false);
+  let delPw = $state("");
+  let delCode = $state("");
+  let delCodeSent = $state(false);
+  let delSure = $state(false);
+  let delBusy = $state(false);
+  let delError = $state("");
+  $effect(() => {
+    getAccountDeletion().then((s) => (del = s)).catch(() => (del = null));
+  });
+  const delReady = $derived(delSure && (delPw.length > 0 || delCode.trim().length >= 6) && !delBusy);
+  async function delSendCode() {
+    delError = "";
+    try { await sendAccountDeletionCode(); delCodeSent = true; } catch (e) { delError = (e as Error).message; }
+  }
+  async function delConfirm() {
+    delBusy = true;
+    delError = "";
+    try {
+      const r = await requestAccountDeletion(delCode.trim() ? { method: "email_code", code: delCode.trim() } : { method: "password", password: delPw });
+      if (del) del = { ...del, scheduled: r.scheduled };
+      delOpen = false;
+    } catch (e) {
+      delError = (e as Error).message;
+    } finally {
+      delPw = "";
+      delCode = "";
+      delBusy = false;
+    }
+  }
+  async function delCancel() {
+    delBusy = true;
+    try { await cancelAccountDeletion(); if (del) del = { ...del, scheduled: null }; } catch (e) { delError = (e as Error).message; } finally { delBusy = false; }
+  }
+  const openWeb = (path: string) => void openUrl(portalWebUrl(path)).catch(() => window.open(portalWebUrl(path), "_blank", "noopener"));
 
   let loggingOut = $state(false);
 
@@ -109,6 +148,52 @@
         </div>
       </div>
     </div>
+
+    {#if del}
+      <div class="sp-group">
+        <div class="sp-card">
+          {#if del.scheduled}
+            <div class="sp-row">
+              <div class="sp-text">
+                <span class="sp-title">Deletion scheduled</span>
+                <span class="sp-desc">{del.scheduled.started ? "Your account is being deleted." : `Your account will be deleted on ${new Date(del.scheduled.executeAfterMs).toLocaleString()}.`}</span>
+              </div>
+              {#if !del.scheduled.started}<button onclick={delCancel} disabled={delBusy}>Cancel deletion</button>{/if}
+            </div>
+          {:else}
+            <div class="sp-row">
+              <div class="sp-text"><span class="sp-title">Delete account</span><span class="sp-desc">Deleted 7 days after you confirm. You can cancel until then.</span></div>
+              <button class="danger" onclick={() => (delOpen = !delOpen)} disabled={!del.allowed}>Delete account…</button>
+            </div>
+            {#if delOpen}
+              <div class="sp-row del-box">
+                <ul class="sp-desc">
+                  <li>Unspent cSats are lost. <button class="link" onclick={() => openWeb("/portal/settings/plan")}>Withdraw first</button>.</li>
+                  <li>Your machines are unenrolled and cloud workspaces destroyed.</li>
+                  <li>Chats, bits, keys and sign-ins are deleted.</li>
+                </ul>
+                {#if del.methods.password}
+                  <input type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" bind:value={delPw} />
+                {/if}
+                {#if del.methods.emailCode}
+                  {#if delCodeSent}
+                    <input inputmode="numeric" maxlength="6" placeholder="6-digit code" aria-label="Code from the email" bind:value={delCode} />
+                  {:else}
+                    <button onclick={delSendCode}>Email me a code</button>
+                  {/if}
+                {/if}
+                {#if del.methods.passkey}
+                  <button class="link" onclick={() => openWeb("/portal/settings?delete=1#profile")}>Use a passkey on the web</button>
+                {/if}
+                <label class="del-sure"><input type="checkbox" bind:checked={delSure} /> I understand this can't be undone after 7 days.</label>
+                <button class="danger" onclick={delConfirm} disabled={!delReady}>{delBusy ? "Deleting…" : "Delete my account"}</button>
+              </div>
+            {/if}
+          {/if}
+          {#if delError}<p class="sp-err">{delError}</p>{/if}
+        </div>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -126,5 +211,29 @@
   }
   #display-name {
     width: 220px;
+  }
+  .del-box {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .del-box ul {
+    margin: 0;
+    padding-left: 18px;
+  }
+  .del-sure {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
   }
 </style>

@@ -242,6 +242,13 @@ export class WorkspaceManager {
     if (ws) await this.destroy(ws.id);
   }
 
+  /** The account is being deleted (account-deletion.ts): every live workspace of it goes. Safe to repeat. */
+  async destroyAllForUser(userId: string): Promise<number> {
+    const mine = (await this.d.store.listLive(100_000)).filter((w) => w.userId === userId);
+    for (const ws of mine) await this.destroy(ws.id);
+    return mine.length;
+  }
+
   /** Meter running workspaces, suspend idle ones (10 min), destroy long-idle ones (24 h). */
   async sweep(busy: (ws: WorkspaceRow) => boolean = () => false): Promise<void> {
     if (this.sweeping) return;

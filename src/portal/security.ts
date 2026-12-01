@@ -84,6 +84,7 @@ const AUTH_ROUTES: RegExp[] = [
   /^\/auth\/oauth-link\/confirm$/,
   // Emailed account-security links: confirm or cancel a payout destination, lock the account (routes/account-security.ts).
   /^\/auth\/account-security\/(confirm-destination|cancel-destination|lock)$/,
+  /^\/auth\/account-deletion\/cancel$/,
   // Logout needs no credential and runs a delete per token sent; limit it like sign-in.
   /^\/auth\/logout$/,
   /^\/auth\/oauth\/mobile\/complete$/,
@@ -99,6 +100,8 @@ const WALLET_ROUTES: RegExp[] = [
   /^\/wallet\/payouts\/withdraw$/,
   /^\/wallet\/payout-destination\/callback\/confirm$/,
   /^\/wallet\/payout-destination\/cancel$/,
+  // Account deletion re-auth (routes/account-deletion.ts): password, emailed code, passkey.
+  /^\/portal\/api\/account\/deletion(\/email-code|\/passkey-options)?$/,
   // Second-factor codes (routes/account-security.ts; each account also pauses after 5 wrong codes).
   /^\/portal\/api\/security\/2fa\/(verify|totp\/setup|totp\/enable|totp\/disable|recovery-codes|passkey\/options|passkey\/verify)$/
 ];

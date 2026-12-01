@@ -132,6 +132,8 @@ const PUBLIC: Record<string, string> = {
   "POST /auth/account-security/cancel-destination": "emailed link: cancels a payout address change, proven by the token",
   "GET /auth/account-security/lock": "emailed link (page only; changes nothing)",
   "POST /auth/account-security/lock": "emailed link in a withdrawal receipt: locks the account, proven by the token",
+  "GET /auth/account-deletion/cancel": "emailed link (page only; changes nothing)",
+  "POST /auth/account-deletion/cancel": "emailed link after a deletion request: cancels it, proven by the token",
   "POST /auth/passkey/login/options": "starts passkey sign-in",
   "POST /auth/passkey/login/verify": "finishes passkey sign-in",
   "POST /agents/challenge": "agent signup, proven by a key signature",

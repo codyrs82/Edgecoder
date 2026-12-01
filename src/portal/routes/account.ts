@@ -23,6 +23,25 @@ export function isReservedNodeId(nodeId: string): boolean {
   return /^acct-/i.test(nodeId);
 }
 
+/**
+ * Unenrolls one machine (Settings > Nodes, and a self-serve account deletion): its enrollment row,
+ * and for a coordinator its DNS record when no other coordinator's node ID maps to the same name.
+ */
+export async function removeNodeEnrollment(
+  d: { store: { listCoordinatorNodeIds(): Promise<string[]>; deleteNodeEnrollment(nodeId: string): Promise<boolean> }; deleteDnsRecord: (nodeId: string) => Promise<unknown> },
+  existing: { nodeId: string; nodeKind: string; dnsHostname?: string | null }
+): Promise<boolean> {
+  if (existing.nodeKind === "coordinator" && existing.dnsHostname) {
+    const shared = dnsLabelConflicts(existing.nodeId, await d.store.listCoordinatorNodeIds());
+    if (shared.length === 0) {
+      d.deleteDnsRecord(existing.nodeId).catch((err) => logger.error({ nodeId: existing.nodeId, err }, "failed to delete DNS record"));
+    } else {
+      logger.warn({ nodeId: existing.nodeId, sharedWith: shared }, "DNS record kept: shared with other nodes");
+    }
+  }
+  return d.store.deleteNodeEnrollment(existing.nodeId);
+}
+
 /** #16: Account, nodes and dashboard API (/me, /nodes/*, /dashboard/*, /ios/*, /portal/api/admin/*). Moved unchanged from server.ts; server.ts passes in what it needs. */
 /** Agents one account may enrol (PORTAL_MAX_AGENTS_PER_ACCOUNT, default 25). */
 export function maxAgentsPerAccount(env: NodeJS.ProcessEnv = process.env): number {
@@ -30,7 +49,7 @@ export function maxAgentsPerAccount(env: NodeJS.ProcessEnv = process.env): numbe
   return Number.isInteger(n) && n >= 1 ? n : 25;
 }
 
-export function registerAccountApiRoutes(app: FastifyInstance, { discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, lookupCallerCountry, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store }: AccountApiRoutesDeps): void {
+export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, lookupCallerCountry, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store }: AccountApiRoutesDeps): void {
   // iOS app summary: account, node, job-count and network info. The iPhone does not show what
   // hosting earned, so neither route returns earnings, balance or payout figures. Both stay (no 404)
   // for older app builds; no shipped build decodes the removed fields (DashboardView was unreachable
@@ -98,9 +117,11 @@ export function registerAccountApiRoutes(app: FastifyInstance, { discoverCoordin
     const user = await getCurrentUser(req as any);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const access = await buildAccessContext(user);
-    const nodes = await store.listNodesByOwner(user.userId);
+    const [nodes, deletion] = await Promise.all([store.listNodesByOwner(user.userId), deletionStatus(user.userId).catch(() => null)]);
     return reply.send({
       user: {
+        // A self-serve deletion in its grace period: the apps show "Cancel deletion".
+        deletionScheduled: deletion ? { executeAfterMs: deletion.executeAfterMs, started: deletion.started } : null,
         userId: user.userId,
         email: user.email,
         emailVerified: user.emailVerified,
@@ -259,20 +280,7 @@ export function registerAccountApiRoutes(app: FastifyInstance, { discoverCoordin
     if (!access.isSystemAdmin && existing.ownerUserId !== user.userId) {
       return reply.code(403).send({ error: "node_delete_forbidden" });
     }
-    // Clean up DNS record for coordinator nodes
-    // Only when no other coordinator's node ID maps to the same DNS name (an older enrollment may).
-    if (existing.nodeKind === "coordinator" && existing.dnsHostname) {
-      const shared = dnsLabelConflicts(existing.nodeId, await store.listCoordinatorNodeIds());
-      if (shared.length === 0) {
-        deleteDnsRecord(existing.nodeId).catch((err) =>
-          logger.error({ nodeId: existing.nodeId, err }, "failed to delete DNS record")
-        );
-      } else {
-        logger.warn({ nodeId: existing.nodeId, sharedWith: shared }, "DNS record kept: shared with other nodes");
-      }
-    }
-
-    const ok = await store.deleteNodeEnrollment(params.nodeId);
+    const ok = await removeNodeEnrollment({ store, deleteDnsRecord }, existing);
     if (!ok) return reply.code(404).send({ error: "node_not_found" });
     return reply.send({ ok: true, deletedNodeId: params.nodeId });
   });

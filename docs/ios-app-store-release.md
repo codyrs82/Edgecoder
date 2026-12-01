@@ -52,7 +52,7 @@ Everything below needs the owner's Apple account; nothing in the repo signs or u
    `ITSAppUsesNonExemptEncryption = false`: HTTPS and system crypto only), add internal testers (no review),
    then an external group (Beta App Review applies the guidelines below).
 7. **Decide the payments question** (section 8) before the first external TestFlight / App Store submission.
-8. **Before re-enabling sign-up in the app**, ship a portal account-deletion API (section 9).
+8. **Account deletion** is in the app (section 9), so sign-up can come back to the app.
 
 ## 1) Prerequisites
 
@@ -159,7 +159,7 @@ Core smoke checklist (signed in to a mainnet account with a desktop machine onli
   also show earnings and withdraw (the emailed code, and with 2FA on (#420) the authenticator code; passkey-only
   2FA points to the web; a locked account or a cooling-off payout address shows the portal's reason), and Buy
   cSats with its limits and the Lightning invoice (QR, copy, "Open in wallet" `lightning:` link).
-- Settings: Delete account... opens a prefilled deletion request to support@edgecoder.io.
+- Settings: Delete account... confirms with a passkey, an emailed code or the password, then shows the deletion date with Cancel deletion (7-day grace).
 - On-device runtime / BLE mesh: start, pause, stop; nearby Mac discovery (physical devices only).
 
 ## 4) Archive and upload to TestFlight
@@ -231,8 +231,9 @@ Two further review risks to address in the review notes:
 
 ## 9) Account deletion (Guideline 5.1.1(v))
 
-Apps that let people create an account must let them delete it in the app. The portal has no account-deletion API
-yet, so this build removes "Create Account" from the app (sign in only; accounts are created on edgecoder.io) and
-offers Settings > Delete account..., which opens a prefilled deletion request to support@edgecoder.io. Before
-adding sign-up back, ship a portal `DELETE /me` (or similar) that deletes the account and its data, and call it
-from that Settings row.
+Apps that let people create an account must let them delete it in the app. Settings > Delete account... does it
+in the app: the user confirms with a passkey, a code emailed to the account address or the password, ticks that
+they understand, and the portal schedules the deletion 7 days out (other sessions and API keys are cut at once; an
+email carries a cancel link; Cancel deletion shows in the app and on the web until then). After 7 days the portal
+deletes the account and its data (src/portal/account-deletion.ts; docs/account-deletion.md). For review notes:
+the deletion starts in the app and needs no email to support. Sign-up in the app can come back.
