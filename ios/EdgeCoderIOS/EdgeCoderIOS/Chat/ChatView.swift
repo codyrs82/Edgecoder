@@ -699,7 +699,7 @@ struct ChatView: View {
         if let u = error as? URLError {
             switch u.code {
             case .timedOut: return "No response from EdgeCoder for 120 seconds."
-            case .notConnectedToInternet: return "You're offline."
+            case .notConnectedToInternet: return "No internet connection."
             default: return "The network connection was lost."
             }
         }

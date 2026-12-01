@@ -130,7 +130,7 @@ final class ChatRouter: ObservableObject {
         lastLatencyMs = elapsed
         return ChatRouteResult(
             route: .offlineStub,
-            text: "I'm currently offline \u{2014} no local model is loaded and no swarm peers are reachable. Please download a model in Settings or connect to the EdgeCoder network.",
+            text: "No model is reachable right now \u{2014} none is loaded on this iPhone and the EdgeCoder network can't be reached. Download a model in Settings or connect to the internet.",
             model: "offline-stub",
             latencyMs: elapsed,
             creditsSpent: nil,
