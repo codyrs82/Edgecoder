@@ -17,7 +17,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const DEFAULT_PORTAL = "https://edgecoder.io";
+export { DEFAULT_PORTAL_URL as DEFAULT_PORTAL } from "../install/options.js";
+import { DEFAULT_PORTAL_URL } from "../install/options.js";
 
 export interface CliAuth {
   portalUrl: string;
@@ -61,7 +62,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function portalFrom(argv: string[], env: NodeJS.ProcessEnv): string {
   const i = argv.indexOf("--portal");
-  const raw = (i >= 0 ? argv[i + 1] : undefined) ?? env.EDGECODER_PORTAL_URL ?? DEFAULT_PORTAL;
+  const raw = (i >= 0 ? argv[i + 1] : undefined) ?? env.EDGECODER_PORTAL_URL ?? DEFAULT_PORTAL_URL;
   return raw.replace(/\/+$/, "");
 }
 
