@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: [".", "desktop", "extensions/vscode"]
+        dir: [".", "desktop", "extensions/vscode", "packages/mcp-server"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
