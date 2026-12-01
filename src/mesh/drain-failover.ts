@@ -31,6 +31,10 @@
  *
  * Bounded: after DRAIN_AWAY_MAX_MS away the agent stops probing and stays where it is (steering
  * decides from then on, as for any other coordinator change).
+ *
+ * leaving never lasts: with no peer to go to, home is asked again; once it answers without draining
+ * (or after DRAIN_AWAY_MAX_MS) the failover ends where the agent is. And an agent already moved to a
+ * coordinator that is not draining (by the loop's own failover) treats it as the peer (adoptCurrent).
  */
 
 export const DRAIN_FAILOVER_JITTER_MS = 1_000;
@@ -145,6 +149,37 @@ export class DrainFailover {
   /** No peer to go to: try again later (the agent stays in its restart window at home meanwhile). */
   noPeer(nowMs = Date.now()): void {
     if (this.phase === "leaving") this.dueAtMs = nowMs + NO_PEER_RETRY_MS;
+  }
+
+  /**
+   * Leaving, but the agent already works for `url`, another coordinator that is not draining (the
+   * generic failover or steering moved it meanwhile). That coordinator is the peer: the failover goes
+   * on as away from there (probe home, come back). Production 2026-12-01: three agents had been moved
+   * to the EU seed by the loop's failover while their drain failover was still leaving the US seed;
+   * it stayed leaving for good, looking for a peer every ~5 s and never probing home. Returns true
+   * when adopted.
+   */
+  adoptCurrent(url: string, nowMs = Date.now()): boolean {
+    if (this.phase !== "leaving" || !this.homeUrl) return false;
+    const u = normalize(url);
+    if (!u || u === this.homeUrl || this.draining.has(u)) return false;
+    this.moved(u, nowMs);
+    return true;
+  }
+
+  /**
+   * Leaving with no peer to go to: what home answers now. Up (answers without draining, the
+   * restarted instance) ends the failover, the agent simply stays home; so does DRAIN_AWAY_MAX_MS
+   * since the signal. Otherwise it keeps looking for a peer (noPeer). Returns true when it ended.
+   * Before this, leaving had no way out but a peer: home's draining mark was never cleared there.
+   */
+  onLeavingHomeProbe(state: HomeProbeState, nowMs = Date.now()): boolean {
+    if (this.phase !== "leaving") return false;
+    if (state === "up" || nowMs - this.startedAtMs > DRAIN_AWAY_MAX_MS) {
+      this.reset();
+      return true;
+    }
+    return false;
   }
 
   /** The worker switched to `url` for new work. */
