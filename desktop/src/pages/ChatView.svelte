@@ -46,7 +46,7 @@
   } from "../lib/chat-store";
   import type { Conversation, ReplyUsage, ToolEvent } from "../lib/types";
   import InterruptedReply from "../components/InterruptedReply.svelte";
-  import { CHAT_PULLED_EVENT, refreshChat } from "../lib/chat-cloud-app";
+  import { CHAT_PULLED_EVENT, refreshChat, syncedPortalId } from "../lib/chat-cloud-app";
   import { CONTINUE_MESSAGE, createAutosaver, interruptedReply, settleInterrupted, snapshotWithPartial, urgentEvent, type Autosaver } from "../lib/turn-autosave";
   import { NEEDS_CSATS_NOTE, chatWebMode, webAutoStore, webOffered, webUsageOf, type WebStatus, type WebUsage } from "../lib/web-tool";
   import { applyTasksEvent, emptyTasks, parseTasks, type BackgroundTask, type TaskList } from "../lib/background-tasks";
@@ -324,7 +324,9 @@
     if (conversation.portalConversationId) {
       return conversation.portalConversationId;
     }
-    const portalId = await portalCreateConversation(conversation.title);
+    // Already on your account (made on the web, or synced from here): continued there under its own
+    // id, not copied into a second chat. From here on the portal keeps its messages (no sync push).
+    const portalId = (await syncedPortalId(conversation.id)) ?? (await portalCreateConversation(conversation.title));
     conversation.portalConversationId = portalId;
     conversation = conversation;
     await saveConversation(conversation);

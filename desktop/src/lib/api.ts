@@ -602,6 +602,11 @@ export async function portalRenameConversation(
   if (!res.ok) throw new Error(`Rename conversation failed: ${res.status}`);
 }
 
+/** Archive or restore a chat on your account (the web's Archive; PATCH { archived }). */
+export async function portalArchiveConversation(conversationId: string, archived: boolean): Promise<void> {
+  await portalSyncCall<unknown>("PATCH", `/portal/api/conversations/${encodeURIComponent(conversationId)}`, { archived });
+}
+
 export async function portalDeleteConversation(
   conversationId: string,
 ): Promise<void> {
@@ -2365,7 +2370,14 @@ export function computeErrorText(err: unknown): string {
 // Persistent bots (:4304 /v1/ide/bots): named agents that own a job in a project folder
 import type { Bot, BotInput, BotMessage, BotRun } from "./bots";
 const botPath = (id: string, rest = "") => `/v1/ide/bots/${encodeURIComponent(id)}${rest}`;
-export const listBots = () => fsCall<{ bots: Bot[] }>("GET", "/v1/ide/bots").then((r) => r.bots);
+/** This computer's name as the local service last gave it with the bots list ("" until then). */
+let botsMachineName = "";
+export const botsMachine = () => botsMachineName;
+export const listBots = () =>
+  fsCall<{ bots: Bot[]; machine?: string }>("GET", "/v1/ide/bots").then((r) => {
+    if (typeof r.machine === "string") botsMachineName = r.machine;
+    return r.bots;
+  });
 export const getBot = (id: string) => fsCall<{ bot: Bot; memory: string }>("GET", botPath(id));
 export const createBot = (b: BotInput) => fsCall<{ bot: Bot }>("POST", "/v1/ide/bots", b).then((r) => r.bot);
 export const updateBot = (id: string, patch: Partial<BotInput> & { memory?: string }) => fsCall<{ bot: Bot }>("PATCH", botPath(id), patch).then((r) => r.bot);
@@ -2810,6 +2822,18 @@ async function portalJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   return body;
 }
 /** The account's cloud bots (empty when signed out or the portal can't be reached). */
+/** Every bit on your account as the web lists it (cloud, relayed, and reported by desktop apps; account-bits.ts). Null when signed out. */
+export async function fetchAccountBits(): Promise<import("./account-bits").AccountBitsResponse | null> {
+  if (!loadSessionToken()) return null;
+  return portalJson<import("./account-bits").AccountBitsResponse>(`${portalBase()}/portal/api/bots`);
+}
+/** This app's bits, for the web's sidebar (PUT /portal/api/bots/desktop, src/portal/desktop-bits.ts). */
+export async function putDesktopBits(report: unknown): Promise<void> {
+  if (!loadSessionToken()) return;
+  await portalJson<unknown>(`${portalBase()}/portal/api/bots/desktop`, { method: "PUT", body: JSON.stringify(report) });
+}
+/** A page on the portal, for opening in the browser. */
+export const portalPageBase = () => portalBase();
 export async function listCloudBots(): Promise<CloudBotSummary[]> {
   if (!loadSessionToken()) return [];
   const r = await portalJson<{ bots?: Array<CloudBotSummary | { runtime?: string }> }>(`${portalBase()}/portal/api/bots`);

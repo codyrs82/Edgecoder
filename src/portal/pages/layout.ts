@@ -10,6 +10,7 @@ import { CLIENT_BOT_HELPERS_JS } from "./bot-helpers.js";
 import { LEGAL_FOOTER_CSS, legalFooterHtml } from "./legal-footer.js";
 import { SIDEBAR_MODE_CSS, sidebarModeJs, sidebarModeSwitchHtml } from "./sidebar-mode.js";
 import { SLEEK_CSS, sleekClientJs } from "./sleek.js";
+import { SIDEBAR_BITS_CSS, SIDEBAR_BITS_JS } from "./sidebar-bits.js";
 
 /** Account menu entries (the popup above the avatar row), in the desktop app's order. */
 export const ACCOUNT_MENU_ITEMS: Array<{ href: string; label: string; icon: string; external?: boolean; adminOnly?: boolean; separatorBefore?: boolean }> = [
@@ -26,10 +27,14 @@ export const ACCOUNT_MENU_ITEMS: Array<{ href: string; label: string; icon: stri
 ];
 
 /**
- * The short primary list under New chat and Search. Chat and Code are the switch at the top of the
- * sidebar (pages/sidebar-mode.ts). Everything about the account and the economy lives in Settings.
+ * The short primary list under New chat and Search, in the desktop app's order (its Chat sidebar:
+ * Compute, Connect your tools, Overview). Reviews is web-only: the desktop has no review page.
+ * Chat and Code are the switch at the top of the sidebar (pages/sidebar-mode.ts). Everything else
+ * about the account and the economy lives in Settings.
  */
 export const PRIMARY_NAV_ITEMS: Array<{ key: string; href: string; label: string; icon: string; badge?: string }> = [
+  { key: "compute", href: "/portal/settings/compute", label: "Compute", icon: "cpu" },
+  { key: "tools", href: "/portal/settings#tools", label: "Connect your tools", icon: "key" },
   { key: "dashboard", href: "/portal/dashboard", label: "Overview", icon: "dashboard" },
   { key: "reviews", href: "/portal/reviews", label: "Reviews", icon: "reviews", badge: "reviewsBadge" }
 ];
@@ -143,7 +148,7 @@ export function portalAuthedPageHtml(input: {
         .conv-item.menu-open { background: var(--bg-elevated); color: var(--text); }
         .conv-rename-input { width: 100%; font: inherit; font-size: 13px; padding: 1px 4px; min-height: 0; margin: -2px 0; }
         .conv-empty { padding: 6px 10px; font-size: 12px; color: var(--muted); }
-        .conv-archive-toggle { width: 100%; min-height: 0; margin-top: 6px; padding: 6px 10px; background: none; border: none; text-align: left; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; border-radius: var(--radius-sm); }
+        .conv-archive-toggle { display: block; width: 100%; min-height: 0; margin-top: 6px; padding: 6px 10px; background: none; border: none; text-align: left; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; border-radius: var(--radius-sm); }
         .conv-archive-toggle:hover { color: var(--text); background: var(--bg-elevated); }
         .conv-menu {
           position: fixed; z-index: 90; min-width: 168px;
@@ -171,15 +176,7 @@ export function portalAuthedPageHtml(input: {
         /* ── Bits: the bits on your desktop machines (pages/bots.ts) ── */
         .nav-group-link { display: flex; align-items: center; gap: 6px; border-radius: var(--radius-sm); }
         .nav-group-link:hover, .nav-group-link.active { color: var(--text); background: var(--bg-elevated); }
-        .bot-nav-list { display: flex; flex-direction: column; }
-        .bot-nav-item {
-          display: flex; align-items: center; gap: 8px; padding: 5px 10px; margin: 1px 0; border-radius: 10px;
-          color: var(--text-secondary); font-size: 13px; min-width: 0;
-        }
-        .bot-nav-item:hover, .bot-nav-item.active { background: var(--bg-elevated); color: var(--text); }
-        .bot-nav-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
-        .bot-nav-name, .bot-nav-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .bot-nav-sub { font-size: 11px; color: var(--muted); }
+        ${SIDEBAR_BITS_CSS}
         .bot-ava {
           --bot-color: var(--brand);
           flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
@@ -283,7 +280,7 @@ export function portalAuthedPageHtml(input: {
             </div>
             <div class="nav-group">${primaryHtml}</div>
             <div class="nav-group bots-nav" role="group" aria-labelledby="botsNavLabel">
-              <a class="nav-group-label nav-group-link${input.activeTab === "bots" ? " active" : ""}" id="botsNavLabel" href="/portal/bots"${input.activeTab === "bots" ? ' aria-current="page"' : ""}><img class="bits-mark" src="/assets/bits/bits-mark.svg" alt="" width="14" height="14" /><span>Bits</span></a>
+              <div class="bits-head"><a class="nav-group-label nav-group-link${input.activeTab === "bots" ? " active" : ""}" id="botsNavLabel" href="/portal/bots"${input.activeTab === "bots" ? ' aria-current="page"' : ""}><img class="bits-mark" src="/assets/bits/bits-mark.svg" alt="" width="14" height="14" /><span>Bits</span></a><a class="bits-add" id="bitsAddBtn" href="/portal/bots?new=1" title="New bit" aria-label="New bit">${icon("plus", 14)}</a></div>
               <div class="bot-nav-list" id="botNavList"></div>
             </div>
             <div class="nav-group chat-only" role="group" aria-label="Recent chats">
@@ -626,12 +623,13 @@ export function portalAuthedPageHtml(input: {
           function render() {
             var q = input.value.trim().toLowerCase();
             var shown = all.filter(function(c) { return !q || String(c.title || "").toLowerCase().indexOf(q) !== -1; }).slice(0, 30);
-            document.getElementById("convList").innerHTML = sidebarConversationsHtml(shown, null, { links: true, emptyText: q ? "No matching chats" : "No chats yet" });
+            document.getElementById("convList").innerHTML = sidebarConversationsHtml(shown, null, { links: true, emptyText: q ? "No matching chats" : "No chats yet" }) +
+              '<a class="conv-archive-toggle" href="/portal/chat?archived=1">Archived chats</a>';
           }
           input.addEventListener("input", render);
           fetch("/portal/api/conversations", { credentials: "include" })
             .then(function(r) { return r.ok ? r.json() : { conversations: [] }; })
-            .then(function(res) { all = (res && res.conversations) || []; render(); })
+            .then(function(res) { all = ((res && res.conversations) || []).filter(function(c) { return c.source !== "editor"; }); render(); })
             .catch(function() {});`}
         })();
         ${sidebarModeJs(fixedMode)}
@@ -648,26 +646,7 @@ export function portalAuthedPageHtml(input: {
         }
         /* ── Bots in the sidebar: the bots on your desktop machines (pages/bots.ts) ── */
         ${CLIENT_BOT_HELPERS_JS}
-        async function loadBotsNav() {
-          var list = document.getElementById("botNavList");
-          if (!list) return;
-          try {
-            var res = await api("/portal/api/bots", { method: "GET", headers: {} });
-            var bots = (res && res.bots) || [];
-            window.edgecoderBots = res;
-            var here = new URLSearchParams(location.search);
-            list.innerHTML = bots.length ? bots.map(function(b) {
-              var active = location.pathname === "/portal/bots" && here.get("m") === b.machine.agentId && here.get("b") === b.id;
-              // Away from its Mac: "Running in the cloud" or "Waiting for <Mac> …" (never "offline").
-              var away = botRunnerText(b), heard = away ? botLastHeard(b) : "";
-              var sub = away || botStatusChip(b).text + " · " + b.machine.machineName;
-              return '<a class="bot-nav-item' + (active ? " active" : "") + '" href="' + botHref(b.machine.agentId, b.id) + '"' + (active ? ' aria-current="page"' : "") + ' title="' + escapeHtml(botTitle(b) + " · " + (away ? away + (heard ? " · " + b.machine.machineName + " " + heard : "") : "on " + b.machine.machineName)) + '">' +
-                botAvatarHtml(b, b.machine.online || (b.runner && b.runner.state === "cloud")) +
-                '<span class="bot-nav-text"><span class="bot-nav-name">' + escapeHtml(b.name) + '</span><span class="bot-nav-sub">' + escapeHtml(sub) + "</span></span></a>";
-            }).join("") : '<div class="conv-empty">Bits on your desktop show here</div>';
-            paintBotAvatars(list);
-          } catch { /* signed out, or no machines yet */ }
-        }
+        ${SIDEBAR_BITS_JS}
         document.getElementById("logoutBtn").addEventListener("click", async (e) => {
           e.preventDefault();
           try {

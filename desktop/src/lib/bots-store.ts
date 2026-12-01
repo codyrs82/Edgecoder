@@ -1,7 +1,8 @@
 // The bots list, shared by the sidebar and the bot page; refreshed every few seconds while the
 // app is open (a local call to :4304), faster while a bot is working.
-import { writable } from "svelte/store";
-import { listBots, listCloudBots, type CloudBotSummary } from "./api";
+import { get, writable } from "svelte/store";
+import { botsMachine, fetchAccountBits, listBots, portalPageBase, putDesktopBits, type CloudBotSummary } from "./api";
+import { accountBits, desktopBitsReport, desktopDeviceId, shouldReport, type RemoteBit } from "./account-bits";
 import { stuckText, type Bot } from "./bots";
 import { notify } from "./toast";
 
@@ -10,16 +11,40 @@ export const bots = writable<Bot[]>([]);
 export const activeBotId = writable<string | null>(null);
 /** The account's cloud bots (from the portal; they run on EdgeCoder's servers, not here). */
 export const cloudBots = writable<CloudBotSummary[]>([]);
+/** The account's bits on its other machines (account-bits.ts): read-only here, opened on the web. */
+export const remoteBits = writable<RemoteBit[]>([]);
 /** The cloud bot open in the chat tab, or null. */
 export const activeCloudBotId = writable<string | null>(null);
 
+/** The account's bits from the portal: its cloud bits, and its other machines' bits. */
 export async function refreshCloudBots(): Promise<CloudBotSummary[]> {
   try {
-    const list = await listCloudBots();
-    cloudBots.set(list);
-    return list;
+    const res = await fetchAccountBits();
+    if (!res) {
+      cloudBots.set([]);
+      remoteBits.set([]);
+      return [];
+    }
+    const { cloud, remote } = accountBits(res, new Set(get(bots).map((b) => b.id)), desktopDeviceId(), portalPageBase());
+    cloudBots.set(cloud);
+    remoteBits.set(remote);
+    return cloud;
   } catch {
     return [];
+  }
+}
+
+let lastReport: { json: string; atMs: number } | null = null;
+
+/** This Mac's bits to the account (so the web's sidebar lists them too): when they change, and every few minutes. */
+export async function reportBits(list: Bot[], now = Date.now()): Promise<void> {
+  try {
+    const report = desktopBitsReport(list, botsMachine(), desktopDeviceId(), now);
+    if (!shouldReport(report, lastReport, now)) return;
+    await putDesktopBits(report);
+    lastReport = { json: JSON.stringify(report), atMs: now };
+  } catch {
+    /* signed out or offline: tried again on the next poll */
   }
 }
 
@@ -64,6 +89,8 @@ export async function refreshBots(): Promise<Bot[]> {
     bots.set(list);
     announceStuck(list);
     announceCloudBranch(list);
+    // Only a list the local service gave (a failed read never reports "no bits").
+    void reportBits(list);
     return list;
   } catch {
     return [];

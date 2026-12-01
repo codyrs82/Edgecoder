@@ -1,6 +1,6 @@
 // The app's one ChatCloud (chat-cloud.ts), wired to the portal, IndexedDB and the chat-store's
 // saves and deletes. App starts it when someone is signed in and stops it on sign-out.
-import { portalSyncIndex, portalSyncPull, portalSyncPush, portalSyncRemove } from "./api";
+import { portalArchiveConversation, portalSyncIndex, portalSyncPull, portalSyncPush, portalSyncRemove } from "./api";
 import { ChatCloud } from "./chat-cloud";
 import { chatE2E, chatE2EAvailable } from "./chat-e2e-app";
 import {
@@ -86,4 +86,50 @@ export function stopChatCloud(): void {
 /** Bring a chat that is being opened up to date (null: nothing newer, or not syncing). */
 export function refreshChat(id: string): Promise<Conversation | null> {
   return chatCloud.pullOne(id).catch(() => null);
+}
+
+/** At most one account-wide pull at a time, and not more often than this (the sidebar asks often). */
+export const LIST_REFRESH_MIN_MS = 30_000;
+let listPull: Promise<void> | null = null;
+let listPulledAt = 0;
+
+/**
+ * The sidebar is showing: bring the account's chat list up to date (chats made on the web or the
+ * phone, renames, archives, deletes elsewhere). Quiet when signed out or offline.
+ */
+export function refreshChatList(now = Date.now()): Promise<void> {
+  if (!chatCloud.signedInAs) return Promise.resolve();
+  if (listPull) return listPull;
+  if (now - listPulledAt < LIST_REFRESH_MIN_MS) return Promise.resolve();
+  listPulledAt = now;
+  listPull = chatCloud.pullAll().catch(() => {}).finally(() => { listPull = null; });
+  return listPull;
+}
+
+/**
+ * Archive or restore a chat here and on your account (the web's Archive is the same flag). A chat
+ * only here is archived here only.
+ */
+export async function archiveChat(id: string, archived: boolean): Promise<void> {
+  const c = await loadConversation(id);
+  if (!c) return;
+  const next: Conversation = { ...c };
+  if (archived) next.archived = true;
+  else delete next.archived;
+  await writeSyncedConversation(next);
+  chatsChanged();
+  // The open view takes the flag too, so its next save doesn't undo it.
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<Conversation>(CHAT_PULLED_EVENT, { detail: next }));
+  const portalId = c.portalConversationId ?? (await syncedPortalId(id));
+  if (portalId && chatCloud.signedInAs) await portalArchiveConversation(portalId, archived).catch(() => {});
+}
+
+/**
+ * The chat's id on your account when the portal has this chat under it (synced from here, or made
+ * on the web and pulled): the portal's chat API can continue it there under the same id. Null otherwise.
+ */
+export async function syncedPortalId(id: string): Promise<string | null> {
+  const rec = await getSyncRecord(id).catch(() => undefined);
+  if (!rec || !chatCloud.signedInAs || rec.userId !== chatCloud.signedInAs) return null;
+  return Object.keys(rec.pushed).length > 0 || rec.serverUpdatedAt !== undefined ? id : null;
 }

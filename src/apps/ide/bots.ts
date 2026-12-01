@@ -40,7 +40,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -2948,7 +2948,8 @@ export function registerBotRoutes(app: FastifyInstance, bots: BotManager, deps: 
       throw err;
     }
   };
-  app.get("/v1/ide/bots", async () => ({ bots: bots.list() }));
+  // machine: this computer's name, for the desktop app's report of its bits to the account (src/portal/desktop-bits.ts).
+  app.get("/v1/ide/bots", async () => ({ bots: bots.list(), machine: hostname().replace(/\.local$/i, "").replace(/-/g, " ").slice(0, 80) }));
   app.post("/v1/ide/bots", (req, reply) =>
     handle(reply, async () => {
       const input = createSchema.parse(req.body ?? {});

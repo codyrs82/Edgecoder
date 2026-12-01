@@ -33,6 +33,8 @@ import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import { CLOUD_AGENT_ID, CLOUD_MACHINE, normalizeCompute } from "../cloud-bots/types.js";
 import type { CloudBotService } from "./cloud-bots.js";
+import { desktopBitsFor, registerDesktopBitsRoutes } from "./desktop-bits.js";
+import { desktopBitsView, type DesktopBits } from "../desktop-bits.js";
 import type { CloudFailover } from "../cloud-failover/service.js";
 import { leaseKey, runnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import { BOT_CONTROL_ACTIONS, botControlRequestSchema, botIdSchema, botRequestIdSchema, remoteBotCreateSchema, webBotId, type BotsSnapshot, type RemoteBotCreate, type RemoteBotSummary } from "../../common/bot-relay.js";
@@ -256,6 +258,10 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     deps.store && typeof deps.store.getPendingBots === "function" && typeof deps.store.savePendingBots === "function" && typeof deps.store.listPendingBotOwners === "function"
       ? (deps.store as unknown as PendingBotStore)
       : null;
+  // Bits the account's desktop apps report themselves (desktop-bits.ts): listed even when no hosting agent relays them.
+  let desktopBitsStore: DesktopBits | null | undefined;
+  const desktopBits = () => (desktopBitsStore === undefined ? (desktopBitsStore = desktopBitsFor(deps.store)) : desktopBitsStore);
+  registerDesktopBitsRoutes(app, { getCurrentUser: deps.getCurrentUser, desktopBits });
 
   /** What the page shows of a pending new bot (no instructions or other settings). */
   function pendingView(p: PendingBot, machines: MachineInfo[]) {
@@ -436,10 +442,17 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     const user = await deps.getCurrentUser(req as never);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const [machines, cloudBots] = await Promise.all([machinesFor(user.userId), cloud ? cloud.list(user.userId).catch(() => []) : Promise.resolve([])]);
-    const [pending, runners] = await Promise.all([reconcile(user.userId, machines).catch(() => [] as PendingBot[]), runnersFor(user.userId, machines)]);
+    const [pending, runners, reported] = await Promise.all([
+      reconcile(user.userId, machines).catch(() => [] as PendingBot[]),
+      runnersFor(user.userId, machines),
+      desktopBits()?.list(user.userId).catch(() => []) ?? Promise.resolve([]),
+    ]);
+    const relayed = new Set([...cloudBots.map((b) => b.id), ...machines.flatMap((m) => m.bots.map((b) => b.id))]);
     reply.header("cache-control", "no-store");
     return reply.send({
       machines: machines.map((m) => m.machine),
+      // Bits a desktop app reported itself that no machine's relay lists (read-only here; opened on their Mac).
+      desktopBits: desktopBitsView(reported, relayed),
       bots: [
         ...cloudBots.map(({ tail, instructions: _i, ...b }) => ({ ...b, ...lastPreview(tail) })),
         ...machines.flatMap((m) =>

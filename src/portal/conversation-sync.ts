@@ -82,6 +82,8 @@ export interface SyncedConversationHead {
   source: SyncSource | null;
   createdAtMs: number;
   updatedAtMs: number;
+  /** Archived (from any app's Archive); absent while it is in the main list. Index only. */
+  archivedAtMs?: number;
 }
 
 export type SyncResult =
@@ -223,7 +225,7 @@ export class ConversationSyncStore {
   async index(userId: string, limit = SYNC_INDEX_MAX): Promise<{ conversations: SyncedConversationHead[]; complete: boolean }> {
     const max = Math.max(1, Math.min(Math.floor(limit), SYNC_INDEX_MAX));
     const r = await this.pool.query(
-      `SELECT conversation_id, title, source, created_at_ms, updated_at_ms, e2e_title FROM portal_conversations
+      `SELECT conversation_id, title, source, created_at_ms, updated_at_ms, e2e_title, archived_at_ms FROM portal_conversations
        WHERE user_id = $1 ORDER BY updated_at_ms DESC LIMIT $2`,
       [userId, max + 1],
     );
@@ -236,6 +238,7 @@ export class ConversationSyncStore {
         source: row.source === "chat" || row.source === "editor" ? row.source : null,
         createdAtMs: Number(row.created_at_ms),
         updatedAtMs: Number(row.updated_at_ms),
+        ...(row.archived_at_ms != null ? { archivedAtMs: Number(row.archived_at_ms) } : {}),
       })),
     };
   }

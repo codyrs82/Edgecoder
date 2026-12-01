@@ -463,7 +463,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .
     async function loadConversations() {
       try {
         var res = await api("/portal/api/conversations" + (showArchived ? "?archived=1" : ""));
-        conversations = res.conversations || res || [];
+        // Code chats synced from a Mac belong to its Code view, as in the desktop's Chat list.
+        conversations = (res.conversations || res || []).filter(function(c) { return c.source !== "editor"; });
         renderConversations();
       } catch (err) {
         showToast("Could not load conversations: " + String(err.message || err), true);
@@ -928,11 +929,12 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .
       webMode = webDefaultMode();
       refreshModels();
       refreshWebStatus();
-      await loadConversations();
-      // Links from the sidebar on other pages: ?c=<id> opens that chat, ?new=1 starts one.
+      // Links from the sidebar on other pages: ?c=<id> opens that chat, ?new=1 starts one, ?archived=1 lists archived chats.
       var params = new URLSearchParams(location.search);
+      showArchived = params.has("archived");
+      await loadConversations();
       var wanted = params.get("c");
-      if (params.has("c") || params.has("new")) history.replaceState(null, "", location.pathname);
+      if (params.has("c") || params.has("new") || params.has("archived")) history.replaceState(null, "", location.pathname);
       if (params.has("new")) {
         await createNewChat();
       } else if (wanted && conversations.some(function(c) { return c.conversationId === wanted; })) {

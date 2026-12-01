@@ -359,21 +359,14 @@ const BOTS_PAGE_JS = String.raw`
     }
     /* The inbox time: its last message, else its last run, else its last update. */
     function botLastAt(b) { return (b.last && b.last.atMs) || (b.lastRun && b.lastRun.startedAtMs) || b.updatedAtMs || 0; }
-    function botListTime(ms) {
-      if (!ms) return "";
-      var d = new Date(ms), start = new Date(); start.setHours(0, 0, 0, 0);
-      if (ms >= start.getTime()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-      if (ms >= start.getTime() - 86400000) return "Yesterday";
-      if (ms >= start.getTime() - 6 * 86400000) return d.toLocaleDateString(undefined, { weekday: "long" });
-      return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    }
+    // botListTime: the sidebar's (pages/sidebar-bits.ts), in the shell's script.
     async function showList() {
       document.getElementById("botList").hidden = false;
       setPageTitle("Bits", "");
       var box = document.getElementById("botCards");
       try {
         var res = await api("/portal/api/bots", { method: "GET", headers: {} });
-        var bots = res.bots || [], pending = res.pending || [];
+        var bots = res.bots || [], pending = res.pending || [], reported = res.desktopBits || [];
         listState.targets = res.targets || [];
         listState.pending = pending;
         listState.cloudGithub = !!(res.cloud && res.cloud.github);
@@ -381,7 +374,7 @@ const BOTS_PAGE_JS = String.raw`
         // Pending new bots move on as machines answer: look again soon while any wait.
         clearTimeout(listState.timer);
         if (pending.length) listState.timer = setTimeout(showList, 8000);
-        if (!bots.length && !pending.length) {
+        if (!bots.length && !pending.length && !reported.length) {
           box.innerHTML = '<div class="bots-empty"><div class="empty-icon">' + BOT_ICONS.bot + '</div><h3>No bits yet</h3><p>Make one with New bit, in the cloud or on one of your machines.</p></div>';
           return;
         }
@@ -399,6 +392,11 @@ const BOTS_PAGE_JS = String.raw`
           return '<a class="inbox-row bot-card" role="listitem" href="' + botHref(cloud ? "cloud" : b.machine.agentId, b.id) + '">' + botAvatarHtml(b, online, "xl") +
             '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> \u00B7 ' + escapeHtml(b.role) + "</span>" : "") + '</span><span class="ir-time">' + escapeHtml(botListTime(botLastAt(b))) + "</span></span>" +
             '<span class="ir-preview">' + escapeHtml(preview) + '</span><span class="ir-where">' + escapeHtml(where + (preview !== status ? " \u00B7 " + status : "")) + "</span></span></a>";
+        }).join("") + reported.map(function(b) {
+          // Reported by its desktop app (no hosting agent relays it): read-only here, opened on that Mac.
+          return '<div class="inbox-row bot-card" role="listitem" title="' + escapeHtml("On " + b.machineName + ": open EdgeCoder on that Mac to talk to it") + '">' + botAvatarHtml(b, false, "xl") +
+            '<span class="ir-text"><span class="ir-top"><span class="ir-name">' + escapeHtml(b.name) + (b.role ? '<span class="ir-role"> \u00B7 ' + escapeHtml(b.role) + "</span>" : "") + '</span><span class="ir-time">' + escapeHtml(botListTime(b.atMs || 0)) + "</span></span>" +
+            '<span class="ir-preview">' + escapeHtml(b.statusLine || botStatusChip(b).text) + '</span><span class="ir-where">' + escapeHtml("On " + b.machineName + " \u00B7 open it there") + "</span></span></div>";
         }).join("") + "</div>";
         paintBotAvatars(box);
       } catch (err) {
@@ -541,6 +539,8 @@ const BOTS_PAGE_JS = String.raw`
         if (b) cancelPending(b.getAttribute("data-cancel-pending"));
       });
       showList();
+      // The sidebar's + (pages/sidebar-bits.ts): straight to New bit.
+      if (params.get("new") === "1") { history.replaceState(null, "", location.pathname); openNew(); }
     }
 
     /* ── One bot ── */
