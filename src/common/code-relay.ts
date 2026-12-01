@@ -156,12 +156,14 @@ export type CodeClient = z.infer<typeof codeClientSchema>;
 const model = z.string().min(1).max(200);
 
 /** Every action of code-remote.ts, with its arguments (never `requestedBy`: the frame names it). */
-export const CODE_CONTROL_ACTIONS = ["projects", "sessions", "snapshot", "changes", "messages", "create", "message", "approve", "cancel", "undo", "plan", "settings", "unqueue"] as const;
+export const CODE_CONTROL_ACTIONS = ["projects", "sessions", "snapshot", "changes", "messages", "create", "message", "approve", "cancel", "undo", "plan", "settings", "unqueue", "stop_task"] as const;
 export type CodeControlAction = (typeof CODE_CONTROL_ACTIONS)[number];
 /** Actions that only read (their own, larger rate limit). */
 export const CODE_READ_ACTIONS: ReadonlySet<CodeControlAction> = new Set(["projects", "sessions", "snapshot", "changes", "messages"]);
 
 const none = z.object({}).strict().default({});
+/** A background task's id: a tool call (`tc_…`), a helper (`t…`), a queued message or a turn (UUIDs). */
+export const codeTaskIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 /** Strict throughout: no field an action doesn't name (no paths, ever). */
 export const codeControlRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("projects"), args: none }).strict(),
@@ -178,7 +180,9 @@ export const codeControlRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("undo"), args: z.object({ sessionId, turnId: turnId.optional() }).strict() }).strict(),
   z.object({ action: z.literal("plan"), args: z.object({ sessionId, mode: z.enum(["ask", "auto-edits"]).optional() }).strict() }).strict(),
   z.object({ action: z.literal("settings"), args: z.object({ sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: mode.optional(), confirmFull: z.literal(true).optional(), via: codeClientSchema.optional() }).strict() }).strict(),
-  z.object({ action: z.literal("unqueue"), args: z.object({ sessionId, queuedId: z.string().uuid() }).strict() }).strict()
+  z.object({ action: z.literal("unqueue"), args: z.object({ sessionId, queuedId: z.string().uuid() }).strict() }).strict(),
+  // A background task (src/common/background-tasks.ts): newer Macs only (the session summary says `tasks: true`).
+  z.object({ action: z.literal("stop_task"), args: z.object({ sessionId, taskId: codeTaskIdSchema }).strict() }).strict()
 ]);
 export type CodeControlRequest = z.infer<typeof codeControlRequestSchema>;
 

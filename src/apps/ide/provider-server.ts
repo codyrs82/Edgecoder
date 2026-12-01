@@ -77,6 +77,9 @@ import { cliStatus, installCli } from "./cli-install.js";
 import { pickLocalHelperModel, TentacleManager } from "./tentacles.js";
 import { tentacleExecutor, withTentacleGuidance, withTentacleTools } from "./delegate.js";
 import { registerTentacleRoutes } from "./tentacle-routes.js";
+import { registerTaskRoutes } from "./task-routes.js";
+import { TaskBoard, tasksEvent } from "../../common/background-tasks.js";
+import { stopShell } from "./running-shells.js";
 import { chooseLeadModel, estimateTokens, parseLeadCandidates } from "./lead-model.js";
 import { compactHistory, compactPaidTokens, estimateTokens as estimateContextTokens, isPaidLead } from "./context-budget.js";
 import { registerSessionRoutes } from "./session-routes.js";
@@ -1442,6 +1445,30 @@ app.post("/v1/ide/tool-approval", async (req, reply) => {
 });
 
 /** Chat turns running now (by turn id): the picker's mode change reaches them (POST /v1/ide/chat/mode). */
+/**
+ * Background tasks of the desktop's chats (POST /v1/ide/chat; src/common/background-tasks.ts), by
+ * the chat's id (a Code view chat), else the turn's: fed the turn's events, streamed as `tasks`
+ * events, read and stopped over task-routes.ts. `abort` stops the chat's running turn.
+ */
+const chatBoards = new Map<string, { board: TaskBoard; abort: AbortController | null }>();
+function chatBoardFor(key: string): { board: TaskBoard; abort: AbortController | null } {
+  let b = chatBoards.get(key);
+  if (b) {
+    chatBoards.delete(key);
+    chatBoards.set(key, b);
+    return b;
+  }
+  b = { board: new TaskBoard(), abort: null };
+  chatBoards.set(key, b);
+  // Keep the most recent chats; forget the oldest idle ones.
+  for (const [old, c] of chatBoards) {
+    if (chatBoards.size <= 200) break;
+    if (!c.abort && c.board.running() === 0) chatBoards.delete(old);
+    else break;
+  }
+  return b;
+}
+
 const runningChatTurns = new Map<string, { setMode: (m: PermissionMode) => void; decide: (tool: ToolName, args: Record<string, unknown>) => Decision }>();
 
 const chatModeSchema = z.object({
@@ -1742,8 +1769,16 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
     costMeter?.observe(event);
     tracked.event(event);
     mirror?.event(event);
-    if (clientDisconnected) return;
-    reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    if (!clientDisconnected) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    noteTask(event);
+  }
+  // The chat's background tasks: each change goes down the stream as a `tasks` event.
+  const taskKey = body.chatId ?? body.helpers?.sessionId ?? turnId;
+  const tasks = chatBoardFor(taskKey);
+  tasks.abort = abort;
+  function noteTask(event: { type: string; [k: string]: unknown }): void {
+    if (event.type === "tasks" || !tasks.board.apply(event)) return;
+    if (!clientDisconnected) reply.raw.write(`data: ${JSON.stringify(tasksEvent(tasks.board))}\n\n`);
   }
 
   checkpoints.begin(turnId, projectRoot);
@@ -1775,7 +1810,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   const baseTools = web ? [...projectTools, ...webToolSchemas()] : projectTools;
   const tools = helpersOn ? withTentacleTools(baseTools, true)! : baseTools;
   const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote() : "", briefing].filter(Boolean).join("\n\n");
-  const executeTool = (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean }) => executor.execute(tool, args, opts);
+  const executeTool = (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean; sandbox?: boolean; callId?: string }) => executor.execute(tool, args, opts);
   reply.raw.on("close", () => tracked.end("cancelled"));
   // Compaction (context-budget.ts): the lead's real window, a cheap summary call, and for a paid
   // lead (frontier key, network or cloud model) the token budget from Settings.
@@ -1813,7 +1848,10 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
         (answer) => pendingApprovals.set(callId, { resolve: answer, tool, args, owner: turnId, projectRoot, allowanceKey, ...(ask?.webGuard ? { webGuard: true } : {}) }),
         () => pendingApprovals.delete(callId),
         5 * 60 * 1000,
-      ),
+      ).then((a) => {
+        noteTask({ type: "approval", id: callId, approved: a !== false });
+        return a;
+      }),
     captureBeforeWrite: (path) => checkpoints.capture(turnId, path),
     turnId,
     decide: (tool, args) => decideFor(chatMode, projectRoot, tool, args, allowanceKey),
@@ -1864,6 +1902,8 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
 
   // Between turns the chat's helpers have no stream: their results reach the lead's next turn.
   if (helperBinding && chatHelpers.get(helperId!) === helperBinding) helperBinding.emit = null;
+  noteTask({ type: "turn_end", stopped: abort.signal.aborted || clientDisconnected });
+  if (tasks.abort === abort) tasks.abort = null;
   sendEvent({ type: "done" });
   tracked.end(clientDisconnected ? "cancelled" : undefined);
   reply.raw.end();
@@ -2121,7 +2161,8 @@ const tentacles: TentacleManager = new TentacleManager({
     session: (id): SessionData | null => sessions.peek(id) ?? (chatHelpers.has(id) ? structuredClone(chatHelpers.get(id)!.data) : null),
     publishEvent: (id, ev) => {
       const chat = chatHelpers.get(id);
-      if (chat) chat.emit?.(ev);
+      if (chat?.emit) chat.emit(ev);
+      else if (chat) chatBoards.get(id)?.board.apply(ev); // between turns: the chat's tasks still follow its helpers
       else sessions.publishEvent(id, ev);
     },
     // A Code view chat keeps its own transcript in the app: the tentacle's result reaches the lead and the stream.
@@ -2274,12 +2315,38 @@ const sessions: SessionHub = new SessionHub({
   contextWindow: (s) => sessionContextWindow(s),
   summarize: (s, emit, signal, ctx) => sessionSummarizer(s, emit, signal, ctx?.client ?? null),
   onSessionStop: (id) => void tentacles.cancelAll(id),
+  // A Code view chat's mirror shows the chat's helpers (they run under the chat's id).
+  stopTentacle: (id, tid) => tentacles.cancel(id, tid) || (() => {
+    const chatId = sessions.peek(id)?.chatId;
+    return chatId ? tentacles.cancel(chatId, tid) : false;
+  })(),
 }, { permissions: permissionStore, allowances: sharedAllowances });
 registerSessionRoutes(app, sessions);
 registerSandboxRoutes(app);
 // The desktop Code view's chats, mirrored so the owner's phone can read and continue them (desktop-chats.ts).
 registerDesktopChatRoutes(app, sessions);
 registerTentacleRoutes(app, sessions, tentacles, { isChat: (id) => chatHelpers.has(id) && !sessions.peek(id) });
+// Background tasks (the "N running tasks" link): hub sessions, and the desktop's chats by their id.
+registerTaskRoutes(app, sessions, {
+  chat: (id) => (sessions.peek(id) ? null : chatBoards.get(id)?.board ?? null),
+  stopChatTask: (id, task) => {
+    const c = chatBoards.get(id);
+    if (!c) return false;
+    if (task.kind === "shell") {
+      c.board.markStopped(task.id);
+      return stopShell(task.id);
+    }
+    if (task.kind === "agent") {
+      c.board.markStopped(task.id);
+      return tentacles.cancel(id, task.id);
+    }
+    if (task.stop === "turn" && c.abort && !c.abort.signal.aborted) {
+      c.abort.abort();
+      return true;
+    }
+    return false;
+  },
+});
 // Coding sessions driven from the phone, this Mac's side (code-remote.ts): trusted folders only, no paths out.
 registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
 

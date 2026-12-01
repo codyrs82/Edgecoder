@@ -30,7 +30,7 @@ export function reportToolResult(
       const shell = JSON.parse(result.result) as { stdout: string; stderr: string; exit_code: number; sandboxed?: boolean; sandbox_denied?: string; timed_out?: boolean; note?: string };
       denied = typeof shell.sandbox_denied === "string" ? shell.sandbox_denied : null;
       // A command stopped at its timeout says so in what the app shows, too.
-      const stderr = shell.timed_out && shell.note ? [shell.stderr, shell.note].filter(Boolean).join("\n") : shell.stderr;
+      const stderr = (shell.timed_out || (shell as { stopped?: boolean }).stopped) && shell.note ? [shell.stderr, shell.note].filter(Boolean).join("\n") : shell.stderr;
       // Not when the sandbox blocked it: that failure is about the sandbox, not the code.
       if (d.failureDigest && !denied && shell.exit_code !== 0) {
         try {

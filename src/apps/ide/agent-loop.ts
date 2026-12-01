@@ -950,7 +950,8 @@ export interface ApprovalAsk {
 
 export interface ToolRunnerDeps {
   /** `sandbox`: run a command in the OS sandbox (Auto, sandbox.ts). */
-  execute: (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean; sandbox?: boolean }) => Promise<{ result?: string; error?: string }>;
+  /** `callId`: the call's id, so a running command can be stopped on its own (running-shells.ts). */
+  execute: (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean; sandbox?: boolean; callId?: string }) => Promise<{ result?: string; error?: string }>;
   sendEvent: (event: IdeStreamEvent) => void;
   /** Resolves true (or "run") when the user approves the call (false on reject, timeout or disconnect). */
   waitForApproval: (callId: string, tool: ToolName, args: Record<string, unknown>, ask: ApprovalAsk) => Promise<ApprovalAnswer>;
@@ -1121,7 +1122,7 @@ export function makeToolRunner(d: ToolRunnerDeps): ToolRunner {
     const writesFile = tool === "write_file" || tool === "edit_file";
     const tracked = writesFile ? d.captureBeforeWrite(String(args.path ?? "")) : null;
     // `approved` means the user approved this call; auto-approved edits don't count.
-    const result = await d.execute(tool, args, { approved: requiresApproval || always, ...(sandboxed ? { sandbox: true } : {}) });
+    const result = await d.execute(tool, args, { approved: requiresApproval || always, ...(sandboxed ? { sandbox: true } : {}), callId });
     if (tool === "read_page" && !result.error) webPageRead = true;
     if (tracked && !result.error) d.sendEvent({ type: "file_change", turnId: d.turnId, path: tracked });
     if (writesFile && !result.error) {
@@ -1143,7 +1144,7 @@ export function makeToolRunner(d: ToolRunnerDeps): ToolRunner {
       d.sendEvent({ type: "tool_result", id: retryId, error: "Not run outside the sandbox: the user didn't approve it." });
       return `${first.text}\n\n${note} The user didn't approve running it outside the sandbox.`;
     }
-    const again = reportToolResult(d, retryId, tool, args, await d.execute(tool, args, { approved: true }));
+    const again = reportToolResult(d, retryId, tool, args, await d.execute(tool, args, { approved: true, callId: retryId }));
     return `${first.text}\n\n${note} The user approved running it outside the sandbox:\n${again.text}`;
   }
   const runner = ((tool: ToolName, args: Record<string, unknown>) => run(tool, args, false)) as ToolRunner;

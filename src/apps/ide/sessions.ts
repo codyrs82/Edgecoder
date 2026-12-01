@@ -30,6 +30,8 @@ import { classifyCommand, decideToolCall, suggestToolRules, type Decision } from
 import { isWithin } from "./tool-executor.js";
 import { allowanceOffer, SessionAllowances, withAllowances } from "./session-allowances.js";
 import { redactApiKeys } from "../../common/redaction.js";
+import { TaskBoard, tasksEvent, type BackgroundTask, type TaskLogLine } from "../../common/background-tasks.js";
+import { stopShell } from "./running-shells.js";
 import { parseFrontierModelId } from "../../inference-api/frontier-models.js";
 import { normalizeComputeClass } from "../../economy/compute-classes.js";
 import type { IdeStreamEvent, ToolName } from "./tool-types.js";
@@ -272,6 +274,8 @@ export interface SessionSnapshot {
   queue: QueuedMessage[];
   /** What "Allow for this session" answers let run without asking ("npm test commands"). */
   allowances: string[];
+  /** Background tasks (src/common/background-tasks.ts); each change is also a `tasks` event. */
+  tasks: BackgroundTask[];
 }
 
 /**
@@ -301,6 +305,8 @@ export interface TurnEnv {
   owner?: () => string | undefined;
   /** Tentacles hook: the session was stopped, deleted or the provider is shutting down (cancel its helpers). */
   onSessionStop?: (sessionId: string) => void;
+  /** Tentacles hook: stop one helper (the background tasks sheet); false when it isn't running. */
+  stopTentacle?: (sessionId: string, tentacleId: string) => boolean;
 }
 
 export class SessionError extends Error {
@@ -418,6 +424,8 @@ function plain<T>(v: T): T {
 export class SessionHub {
   private readonly sessions = new Map<string, SessionData>();
   private readonly live = new Map<string, Live>();
+  /** Each session's background tasks, fed every event it emits. */
+  private readonly boards = new Map<string, TaskBoard>();
   private listenerSeq = 0;
   private readonly dir: string | null;
   private readonly approvalTimeoutMs: number;
@@ -495,6 +503,57 @@ export class SessionHub {
         // a broken listener is removed by its own close handler
       }
     }
+    // The background tasks: a change is one more event with the whole list.
+    if (ev.type !== "tasks") {
+      const board = this.boardOf(id);
+      if (board.apply(ev)) this.emit(id, tasksEvent(board));
+    }
+  }
+
+  private boardOf(id: string): TaskBoard {
+    let b = this.boards.get(id);
+    if (!b) {
+      b = new TaskBoard();
+      this.boards.set(id, b);
+    }
+    return b;
+  }
+
+  /** The session's background tasks (running and recently finished). */
+  tasks(id: string): BackgroundTask[] {
+    this.need(id);
+    return this.boardOf(id).list();
+  }
+
+  /** A task and, for a helper agent, its transcript lines. */
+  task(id: string, taskId: string): { task: BackgroundTask; log: TaskLogLine[] } {
+    this.need(id);
+    const board = this.boardOf(id);
+    const task = board.get(taskId);
+    if (!task) throw new SessionError("not_found", "No such task.");
+    return { task, log: board.log(taskId) };
+  }
+
+  /**
+   * Stop one background task: the same right as stopping the turn (any attached client). A command
+   * stops alone, a helper is cancelled, a queued message removed; a web call stops the turn.
+   */
+  stopTask(id: string, taskId: string, client: ClientRef): { stopped: boolean; task: BackgroundTask } {
+    this.need(id);
+    const board = this.boardOf(id);
+    const t = board.get(taskId);
+    if (!t) throw new SessionError("not_found", "No such task.");
+    if (t.state !== "running" || !t.stop) return { stopped: false, task: t };
+    let stopped = false;
+    if (t.kind === "queued") stopped = this.unqueue(id, taskId, client);
+    else if (t.kind === "shell") {
+      board.markStopped(taskId);
+      stopped = stopShell(taskId);
+    } else if (t.kind === "agent") {
+      board.markStopped(taskId);
+      stopped = this.env.stopTentacle?.(id, taskId) ?? false;
+    } else if (t.stop === "turn") stopped = this.cancel(id, client);
+    return { stopped, task: board.get(taskId) ?? t };
   }
 
   private clientsOf(l: Live): ClientRef[] {
@@ -583,6 +642,7 @@ export class SessionHub {
       pending: [...l.pending.values()].map((p) => ({ id: p.id, tool: p.tool, args: plain(p.args), ...(p.allowSession && !p.webGuard ? { allowSession: p.allowSession } : {}) })),
       queue: plain(l.queue),
       allowances: this.allowances.labels(this.allowanceKey(s)),
+      tasks: this.boardOf(id).list(),
     };
   }
 
@@ -1190,6 +1250,7 @@ export class SessionHub {
     this.allowances.clear(this.allowanceKey(this.need(id)));
     this.sessions.delete(id);
     this.live.delete(id);
+    this.boards.delete(id);
     if (this.dir) rmSync(join(this.dir, `${id}.json`), { force: true });
   }
 

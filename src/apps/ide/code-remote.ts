@@ -40,7 +40,8 @@ import {
   MAX_PAGE_MESSAGES, MAX_RESULT_BYTES, MAX_SNAPSHOT_BYTES, PAGE_MESSAGE_CHARS, SNAPSHOT_MESSAGE_CHARS, SNAPSHOT_TAIL_MESSAGES,
   capMessage, toolCallDetail, toolSteps, type RemoteToolStep,
 } from "../../common/bot-relay.js";
-import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, type CodeImage } from "../../common/code-relay.js";
+import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, codeTaskIdSchema, type CodeImage } from "../../common/code-relay.js";
+import type { BackgroundTask } from "../../common/background-tasks.js";
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
@@ -77,6 +78,10 @@ export interface RemoteSessionSummary {
   allowances?: string[];
   /** The desktop Code chat it mirrors (the account's synced conversation id). */
   chatId?: string;
+  /** This Mac lists background tasks in the snapshot and takes "stop_task"; older Macs leave it out. */
+  tasks?: true;
+  /** Background tasks running now (the "N running tasks" link). */
+  runningTasks?: number;
 }
 
 export interface RemoteMessage {
@@ -113,6 +118,10 @@ export interface RemoteSessionSnapshot {
   pending: RemotePendingApproval[];
   queue: Array<{ id: string; text: string; by: ClientKind; label?: string; at: number }>;
   tail: RemoteMessage[];
+  /** Background tasks, running and recently finished (titles with the project's paths taken out). */
+  tasks?: BackgroundTask[];
+  /** The Mac's clock when the snapshot was made (elapsed times are corrected for skew with it). */
+  now?: number;
 }
 
 export interface CodeRemoteSnapshot {
@@ -190,6 +199,11 @@ function summaryOf(hub: SessionHub, s: SessionData, salt: string): RemoteSession
     updatedAt: s.updatedAt,
     images: true,
     remoteModes: true,
+    tasks: true,
+    ...(() => {
+      const n = snap.tasks.filter((t) => t.state === "running").length;
+      return n ? { runningTasks: n } : {};
+    })(),
     // The desktop Code chat this session mirrors: its synced conversation (cloud workspaces continue it).
     ...(s.chatId ? { chatId: s.chatId } : {}),
     ...(() => {
@@ -250,6 +264,10 @@ function tooLongToApprove(p: { tool: string; args: Record<string, unknown> }): b
   return p.tool === "run_shell" && Buffer.byteLength(typeof p.args.command === "string" ? p.args.command : "") > MAX_APPROVABLE_COMMAND_BYTES;
 }
 
+function scrubTask(t: BackgroundTask, root: string): BackgroundTask {
+  return { ...t, title: scrubPaths(t.title, root) };
+}
+
 export function remoteSessionSnapshot(hub: SessionHub, s: SessionData, salt: string): RemoteSessionSnapshot {
   const snap = hub.snapshot(s.id);
   const root = s.projectRoot;
@@ -263,6 +281,8 @@ export function remoteSessionSnapshot(hub: SessionHub, s: SessionData, salt: str
     pending: snap.pending.map((p) => pendingOf(p, root, hub.remoteMayApprove(s.id, p.id))),
     queue: snap.queue.map((q) => ({ id: q.id, text: scrubPaths(cap(q.text, 2_000), root), by: q.by, ...(q.label ? { label: q.label.slice(0, 80) } : {}), at: q.at })),
     tail: keep ? s.transcript.slice(-keep).map((e) => messageOf(e, root, pendingIds, chars)) : [],
+    tasks: snap.tasks.map((t) => scrubTask(t, root)),
+    now: Date.now(),
   });
   for (const [keep, chars] of [[SNAPSHOT_TAIL_MESSAGES, SNAPSHOT_MESSAGE_CHARS], [6, 2_000], [3, 1_000], [1, 500], [0, 200]] as const) {
     const out = build(keep, chars);
@@ -313,6 +333,7 @@ export const codeRemoteCommandSchema = z.discriminatedUnion("action", [
   z.object({ requestedBy: account, action: z.literal("plan"), sessionId, mode: z.enum(["ask", "auto-edits"]).default("auto-edits") }).strict(),
   z.object({ requestedBy: account, action: z.literal("settings"), sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.optional(), confirmFull: z.literal(true).optional(), via: via.optional() }).strict(),
   z.object({ requestedBy: account, action: z.literal("unqueue"), sessionId, queuedId: z.string().uuid() }).strict(),
+  z.object({ requestedBy: account, action: z.literal("stop_task"), sessionId, taskId: codeTaskIdSchema }).strict(),
 ]);
 export type CodeRemoteCommand = z.infer<typeof codeRemoteCommandSchema>;
 
@@ -420,6 +441,11 @@ export function runCodeRemoteCommand(hub: SessionHub, cmd: CodeRemoteCommand, de
       }
       case "unqueue":
         return { status: "done", data: { removed: hub.unqueue(s.id, cmd.queuedId, client) } };
+      case "stop_task": {
+        // The same right as stopping the turn: any client that may see the session.
+        const r = hub.stopTask(s.id, cmd.taskId, client);
+        return { status: "done", data: { stopped: r.stopped, task: scrubTask(r.task, root) } };
+      }
     }
     return { status: "refused", error: "invalid_request" };
   } catch (err) {
