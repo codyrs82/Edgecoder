@@ -13,6 +13,9 @@
  *   and ZEC amount for the price, followed at /portal/api/zcash/invoices/:invoiceId (zcash/routes.ts).
  * - GET /portal/api/plans/purchase/:intentId: an invoice's state; once paid, the plan is applied.
  * - POST /portal/api/plans/settings { autoRenew?, change?, cancel? }.
+ * - POST /portal/api/plans/priority-pass: a signed priority pass for the account's own direct calls
+ *   to a coordinator (src/common/plan-priority-pass.ts), `{ pass, priority, expiresAtMs }`; or
+ *   `{ pass: null, priority: "standard" }` (plans off, Free/Pro, no signing key), asked again later.
  */
 
 import type { FastifyInstance } from "fastify";
@@ -23,9 +26,11 @@ import { withZcashQr } from "../zcash/routes.js";
 import { zcashInvoiceView } from "../zcash/service.js";
 import { PLAN_CYCLES, PLAN_TIERS } from "./logic.js";
 import type { PlanService } from "./service.js";
+import { signingKey } from "../portal-action-signer.js";
+import { signPlanPriorityPass } from "../../common/plan-priority-pass.js";
 
 export interface PlanRoutesDeps {
-  plans: PlanService;
+  plans: Pick<PlanService, "enabled" | "view" | "buy" | "purchaseStatus" | "settings" | "perks">;
   getCurrentUser: (req: { headers: Record<string, unknown> }) => Promise<{ userId: string } | null>;
 }
 
@@ -81,5 +86,21 @@ export function registerPlanRoutes(app: FastifyInstance, deps: PlanRoutesDeps): 
     if (!deps.plans.enabled) return reply.code(404).send({ error: "plans_off" });
     await deps.plans.settings(user.userId, parsed.data);
     return reply.send(await deps.plans.view(user.userId));
+  });
+
+  // Signed priority pass (docs/plans-design.md "Built: step 3"): only while plans are on, only
+  // above standard, only for the signed-in account. The desktop app asks again before it ends.
+  app.post("/portal/api/plans/priority-pass", async (req, reply) => {
+    const user = await userOf(req, reply);
+    if (!user) return reply;
+    reply.header("cache-control", "no-store");
+    const none = { pass: null, priority: "standard" as const };
+    const key = deps.plans.enabled ? signingKey() : null;
+    if (!key) return reply.send(none);
+    const perks = await deps.plans.perks(user.userId).catch(() => null);
+    const priority = perks?.priority;
+    if (priority !== "priority" && priority !== "top") return reply.send(none);
+    const { pass, expiresAtMs } = signPlanPriorityPass(key, { accountId: `acct-${user.userId}`, priority });
+    return reply.send({ pass, priority, expiresAtMs });
   });
 }

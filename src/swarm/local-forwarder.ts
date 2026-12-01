@@ -16,6 +16,10 @@
  *   GET  /forward/health                                      -> forwarder state (+ coordinator steering,
  *                                                                paused/draining/claims: agent-lifecycle.ts,
  *                                                                serving: the jobs running now, serving-jobs.ts)
+ *   POST /forward/plan-pass {pass | null}                    -> hold the owner's signed priority pass (from the
+ *                                                                desktop app, via the IDE provider); it goes with
+ *                                                                each /forward/inference/submit until it ends
+ *                                                                (src/common/plan-priority-pass.ts)
  *   POST /forward/drain   {resume?}                           -> stop taking work and hand claims back before
  *                                                                the app restarts (BHV006); resume: take work again
  *   GET  /forward/ble/peers                                   -> nearby devices the user allowed (Bluetooth failover,
@@ -37,6 +41,7 @@ import { safeTokenEqual } from "../apps/ide/ide-auth.js";
 import type { BlePairSession, BlePairStartResult } from "../mesh/ble/ble-pair.js";
 import type { LifecycleStatus } from "./agent-lifecycle.js";
 import type { ServingView } from "./serving-jobs.js";
+import { PLAN_PASS_MAX_CHARS, planPassExpiresAtMs } from "../common/plan-priority-pass.js";
 
 export const LOCAL_FORWARD_DEFAULT_PORT = 4305;
 /** POST routes relayed to the coordinator, signed by this agent over the exact body bytes. */
@@ -216,8 +221,24 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/** A held pass stops being sent this long before it ends (the coordinator would refuse it anyway). */
+export const PLAN_PASS_SEND_MARGIN_MS = 5_000;
+
+/**
+ * `raw` with the held priority pass added when the body is a JSON object that names none itself;
+ * otherwise `raw` unchanged. The coordinator checks the pass (signature, expiry, account).
+ */
+export function withHeldPlanPass(raw: string, parsed: unknown, pass: string | null, nowMs = Date.now()): string {
+  if (!pass || !parsed || typeof parsed !== "object" || Array.isArray(parsed) || "planPass" in parsed) return raw;
+  const exp = planPassExpiresAtMs(pass);
+  if (exp === null || nowMs >= exp - PLAN_PASS_SEND_MARGIN_MS) return raw;
+  return JSON.stringify({ ...(parsed as Record<string, unknown>), planPass: pass });
+}
+
 export function createLocalForwarder(deps: LocalForwarderDeps): Server {
   const timeoutMs = deps.timeoutMs ?? 15_000;
+  /** The owner's signed priority pass, set by the desktop app (POST /forward/plan-pass); memory only. */
+  let planPass: string | null = null;
   return createServer(async (req, res) => {
     try {
       if (req.headers.origin) return send(res, 403, { error: "browser_requests_refused" });
@@ -232,6 +253,18 @@ export function createLocalForwarder(deps: LocalForwarderDeps): Server {
 
       if (req.method === "GET" && path === "/forward/health") {
         return send(res, 200, { ok: true, agentId: deps.agentId, coordinatorUrl: coordinator, registered: Boolean(coordinator), steering: deps.steering?.() ?? null, ...(deps.lifecycle ? deps.lifecycle() : {}), ...(deps.serving ? { serving: deps.serving() } : {}) });
+      }
+      if (req.method === "POST" && path === "/forward/plan-pass") {
+        let next: unknown;
+        try {
+          next = (JSON.parse(await readBody(req)) as { pass?: unknown }).pass;
+        } catch {
+          return send(res, 400, { error: "invalid_json" });
+        }
+        if (next === null || next === undefined || next === "") planPass = null;
+        else if (typeof next === "string" && next.length <= PLAN_PASS_MAX_CHARS && planPassExpiresAtMs(next) !== null) planPass = next;
+        else return send(res, 400, { error: "invalid_pass" });
+        return send(res, 200, { ok: true, held: planPass !== null, ...(planPass ? { expiresAtMs: planPassExpiresAtMs(planPass) } : {}) });
       }
       if (req.method === "POST" && path === "/forward/drain") {
         if (!deps.drain) return send(res, 404, { error: "not_found" });
@@ -251,13 +284,15 @@ export function createLocalForwarder(deps: LocalForwarderDeps): Server {
 
       const target = req.method === "POST" ? SIGNED_POSTS[path] : undefined;
       if (target) {
-        const raw = await readBody(req);
+        let raw = await readBody(req);
         let parsed: unknown;
         try {
           parsed = JSON.parse(raw);
         } catch {
           return send(res, 400, { error: "invalid_json" });
         }
+        // A model call takes the owner's priority pass with it, inside the signed body.
+        if (target === "/inference/submit") raw = withHeldPlanPass(raw, parsed, planPass);
         // This machine's own web call: the coordinator may ask this agent to run it locally meanwhile.
         const release = target === "/v1/tools/web/search" || target === "/v1/tools/web/read" ? (deps.ownWebCall?.(target, parsed) ?? null) : null;
         try {

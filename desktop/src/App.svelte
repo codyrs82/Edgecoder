@@ -31,6 +31,7 @@
   import { autoRestart, startAutoRestart } from "./lib/auto-restart-app";
   import { setBusy, takeUpdatedTo } from "./lib/auto-restart";
   import { startChatCloud, stopChatCloud } from "./lib/chat-cloud-app";
+  import { startPriorityPass, stopPriorityPass } from "./lib/priority-pass";
   import ComputePicker from "./components/ComputePicker.svelte";
   import ContextMeter from "./components/ContextMeter.svelte";
   import WebIndicator from "./components/WebIndicator.svelte";
@@ -243,6 +244,14 @@
     const id = user?.userId;
     if (id) startChatCloud(id);
     else stopChatCloud();
+  });
+
+  // The account's plan priority for calls sent through this machine's agent (lib/priority-pass.ts).
+  $effect(() => {
+    const id = user?.userId;
+    if (!id || isRemoteMode()) return;
+    void startPriorityPass();
+    return () => stopPriorityPass();
   });
 
   // Auto-restart waits for these (lib/auto-restart.ts).

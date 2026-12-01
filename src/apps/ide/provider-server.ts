@@ -216,6 +216,22 @@ const networkDeps: NetworkDeps | null = C.SWARM_VIA_LOCAL_AGENT_URL
   ? { forwarder: C.SWARM_VIA_LOCAL_AGENT_URL.replace(/\/$/, ""), token: () => (ideToken ??= resolveIdeToken()), agentId: C.AGENT_ACCOUNT_ID ?? C.AGENT_ID ?? "local-agent" }
   : null;
 
+// The signed-in account's priority pass (src/common/plan-priority-pass.ts), from the desktop app:
+// handed to this machine's agent, which sends it with each network model call it relays.
+app.post("/v1/ide/priority-pass", async (req, reply) => {
+  const pass = (req.body as { pass?: unknown } | null)?.pass ?? null;
+  if (pass !== null && typeof pass !== "string") return reply.code(400).send({ error: "invalid_pass" });
+  if (!networkDeps) return { ok: true, held: false, available: false };
+  try {
+    const res = await undiciRequest(`${networkDeps.forwarder}/forward/plan-pass`, { method: "POST", headers: { authorization: `Bearer ${networkDeps.token()}`, "content-type": "application/json" }, body: JSON.stringify({ pass }), headersTimeout: 3_000, bodyTimeout: 3_000 });
+    const body = (await res.body.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.statusCode !== 200) return reply.code(res.statusCode === 400 ? 400 : 502).send({ error: body.error ?? "agent_refused" });
+    return { ...body, available: true };
+  } catch {
+    return reply.code(502).send({ error: "agent_unreachable" });
+  }
+});
+
 /** Bluetooth failover for bots (bluetooth-failover.ts): through this machine's agent, which holds the radio. */
 const bluetoothLink = networkDeps ? forwarderBluetoothLink(networkDeps) : null;
 
