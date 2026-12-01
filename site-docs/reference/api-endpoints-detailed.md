@@ -98,7 +98,7 @@ order book and ledger plumbing); those are omitted here.
 | POST | `/wallet/payouts/withdraw` | withdraw earnings to a BOLT11 invoice; confirmed with an emailed code (and the second factor when 2FA is on) |
 | GET | `/me` | the signed-in user |
 | GET / PUT | `/me/chat-sharing` | the "Share my chats to help improve EdgeCoder" consent: `{ shareChatForImprovement, updatedAtMs }`; PUT `{ shareChatForImprovement: boolean }`. Off by default |
-| GET | `/portal/api/wallet/overview` | balance, prices and the wallet page's data |
+| GET | `/portal/api/wallet/overview` | balance (`cSats` total; `planCSats`, `boughtCSats`, `nextPlanExpiry` with plans), prices and the wallet page's data |
 | POST | `/portal/api/wallet/topup` | create a Lightning invoice to buy cSats |
 | GET | `/portal/api/wallet/topup/:intentId` | an invoice's state |
 | GET | `/portal/api/keys` | list API keys (`eck_…`, prefix only) |

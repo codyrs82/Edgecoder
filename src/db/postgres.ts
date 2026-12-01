@@ -14,6 +14,7 @@ import type { HardwareVerificationRecord } from "../swarm/hardware-verification.
 import type { NonceStore } from "../security/nonce-verifier.js";
 import type { EarningsSummary, FeePoolLockResult, ReservationLimits, ReserveResult } from "../economy/payout-service.js";
 import { assertLedgerNetwork, type LedgerNetworkCheck } from "./ledger-network.js";
+import { nextPlanExpiry, PLAN_BONUS_PREFIX, PLAN_GRANT_PREFIX, planExpirySql, planReturnSql, planSpendCtes, planSpendSql, type CreditBuckets } from "./plan-ledger.js";
 import type { ReconcileSnapshot, SolvencyInputs } from "../economy/payout-reconcile.js";
 import { creditsToMsat, msatToCredits, payoutDebitTxId, payoutFeeExcessTxId, payoutRefundTxId, payoutSettlementRefundMsat, withdrawableMsat } from "../economy/payouts.js";
 import type { PayoutPauseState } from "../economy/payout-safeguards.js";
@@ -126,6 +127,15 @@ export function reserveReasonForKind(kind: string): string {
 }
 /** cSats on earn rows (with msat) still inside the hold: the credit balance they inflate is not withdrawable yet. */
 const HELD_EARN_CREDITS_SQL = `SELECT COALESCE(SUM(credits), 0)::text AS credits FROM credit_transactions WHERE account_id = $1 AND tx_type = 'earn' AND msat > 0 AND NOT ${EARN_MATURED_SQL("$2")}`;
+/**
+ * The account's credit lock (as every debit takes it) and its lapsed plan cSats expired, as one
+ * simple-query round trip (src/db/plan-ledger.ts). Inside an open transaction only.
+ */
+function lockAndExpirePlanSql(accountId: string, nowMs = Date.now()): string {
+  return `SELECT pg_advisory_xact_lock(${CREDIT_LOCK_NAMESPACE}, hashtext(${escapeLiteral(accountId)}));\n${planExpirySql(accountId, nowMs)}`;
+}
+/** An account's bought cSats (every row but the plan bucket's): what payouts are capped at. */
+const BOUGHT_BALANCE_SQL = `SELECT COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END) FILTER (WHERE bucket <> 'plan'), 0)::text AS bought FROM credit_transactions WHERE account_id = $1`;
 const EARNED_MSAT_SQL = `SELECT COALESCE(SUM(msat), 0) AS msat FROM credit_transactions WHERE account_id = $1 AND tx_type = 'earn' AND ${EARN_MATURED_SQL("$2")}`;
 
 export const SCHEMA_SQL = `
@@ -660,6 +670,13 @@ END $$;
 ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS payment_hash TEXT;
 -- Sats value locked on credit rows (earn: payable msat at accrual, at the market/oracle rate of that moment).
 ALTER TABLE credit_transactions ADD COLUMN IF NOT EXISTS msat BIGINT;
+-- Plans (docs/plans-design.md, src/db/plan-ledger.ts): the kind of cSats a row moves. 'plan': a plan
+-- period's allowance (spent first, expires at expires_at_ms on its grant rows); 'bought': everything
+-- else (top-ups, earnings, refunds), never expires. Existing rows are all 'bought'. A constant default
+-- adds the column without rewriting the table (Postgres 11+). See docs/database-migrations.md.
+ALTER TABLE credit_transactions ADD COLUMN IF NOT EXISTS bucket TEXT NOT NULL DEFAULT 'bought';
+ALTER TABLE credit_transactions ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT;
+CREATE INDEX IF NOT EXISTS idx_credit_tx_plan ON credit_transactions (account_id) WHERE bucket = 'plan';
 -- Unique indexes are created only when no duplicate rows exist, so migrate() can never
 -- fail on legacy data; otherwise a WARNING is logged and the duplicates must be cleaned up.
 DO $$
@@ -1585,7 +1602,9 @@ export class PostgresStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, tx.accountId]);
+      // The account's lock, and its lapsed plan cSats go first (src/db/plan-ledger.ts) so the balance
+      // below is what can be spent: one round trip.
+      await client.query(lockAndExpirePlanSql(tx.accountId));
       // A deterministic tx id (spendCredits with an idempotency key) already charged, here or by
       // another coordinator on this database: charge nothing. Checked under the account lock, so
       // two coordinators debiting the same key at once serialise and only one row is written.
@@ -1605,7 +1624,8 @@ export class PostgresStore {
          VALUES ($1,$2,'spend',$3,$4,$5,$6)`,
         [tx.txId, tx.accountId, tx.credits, tx.reason, tx.relatedTaskId ?? null, tx.timestampMs]
       );
-      await client.query("COMMIT");
+      // Plan cSats first (src/db/plan-ledger.ts), in the same transaction, sent with the COMMIT.
+      await client.query(`${planSpendSql({ accountId: tx.accountId, spendTxId: tx.txId, link: tx.relatedTaskId ?? tx.txId, credits: tx.credits, nowMs: Date.now() })};\nCOMMIT`);
       return { status: "applied", balance: balance - tx.credits };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -1631,7 +1651,7 @@ export class PostgresStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, tx.accountId]);
+      await client.query(lockAndExpirePlanSql(tx.accountId));
       const bal = await client.query(
         `SELECT COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END), 0)::text AS balance, COUNT(*)::int AS rows
            FROM credit_transactions WHERE account_id = $1`,
@@ -1660,7 +1680,7 @@ export class PostgresStore {
          VALUES ($1,$2,'spend',$3,$4,$5,$6)`,
         [tx.txId, tx.accountId, charged, tx.reason, tx.relatedTaskId ?? null, tx.timestampMs]
       );
-      await client.query("COMMIT");
+      await client.query(`${planSpendSql({ accountId: tx.accountId, spendTxId: tx.txId, link: tx.txId, credits: charged, nowMs: Date.now() })};\nCOMMIT`);
       return { status: charged < tx.credits ? "partial" : "charged", charged, balance: Math.max(0, Math.round((balance - charged) * 1_000_000) / 1_000_000) };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -1708,6 +1728,7 @@ export class PostgresStore {
     const account = L(row.accountId);
     const credits = `${L(String(tx.credits))}::numeric`;
     const sql = `SELECT pg_advisory_xact_lock(${CREDIT_LOCK_NAMESPACE}, hashtext(${account}));
+${planExpirySql(row.accountId, Date.now())};
 WITH existing AS (SELECT coordinator_id, account_id, kind FROM task_billing WHERE task_id = ${task}),
 seen AS (SELECT EXISTS (SELECT 1 FROM credit_transactions WHERE tx_id = ${L(tx.txId)}) AS dup),
 bal AS (
@@ -1732,7 +1753,8 @@ debit AS (
   SELECT ${L(tx.txId)}, ${account}, 'spend', ${credits}, ${L(tx.reason)}, ${task}, ${int(tx.timestampMs)}
     FROM st WHERE st.go AND (st.same OR EXISTS (SELECT 1 FROM ins))
   RETURNING tx_id
-)
+),
+${planSpendCtes({ name: "plan", accountId: row.accountId, spendTxId: tx.txId, link: row.taskId, creditsSql: credits, nowMs: Date.now(), whenSql: "EXISTS (SELECT 1 FROM debit)" })}
 SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
        EXISTS (SELECT 1 FROM ins) AS inserted, EXISTS (SELECT 1 FROM debit) AS applied
   FROM seen, bal, st;`;
@@ -1762,7 +1784,7 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, tx.requesterAccountId]);
+      await client.query(lockAndExpirePlanSql(tx.requesterAccountId));
       const ins = await client.query(
         `INSERT INTO ble_synced_tx (tx_id, requester_account_id, provider_account_id, credits)
          VALUES ($1,$2,$3,$4) ON CONFLICT (tx_id) DO NOTHING RETURNING tx_id`,
@@ -1778,12 +1800,13 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
         return "insufficient";
       }
       const now = Date.now();
+      const spendTxId = randomUUID();
       await client.query(
         `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms)
          VALUES ($1,$2,'spend',$3,'ble_compute',$4,$5), ($6,$7,'earn',$3,'ble_compute',$4,$5)`,
-        [randomUUID(), tx.requesterAccountId, tx.credits, `ble:${tx.txId}`, now, randomUUID(), tx.providerAccountId]
+        [spendTxId, tx.requesterAccountId, tx.credits, `ble:${tx.txId}`, now, randomUUID(), tx.providerAccountId]
       );
-      await client.query("COMMIT");
+      await client.query(`${planSpendSql({ accountId: tx.requesterAccountId, spendTxId, link: `ble:${tx.txId}`, credits: tx.credits, nowMs: now })};\nCOMMIT`);
       return "applied";
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -1807,7 +1830,7 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
 
   async creditHistory(accountId: string): Promise<CreditTransaction[]> {
     const result = await this.pool.query(
-      `SELECT tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms
+      `SELECT tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms, bucket, expires_at_ms
        FROM credit_transactions
        WHERE account_id = $1
        ORDER BY timestamp_ms DESC`,
@@ -1820,8 +1843,150 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
       credits: Number(row.credits),
       reason: row.reason,
       relatedTaskId: row.related_task_id ?? undefined,
-      timestampMs: Number(row.timestamp_ms)
+      timestampMs: Number(row.timestamp_ms),
+      ...(row.bucket === "plan" ? { bucket: "plan" as const } : {}),
+      ...(row.expires_at_ms !== null && row.expires_at_ms !== undefined ? { expiresAtMs: Number(row.expires_at_ms) } : {})
     }));
+  }
+
+  /**
+   * Plans (src/db/plan-ledger.ts): the account's plan and bought cSats, their total, and when plan
+   * cSats next lapse. Plan cSats already past their expiry but not yet swept count as lapsed here.
+   */
+  async creditBuckets(accountId: string, nowMs = Date.now()): Promise<CreditBuckets> {
+    const r = await this.pool.query(
+      `SELECT COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END), 0)::text AS total,
+              COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END) FILTER (WHERE bucket = 'plan'), 0)::text AS plan
+         FROM credit_transactions WHERE account_id = $1`,
+      [accountId]
+    );
+    const grants = await this.pool.query(
+      `SELECT expires_at_ms, credits::text AS credits FROM credit_transactions
+        WHERE account_id = $1 AND bucket = 'plan' AND tx_type = 'earn' AND expires_at_ms > $2`,
+      [accountId, nowMs]
+    );
+    const live = grants.rows.map((g) => ({ expiresAtMs: Number(g.expires_at_ms), credits: Number(g.credits) }));
+    const total = Number(r.rows[0]?.total ?? 0);
+    const rawPlan = Number(r.rows[0]?.plan ?? 0);
+    const liveSum = live.reduce((a, g) => a + g.credits, 0);
+    const plan = Math.round(Math.max(0, Math.min(rawPlan, liveSum)) * 1e6) / 1e6;
+    // Lapsed but not swept yet: already gone from what can be spent.
+    const shown = Math.round((total - Math.max(0, rawPlan - plan)) * 1e6) / 1e6;
+    return { total: shown, plan, bought: Math.round((shown - plan) * 1e6) / 1e6, nextExpiry: nextPlanExpiry(plan, live) };
+  }
+
+  /**
+   * What an account can withdraw against: its bought cSats (total less plan). Plan cSats are spent
+   * on the network only, never paid out.
+   */
+  async boughtCreditBalance(accountId: string): Promise<number> {
+    const r = await this.pool.query(BOUGHT_BALANCE_SQL, [accountId]);
+    return Number(r.rows[0]?.bought ?? 0);
+  }
+
+  /**
+   * Grant a plan period's allowance (plan bucket, expiring at `expiresAtMs`): `paidCredits` on a
+   * `plan_grant:<key>` row and `bonusCredits` (the bonus, or a whole admin grant: no sats behind it)
+   * on a `plan_bonus:<key>` row. Idempotent on `key` across coordinators: a repeat writes nothing.
+   */
+  async grantPlanCredits(input: { accountId: string; key: string; paidCredits: number; bonusCredits: number; expiresAtMs: number; nowMs?: number }): Promise<{ status: "granted" | "duplicate"; credits: number }> {
+    const paid = Math.round(Math.max(0, input.paidCredits) * 1e6) / 1e6;
+    const bonus = Math.round(Math.max(0, input.bonusCredits) * 1e6) / 1e6;
+    if (!Number.isFinite(paid + bonus) || !(paid + bonus > 0)) throw new Error("invalid_credit_amount");
+    if (!input.key.trim() || input.key.length > 300) throw new Error("invalid_plan_grant_key");
+    const now = input.nowMs ?? Date.now();
+    if (!(input.expiresAtMs > now)) throw new Error("plan_grant_already_expired");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, input.accountId]);
+      const seen = await client.query(`SELECT 1 FROM credit_transactions WHERE tx_id = ANY($1::text[])`, [[PLAN_GRANT_PREFIX + input.key, PLAN_BONUS_PREFIX + input.key]]);
+      if ((seen.rowCount ?? 0) > 0) {
+        await client.query("ROLLBACK");
+        return { status: "duplicate", credits: 0 };
+      }
+      for (const [prefix, credits] of [[PLAN_GRANT_PREFIX, paid], [PLAN_BONUS_PREFIX, bonus]] as const) {
+        if (!(credits > 0)) continue;
+        await client.query(
+          `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms, bucket, expires_at_ms)
+           VALUES ($1, $2, 'earn', $3, $1, NULL, $4, 'plan', $5)`,
+          [prefix + input.key, input.accountId, credits, now, Math.round(input.expiresAtMs)]
+        );
+      }
+      await client.query("COMMIT");
+      return { status: "granted", credits: Math.round((paid + bonus) * 1e6) / 1e6 };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * A refund (earn row with a fixed tx id) and, when it is new, the part of it that came from the
+   * account's plan goes back to the plan (planReturnSql): `link` is what the refunded spends were
+   * written under (their task, else their tx id). Idempotent on tx.txId; false: already written.
+   */
+  async grantRefund(tx: CreditTransaction, link: string): Promise<boolean> {
+    if (tx.type !== "earn") throw new Error("grantRefund requires an earn transaction");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, tx.accountId]);
+      const ins = await client.query(
+        `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms)
+         VALUES ($1,$2,'earn',$3,$4,$5,$6) ON CONFLICT (tx_id) DO NOTHING`,
+        [tx.txId, tx.accountId, tx.credits, tx.reason, tx.relatedTaskId ?? null, tx.timestampMs]
+      );
+      const inserted = (ins.rowCount ?? 0) > 0;
+      if (inserted) await client.query(planReturnSql({ accountId: tx.accountId, refundTxId: tx.txId, link, refundCredits: tx.credits, nowMs: tx.timestampMs }));
+      await client.query("COMMIT");
+      return inserted;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * The expiry sweep (src/credits/plan-expiry.ts): every account holding plan cSats above its
+   * unexpired grants has the rest moved to PLAN_BREAKAGE_ACCOUNT, one account per transaction under
+   * its credit lock. Safe on every coordinator sharing the database at once: each account's lapsed
+   * amount is recomputed under its lock, so a second run finds nothing left.
+   */
+  async sweepExpiredPlanCredits(nowMs = Date.now(), limit = 500): Promise<{ accounts: number; expired: number }> {
+    const due = await this.pool.query(
+      `SELECT account_id FROM credit_transactions WHERE bucket = 'plan' GROUP BY account_id
+        HAVING SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END) > COALESCE(SUM(credits) FILTER (WHERE tx_type = 'earn' AND expires_at_ms > $1), 0)
+        LIMIT $2`,
+      [nowMs, Math.max(1, Math.floor(limit))]
+    );
+    let accounts = 0;
+    let expired = 0;
+    for (const row of due.rows) {
+      const accountId = String(row.account_id);
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, accountId]);
+        const r = await client.query(planExpirySql(accountId, nowMs));
+        await client.query("COMMIT");
+        const n = Number(r.rows[0]?.expired ?? 0);
+        if (n > 0) {
+          accounts++;
+          expired += n;
+        }
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+    return { accounts, expired: Math.round(expired * 1e6) / 1e6 };
   }
 
   /** Inputs to the contribute-first policy: compute earnings, submit spend, and sats-purchased credits. */
@@ -1954,7 +2119,7 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
       let coveredMsat = 0;
       const want = overflow && Number.isFinite(overflow.wantMsat) ? Math.max(0, Math.floor(overflow.wantMsat)) : 0;
       if (overflow && want > 0) {
-        await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, overflow.accountId]);
+        await client.query(lockAndExpirePlanSql(overflow.accountId));
         const bal = await client.query(
           `SELECT COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END), 0)::text AS balance FROM credit_transactions WHERE account_id = $1`,
           [overflow.accountId]
@@ -1968,6 +2133,7 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
              VALUES ($1,$2,'spend',$3,$4,$5,$6)`,
             [overflow.txId, overflow.accountId, (coveredMsat / 1000).toFixed(3), overflow.reason, overflow.relatedTaskId, overflow.timestampMs]
           );
+          await client.query(planSpendSql({ accountId: overflow.accountId, spendTxId: overflow.txId, link: overflow.relatedTaskId, credits: coveredMsat / 1000, nowMs: Date.now() }));
         }
       }
       const { tx, feeTx, extraTxs } = build(coveredMsat);
@@ -3277,9 +3443,10 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
       await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, payout.accountId]);
       const earned = await client.query(EARNED_MSAT_SQL, [payout.accountId, maturedAtOrBeforeMs ?? null]);
       const spent = await client.query(`SELECT COALESCE(SUM(${OUTFLOW_SQL}), 0) AS msat FROM payouts WHERE account_id = $1 AND status IN ('paid','pending')`, [payout.accountId]);
-      const bal = await client.query(BALANCE_CHECK_SQL, [payout.accountId, "0"]);
+      // Bought cSats only: plan cSats are spent on the network, never withdrawn (src/db/plan-ledger.ts).
+      const bal = await client.query(BOUGHT_BALANCE_SQL, [payout.accountId]);
       const held = await client.query(HELD_EARN_CREDITS_SQL, [payout.accountId, maturedAtOrBeforeMs ?? null]);
-      const payable = withdrawableMsat(Number(earned.rows[0]?.msat ?? 0), Number(spent.rows[0]?.msat ?? 0), Number(bal.rows[0]?.balance ?? 0), Number(held.rows[0]?.credits ?? 0));
+      const payable = withdrawableMsat(Number(earned.rows[0]?.msat ?? 0), Number(spent.rows[0]?.msat ?? 0), Number(bal.rows[0]?.bought ?? 0), Number(held.rows[0]?.credits ?? 0));
       // Amount and the routing-fee cap both come out of payable, as the debit row below takes both.
       if (payout.amountMsat + payout.maxFeeMsat > payable) {
         await client.query("ROLLBACK");
@@ -3504,7 +3671,8 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
         `SELECT account_id,
                 COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN 0 ELSE credits END), 0)::text AS earned,
                 COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN credits ELSE 0 END), 0)::text AS spent,
-                COUNT(*)::int AS rows
+                COUNT(*)::int AS rows,
+                COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END) FILTER (WHERE bucket = 'plan'), 0)::text AS plan
            FROM credit_transactions GROUP BY account_id`
       );
       const reports = await client.query(`SELECT report_id, account_id, task_id FROM compute_contribution_reports`);
@@ -3565,7 +3733,7 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
       );
       await client.query("COMMIT");
       return {
-        balances: balances.rows.map((r) => ({ accountId: r.account_id, earned: r.earned, spent: r.spent, rows: r.rows })),
+        balances: balances.rows.map((r) => ({ accountId: r.account_id, earned: r.earned, spent: r.spent, rows: r.rows, plan: r.plan })),
         reports: reports.rows.map((r) => ({ reportId: r.report_id, accountId: r.account_id, taskId: r.task_id })),
         accrualRecords: accruals.rows.map((r) => ({
           id: r.id,
@@ -3673,14 +3841,16 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
          COALESCE(SUM(CASE WHEN account_id = $1 THEN (CASE WHEN tx_type = 'spend' THEN -1 ELSE 1 END)
            * COALESCE(msat, CASE WHEN split_part(reason, ':', 1) IN ('payout', 'payout_refund', 'payout_fee_excess') THEN credits * 1000 ELSE 0 END)
            ELSE 0 END), 0) AS pool_msat,
-         COALESCE(SUM(CASE WHEN tx_type = 'earn' AND reason = 'faucet' THEN credits ELSE 0 END), 0) * 1000 AS granted_msat
+         COALESCE(SUM(CASE WHEN tx_type = 'earn' AND reason = 'faucet' THEN credits ELSE 0 END), 0) * 1000 AS granted_msat,
+         COALESCE(SUM(CASE WHEN tx_type = 'earn' AND bucket = 'plan' AND reason LIKE 'plan\\_bonus:%' THEN credits ELSE 0 END), 0) * 1000 AS plan_granted_msat
        FROM credit_transactions`,
       [feePoolAccountId]
     );
     const row = r.rows[0] ?? {};
     return {
       outstandingMsat: Math.round(Number(row.accounts_msat ?? 0)) + Math.max(0, Math.round(Number(row.pool_msat ?? 0))),
-      grantedMsat: Math.round(Number(row.granted_msat ?? 0))
+      grantedMsat: Math.round(Number(row.granted_msat ?? 0)),
+      planGrantedMsat: Math.round(Number(row.plan_granted_msat ?? 0))
     };
   }
 
@@ -4272,11 +4442,13 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
       }
       const unused = Math.max(0, totals.reservedMsat - totals.paidMsat - totals.refundedMsat);
       if (unused > 0) {
-        await client.query(
+        const ins = await client.query(
           `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms)
            VALUES ($1, $2, 'earn', $3, $4, NULL, $5) ON CONFLICT (tx_id) DO NOTHING`,
           [input.refundTxId, task.accountId, (unused / 1000).toFixed(3), `task_submit_refund:${input.taskId}`, input.nowMs]
         );
+        // The unused part that came from the plan goes back to it (src/db/plan-ledger.ts).
+        if ((ins.rowCount ?? 0) > 0) await client.query(planReturnSql({ accountId: task.accountId, refundTxId: input.refundTxId, link: input.taskId, refundCredits: unused / 1000, nowMs: input.nowMs }));
       }
       await client.query(`UPDATE task_billing SET settled_at_ms = $2 WHERE task_id = $1 AND settled_at_ms IS NULL AND coordinator_id = $3`, [input.taskId, input.nowMs, input.peerId]);
       await client.query(`UPDATE ledger_service_tasks SET closed_at_ms = $2 WHERE task_id = $1`, [input.taskId, input.nowMs]);

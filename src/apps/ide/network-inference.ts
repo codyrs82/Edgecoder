@@ -500,8 +500,12 @@ export interface ComputeOverview {
   account?: {
     accountId: string;
     cSats: number;
+    /** Plans (newer coordinators): plan cSats (spent first, lapse) and bought cSats; cSats is their total. */
+    planCSats?: number;
+    boughtCSats?: number;
+    nextPlanExpiry?: { atMs: number; credits: number } | null;
     earnedSats: number;
-    recent: Array<{ type: string; cSats: number; reason: string; taskId?: string; atMs: number }>;
+    recent: Array<{ type: string; cSats: number; reason: string; taskId?: string; atMs: number; bucket?: "plan"; expiresAtMs?: number }>;
     machines?: Array<{ agentId: string; online: boolean; lastSeenMs: number; computeClass: string; tier: string | null; activeModel: string | null; models: string[]; reservedUntilMs: number | null }>;
     networkAgents?: number;
     coordinator?: { peerId: string; url: string };

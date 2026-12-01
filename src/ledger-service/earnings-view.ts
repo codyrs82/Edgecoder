@@ -8,6 +8,7 @@
 // count them as they count host earnings (db/postgres.ts EARNED_MSAT_SQL).
 
 import { ROUTING_FEE_REASON_PREFIX } from "./protocol.js";
+import { isPlanInternalReason } from "../db/plan-ledger.js";
 
 /** The task of a routing-fee row (`routing_fee:<task>`), else null. */
 export function routingFeeTaskId(reason: string | undefined | null): string | null {
@@ -37,6 +38,10 @@ export interface ActivityRow {
   atMs: number;
   /** A routing-fee row: the coordinator that routed the call. */
   coordinator?: string;
+  /** Plans: "plan" on plan grants and expiries (plan_grant / plan_bonus / plan_expiry rows). */
+  bucket?: "plan";
+  /** A plan grant: when what is left of it lapses. */
+  expiresAtMs?: number;
 }
 
 /**
@@ -44,19 +49,26 @@ export interface ActivityRow {
  * (cSats; 1 cSat = 1 sat). `coordinatorFor` names the coordinator of a routing-fee row's task.
  */
 export function accountActivity(
-  history: Array<{ type: string; credits: number; reason: string; relatedTaskId?: string; timestampMs: number }>,
+  history: Array<{ type: string; credits: number; reason: string; relatedTaskId?: string; timestampMs: number; bucket?: "plan" | "bought"; expiresAtMs?: number }>,
   coordinatorFor: (taskId: string) => string | undefined,
   limit = 25
 ): { recent: ActivityRow[]; routingFeeSats: number } {
   let routing = 0;
   for (const t of history) if (t.type === "earn" && routingFeeTaskId(t.reason)) routing += Number(t.credits) || 0;
-  const recent = [...history]
+  // Plan draws and returns only move cSats between the account's own buckets: not activity.
+  const recent = history
+    .filter((t) => !isPlanInternalReason(t.reason))
     .sort((a, b) => b.timestampMs - a.timestampMs)
     .slice(0, limit)
     .map((t) => {
       const task = routingFeeTaskId(t.reason);
       const coordinator = task ? coordinatorFor(t.relatedTaskId ?? task) : undefined;
-      return { type: t.type, cSats: Number(t.credits), reason: t.reason, taskId: t.relatedTaskId, atMs: t.timestampMs, ...(coordinator ? { coordinator } : {}) };
+      return {
+        type: t.type, cSats: Number(t.credits), reason: t.reason, taskId: t.relatedTaskId, atMs: t.timestampMs,
+        ...(coordinator ? { coordinator } : {}),
+        ...(t.bucket === "plan" ? { bucket: "plan" as const } : {}),
+        ...(t.expiresAtMs !== undefined ? { expiresAtMs: t.expiresAtMs } : {}),
+      };
     });
   return { recent, routingFeeSats: Number(routing.toFixed(3)) };
 }
