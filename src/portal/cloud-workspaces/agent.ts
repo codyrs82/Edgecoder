@@ -49,10 +49,14 @@ export function cloudToolSchemas(mode: Exclude<SessionMode, "full">, opts: { she
   return editPolicy(mode) === "refuse" ? read : [...read, ...write, ...shell];
 }
 
-export function cloudSystemPrompt(i: { machineName: string; repo: string; branch: string; mode: Exclude<SessionMode, "full">; fullAccess: boolean; shell: boolean }): string {
+export function cloudSystemPrompt(i: { machineName: string; repo: string; branch: string; mode: Exclude<SessionMode, "full">; fullAccess: boolean; shell: boolean; cloudNative?: boolean }): string {
   return [
-    `You are EdgeCoder, continuing a Code session in the cloud while ${i.machineName} is away. Earlier turns of this conversation happened on ${i.machineName}.`,
-    `You work in a fresh checkout of ${i.repo} on the branch ${i.branch}, on EdgeCoder's servers. Changes you make are committed and pushed to that branch after the turn; ${i.machineName} can pull it when it's back. Commits ${i.machineName} hadn't pushed aren't here; say so if it matters.`,
+    i.cloudNative
+      ? `You are EdgeCoder, working on a Code session in the cloud. You work in a fresh checkout of ${i.repo} on the branch ${i.branch}, on EdgeCoder's servers. Changes you make are committed and pushed to that branch after each turn.`
+      : `You are EdgeCoder, continuing a Code session in the cloud while ${i.machineName} is away. Earlier turns of this conversation happened on ${i.machineName}.`,
+    i.cloudNative
+      ? ""
+      : `You work in a fresh checkout of ${i.repo} on the branch ${i.branch}, on EdgeCoder's servers. Changes you make are committed and pushed to that branch after the turn; ${i.machineName} can pull it when it's back. Commits ${i.machineName} hadn't pushed aren't here; say so if it matters.`,
     i.shell
       ? "You have the file tools, git status and diff, and run_shell (sandboxed: the checkout and /tmp only, no network except package installs)."
       : "You have the file tools and git status and diff; there is no shell here, so you can't run tests or builds. Say what should be run when it's back.",
@@ -83,6 +87,8 @@ export interface TurnInput {
   signal: AbortSignal;
   maxIterations?: number;
   shell?: boolean;
+  /** A session started in the cloud (no Mac behind it). */
+  cloudNative?: boolean;
 }
 
 export interface TurnOutcome {
@@ -133,7 +139,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
   try {
     await runAgentLoop({
       chat: backendChat(backend, undefined, t.signal),
-      systemPrompt: () => cloudSystemPrompt({ machineName: t.machineName, repo: t.repo, branch: t.branch, mode: t.mode, fullAccess: t.fullAccess, shell: !!t.shell }),
+      systemPrompt: () => cloudSystemPrompt({ machineName: t.machineName, repo: t.repo, branch: t.branch, mode: t.mode, fullAccess: t.fullAccess, shell: !!t.shell, cloudNative: t.cloudNative }),
       messages: t.history as ChatMessage[],
       sendEvent: (e) => {
         if (e.type === "text") {

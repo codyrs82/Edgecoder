@@ -188,6 +188,16 @@ export function continuingText(i: { machineName: string; branch: string | null; 
   return parts.join(" ");
 }
 
+/** The "machine" Code sessions started in the cloud are listed under (they belong to no Mac). */
+export const CLOUD_SESSIONS_AGENT_ID = "cloud-workspaces";
+/** Cloud sessions one account may keep. */
+export const MAX_CLOUD_SESSIONS = 100;
+
+/** The first message of a session started in the cloud. */
+export function cloudStartText(i: { repo: string; branch: string | null; mode?: unknown }): string {
+  return `Working in the cloud on ${i.repo}, from ${i.branch ? `origin/${i.branch}` : "the default branch"}.${i.mode === "full" ? ` ${FULL_ACCESS_NOTE}.` : ""}`;
+}
+
 /** What the Mac shows when it takes the session back. */
 export function handbackText(i: { turns: number; commits: number; branch: string }): string {
   return `Continued in the cloud: ${plural(i.turns, "turn")}, ${plural(i.commits, "commit")} on ${i.branch}`;

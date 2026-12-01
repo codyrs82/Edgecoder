@@ -17,7 +17,9 @@
 export const CODE_SESSION_JS = String.raw`
     var cs = { follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
 
-    function canDrive() { return !!(cs.machine && cs.machine.online && cs.machine.controls === "on"); }
+    /* The Mac takes it, or the cloud does while it's away (the session's runner says it can take a message). */
+    function canDrive() { return !!(cs.machine && cs.machine.controls === "on" && (cs.machine.online || (cs.summary && cs.summary.runner && cs.summary.runner.canMessage))); }
+    function whereText() { var r = (cs.summary && cs.summary.runner) || cs.machine.runner; return cs.machine.online ? cs.machine.name : (r && r.text) || "Waiting for " + cs.machine.name; }
     function sessionStatus() {
       if (cs.snap) return cs.snap.pending.length ? "waiting" : (cs.snap.running || cs.snap.session.running) ? "running" : "idle";
       return cs.summary ? cs.summary.status : "idle";
@@ -109,7 +111,7 @@ export const CODE_SESSION_JS = String.raw`
       var project = s ? s.projectName : cs.machine && cs.summary ? ((cs.machine.projects.find(function(p) { return p.projectId === cs.summary.projectId; }) || {}).name || "") : "";
       // The mode is always shown here, whether or not this page can change it.
       var curMode = s ? s.mode : cs.summary && cs.summary.mode;
-      var bits = [cs.machine ? (cs.machine.online ? cs.machine.name : "Waiting for " + cs.machine.name) : "", project + (s && s.branch ? " · " + s.branch : ""), s ? s.model : "", curMode ? "Mode: " + codeModeLabel(curMode) : "", s && s.cSats ? Number(s.cSats).toLocaleString() + " cSats so far" : ""].filter(Boolean);
+      var bits = [cs.machine ? whereText() : "", project + (s && s.branch ? " · " + s.branch : ""), s ? s.model : "", curMode ? "Mode: " + codeModeLabel(curMode) : "", s && s.cSats ? Number(s.cSats).toLocaleString() + " cSats so far" : ""].filter(Boolean);
       document.getElementById("csMeta").textContent = bits.join(" · ");
       var allowed = document.getElementById("csAllowed");
       var labels = s && s.allowances ? s.allowances : [];
@@ -153,7 +155,7 @@ export const CODE_SESSION_JS = String.raw`
       var atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120;
       var before = scroll.scrollHeight;
       if (!cs.snap) {
-        box.innerHTML = cs.summary || cs.machine ? '<div class="code-wait muted">' + escapeHtml(canDrive() && !cs.error ? "Asking your Mac…" : "The conversation shows here while the Mac is online with Code from your phone On.") + "</div>" : "";
+        box.innerHTML = cs.summary || cs.machine ? '<div class="code-wait muted">' + escapeHtml(canDrive() && !cs.error ? (cs.machine && cs.machine.online ? "Asking your Mac…" : "Loading…") : "The conversation shows here once its Mac or the cloud has it.") + "</div>" : "";
         live.innerHTML = "";
         document.getElementById("csOlder").hidden = true;
         return;

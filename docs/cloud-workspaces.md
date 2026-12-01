@@ -183,6 +183,23 @@ How it runs, in short:
   its signed-in session (the channel chat sync already uses; decided over a new coordinator action).
   A 409 `cloud_running` makes it wait for the cloud's turn to stop (up to ~30 s); a portal it can't
   reach never blocks the Mac. This closes the gap Phase 1 leaves.
+- **Sessions that start in the cloud (no Mac).** A Code session doesn't have to belong to a Mac
+  (owner, 2026-11-30). On the web Code page, **New session** on the **Cloud** card takes a GitHub
+  repository (`owner/repo`) and an optional branch (`POST /portal/api/code/cloud/sessions`). The
+  session is a synced conversation (`source: "editor"`) plus an entry under `cloudSessions` in the
+  account's failover row (no schema change; up to 100 per account). It is listed under the
+  `cloud-workspaces` "machine" in `GET /portal/api/code/machines` (first, with `cloudSessions: true`
+  in the answer), and every command for it is answered by the portal. Its turns run at once, with no
+  grace period; the first line is "Working in the cloud on owner/repo, from origin/main.". The
+  sweep never hands it back. Because the conversation syncs, it also shows in the desktop app; the
+  desktop asks for the lease before a turn there, gets the hand-back, and can Pull the
+  `edgecoder/cloud/*` branch into a folder. The same rules apply: verified email, funded wallet,
+  GitHub connected, no end-to-end encryption, 2 workspaces per account, the daily budgets and
+  `CLOUD_WORKSPACES_MAX_TOTAL`. The workspace is made with the first turn, not with the session.
+- **The web Code page** lists sessions, the cloud's first, and never says "Offline". A Mac's card
+  shows its `runner.text` ("Waiting for MAW-MB-02 — continues in the cloud in 2 min", "Running in the
+  cloud", "On MAW-MB-02"). Code from your phone being off is no longer a blocker: the page and the
+  sidebar work with no Mac at all.
 - **Approvals.** A file change in Manual mode records the pending call in the lease; the web or the
   iPhone answers it (`approve`); no answer in 10 minutes refuses it.
 
@@ -266,8 +283,9 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
 
 ### Abuse and security
 
-- Workspaces only for verified accounts with a funded wallet, created only through failover (no
-  API to start one directly), at most 2 per account.
+- Workspaces only for verified accounts with a funded wallet, at most 2 per account. The owner
+  dropped "no API to start one directly" (2026-11-30): a session can be started in the cloud from
+  the web (below); a workspace is still made only when a session has a turn to run.
 - Egress allowlist; no inbound except the portal; no metadata or 6PN access; machines destroyed
   after use.
 - Prompt injection from repository text can steer edits only into the `edgecoder/cloud/*` branch;

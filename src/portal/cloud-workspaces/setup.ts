@@ -32,6 +32,11 @@ export interface CloudWorkspacesStore {
 export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "getUserById">): ConversationAccess {
   return {
     owner: (id) => store.getConversationOwner(id),
+    accountE2E: (userId) => store.chatE2E.isEnabled(userId),
+    create: async (userId, id, title) => {
+      const r = await store.conversationSync.sync({ conversationId: id, userId, title: title.slice(0, 200) || "New session", source: "editor", messages: [] });
+      if (!r.ok) throw new Error(`conversation ${r.error}`);
+    },
     // End-to-end encrypted chats (the chat, or the account's setting) stay out of the cloud: the portal can't read them and mustn't write plaintext.
     isE2E: async (id) => {
       if (await store.isE2EConversation(id)) return true;

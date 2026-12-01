@@ -358,7 +358,9 @@ servers ([docs/cloud-workspaces.md](../cloud-workspaces.md), Phase 2; off unless
   portal's flag can't be forged into network access for other commands. Residual risk: a package's
   install script runs with the registries reachable, so it can fetch more packages but reach no
   other host.
-- **Who gets one.** Only the failover creates a workspace (no API starts one), for accounts with a
+- **Who gets one.** A workspace is made only when a session has a turn to run: a Mac's session that
+  failed over, or a session started in the cloud from the web (`POST /portal/api/code/cloud/sessions`,
+  a GitHub repository the account's token can clone), for accounts with a
   verified email and at least `CLOUD_WORKSPACES_MIN_BALANCE_CSATS`; 2 per account and
   `CLOUD_WORKSPACES_MAX_TOTAL` across the service; 100 cSats per session and 500 per account a day.
   End-to-end encrypted chats never go to the cloud (the portal can't read them and mustn't write
