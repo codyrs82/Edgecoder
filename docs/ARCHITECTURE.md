@@ -82,6 +82,11 @@ The coordinator is the central hub of the swarm. It manages:
 8. **Escalation** -- forward tasks to parent coordinators or cloud inference.
 9. **Robot queue** -- long-running automation tasks with separate fee structure.
 
+Model calls are placed by best fit (model `auto`), locality (the free holder nearest the buyer) and
+prompt cache affinity: a conversation's calls carry an opaque `cacheKey`, and its next call is held
+briefly for the host that served its last one while that host is ready, so the host reuses the
+prompt prefix it already computed ([prompt-cache-affinity.md](prompt-cache-affinity.md)).
+
 ### Inference Service (`src/inference/service.ts`)
 
 Stateless service that calls Ollama to decompose prompts into subtasks and to escalate failed code into improved solutions.

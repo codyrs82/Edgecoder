@@ -60,7 +60,10 @@ describe("hosted auto forwards to the coordinator's best-fit routing", () => {
     const pieces = await collect(backend(f));
     const submit = f.calls.find((c) => c.path === "/inference/submit")!;
     expect(submit.url).toBe(US);
-    expect(submit.body).toMatchObject({ model: "auto", computeClass: "any", routing: { job: "agentic", quality: "best", sessionId: "s-1" }, routeRedirect: true });
+    expect(submit.body).toMatchObject({ model: "auto", computeClass: "any", routing: { job: "agentic", quality: "best" }, routeRedirect: true });
+    // Prompt cache affinity: the client's session goes as an opaque cache key, not as its raw id.
+    expect(submit.body.cacheKey).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(submit.body.routing.sessionId).toBeUndefined();
     expect(pieces[0]).toEqual({ delta: "hello" });
     expect(pieces.at(-1)).toMatchObject({ done: true, where: LINE, cSatsSpent: 0.4 });
   });
@@ -138,7 +141,10 @@ describe("hosted /v1/chat/completions with model auto", () => {
         payload: { model: "auto", messages: [{ role: "user", content: "hi" }], edgecoder: { job: "chat", maxCSats: 2 } },
       });
       expect(r.statusCode, r.body).toBe(200);
-      expect(submitted).toMatchObject({ model: "auto", routeRedirect: true, routing: { job: "chat", maxCSats: 2, latency: "batch", sessionId: "conv-7" } });
+      expect(submitted).toMatchObject({ model: "auto", routeRedirect: true, routing: { job: "chat", maxCSats: 2, latency: "batch" } });
+      // The session (x-session-id) goes as an opaque prompt cache key.
+      expect((submitted as { cacheKey?: string }).cacheKey).toMatch(/^[A-Za-z0-9_-]{32}$/);
+      expect((submitted as { routing: Record<string, unknown> }).routing.sessionId).toBeUndefined();
       expect(r.json().choices[0].message.content).toBe("Hi");
       expect(r.json().edgecoder.where).toMatch(/^routed to qwen2\.5-coder:7b on apple because chat/);
       await app.close();

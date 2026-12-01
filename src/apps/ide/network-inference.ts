@@ -15,6 +15,13 @@ import type { ChatMessage, ToolCall, ToolSpec } from "../../inference-api/types.
 import type { RoutingHints } from "../../inference-api/job-descriptor.js";
 import type { CoordinatorChoice } from "../../common/coordinator-choice.js";
 import { normalizeComputeClass } from "../../economy/compute-classes.js";
+import { cleanCacheKey } from "../../common/prompt-cache-key.js";
+
+/** Routing hints without the client's raw session id (a cache key stands in for it). */
+function withoutSessionId(h: RoutingHints): RoutingHints {
+  const { sessionId: _s, ...rest } = h;
+  return rest;
+}
 
 export const NETWORK_PREFIX = "network/";
 
@@ -189,6 +196,11 @@ export interface NetworkTarget {
    * being waited out and asked again here. Nothing was reserved or streamed for it.
    */
   drainFailover?: boolean;
+  /**
+   * Prompt cache affinity: the conversation's opaque key (src/common/prompt-cache-key.ts). The
+   * coordinator sends the call to the host that served its previous call when that host is ready.
+   */
+  cacheKey?: string;
 }
 
 /**
@@ -342,6 +354,7 @@ async function* streamSubmitted(
   taskId: string,
   signal?: AbortSignal,
 ): AsyncGenerator<CompletionPiece> {
+  const cacheKey = cleanCacheKey(req.cacheKey);
   const submitBody = {
     taskId,
     submitterAccountId: d.agentId,
@@ -359,13 +372,15 @@ async function* streamSubmitted(
     ...(req.maxCSatsPerSecond ? { maxBidMsatPerCredit: Math.round(req.maxCSatsPerSecond * 1000) } : {}),
     ...(req.maxTokens ? { maxTokens: Math.min(32_768, req.maxTokens) } : {}),
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.model === "auto" && req.routing && Object.keys(req.routing).length ? { routing: req.routing } : {}),
+    // With a cache key the raw session id is not sent: the key is the session (prompt cache affinity).
+    ...(req.model === "auto" && req.routing && Object.keys(req.routing).length ? { routing: cacheKey ? withoutSessionId(req.routing) : req.routing } : {}),
     // A named model still carries the buyer's price ceiling: the coordinator caps the call's reserve at it.
     ...(req.model !== "auto" && req.routing?.maxCSats !== undefined ? { routing: { maxCSats: req.routing.maxCSats } } : {}),
     ...(req.routeRedirect && (req.model === "auto" || (!req.target && !req.reservationId)) ? { routeRedirect: true } : {}),
     ...(req.clientRegion ? { clientRegion: req.clientRegion.slice(0, 40) } : {}),
     ...(req.redirected && !req.target && !req.reservationId ? { redirected: true } : {}),
     ...(req.coordinatorChoice ? { coordinatorChoice: req.coordinatorChoice } : {}),
+    ...(cacheKey ? { cacheKey } : {}),
   };
   // A draining coordinator that names a peer: a caller that allows redirects goes there now (#524 test 6).
   const sub = await submitRetryingDrain(d, submitBody, signal, undefined, Boolean(req.routeRedirect), Boolean(req.drainFailover));

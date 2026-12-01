@@ -77,13 +77,14 @@ export function toolSchemas(): ToolSchema[] {
  * agent's ChatFn shape. `onSpent` hears what each call cost in cSats and where it ran.
  */
 /** `onSpent`'s third argument: the backend's own `where` for the call (Auto's "routed to <model> on <class> …"). */
-export function backendChat(backend: ChatBackend, onSpent?: (cSats: number, served?: ChatResult["served"], where?: string) => void, signal?: AbortSignal): ChatFn {
+/** `opts.cacheKey`: the conversation's prompt cache key (src/common/prompt-cache-key.ts), sent with every call. */
+export function backendChat(backend: ChatBackend, onSpent?: (cSats: number, served?: ChatResult["served"], where?: string) => void, signal?: AbortSignal, opts: { cacheKey?: string } = {}): ChatFn {
   return async ({ messages, tools }, onDelta) => {
     let content = "";
     const toolCalls: ChatResult["toolCalls"] = [];
     let served: ChatResult["served"];
     try {
-      for await (const p of backend({ messages: messages.map((m) => ({ ...m, role: (["system", "user", "assistant", "tool"].includes(m.role) ? m.role : "user") as "user" })), ...(tools ? { tools: tools as ToolSpec[] } : {}), temperature: 0.3 }, signal)) {
+      for await (const p of backend({ messages: messages.map((m) => ({ ...m, role: (["system", "user", "assistant", "tool"].includes(m.role) ? m.role : "user") as "user" })), ...(tools ? { tools: tools as ToolSpec[] } : {}), temperature: 0.3, ...(opts.cacheKey ? { cacheKey: opts.cacheKey } : {}) }, signal)) {
         if ("delta" in p) {
           content += p.delta;
           onDelta?.(p.delta);

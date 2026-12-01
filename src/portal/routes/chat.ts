@@ -17,6 +17,7 @@ import { moduleLogger } from "../../common/logger.js";
 import type { Served } from "../../common/served.js";
 import type { ReplyUsage } from "../reply-usage.js";
 import { backendChat, runAgentLoop, makeToolRunner } from "../../apps/ide/agent-loop.js";
+import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { IdeStreamEvent } from "../../apps/ide/tool-types.js";
 import { chatAppPrompt, chatClientOf, isAboutEdgeCoderApp, type ChatClient } from "../../model/app-help.js";
 import { FREE_USED_NOTE, webSystemNote, webGrounding, WebToolSession, citedSources, forgetWebAvailability, isWebTool, sourcesMarkdown, webAvailability, webFooter, webReplyLimitsFromEnv, webStatusReason, webToolSchemas, type WebToolCall } from "../../web-tool/tools.js";
@@ -292,6 +293,8 @@ export function registerChatApiRoutes(
     const ac = new AbortController();
     reply.raw.on("close", () => ac.abort());
     const accountId = accountIdFor(userId);
+    // Prompt cache affinity: every call of this conversation carries one opaque key (prompt-cache-key.ts).
+    const cacheKey = promptCacheKey("portal-chat", conversationId);
     const tried: string[] = [];
     let pieces: AsyncGenerator<ChatPiece> | undefined;
     let first: IteratorResult<ChatPiece> | undefined;
@@ -343,7 +346,7 @@ export function registerChatApiRoutes(
       // A coordinator restarting for an update refuses before reserving anything: with another one to
       // ask, the refusal comes back at once and the loop sends the chat there (no wait on this one).
       const drainFailover = compute.target === "network" && known > 1 && tried.length < CHAT_MAX_COORDINATOR_ATTEMPTS;
-      pieces = networkBackend({ ...pinned, transport }, { ...networkTargetFor(compute), ...(choice ? { coordinatorChoice: choice } : {}), ...(drainFailover ? { drainFailover } : {}) })({ messages }, ac.signal);
+      pieces = networkBackend({ ...pinned, transport }, { ...networkTargetFor(compute), ...(choice ? { coordinatorChoice: choice } : {}), ...(drainFailover ? { drainFailover } : {}) })({ messages, ...(cacheKey ? { cacheKey } : {}) }, ac.signal);
       // Wait for the first piece so a refusal (no machine, not enough cSats, lease ended) is a plain HTTP error.
       try {
         first = await pieces.next();
@@ -651,6 +654,7 @@ export function registerChatApiRoutes(
       },
       (cSats) => sendEvent({ type: "usage", cSats, where: computeLabel(compute) }),
       ac.signal,
+      { cacheKey: promptCacheKey("portal-chat", conversationId) },
     );
     // Grounding (docs/web-tool.md): a question that needs fresh facts is searched once by the server
     // before the model's first turn (same web.run: same billing, caps and per-reply limits).

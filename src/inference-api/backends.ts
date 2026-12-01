@@ -13,6 +13,7 @@ import { complexityWeightsFromEnv, contentComplexity, estimateComplexity } from 
 import { ChatBackendError, DEADLINE_ERROR, DEADLINE_ERROR_CODE, type ChatBackend, type ChatPiece } from "./types.js";
 import type { RoutingHints } from "./job-descriptor.js";
 import { runFailureClass } from "../common/run-failures.js";
+import { promptCacheKey } from "../common/prompt-cache-key.js";
 import { BLUETOOTH_FAILOVER_WHY, bluetoothBackend, bluetoothCandidates, type BluetoothLink } from "./bluetooth-failover.js";
 
 /** Said on a call Network only ran on this computer because the network couldn't be reached. */
@@ -91,7 +92,8 @@ export function networkBackend(deps: NetworkDeps, target: { model: string; compu
   return async function* (req, signal) {
     try {
       const routing = target.model === "auto" ? { routing: target.routing ?? req.hints } : namedModelCeiling(target.routing, req.hints);
-      for await (const p of streamNetworkCompletion(deps, { ...target, ...routing, computeClass: target.computeClass ?? "any", messages: req.messages, tools: req.tools, maxTokens: req.maxTokens, temperature: req.temperature, ...(req.redirected ? { redirected: true } : {}) }, signal)) {
+      const cacheKey = networkCacheKey(deps, target, req);
+      for await (const p of streamNetworkCompletion(deps, { ...target, ...routing, computeClass: target.computeClass ?? "any", messages: req.messages, tools: req.tools, maxTokens: req.maxTokens, temperature: req.temperature, ...(req.redirected ? { redirected: true } : {}), ...(cacheKey ? { cacheKey } : {}) }, signal)) {
         if (p.delta) yield { delta: p.delta };
         if (p.toolCalls?.length) yield { toolCalls: p.toolCalls };
         if (p.done) {
@@ -111,6 +113,16 @@ export function networkBackend(deps: NetworkDeps, target: { model: string; compu
       throw new ChatBackendError((err as Error).message, 502);
     }
   };
+}
+
+/**
+ * Prompt cache affinity (src/common/prompt-cache-key.ts): the request's key, else the target's,
+ * else one made from the client's own session id (an API client's x-session-id, OpenAI `user`,
+ * `edgecoder.sessionId`), scoped to the billed account so two clients' ids never share a key.
+ */
+export function networkCacheKey(deps: Pick<NetworkDeps, "agentId">, target: { cacheKey?: string; routing?: RoutingHints }, req: { cacheKey?: string; hints?: RoutingHints }): string | undefined {
+  const sessionId = req.hints?.sessionId ?? target.routing?.sessionId;
+  return req.cacheKey ?? target.cacheKey ?? (sessionId ? promptCacheKey(`api:${deps.agentId}`, sessionId) : undefined);
 }
 
 /**

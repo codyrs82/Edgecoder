@@ -55,6 +55,14 @@ which forwards calls to a hosted model API with the platform's key. See [cloud-h
   `stream_options.include_usage` for exact token counts, temperature and `max_tokens` as asked,
   and `chat_template_kwargs.enable_thinking=false` (Ollama's `think:false`). Code tasks on a
   sandboxed agent use the same engine.
+- **Prefix caching.** A conversation's calls come back to the host that served its last one
+  ([prompt cache affinity](prompt-cache-affinity.md)), so the engine should reuse the prompt
+  prefix it already computed. Start vLLM with `--enable-prefix-caching` (the default in vLLM's V1
+  engine; the install script's profiles all pass it) and `--enable-prompt-tokens-details`, so each
+  reply says how many prompt tokens came from the cache (`usage.prompt_tokens_details.cached_tokens`;
+  the agent reports it as `promptCacheTokens`, measured only, never priced). The agent reads
+  `enable_prefix_caching` from `/metrics` and warns when it is off. mlx_lm.server keeps a prompt
+  cache of its own; nothing to set.
 - **Benchmark and hardware verification.** The GPU challenge (`gpu.dc40`, `gpu.dc80`, `apple.*`)
   runs through the engine: the same nonce-tagged prompt, temperature 0, the challenge's seed,
   streamed, with the decode time measured from the first to the last generated piece. The
@@ -165,7 +173,7 @@ fp16 (48 KiB per card with tensor parallel 2). Each A16 shows 15.0 GiB.
 ```bash
 vllm serve QuantTrio/Qwen3-Coder-30B-A3B-Instruct-AWQ \
   --tensor-parallel-size 2 --max-model-len 65536 --gpu-memory-utilization 0.92 \
-  --max-num-seqs 8 --max-num-batched-tokens 4096 --enable-prefix-caching \
+  --max-num-seqs 8 --max-num-batched-tokens 4096 --enable-prefix-caching --enable-prompt-tokens-details \
   --enable-auto-tool-choice --tool-call-parser qwen3_xml \
   --host 127.0.0.1 --port 8000
 ```
@@ -200,7 +208,7 @@ A16 caveats:
 ```bash
 vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8 \
   --max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 32 \
-  --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_xml \
+  --enable-prefix-caching --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser qwen3_xml \
   --host 127.0.0.1 --port 8000
 ```
 

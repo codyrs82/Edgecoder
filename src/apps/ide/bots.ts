@@ -43,6 +43,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { announcesWork, backendChat, makeToolRunner, runAgentLoop, toolSchemas, type ApprovalAnswer, type ChatFn, type ToolRunnerDeps, type ToolSchema } from "./agent-loop.js";
 import { ATTACHMENT_BODY_LIMIT, AttachmentError, attachedLine, attachmentsSchema, saveAttachments, savedAttachmentsText, type AttachmentInput, type SavedAttachment } from "./attachments.js";
 import { READ_TOOLS, TENTACLE_TOOLS, TOOL_DEFINITIONS, WEB_TOOLS, type IdeStreamEvent, type ToolName } from "./tool-types.js";
@@ -2746,6 +2747,8 @@ export function botComputeChat(
       ctx.sendEvent({ type: "usage", cSats, where, ...(reason ? { reason } : {}), ...(model ? { model } : {}), ...(served ? { served } : {}) });
     },
     ctx.signal,
+    // Prompt cache affinity: one key per bot (its system prompt and tools are the same every run).
+    { cacheKey: promptCacheKey("bit", ctx.bot.id) },
   );
   // A pinned model has nowhere else to go.
   if (compute.policy !== "model") {

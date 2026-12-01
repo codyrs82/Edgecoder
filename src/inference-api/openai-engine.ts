@@ -14,6 +14,12 @@
  * - vLLM reports the served context length (`max_model_len` in /v1/models) and its KV-cache size
  *   (`vllm:cache_config_info` in /metrics), and batches calls (continuous batching, paged
  *   attention), so one agent serves several calls at once.
+ * - Both reuse a prompt prefix they have already computed: vLLM with automatic prefix caching
+ *   (`--enable-prefix-caching`, the default in vLLM's V1 engine; it reports the reused tokens in
+ *   usage.prompt_tokens_details.cached_tokens with `--enable-prompt-tokens-details`), mlx_lm.server
+ *   with its prompt cache. The prefix must be byte-stable between calls (toOpenAiMessages numbers
+ *   tool call ids in order, so the same history always serializes the same way), and the
+ *   coordinator sends a conversation's calls back to the same host (prompt cache affinity).
  * - mlx_lm.server reports neither (its /v1/models lists every MLX model in the Hugging Face cache,
  *   loaded or not), and batches only since mlx-lm 0.28.4 (and only calls without a `seed`), so it
  *   defaults to one slot.
@@ -148,15 +154,37 @@ export async function listEngineModels(engine: OpenAiEngine, timeoutMs = 5_000):
  * metric), or undefined when /metrics does not say (an older vLLM, metrics off, MLX).
  */
 export async function engineKvCacheTokens(engine: OpenAiEngine, timeoutMs = 5_000): Promise<number | undefined> {
-  if (engine.preset !== "vllm") return undefined;
+  return (await engineCacheInfo(engine, timeoutMs)).kvTokens;
+}
+
+/**
+ * vLLM's cache settings from /metrics: the KV-cache size (kvTokensFromMetrics) and whether
+ * automatic prefix caching is on (prefixCachingFromMetrics). Empty when /metrics does not say.
+ */
+export async function engineCacheInfo(engine: OpenAiEngine, timeoutMs = 5_000): Promise<{ kvTokens?: number; prefixCaching?: boolean }> {
+  if (engine.preset !== "vllm") return {};
   try {
     const res = await request(`${engine.url}/metrics`, { method: "GET", headers: headers(engine), headersTimeout: timeoutMs, bodyTimeout: timeoutMs });
     const text = await res.body.text();
-    if (res.statusCode < 200 || res.statusCode >= 300) return undefined;
-    return kvTokensFromMetrics(text);
+    if (res.statusCode < 200 || res.statusCode >= 300) return {};
+    const kvTokens = kvTokensFromMetrics(text);
+    const prefixCaching = prefixCachingFromMetrics(text);
+    return { ...(kvTokens !== undefined ? { kvTokens } : {}), ...(prefixCaching !== undefined ? { prefixCaching } : {}) };
   } catch {
-    return undefined;
+    return {};
   }
+}
+
+/**
+ * Whether vLLM runs with automatic prefix caching (`enable_prefix_caching` on the
+ * `vllm:cache_config_info` metric): a conversation's next call then reuses its prompt prefix.
+ * Undefined when the metric does not say.
+ */
+export function prefixCachingFromMetrics(text: string): boolean | undefined {
+  const line = text.split("\n").find((l) => l.startsWith("vllm:cache_config_info{"));
+  const v = line ? /[{,]enable_prefix_caching="([^"]*)"/.exec(line)?.[1] : undefined;
+  if (v === undefined) return undefined;
+  return /^(true|1)$/i.test(v);
 }
 
 /** Parse num_gpu_blocks × block_size out of vLLM's Prometheus text. */
@@ -218,7 +246,7 @@ export interface EngineChatRequest {
 
 type SseChunk = {
   choices?: Array<{ delta?: { content?: string | null; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number | null } | null } | null;
   error?: unknown;
   message?: unknown;
 };
@@ -253,7 +281,7 @@ export async function* openAiEngineChat(engine: OpenAiEngine, req: EngineChatReq
 
   const calls = new Map<number, { name: string; args: string }>();
   let finish: string | undefined;
-  let usage: { promptTokens?: number; outputTokens?: number } = {};
+  let usage: { promptTokens?: number; outputTokens?: number; promptCacheTokens?: number } = {};
   let firstAt: number | undefined;
   let buf = "";
   let ended = false;
@@ -291,7 +319,10 @@ export async function* openAiEngineChat(engine: OpenAiEngine, req: EngineChatReq
     if (chunk.usage) {
       usage = {
         ...(typeof chunk.usage.prompt_tokens === "number" ? { promptTokens: chunk.usage.prompt_tokens } : {}),
-        ...(typeof chunk.usage.completion_tokens === "number" ? { outputTokens: chunk.usage.completion_tokens } : {})
+        ...(typeof chunk.usage.completion_tokens === "number" ? { outputTokens: chunk.usage.completion_tokens } : {}),
+        // Prefix caching (vLLM's automatic prefix caching, with --enable-prompt-tokens-details): how
+        // much of the prompt came from the cache. Measured for prompt cache affinity, never priced.
+        ...(typeof chunk.usage.prompt_tokens_details?.cached_tokens === "number" && chunk.usage.prompt_tokens_details.cached_tokens >= 0 ? { promptCacheTokens: chunk.usage.prompt_tokens_details.cached_tokens } : {})
       };
     }
   };

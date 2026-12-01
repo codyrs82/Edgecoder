@@ -34,6 +34,7 @@ import {
   CLOUD_SESSIONS_AGENT_ID, MAX_CLOUD_SESSIONS, cloudMode, cloudStartText, codeBlock, continuingText, handbackText, projectRepo, workBranchFor, type CodeBlock, CODE_BLOCK_TEXT, utcDay,
 } from "./logic.js";
 import type { CloudSession } from "../cloud-failover/logic.js";
+import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { WorkspaceManager } from "./manager.js";
 import type { WorkspaceRow } from "./store.js";
 
@@ -519,6 +520,7 @@ export class CodeFailover {
       };
       const backend = opened2.backend;
       outcome = await runCloudTurn({
+        cacheKey: promptCacheKey("cloud-session", `${userId}:${key}`),
         history,
         mode: cloudMode(lease.mode),
         fullAccess: lease.mode === "full",

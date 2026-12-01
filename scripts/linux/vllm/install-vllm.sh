@@ -66,7 +66,7 @@ case "$profile" in
   a16x2)
     model="${model:-QuantTrio/Qwen3-Coder-30B-A3B-Instruct-AWQ}"
     gpus="${gpus:-0,1}"
-    args="${args:---tensor-parallel-size 2 --max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 8 --max-num-batched-tokens 4096 --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
+    args="${args:---tensor-parallel-size 2 --max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 8 --max-num-batched-tokens 4096 --enable-prefix-caching --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
     slots=2
     ;;
   a100-80)
@@ -74,7 +74,7 @@ case "$profile" in
     # 0.92 x 80 = 73.6 GB - 31 - ~4 (activations, CUDA graphs) = ~38 GB KV, ~400K tokens.
     model="${model:-Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8}"
     gpus="${gpus:-0}"
-    args="${args:---max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 32 --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
+    args="${args:---max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 32 --enable-prefix-caching --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
     slots=12
     ;;
   a100-40)
@@ -82,7 +82,7 @@ case "$profile" in
     # 0.92 x 40 = 36.8 GB - 17 - ~3 = ~17 GB KV at 96 KiB/token, ~170K tokens: 2.6 full 64K calls.
     model="${model:-QuantTrio/Qwen3-Coder-30B-A3B-Instruct-AWQ}"
     gpus="${gpus:-0}"
-    args="${args:---max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 8 --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
+    args="${args:---max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 8 --enable-prefix-caching --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
     slots=4
     ;;
   gpu-48gb)
@@ -90,7 +90,7 @@ case "$profile" in
     # 0.92 x 45-48 = 41-44 GB - 17 - ~3 = ~21-24 GB KV, ~215-245K tokens: 3.3-3.7 full 64K calls.
     model="${model:-QuantTrio/Qwen3-Coder-30B-A3B-Instruct-AWQ}"
     gpus="${gpus:-0}"
-    args="${args:---max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 12 --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
+    args="${args:---max-model-len 65536 --gpu-memory-utilization 0.92 --max-num-seqs 12 --enable-prefix-caching --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
     slots=6
     ;;
   gpu-24gb)
@@ -99,7 +99,7 @@ case "$profile" in
     # one call at a time (a second short one fits).
     model="${model:-QuantTrio/Qwen3-Coder-30B-A3B-Instruct-AWQ}"
     gpus="${gpus:-0}"
-    args="${args:---max-model-len 16384 --gpu-memory-utilization 0.95 --max-num-seqs 2 --max-num-batched-tokens 2048 --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
+    args="${args:---max-model-len 16384 --gpu-memory-utilization 0.95 --max-num-seqs 2 --max-num-batched-tokens 2048 --enable-prefix-caching --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser qwen3_xml}"
     slots=1
     ;;
   "")

@@ -124,7 +124,8 @@ export function hostedBackend(cfg: HostedConfig, model: string): ChatBackend {
           ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
           ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
           // model "auto": the job hints for the coordinator's best-fit routing (tentacles send them).
-          ...(req.hints && Object.keys(req.hints).length ? { edgecoder: req.hints } : {}),
+          // A prompt cache key goes as the session id: the hosted endpoint makes its own key from it.
+          ...((req.hints && Object.keys(req.hints).length) || req.cacheKey ? { edgecoder: { ...req.hints, ...(req.cacheKey ? { sessionId: req.cacheKey } : {}) } } : {}),
         }),
         headersTimeout: 120_000,
         bodyTimeout: 300_000,

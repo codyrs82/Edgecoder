@@ -14,7 +14,7 @@
 import { catalogEntryForTag } from "../model/catalog.js";
 import { catalogTagForEngineModel } from "../model/engine-models.js";
 import { paramsB } from "../inference-api/auto-route.js";
-import { ENGINE_PRESETS, engineKvCacheTokens, listEngineModels, type OpenAiEngine, type OpenAiEnginePreset } from "../inference-api/openai-engine.js";
+import { ENGINE_PRESETS, engineCacheInfo, listEngineModels, type OpenAiEngine, type OpenAiEnginePreset } from "../inference-api/openai-engine.js";
 import { servedContextWindow } from "./parallelism.js";
 
 /** Largest context window an agent reports (AGENT_CONTEXT_WINDOW's bound). */
@@ -38,6 +38,8 @@ export interface EngineStatus {
   model?: Required<Pick<EngineServedModel, "id" | "tag">> & { maxModelLen?: number };
   /** vLLM KV-cache size in tokens. */
   kvCacheTokens?: number;
+  /** vLLM automatic prefix caching (prompt cache affinity needs it on); undefined when /metrics does not say. */
+  prefixCaching?: boolean;
   /** Why it is not ok, for the log (and the operator). */
   problem?: string;
 }
@@ -69,8 +71,9 @@ export async function probeEngine(engine: OpenAiEngine & { model?: string }, ali
     pick = served.find((m) => m.tag);
     if (!pick) return { ...base, ok: false, problem: `${label} serves ${served.map((m) => m.id).slice(0, 5).join(", ")}, none of them a catalog model; set ENGINE_MODEL_ALIASES="<served id>=<catalog tag>"` };
   }
-  const kvCacheTokens = await engineKvCacheTokens(engine, timeoutMs);
-  return { ...base, ok: true, model: { id: pick.id, tag: pick.tag as string, ...(pick.maxModelLen ? { maxModelLen: pick.maxModelLen } : {}) }, ...(kvCacheTokens ? { kvCacheTokens } : {}) };
+  const cache = await engineCacheInfo(engine, timeoutMs);
+  const kvCacheTokens = cache.kvTokens;
+  return { ...base, ok: true, model: { id: pick.id, tag: pick.tag as string, ...(pick.maxModelLen ? { maxModelLen: pick.maxModelLen } : {}) }, ...(kvCacheTokens ? { kvCacheTokens } : {}), ...(cache.prefixCaching !== undefined ? { prefixCaching: cache.prefixCaching } : {}) };
 }
 
 /**

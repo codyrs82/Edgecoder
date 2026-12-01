@@ -16,7 +16,9 @@ import { catalogEntryForTag } from "../../../model/catalog.js";
 import { paramsB } from "../../../inference-api/auto-route.js";
 import { contextNeeded } from "../../../inference-api/ollama.js";
 import type { ChatMessage } from "../../../inference-api/types.js";
-import { agentContextWindow, agentLoadReport, claimCandidates, freeModelSlots, preferAgent, preferenceOf, releasePreference, setClaimAdmission, setRefusalReplacement } from "../dispatch.js";
+import { agentContextWindow, agentLoadReport, claimCandidates, claimReadiness, claimRule, freeModelSlots, modelWarmOn, preferAgent, preferenceOf, releasePreference, setClaimAdmission, setRefusalReplacement } from "../dispatch.js";
+import { promptCacheAffinity, type AffinityReason, type HostCheck } from "../prompt-cache-affinity.js";
+import { PROMPT_CACHE_KEY_RE } from "../../../common/prompt-cache-key.js";
 import { powerRefuses } from "../power-limits.js";
 import { agentUnavailable, circuitBlocks, circuitOpen, circuitState, memoryAdmits, modelLoadedOn, onCircuitTrip, setCircuitSlotsLookup } from "../memory-admission.js";
 import { AUTO_MODEL_ID } from "../../../inference-api/auto-route.js";
@@ -880,7 +882,31 @@ const inferenceSubmitSchema = z.object({
   clientRegion: z.string().max(40).optional(),
   /** The portal's latency-aware coordinator choice (common/coordinator-choice.ts); kept only from the portal. */
   coordinatorChoice: z.record(z.string(), z.unknown()).optional(),
+  /**
+   * Prompt cache affinity (prompt-cache-affinity.ts): a stable, opaque key per conversation (an HMAC
+   * of its id, src/common/prompt-cache-key.ts), so its next call can go to the host holding its prefix.
+   */
+  cacheKey: z.string().regex(PROMPT_CACHE_KEY_RE).optional(),
 });
+
+/**
+ * Prompt cache affinity: the key's previous host, as the decision needs it for this call. It must be
+ * a host this call may go to (claimRule; for "My machines" one of the requester's), have the model
+ * warm, could claim it now (claimReadiness) and be running few other model calls.
+ */
+function affinityHostCheck(agentId: string, subtask: Subtask, slowAgents: string[], ownHolders: string[] | undefined, nowMs = Date.now()): HostCheck {
+  const cap = agentCapabilities.get(agentId);
+  const model = subtask.requestedModel ?? "";
+  const holdsModel = !!cap && !activeBlacklistRecord(agentId) && (ownHolders ? ownHolders.includes(agentId) : agentHasModel(cap, model)) && claimRule(agentId, cap, undefined, nowMs)(subtask);
+  return {
+    holdsModel,
+    warm: holdsModel && modelWarmOn(agentId, model, nowMs),
+    ready: holdsModel && claimReadiness(agentId, subtask, nowMs) === "ready",
+    activeCalls: queue.activeClaims().get(agentId)?.inference ?? 0,
+    slow: slowAgents.includes(agentId),
+  };
+}
+setInterval(() => promptCacheAffinity.prune(), 60_000).unref?.();
 
 /** The class a named call is placed in (as resolveRequestedClass does for a class name), for locality and redirects. */
 function namedClass(requested: string): ComputeClassId | "any" {
@@ -1377,6 +1403,9 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     if (body.model === AUTO_MODEL_ID) {
       if (body.reservationId || body.target === "mine") return reply.code(400).send({ error: "auto_network_only", detail: "model auto routes network calls; name a model for your own machines or a reservation" });
       const hints = cleanHints(body.routing);
+      // Prompt cache affinity: the conversation's key is its session for best fit's own affinity
+      // (the last turn's machine is kept while waiting for it beats re-reading the prompt elsewhere).
+      if (body.cacheKey && promptCacheAffinity.config.enabled) hints.sessionId = `ck:${body.cacheKey}`;
       const job = describeJob({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens: body.maxTokens }, hints, complexityWeights);
       // Run 9: the completion check judges the reply the call is expected to write (the median of
       // recent calls of its job type, else the descriptor's estimate; capped by max_tokens), not its
@@ -1651,6 +1680,16 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
         ...(reservationId ? { reservationId } : {}),
       },
     }, routed || slowAgents.length ? { ...(routed ? { excludeAccounts: [accountId] } : {}), ...(slowAgents.length ? { excludeAgents: slowAgents } : {}) } : undefined);
+    // Prompt cache affinity (prompt-cache-affinity.ts): a named call is held for the host that served
+    // its conversation's last call when that host could take it now; Auto's best fit decided above.
+    let affinity: { agentId?: string; previous?: string; reason: AffinityReason } | undefined;
+    if (body.cacheKey) {
+      const previous = promptCacheAffinity.memo(body.cacheKey)?.agentId;
+      affinity = routed ? { reason: "auto", ...(previous ? { previous } : {}) }
+        : reservationId ? { reason: "pinned", ...(previous ? { previous } : {}) }
+        : promptCacheAffinity.decide(body.cacheKey, body.model, (id) => affinityHostCheck(id, subtask, slowAgents, onlyAccountId ? ownHolders : undefined));
+      promptCacheAffinity.begin(subtask.id, body.cacheKey, body.model, affinity);
+    }
     if (routed) {
       // Run 9: judged on its expected reply from here on (claim time, the waiting sweep, re-placement).
       noteJudgedOutput(subtask.id, routed.job.job, routed.judgedOutput);
@@ -1668,15 +1707,22 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
         // coordinator choice when it placed the call. Hosted CLI calls without a choice are logged too.
         recordPlacement(body.taskId, subtask.id, { model: body.model, computeClass: taskClass === "any" ? null : taskClass }, portalChoice);
       }
+      // The conversation's last host has its prompt cached: held for it (the same hold and refusal
+      // re-placement as locality), else locality as before.
+      if (affinity?.agentId) {
+        preferAgent(subtask.id, affinity.agentId, promptCacheAffinity.config.holdMs, undefined, { untilPullMs: LOCALITY_PULL_HOLD_MS });
+        namedPlacements.set(subtask.id, affinity.agentId);
+        if (clientRegion) namedClientRegions.set(subtask.id, clientRegion);
+      }
       // #526: a named network call goes first to the free holder nearest the buyer (locality.ts).
-      const near = billed ? nearestFreeHolder(freeLocalHolders(body.model, taskClass, needTokens, undefined, body.timeoutMs).filter((h) => !slowAgents.includes(h.agentId)), clientRegion, body.model) : undefined;
+      const near = billed && !affinity?.agentId ? nearestFreeHolder(freeLocalHolders(body.model, taskClass, needTokens, undefined, body.timeoutMs).filter((h) => !slowAgents.includes(h.agentId)), clientRegion, body.model) : undefined;
       if (near) {
         preferAgent(subtask.id, near.agentId, LOCALITY_PREFER_MS, undefined, { untilPullMs: LOCALITY_PULL_HOLD_MS });
         namedPlacements.set(subtask.id, near.agentId);
         if (clientRegion) namedClientRegions.set(subtask.id, clientRegion);
       }
     }
-    if (onlyAccountId && !reservationId && !hasPortalServiceToken((req as any).headers ?? {})) {
+    if (onlyAccountId && !reservationId && !affinity?.agentId && !hasPortalServiceToken((req as any).headers ?? {})) {
       // "My machines" from the desktop app: a soft preference for the requester's own machine on the
       // same local network (same public address), so the reply comes from the nearest one. Any own
       // machine may still take it once the preference lapses (src/swarm/lan-proximity.ts).
@@ -1697,7 +1743,7 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     const startupBound = holders.length === 0 && inStartupGrace();
     armClaimDeadline(body.taskId, subtask.id, startupBound ? startupClaimBoundMs() : INFERENCE_CLAIM_TIMEOUT_MS);
     armClaimDecision(body.taskId, subtask.id, false, !startupBound && !routed && billed ? INFERENCE_CLAIM_DECISION_MS : 0, { redirected: body.redirected, receivedAtMs });
-    app.log.info({ taskId: body.taskId, subtaskId: subtask.id, model: body.model, computeClass: taskClass, reserveMsat: reserve, ...(sized ? { reserveTokenMsat: sized.tokenMsat, reserveFloorMsat: sized.floorMsat, reserveCappedByMaxCSats: sized.capped } : {}), ...(overflowMsat > (sized?.reserveMsat ?? 0) ? { reserveCloudOverflowMsat: overflowMsat } : {}), holders: holders.length, ...(body.redirected ? { redirected: true } : {}) }, "inference_submitted");
+    app.log.info({ taskId: body.taskId, subtaskId: subtask.id, model: body.model, computeClass: taskClass, ...(affinity ? { promptCache: affinity.reason } : {}), reserveMsat: reserve, ...(sized ? { reserveTokenMsat: sized.tokenMsat, reserveFloorMsat: sized.floorMsat, reserveCappedByMaxCSats: sized.capped } : {}), ...(overflowMsat > (sized?.reserveMsat ?? 0) ? { reserveCloudOverflowMsat: overflowMsat } : {}), holders: holders.length, ...(body.redirected ? { redirected: true } : {}) }, "inference_submitted");
     return reply.send({ taskId: body.taskId, subtaskId: subtask.id, model: body.model, reservedCSats: msatToCSats(reserve), billing: reservationId ? "reservation" : onlyAccountId ? "own_machine" : "per_second", ...(routed ? { routing: routed.summary } : {}) });
   });
 
@@ -1715,6 +1761,9 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
         // Of promptTokens, those a cloud model's provider served from its prompt cache: priced at the
         // cheaper cached-input rate (economy/cloud-pricing.ts). Only ever lowers the price; kept ≤ promptTokens.
         cachedPromptTokens: z.number().int().min(0).max(10_000_000).optional(),
+        // Of promptTokens, those the host's engine reused from its prefix cache (vLLM's cached_tokens):
+        // measured only (prompt cache affinity stats), never priced.
+        promptCacheTokens: z.number().int().min(0).max(10_000_000).optional(),
         // The agent's model-load time for this call: left out of the power floor (job-pricing.ts). Only
         // the agent is paid by the floor, so reporting more than it spent only lowers its own pay.
         loadMs: z.number().min(0).max(INFERENCE_MAX_TIMEOUT_MS).optional(),
@@ -1784,6 +1833,12 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
         if (body.promptMs !== undefined) b.promptMs = Math.round(body.promptMs);
         if (body.genMs !== undefined) b.genMs = Math.round(body.genMs);
         b.finishReason = replyFinishReason(body, maxTokensOf(claim.subtask.input));
+      }
+      // Prompt cache affinity: this agent now holds the conversation's prefix; the call is measured.
+      if (!body.error) {
+        const cachedTokens = body.promptCacheTokens ?? body.cachedPromptTokens;
+        const m = promptCacheAffinity.served(body.subtaskId, verified.agentId, claim.subtask.requestedModel, { ...(body.promptTokens !== undefined ? { promptTokens: body.promptTokens } : {}), ...(body.promptMs !== undefined ? { promptMs: Math.round(body.promptMs) } : {}), ...(cachedTokens !== undefined ? { cachedTokens } : {}) });
+        if (m) coordinatorApp.log.info({ taskId: claim.subtask.taskId, subtaskId: body.subtaskId, model: claim.subtask.requestedModel, agentId: verified.agentId, hit: m.hit, repeat: m.repeat, reason: m.reason, promptTokens: m.promptTokens ?? null, promptMs: m.promptMs ?? null, cachedTokens: m.cachedTokens ?? null }, "prompt_cache_call");
       }
     }
     // The requester cancelled (inference-cancel.ts): the agent should stop and report what it produced.
