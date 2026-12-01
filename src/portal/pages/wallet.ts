@@ -569,13 +569,11 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
       // The method switch belongs to choosing how to pay, not to a payment in progress.
       $("fundMethods").hidden = !(id === "stepAmount" || id === "stepOnchain" || id === "stepZcash");
       $("fundTitle").textContent = id === "stepOnchain" ? "Fund with Bitcoin" : id === "stepZcash" ? "Fund with Zcash" : "Buy cSats";
-      const btc = id === "stepOnchain";
-      const zec = id === "stepZcash";
+      const btc = id === "stepOnchain", zec = id === "stepZcash";
       $("fundLnBtn").classList.toggle("active", !btc && !zec); $("fundLnBtn").setAttribute("aria-pressed", btc || zec ? "false" : "true");
       $("fundBtcBtn").classList.toggle("active", btc); $("fundBtcBtn").setAttribute("aria-pressed", btc ? "true" : "false");
       $("fundZecBtn").classList.toggle("active", zec); $("fundZecBtn").setAttribute("aria-pressed", zec ? "true" : "false");
-      if (!zec) stopZecPolling();
-      if (!btc) stopOnchainPolling();
+      if (!zec) stopZecPolling(); if (!btc) stopOnchainPolling();
     }
     function stopPolling() { clearInterval(state.poll); clearInterval(state.tick); state.poll = null; state.tick = null; }
     function topupError(text) { const e = $("topupError"); e.textContent = text || ""; e.classList.toggle("hidden", !text); }
