@@ -365,6 +365,20 @@ export function perksOf(catalog: PlanCatalog, tier: PlanTier): PlanPerks {
   return { tier, cloudSessionsAtOnce: s.cloudSessionsAtOnce, dailyCloudCapCSats: s.dailyCloudCapCSats, workspaceMsPerMonth: Math.round(s.workspaceHoursPerMonth * 3_600_000), bits: s.bits, priority: s.priority };
 }
 
+/**
+ * This month of the term's allowance (cSats granted for it, upgrades included) and when the month
+ * ends; null outside a running term. Spends take the oldest plan cSats first, so what is used of
+ * this month's allowance is `monthCSats - planCSats` once last month's rollover is gone.
+ */
+export function monthAllowance(term: PlanTerm | null, nowMs: number): { monthCSats: number; monthEndMs: number } | null {
+  if (!term || nowMs < term.startMs || nowMs >= term.endMs) return null;
+  let m = 0;
+  while (addMonths(term.startMs, m + 1) <= nowMs) m++;
+  let monthCSats = 0;
+  for (const f of term.fundings) for (const g of f.grants) if (g.m === m && f.granted.includes(m)) monthCSats += g.paid + g.bonus;
+  return { monthCSats, monthEndMs: Math.min(addMonths(term.startMs, m + 1), term.endMs) };
+}
+
 /** Grants of a term due at `nowMs` and not yet on the ledger: [funding, grant, expiresAtMs]. */
 export function dueGrants(term: PlanTerm, nowMs: number): Array<{ funding: PlanFunding; grant: PlanGrant; expiresAtMs: number }> {
   const out: Array<{ funding: PlanFunding; grant: PlanGrant; expiresAtMs: number }> = [];

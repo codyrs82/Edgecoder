@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activityList, categoryLabel, chatSpendFields, groupByOrigin, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle,
-  originName, planCoverage, usagePeriodStart, type ActivityItem,
+  originName, parsePlanState, planCard, planCoverage, usagePeriodStart, type ActivityItem,
 } from "../src/lib/wallet-activity";
 
 const call = (over: Partial<ActivityItem> = {}): ActivityItem => ({
@@ -107,5 +107,43 @@ describe("chat turn fields", () => {
     expect(chatSpendFields("BTIG proposal", true)).toEqual({ chatEncrypted: true });
     expect(chatSpendFields("New chat", false)).toEqual({});
     expect(chatSpendFields("x".repeat(200), false).chatTitle).toHaveLength(80);
+  });
+});
+
+describe("Plan card (docs/plans-design.md step 5)", () => {
+  const END = Date.UTC(2026, 11, 31);
+  const api = {
+    enabled: true,
+    current: { tier: "pro", label: "Pro", cycle: "monthly", termEndMs: END, inGrace: false, graceEndsMs: null, autoRenew: true, pendingChange: null, next: null },
+    allowance: { planCSats: 30_000, boughtCSats: 5, nextPlanExpiry: null, monthCSats: 35_372, monthEndMs: END },
+    notice: null,
+  };
+  it("reads the Plans API answer, tolerating older portals", () => {
+    const p = parsePlanState(api)!;
+    expect(p).toMatchObject({ enabled: true, tier: "pro", label: "Pro", cycle: "monthly", termEndMs: END, autoRenew: true, allowance: { planCSats: 30_000, monthCSats: 35_372, monthEndMs: END } });
+    expect(parsePlanState({ current: { tier: "free", termEndMs: null } })).toMatchObject({ tier: "free", cycle: null, allowance: null, autoRenew: false });
+    expect(parsePlanState({})).toBeNull();
+    expect(parsePlanState(null)).toBeNull();
+  });
+  it("tier, cycle, renewal date, auto-renew, allowance used and left", () => {
+    const c = planCard(parsePlanState(api)!);
+    expect(c.title).toBe("Pro · monthly");
+    expect(c.dateLine).toBe("Renews on 2026-12-31");
+    expect(c.autoRenew).toBe(true);
+    expect(c.allowance).toMatchObject({ usedCSats: 5_372, leftCSats: 30_000, monthCSats: 35_372, resetsOn: "2026-12-31" });
+  });
+  it("rollover is spent first, so this month's allowance is untouched while it lasts", () => {
+    const c = planCard(parsePlanState({ ...api, allowance: { ...api.allowance, planCSats: 50_000 } })!);
+    expect(c.allowance).toMatchObject({ usedCSats: 0, leftCSats: 35_372 });
+  });
+  it("ends without auto-renew, grace, a change at the renewal, Free", () => {
+    const off = parsePlanState({ ...api, current: { ...api.current, autoRenew: false, cycle: "annual" } })!;
+    expect(planCard(off)).toMatchObject({ title: "Pro · annual", dateLine: "Ends on 2026-12-31", autoRenew: false });
+    const grace = parsePlanState({ ...api, current: { ...api.current, inGrace: true, graceEndsMs: Date.UTC(2027, 0, 3) } })!;
+    expect(planCard(grace).dateLine).toBe("Ended; renew by 2027-01-03");
+    const change = parsePlanState({ ...api, current: { ...api.current, pendingChange: { tier: "free", cycle: "monthly" } } })!;
+    expect(planCard(change)).toMatchObject({ dateLine: "Ends on 2026-12-31", changeLine: "Changes to Free at the renewal" });
+    const free = planCard(parsePlanState({ enabled: true, current: { tier: "free", label: "Free", termEndMs: null }, allowance: { planCSats: 0 } })!);
+    expect(free).toEqual({ title: "Free", dateLine: null, autoRenew: null, allowance: null, changeLine: null });
   });
 });

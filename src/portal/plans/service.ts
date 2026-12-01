@@ -17,6 +17,7 @@ import {
   dueGrants,
   effectiveTier,
   emptyPlanState,
+  monthAllowance,
   monthlyAllowance,
   newTerm,
   parsePlanState,
@@ -141,7 +142,7 @@ export class PlanService {
         pendingChange: state.pendingChange,
         perks: perksOf(this.d.catalog, tier),
       },
-      allowance: acct ? { planCSats: acct.planCSats ?? null, boughtCSats: acct.boughtCSats ?? null, nextPlanExpiry: acct.nextPlanExpiry ?? null } : null,
+      allowance: acct ? { planCSats: acct.planCSats ?? null, boughtCSats: acct.boughtCSats ?? null, nextPlanExpiry: acct.nextPlanExpiry ?? null, ...(tier !== "free" ? monthAllowance(term, nowMs) : null) } : null,
       notice: planNotice(this.d.catalog, state, nowMs),
       pending: state.purchases.filter((p) => nowMs < p.expiresAtMs).map((p) => ({ intentId: p.intentId, kind: p.kind, tier: p.tier, cycle: p.cycle, usd: p.usd, sats: p.sats, invoice: p.invoice, expiresAtMs: p.expiresAtMs })),
     };

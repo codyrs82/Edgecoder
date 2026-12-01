@@ -8,6 +8,7 @@ import {
   emptyPlanState,
   fundGrants,
   maxAllowanceRatio,
+  monthAllowance,
   monthlyAllowance,
   newTerm,
   perksOf,
@@ -77,6 +78,17 @@ describe("terms and grants", () => {
     expect(dueGrants(t, addMonths(T0, 3) + 1).map((d) => d.grant.m)).toEqual([2, 3]);
     t.fundings[0].granted = [2, 3];
     expect(dueGrants(t, addMonths(T0, 3) + 1)).toEqual([]);
+  });
+  it("monthAllowance: this month's granted cSats and when the month ends; null outside the term", () => {
+    const sats = usdToSats(200, BTC);
+    const t = newTerm(CAT, { tier: "pro", cycle: "annual", startMs: T0, funding: { id: "i3", kind: "invoice", paidSats: sats }, allowances: termAllowances(CAT, "pro", "annual", BTC) });
+    expect(monthAllowance(t, T0)).toEqual({ monthCSats: 0, monthEndMs: addMonths(T0, 1) });
+    t.fundings[0].granted = [0, 1];
+    expect(monthAllowance(t, T0 + DAY)).toEqual({ monthCSats: monthlyAllowance(CAT, "pro", BTC), monthEndMs: addMonths(T0, 1) });
+    expect(monthAllowance(t, addMonths(T0, 1))).toEqual({ monthCSats: monthlyAllowance(CAT, "pro", BTC), monthEndMs: addMonths(T0, 2) });
+    expect(monthAllowance(t, addMonths(T0, 2))?.monthCSats).toBe(0);
+    expect(monthAllowance(t, t.endMs)).toBeNull();
+    expect(monthAllowance(null, T0)).toBeNull();
   });
   it("fundGrants scales allowances down to what a funding may buy", () => {
     const g = fundGrants(100, [{ m: 0, cSats: 200 }], 1.05);

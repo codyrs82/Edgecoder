@@ -217,7 +217,12 @@ What the app does (`Core/PurchasePolicy.swift`, Info.plist `EdgeCoderPurchaseMod
 | `in-app-lightning` | Debug only | The in-app Lightning invoice flow. Not for App Store builds. |
 
 Recommendation: ship `none` for the first TestFlight; move to `link-out-us` once the owner has confirmed the
-current 3.1.1(a) text. Offering cSats through In-App Purchase is the only way to sell inside the app everywhere,
+current 3.1.1(a) text.
+
+Plans (docs/plans-design.md "iPhone") are never sold in the app. The Wallet shows the account's plan, this
+month's allowance and the renewal date; its "Plans on edgecoder.io" link follows `PlansWebLink` (Info.plist
+`EdgeCoderPlansWebLink`, build setting `EDGECODER_PLANS_WEB_LINK`): `beta` (default: Debug, Xcode and TestFlight
+installs only), `off`, `link-out-us` (also App Store installs on the US storefront) or `on`. Offering cSats through In-App Purchase is the only way to sell inside the app everywhere,
 at Apple's commission.
 
 Two further review risks to address in the review notes:

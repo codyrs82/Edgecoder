@@ -44,6 +44,39 @@ enum HostEarningsPolicy {
     }
 }
 
+/// Whether the Wallet's Plan card links to the web Plans page (docs/plans-design.md "iPhone"). The app
+/// never sells plans; the link is the only call to action, and App Store builds hide it unless allowed.
+///
+/// Set by the `EdgeCoderPlansWebLink` Info.plist key (build setting EDGECODER_PLANS_WEB_LINK):
+/// - `beta` (the default): Debug, Xcode and TestFlight installs show it; App Store installs don't.
+/// - `off`: never shown.
+/// - `link-out-us`: as `beta`, and App Store installs on the United States storefront show it too.
+/// - `on`: always shown (builds that aren't distributed through the App Store).
+enum PlansWebLink: String {
+    case beta
+    case off
+    case linkOutUS = "link-out-us"
+    case on
+
+    static var configured: PlansWebLink {
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "EdgeCoderPlansWebLink") as? String)?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        return PlansWebLink(rawValue: raw) ?? .beta
+    }
+
+    /// Whether to show the link: `isBeta` is Debug / Xcode / TestFlight (BetaBuild), the storefront ISO alpha-3.
+    static func allowed(_ mode: PlansWebLink, isBeta: Bool, storefrontCountry: String?) -> Bool {
+        switch mode {
+        case .off: return false
+        case .on: return true
+        case .beta: return isBeta
+        case .linkOutUS: return isBeta || storefrontCountry == "USA"
+        }
+    }
+
+    /// The web Plans page (src/portal/pages/plans.ts).
+    static var url: URL { APIClient.shared.config.portalBaseURL.appending(path: "/portal/settings/plans") }
+}
+
 @MainActor
 final class PurchasePolicy: ObservableObject {
     static let shared = PurchasePolicy()

@@ -105,7 +105,7 @@ describe("PlanService", () => {
     expect(seed.grants).toHaveLength(1);
     expect(await svc.perks("u1")).toMatchObject({ tier: "pro", cloudSessionsAtOnce: 2, dailyCloudCapCSats: 2_000, bits: 40 });
     const view = await svc.view("u1");
-    expect(view).toMatchObject({ enabled: true, current: { tier: "pro", cycle: "monthly", termEndMs: addMonths(T0, 1) }, allowance: { planCSats: 10 } });
+    expect(view).toMatchObject({ enabled: true, current: { tier: "pro", cycle: "monthly", termEndMs: addMonths(T0, 1) }, allowance: { planCSats: 10, monthCSats: monthlyAllowance(CAT, "pro", BTC), monthEndMs: addMonths(T0, 1) } });
   });
 
   it("annual: one invoice for 10 months; allowances granted month by month", async () => {

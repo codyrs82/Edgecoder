@@ -1,5 +1,6 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import StoreKit
 import SwiftUI
 import UIKit
 
@@ -60,6 +61,8 @@ struct WalletView: View {
     // Usage (GET /portal/api/wallet/spend) and the plan's period (GET /portal/api/plans)
     @State private var spend: WalletSpend?
     @State private var plan: WalletPlanState?
+    /// The Plan card's link to the web Plans page (PlansWebLink: hidden on App Store installs by default).
+    @State private var showPlansLink = false
     @State private var usagePeriod: UsagePeriod = .current
     // Activity
     @State private var expanded: Set<String> = []
@@ -802,20 +805,49 @@ struct WalletView: View {
         return c.tier != "free" && c.termEndMs != nil
     }
 
-    /// The plan's cSats left and what they cover per class at current prices (a plan has one allowance, not per-class budgets).
+    /// The account's plan (docs/plans-design.md "iPhone"): tier, renewal date, this month's allowance and
+    /// what the plan cSats left cover. Plans are bought on the web, never in the app.
     @ViewBuilder private var planBudgetCard: some View {
-        if let planC = overview?.planCSats, planC > 0 {
+        let info = WalletPlanCard.make(plan)
+        let planC = overview?.planCSats ?? 0
+        if info != nil || planC > 0 {
             card {
-                Text("Plan budget").font(.headline).foregroundColor(Theme.textPrimary)
-                row("Left this month", "\(WalletFormat.num(planC)) cSats", bold: true)
-                Text("What that covers at current prices").font(.footnote).foregroundColor(Theme.textSecondary)
-                ForEach(["cpu", "gpu", "apple", "gpu.dc"], id: \.self) { key in
-                    if let h = WalletActivity.hours(planC, cSatsPerSecond: overview?.classes[key]?.cSatsPerSecondBaseTier) {
-                        row(WalletActivity.classLabel(key) ?? key, WalletActivity.hoursText(h))
+                Text(info.map { "Plan: \($0.title)" } ?? "Plan budget").font(.headline).foregroundColor(Theme.textPrimary)
+                if let line = info?.dateLine {
+                    Text(info?.autoRenew.map { "\(line) · Auto-renew \($0 ? "on" : "off")" } ?? line)
+                        .font(.footnote).foregroundColor(Theme.textSecondary)
+                }
+                if let change = info?.changeLine {
+                    Text(change).font(.footnote).foregroundColor(Theme.textSecondary)
+                }
+                if let m = info?.month {
+                    ProgressView(value: min(1, m.usedShare))
+                        .tint(Theme.accent)
+                        .accessibilityLabel("Allowance used this month")
+                        .accessibilityValue("\(WalletFormat.num(m.usedCSats, digits: 0)) of \(WalletFormat.num(m.monthCSats, digits: 0)) cSats")
+                    row("Used this month", "\(WalletFormat.num(m.usedCSats, digits: 0)) cSats")
+                    row("Left this month", "\(WalletFormat.num(m.leftCSats, digits: 0)) of \(WalletFormat.num(m.monthCSats, digits: 0)) cSats", sub: m.resetsOn.map { "Next allowance \($0)" }, bold: true)
+                } else if planC > 0 {
+                    row("Left this month", "\(WalletFormat.num(planC)) cSats", bold: true)
+                }
+                if planC > 0 {
+                    Text("What the plan cSats left cover at current prices").font(.footnote).foregroundColor(Theme.textSecondary)
+                    ForEach(["cpu", "gpu", "apple", "gpu.dc"], id: \.self) { key in
+                        if let h = WalletActivity.hours(planC, cSatsPerSecond: overview?.classes[key]?.cSatsPerSecondBaseTier) {
+                            row(WalletActivity.classLabel(key) ?? key, WalletActivity.hoursText(h))
+                        }
+                    }
+                    if let perHour = overview?.workspaceCSatsPerHour, perHour > 0 {
+                        row("Cloud workspace", WalletActivity.hoursText(planC / perHour))
                     }
                 }
-                if let perHour = overview?.workspaceCSatsPerHour, perHour > 0 {
-                    row("Cloud workspace", WalletActivity.hoursText(planC / perHour))
+                if info != nil && showPlansLink {
+                    Button {
+                        openURL(PlansWebLink.url)
+                    } label: {
+                        Label("Plans on edgecoder.io", systemImage: "arrow.up.forward.app")
+                            .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 10)
+                    }
                 }
             }
         }
@@ -972,6 +1004,9 @@ struct WalletView: View {
         }
         // The plan's period for Usage; no plans API (older portal) or no plan: this calendar month.
         plan = try? await APIClient.shared.request(baseURL: portal, path: "/portal/api/plans")
+        let linkMode = PlansWebLink.configured
+        let storefront = linkMode == .linkOutUS ? await Storefront.current?.countryCode : nil
+        showPlansLink = PlansWebLink.allowed(linkMode, isBeta: await BetaBuild.isBeta(), storefrontCountry: storefront)
         await loadSpend()
         #if DEBUG
         // Only a build that shows host earnings asks for the payout destination.

@@ -1147,13 +1147,15 @@ export async function getWalletSpend(period: { sinceMs: number } | { days: numbe
   return res.json();
 }
 
+import { parsePlanState, type PlanStateView } from "./wallet-activity";
+export type { PlanStateView };
+
 /** GET /portal/api/plans: the account's plan (null when plans aren't there yet or can't be read). */
-export async function getPlanState(): Promise<{ tier: string | null; termEndMs: number | null; label?: string } | null> {
+export async function getPlanState(): Promise<PlanStateView | null> {
   try {
     const res = await fetch(`${portalBase()}/portal/api/plans`, { headers: { ...authHeaders() }, credentials: "include" });
     if (!res.ok) return null;
-    const j = (await res.json()) as { current?: { tier?: string; termEndMs?: number | null; label?: string } };
-    return j.current ? { tier: j.current.tier ?? null, termEndMs: j.current.termEndMs ?? null, ...(j.current.label ? { label: j.current.label } : {}) } : null;
+    return parsePlanState(await res.json());
   } catch {
     return null;
   }

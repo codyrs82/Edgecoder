@@ -14,7 +14,7 @@
   import { open as openUrl } from "@tauri-apps/plugin-shell";
   import { Zap, Copy, Check, Clock, ExternalLink, Bitcoin, Coins, TriangleAlert, Wallet } from "@lucide/svelte";
   import {
-    computeOverview, computeBuy, computeIntent, portalWebUrl, getWalletOverview, getWalletSpend, getPlanState, withdrawToInvoice, getPaymentPaths, type PaymentPaths,
+    computeOverview, computeBuy, computeIntent, portalWebUrl, getWalletOverview, getWalletSpend, getPlanState, type PlanStateView, withdrawToInvoice, getPaymentPaths, type PaymentPaths,
     getPayoutDestination, savePayoutDestination, getTaxStatus, getWalletSendRequests, getOnchainAddress, getOnchainDeposits,
     type ComputeOverview, type WalletOverview, type PayoutDestinationView, type TaxStatusView, type WalletSendRequest, type OnchainFunding, type OnchainPolicyView, type TwoFactorRequired,
   } from "../lib/api";
@@ -22,7 +22,7 @@
   import { callsForCSats, FUND_EXAMPLE_CLASS, INSTALL_LINKS, testNetworkNote } from "../lib/onboarding";
   import { addressQr, invoiceQr, QR_DARK, QR_LIGHT, QR_QUIET } from "../lib/qr";
   import { countdown, fmtMsat, fmtNum, fmtSats, fmtUsd, networkInfo, pct, purchasePreview, routingFeeNote } from "../lib/wallet-format";
-  import { activityList, categoryLabel, groupByOrigin, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle, planCoverage, usagePeriodStart, type WalletSpendView } from "../lib/wallet-activity";
+  import { activityList, categoryLabel, groupByOrigin, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle, planCard, planCoverage, usagePeriodStart, type WalletSpendView } from "../lib/wallet-activity";
 
   type Invoice = { intentId: string; invoice: string; amountSats: number; cSats: number; feeSats: number; network: string; expiresInSeconds: number };
 
@@ -148,8 +148,9 @@
   // Usage: the plan's period (or this month), 7 or 30 days.
   type UsagePeriod = "period" | "7" | "30";
   let usagePeriod = $state<UsagePeriod>("period");
-  let plan = $state<{ tier: string | null; termEndMs: number | null } | null>(null);
-  let periodStart = $derived(usagePeriodStart(plan));
+  let plan = $state<PlanStateView | null>(null);
+  // The plan's month (an annual term's too) when the portal states it, else the term's last month.
+  let periodStart = $derived(usagePeriodStart(plan ? { tier: plan.tier, termEndMs: plan.allowance?.monthEndMs ?? plan.termEndMs } : null));
   let spend = $state<WalletSpendView | null>(null);
   let spendError = $state("");
   let groups = $derived(groupByOrigin(activity, usagePeriod === "period" ? periodStart.sinceMs : Date.now() - Number(usagePeriod) * 86_400_000));
@@ -169,6 +170,8 @@
   // Plan budget: the plan cSats left and what they cover per class at today's prices (no per-class caps).
   let planLeft = $derived(typeof wallet?.planCSats === "number" ? wallet.planCSats : null);
   let coverage = $derived(planLeft ? planCoverage(planLeft, local?.classes ?? null, wallet?.workspaceCSatsPerHour ?? null) : []);
+  // The Plan card (docs/plans-design.md): the plan, its dates and this month's allowance; buying is on the web.
+  let card = $derived(plan?.enabled ? planCard(plan) : null);
   let policyLine = $derived.by(() => {
     if (!policy) return "Payout details are unavailable right now.";
     if (policy.lightningEnabled === false) return "Lightning payouts are not enabled on this coordinator yet.";
@@ -573,15 +576,30 @@
       {/if}
     </section>
 
-    {#if planLeft !== null && planLeft > 0}
+    {#if card || (planLeft !== null && planLeft > 0)}
       <section class="wl-card" aria-labelledby="wl-plan-h" data-testid="wallet-plan-budget">
-        <h2 class="wl-h" id="wl-plan-h">Plan budget</h2>
-        <p class="wl-plan-left">Left this month: <strong>{fmtNum(planLeft, 3)} cSats</strong></p>
+        <h2 class="wl-h" id="wl-plan-h">{card ? `Plan: ${card.title}` : "Plan budget"}</h2>
+        {#if card?.dateLine}<p class="wl-faint" data-testid="wallet-plan-dates">{card.dateLine}{card.autoRenew !== null ? ` · Auto-renew ${card.autoRenew ? "on" : "off"}` : ""}</p>{/if}
+        {#if card?.changeLine}<p class="wl-faint">{card.changeLine}</p>{/if}
+        {#if card?.allowance}
+          {@const a = card.allowance}
+          <div class="wl-plan-meter" role="meter" aria-label="Allowance used this month" aria-valuemin={0} aria-valuemax={a.monthCSats} aria-valuenow={a.usedCSats} aria-valuetext={`${fmtNum(a.usedCSats, 0)} of ${fmtNum(a.monthCSats, 0)} cSats used`}>
+            <span style:width={`${Math.min(100, a.usedShare * 100)}%`}></span>
+          </div>
+          <p class="wl-plan-left" data-testid="wallet-plan-allowance">Used <strong>{fmtNum(a.usedCSats, 0)}</strong> · left <strong>{fmtNum(a.leftCSats, 0)}</strong> of {fmtNum(a.monthCSats, 0)} cSats this month{a.resetsOn ? ` (next allowance ${a.resetsOn})` : ""}</p>
+        {:else if planLeft !== null && planLeft > 0}
+          <p class="wl-plan-left">Left this month: <strong>{fmtNum(planLeft, 3)} cSats</strong></p>
+        {/if}
         {#if coverage.length}
           <dl class="wl-break">
             {#each coverage as c (c.key)}<div><dt>{c.label}</dt><dd>{hoursText(c.hours)}</dd></div>{/each}
           </dl>
           <p class="wl-faint">What the plan cSats left cover at today's prices, in one kind of compute.</p>
+        {/if}
+        {#if card}
+          <div class="wl-actions">
+            <button type="button" data-testid="wallet-plan-web" onclick={() => openUrl(portalWebUrl("/portal/settings/plans"))}><ExternalLink size={14} /> {card.dateLine ? "Change plan on the web" : "See plans on the web"}</button>
+          </div>
         {/if}
       </section>
     {/if}
@@ -820,6 +838,8 @@
   .cat-cpu { background: var(--text-muted); } .cat-apple { background: var(--accent-secondary); } .cat-gpu { background: var(--green); } .cat-gpu-dc { background: var(--chart-1); }
   .cat-cloud { background: var(--yellow); } .cat-workspace { background: var(--chart-2); } .cat-web { background: var(--chart-3); } .cat-other { background: var(--border-strong); }
   .wl-plan-left { margin: 4px 0 8px; }
+  .wl-plan-meter { height: 8px; border-radius: 999px; overflow: hidden; background: var(--border); margin-top: 6px; }
+  .wl-plan-meter span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
   .wl-act-head { display: flex; justify-content: space-between; align-items: center; }
   .wl-toggle { font-size: 12px; font-weight: 400; display: inline-flex; gap: 4px; align-items: center; text-transform: none; letter-spacing: 0; }
   .wl-act { list-style: none; margin: 0; padding: 0; }

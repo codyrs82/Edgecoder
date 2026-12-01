@@ -46,6 +46,8 @@
 	<string>$(EDGECODER_HOST_EARNINGS_IN_APP)</string>
 	<key>EdgeCoderKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)io.edgecoder.shared</string>
+	<key>EdgeCoderPlansWebLink</key>
+	<string>$(EDGECODER_PLANS_WEB_LINK)</string>
 	<key>EdgeCoderPurchaseMode</key>
 	<string>$(EDGECODER_PURCHASE_MODE)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
