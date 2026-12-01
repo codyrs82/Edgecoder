@@ -228,8 +228,9 @@ export const CLOUD_SESSIONS_AGENT_ID = "cloud-workspaces";
 export const MAX_CLOUD_SESSIONS = 100;
 
 /** The first message of a session started in the cloud. */
-export function cloudStartText(i: { repo: string; branch: string | null; mode?: unknown }): string {
-  return `Working in the cloud on ${i.repo}, from ${i.branch ? `origin/${i.branch}` : "the default branch"}.${i.mode === "full" ? ` ${FULL_ACCESS_NOTE}.` : ""}`;
+export function cloudStartText(i: { repo: string | null; branch: string | null; mode?: unknown }): string {
+  const where = i.repo ? `on ${i.repo}, from ${i.branch ? `origin/${i.branch}` : "the default branch"}.` : "in a new, empty project. Choose a repo when you want to push its changes.";
+  return `Working in the cloud ${where}${i.mode === "full" ? ` ${FULL_ACCESS_NOTE}.` : ""}`;
 }
 
 /** What the Mac shows when it takes the session back. */

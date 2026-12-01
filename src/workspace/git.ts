@@ -142,6 +142,47 @@ export async function cloneRepo(dir: string, input: { repo: string; branch: stri
   return { ok: true, head: head.out.trim() };
 }
 
+/**
+ * A session with no repository yet: an empty git repository in `dir` on the cloud's work branch,
+ * with one empty commit as the base (refs/edgecoder/base, for the .github/ check). No remote, so
+ * nothing can be pushed until a repository is attached (setOrigin).
+ */
+export async function initEmptyRepo(dir: string, input: { workBranch: string }, opts: GitOptions = {}): Promise<{ ok: true; head: string } | { ok: false; message: string }> {
+  if (!validCloudBranch(input.workBranch)) return { ok: false, message: "not a cloud branch" };
+  const steps = [
+    ["init", "-q", "-b", input.workBranch, "--", dir],
+    ["-C", dir, "commit", "--allow-empty", "--no-verify", "-q", "-m", "Start of the session"],
+    ["-C", dir, "update-ref", "refs/edgecoder/base", "HEAD"],
+  ];
+  for (const args of steps) {
+    const r = await runGit("/", args, opts);
+    if (r.code !== 0) return { ok: false, message: `git ${args[0] === "-C" ? args[2] : args[0]} failed: ${lastLine(r.err)}` };
+  }
+  const head = await runGit(dir, ["rev-parse", "HEAD"], opts);
+  return { ok: true, head: head.out.trim() };
+}
+
+/** The repository's GitHub origin as owner/repo, or null when it has none. */
+export async function originRepo(dir: string, opts: GitOptions & { remoteBase?: string } = {}): Promise<string | null> {
+  const r = await runGit(dir, ["remote", "get-url", "origin"], opts);
+  if (r.code !== 0) return null;
+  const base = `${(opts.remoteBase ?? "https://github.com").replace(/\/$/, "")}/`;
+  const url = r.out.trim();
+  if (!url.startsWith(base)) return null;
+  const repo = url.slice(base.length).replace(/\.git$/, "");
+  return validRepo(repo) ? repo : null;
+}
+
+/** Attach a GitHub repository to a session that started with none (its origin; never replaced). */
+export async function setOrigin(dir: string, repo: string, opts: GitOptions & { remoteBase?: string } = {}): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!validRepo(repo)) return { ok: false, message: "not a GitHub repository" };
+  const current = await runGit(dir, ["remote", "get-url", "origin"], opts);
+  if (current.code === 0) return (await originRepo(dir, opts)) === repo ? { ok: true } : { ok: false, message: "this session already has a repository" };
+  const url = `${(opts.remoteBase ?? "https://github.com").replace(/\/$/, "")}/${repo}.git`;
+  const r = await runGit(dir, ["remote", "add", "origin", url], opts);
+  return r.code === 0 ? { ok: true } : { ok: false, message: `git remote failed: ${lastLine(r.err)}` };
+}
+
 export interface StatusFile {
   path: string;
   status: string;
@@ -194,6 +235,8 @@ export async function pushCloudBranch(dir: string, input: { branch: string; toke
   if (!validCloudBranch(input.branch)) return { ok: false, message: "pushes go only to edgecoder/cloud/* branches" };
   const ref = `refs/heads/${input.branch}`;
   if (!ref.startsWith(CLOUD_REF_PREFIX)) return { ok: false, message: "pushes go only to edgecoder/cloud/* branches" };
+  const origin = await runGit(dir, ["remote", "get-url", "origin"], opts);
+  if (origin.code !== 0) return { ok: false, message: "choose a repo to push" };
   const changed = await runGit(dir, ["diff", "--name-only", "--no-renames", "refs/edgecoder/base", "HEAD"], opts);
   if (changed.code !== 0) return { ok: false, message: `git diff failed: ${lastLine(changed.err)}` };
   const gh = githubPaths(changed.out.split("\n").filter(Boolean));

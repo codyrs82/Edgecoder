@@ -53,7 +53,9 @@ export function cloudToolSchemas(mode: Exclude<SessionMode, "full">, opts: { she
 
 export function cloudSystemPrompt(i: { machineName: string; repo: string; branch: string; mode: Exclude<SessionMode, "full">; fullAccess: boolean; shell: boolean; cloudNative?: boolean }): string {
   return [
-    i.cloudNative
+    i.cloudNative && !i.repo
+      ? `You are EdgeCoder, working on a Code session in the cloud. You work in a new, empty project (a git repository with no files yet, on the branch ${i.branch}) on EdgeCoder's servers. Changes you make are committed after each turn; they're pushed once the owner chooses a GitHub repository for the session.`
+      : i.cloudNative
       ? `You are EdgeCoder, working on a Code session in the cloud. You work in a fresh checkout of ${i.repo} on the branch ${i.branch}, on EdgeCoder's servers. Changes you make are committed and pushed to that branch after each turn.`
       : `You are EdgeCoder, continuing a Code session in the cloud while ${i.machineName} is away. Earlier turns of this conversation happened on ${i.machineName}.`,
     i.cloudNative

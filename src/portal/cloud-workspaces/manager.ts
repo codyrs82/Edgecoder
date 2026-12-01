@@ -89,9 +89,10 @@ export class WorkspaceManager {
 
   /**
    * The session's workspace, made (and its repository cloned) if it has none. The caller holds the
-   * session's lease. `token` is the account's GitHub connection, used for the clone only.
+   * session's lease. `token` is the account's GitHub connection, used for the clone only. An empty
+   * `repo` (a session started with no repository) gets an empty git repository instead (/v1/init).
    */
-  async open(input: { userId: string; sessionKey: string; repo: string; branch: string | null; workBranch: string; leaseEpoch: number; token: string }): Promise<OpenResult> {
+  async open(input: { userId: string; sessionKey: string; repo: string; branch: string | null; workBranch: string; leaseEpoch: number; token: string | null }): Promise<OpenResult> {
     if (!this.available) return { ok: false, reason: "off", message: "Cloud workspaces aren't set up on this server." };
     const existing = await this.d.store.liveForSession(input.userId, input.sessionKey);
     if (existing) {
@@ -135,7 +136,8 @@ export class WorkspaceManager {
       const started = this.now();
       await this.d.store.update(id, { state: "running", runningSinceMs: started, lastUsedAtMs: started });
       const ready = { ...row, machineId: m.id, state: "running" as const, runningSinceMs: started, lastUsedAtMs: started };
-      await this.call(ready, "/v1/clone", { repo: input.repo, branch: input.branch, workBranch: input.workBranch, token: input.token }, 300_000);
+      if (input.repo) await this.call(ready, "/v1/clone", { repo: input.repo, branch: input.branch, workBranch: input.workBranch, token: input.token ?? "" }, 300_000);
+      else await this.call(ready, "/v1/init", { workBranch: input.workBranch }, 60_000);
       this.d.log?.info({ workspace: id, machine: m.id }, "cloud_workspace_created");
       return { ok: true, workspace: ready, created: true };
     } catch (err) {

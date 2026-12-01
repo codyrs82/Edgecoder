@@ -8,6 +8,8 @@
  *
  *   GET  /health                       no auth (Fly's check)
  *   POST /v1/clone        { repo, branch, workBranch, token }
+ *   POST /v1/init         { workBranch }            a session with no repository: an empty git repo, no remote
+ *   POST /v1/git/remote   { repo }                  attach a GitHub repository to an /v1/init workspace (once)
  *   POST /v1/read         { path, offset?, limit? }
  *   POST /v1/list         { path?, depth? }
  *   POST /v1/search       { pattern, path?, glob?, maxResults? }
@@ -31,7 +33,7 @@ import { spawn } from "node:child_process";
 import { chownSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, lstatSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
-import { cloneRepo, gitCommit, gitDiff, gitStatus, pushCloudBranch, validCloudBranch, type GitOptions } from "./git.js";
+import { cloneRepo, gitCommit, gitDiff, gitStatus, initEmptyRepo, pushCloudBranch, setOrigin, validCloudBranch, validRepo, type GitOptions } from "./git.js";
 import { shellNetwork } from "./packages.js";
 import { displayPath, PathRefused, resolveInside } from "./paths.js";
 
@@ -44,7 +46,7 @@ export interface ShellRunner {
 }
 
 export interface ExecutorOptions {
-  /** Where the checkout lives (it is created by /v1/clone). */
+  /** Where the checkout lives (it is created by /v1/clone or /v1/init). */
   root: string;
   /** SHA-256 (hex) of the bearer secret. */
   tokenSha256: string;
@@ -108,7 +110,7 @@ export function createExecutor(o: ExecutorOptions): Server {
   let workBranch: string | null = null;
   const log = o.log ?? ((x) => console.log(JSON.stringify(x)));
   const needRepo = () => {
-    if (!cloned) throw new HttpError(409, "not_cloned", "the repository isn't cloned yet");
+    if (!cloned) throw new HttpError(409, "not_cloned", "the repository isn't cloned or started yet");
   };
   const own = (p: string) => {
     if (!o.owner) return;
@@ -137,6 +139,26 @@ export function createExecutor(o: ExecutorOptions): Server {
       workBranch = wb;
       if (o.owner) await chownTree(o.root, o.owner);
       return { head: r.head, branch: wb };
+    },
+    "/v1/init": async (b) => {
+      if (cloned) throw new HttpError(409, "already_cloned", "the repository is already cloned");
+      const wb = str(b.workBranch, "workBranch", 100);
+      if (!validCloudBranch(wb)) throw new HttpError(400, "bad_request", "workBranch must be edgecoder/cloud/*");
+      mkdirSync(o.root, { recursive: true });
+      const r = await initEmptyRepo(o.root, { workBranch: wb }, o.git);
+      if (!r.ok) throw new HttpError(500, "init_failed", r.message);
+      cloned = true;
+      workBranch = wb;
+      if (o.owner) await chownTree(o.root, o.owner);
+      return { head: r.head, branch: wb };
+    },
+    "/v1/git/remote": async (b) => {
+      needRepo();
+      const repo = str(b.repo, "repo", 200);
+      if (!validRepo(repo)) throw new HttpError(400, "bad_request", "repo must be owner/repo");
+      const r = await setOrigin(o.root, repo, o.git);
+      if (!r.ok) throw new HttpError(409, "refused", r.message);
+      return { repo };
     },
     "/v1/read": async (b) => {
       needRepo();
