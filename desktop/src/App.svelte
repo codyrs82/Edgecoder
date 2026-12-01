@@ -44,6 +44,10 @@
   import ProjectSidebar from "./components/ProjectSidebar.svelte";
   import LiveSessionPanel from "./components/LiveSessionPanel.svelte";
   import { listPublishedSessions, type SessionSummary } from "./lib/api";
+  import CloudSessionPanel from "./components/CloudSessionPanel.svelte";
+  import NewCloudSessionDialog from "./components/NewCloudSessionDialog.svelte";
+  import { listCodeMachines } from "./lib/api";
+  import { cloudSessionsFrom, type CloudSessionSummary } from "./lib/cloud-sessions";
   import NewProjectDialog from "./components/NewProjectDialog.svelte";
   import { loadRecentProjects, projectName as folderName, rememberProject, tildePath, unhideProject, type CreatedProject, type RecentProject } from "./lib/projects";
   import { notify } from "./lib/toast";
@@ -388,13 +392,20 @@
   let liveSessionId = $state<string | null>(null);
   /** The coding chat showing (the projects sidebar highlights it). */
   let editorChatId = $state<string | null>(null);
+  // Sessions that run in the cloud (a GitHub repository, no Mac; cloud-sessions.ts), the one open in
+  // the Code view, and the New session sheet. A session just started shows before the list has it.
+  let cloudSessions = $state<CloudSessionSummary[]>([]);
+  let cloudSessionId = $state<string | null>(null);
+  let cloudStarted = $state<CloudSessionSummary | null>(null);
+  let cloudSheet = $state(false);
+  const activeCloudSession = $derived(cloudSessionId ? (cloudSessions.find((x) => x.sessionId === cloudSessionId) ?? (cloudStarted?.sessionId === cloudSessionId ? cloudStarted : null)) : null);
   /** The New project sheet: closed, new, or on "Clone from GitHub". */
   let newProjectSheet = $state<null | "new" | "clone">(null);
   const projectName = $derived(projectRoot ? projectRoot.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? null : null);
   /** The open terminal session's folder: the header names it (the open project may be another one). */
   const liveSessionRoot = $derived(liveSessionId ? liveSessions.find((x) => x.id === liveSessionId)?.projectRoot ?? null : null);
   const titleText = $derived(
-    activeTab === "editor" ? (liveSessionRoot ? folderName(liveSessionRoot) : projectName ?? "No project open") : activeBot ? activeBot.name : activeCloudBot ? activeCloudBot.name : chatHeader.title || "New chat",
+    activeTab === "editor" ? (activeCloudSession ? (activeCloudSession.repo ?? "Cloud") : liveSessionRoot ? folderName(liveSessionRoot) : projectName ?? "No project open") : activeBot ? activeBot.name : activeCloudBot ? activeCloudBot.name : chatHeader.title || "New chat",
   );
   const titleDetail = $derived(activeTab === "editor" ? null : activeBot ? activeBot.role || null : chatHeader.detail);
   $effect(() => {
@@ -548,8 +559,50 @@
     };
   });
 
+  // The account's cloud sessions (GET /portal/api/code/machines, the Cloud machine), every 15 s.
+  async function refreshCloudSessions() {
+    try {
+      cloudSessions = cloudSessionsFrom((await listCodeMachines()) as Parameters<typeof cloudSessionsFrom>[0]);
+    } catch {
+      // signed out, an older portal, or not reachable: the list stays as it was
+    }
+  }
+  $effect(() => {
+    if (!user) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!document.hidden) await refreshCloudSessions();
+      if (!stopped) timer = setTimeout(poll, 15_000);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
+
+  function openCloudSession(s: CloudSessionSummary) {
+    activeTab = "editor";
+    liveSessionId = null;
+    cloudSessionId = s.sessionId;
+  }
+
+  function newCloudSession() {
+    activeTab = "editor";
+    cloudSheet = true;
+  }
+
+  function cloudSessionStarted(s: { sessionId: string; repo: string; branch: string | null; title: string }) {
+    cloudSheet = false;
+    cloudStarted = { sessionId: s.sessionId, title: s.title, status: "idle", updatedAtMs: Date.now(), pendingApprovals: 0, repo: s.repo, branch: s.branch, runner: { state: "cloud", text: "Starting in the cloud…" } };
+    openCloudSession(cloudStarted);
+    void refreshCloudSessions();
+  }
+
   async function openLiveSession(x: SessionSummary) {
     activeTab = "editor";
+    cloudSessionId = null;
     // A session whose folder is missing still opens (its transcript lives on the IDE server).
     if (x.projectRoot !== projectRoot && !isProjectMissing(x.projectRoot)) await openProjectRoot(x.projectRoot);
     liveSessionId = x.id;
@@ -558,6 +611,7 @@
   /** A new coding chat: in `root` (a project's +), or with null choosing its project (plain New chat). */
   async function newCodingChat(root: string | null) {
     liveSessionId = null;
+    cloudSessionId = null;
     activeTab = "editor";
     if (root && !(await openProjectRoot(root))) return;
     await tick();
@@ -567,6 +621,7 @@
 
   async function openCodingChat(c: Conversation) {
     liveSessionId = null;
+    cloudSessionId = null;
     activeTab = "editor";
     if (c.projectRoot && !(await openProjectRoot(c.projectRoot))) {
       if (!isProjectMissing(c.projectRoot)) return;
@@ -825,17 +880,27 @@
             onLocateProject={(root) => void locateProject(root)}
             onRemoveProject={(root) => void removeProjectFromList(root)}
             onCloneProject={cloneMissingProject}
+            {cloudSessions}
+            activeCloudSessionId={cloudSessionId}
+            onSelectCloudSession={openCloudSession}
+            onNewCloudSession={newCloudSession}
             top={switchSpot === "code-sidebar" ? viewSwitch : undefined}
           />
         </div>
-        {#if liveSessionId}
+        {#if activeCloudSession}
+          <div class="chat-main">
+            {#key activeCloudSession.sessionId}
+              <CloudSessionPanel session={activeCloudSession} currentProject={projectRoot} onPulled={(root) => void openProjectRoot(root)} />
+            {/key}
+          </div>
+        {:else if liveSessionId}
           <div class="chat-main">
             {#key liveSessionId}
               <LiveSessionPanel sessionId={liveSessionId} onFilesChanged={() => editorView?.onAgentChangedFiles()} onOpenPath={(p) => { liveSessionId = null; openInEditor(p); }} />
             {/key}
           </div>
         {/if}
-        <div class="chat-main" class:hidden={!!liveSessionId}>
+        <div class="chat-main" class:hidden={!!liveSessionId || !!activeCloudSession}>
           <EditorView
             bind:this={editorView}
             {projectRoot}
@@ -844,6 +909,7 @@
             onPickProject={(root) => void openProjectRoot(root)}
             onNewProject={() => startNewProject("new")}
             onClone={() => startNewProject("clone")}
+            onCloud={newCloudSession}
             onScratch={() => void scratchProject()}
             onConnectGitHub={() => openSettings("integrations")}
             onConversationChange={(id) => (editorChatId = id)}
@@ -851,6 +917,10 @@
         </div>
       </div>
     </main>
+
+    {#if cloudSheet}
+      <NewCloudSessionDialog onClose={() => (cloudSheet = false)} onStarted={cloudSessionStarted} onThisMac={() => { cloudSheet = false; void newCodingChat(null); }} onConnectGitHub={() => { cloudSheet = false; openSettings("integrations"); }} />
+    {/if}
 
     {#if newProjectSheet}
       <NewProjectDialog mode={newProjectSheet} initialRepo={cloneFor?.repo} onClose={() => { newProjectSheet = null; cloneFor = null; }} onCreated={(p) => void projectCreated(p)} onConnectGitHub={() => { newProjectSheet = null; openSettings("integrations"); }} />

@@ -78,6 +78,8 @@
     onNewProject?: () => void;
     onOpenFolder?: () => void;
     onClone?: () => void;
+    /** A new session that runs in the cloud (a GitHub repository, no Mac). */
+    onCloud?: () => void;
     /** No project: create a fresh scratch folder and open it (the chat moves to it). */
     onScratch?: () => void;
     /** Settings → Integrations (GitHub). */
@@ -92,7 +94,7 @@
   }
   let {
     projectRoot = null, onApplyCode, getFileContext, onFilesChanged, onOpenPath, onPreview, wide = false, gitRefreshKey = 0,
-    onPickProject, onNewProject, onOpenFolder, onClone, onScratch, onConnectGitHub, onReviewChanges, workspaceOpen = false, onToggleWorkspace, onConversationChange,
+    onPickProject, onNewProject, onOpenFolder, onClone, onCloud, onScratch, onConnectGitHub, onReviewChanges, workspaceOpen = false, onToggleWorkspace, onConversationChange,
   }: Props = $props();
 
   let streamingToolEvents: ToolEvent[] = $state([]);
@@ -824,7 +826,7 @@
   {/if}
 
   {#snippet projectChip()}
-    <ProjectChooser root={chatRoot} onPick={pickProject} {onScratch} {onOpenFolder} {onClone} />
+    <ProjectChooser root={chatRoot} onPick={pickProject} {onScratch} {onOpenFolder} {onClone} {onCloud} />
   {/snippet}
 
   {#if showPicker}
@@ -868,7 +870,7 @@
     {#if conversation.messages.length === 0 && !isStreaming}
       <div class="empty-state">
         {#if !chatRoot}
-          <NoProjectPrompt onPick={pickProject} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} onScratch={onScratch && (() => onScratch?.())} />
+          <NoProjectPrompt onPick={pickProject} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} onScratch={onScratch && (() => onScratch?.())} onCloud={onCloud && (() => onCloud?.())} />
         {:else}
           <p>Ask for a change in {projectName(chatRoot)}. Mode: <strong>{modeOption(mode).title}</strong>.</p>
           <p class="hint">Type @ to add a file · <DocLink path="guide/ide-integration">How coding chats work</DocLink></p>

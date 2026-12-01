@@ -2,7 +2,7 @@
   // The Code view's sidebar: projects (folders) with their coding chats nested under them, like
   // Claude groups chats by project. Chats without a project are listed last.
   import { tick, type Snippet } from "svelte";
-  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, FolderX, FolderSearch, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor, X } from "@lucide/svelte";
+  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, FolderX, FolderSearch, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor, X, Cloud } from "@lucide/svelte";
   import { drivenRemotely } from "../lib/view-switch";
   import { listConversationsBySource, deleteConversation, renameConversation } from "../lib/chat-store";
   import { chatListVersion, chatsChanged, groupByProject, hiddenProjects, loadRecentProjects, projectRemote, tildePath, type ProjectGroup } from "../lib/projects";
@@ -13,6 +13,7 @@
   import type { Conversation } from "../lib/types";
   import { sessionDelete, sessionRename, type AuthUser, type SessionSummary } from "../lib/api";
   import ProfileMenu from "./ProfileMenu.svelte";
+  import { cloudStatusText, type CloudSessionSummary } from "../lib/cloud-sessions";
 
   interface Props {
     /** The open project folder. */
@@ -44,8 +45,14 @@
     onRemoveProject?: (root: string) => void;
     /** Clone a missing folder's repository again (its chats follow the clone). */
     onCloneProject?: (root: string, remoteUrl: string) => void;
+    /** Sessions that run in the cloud (a GitHub repository, no Mac), listed under Cloud. */
+    cloudSessions?: CloudSessionSummary[];
+    activeCloudSessionId?: string | null;
+    onSelectCloudSession?: (s: CloudSessionSummary) => void;
+    /** The New session sheet, set to In the cloud. */
+    onNewCloudSession?: () => void;
   }
-  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject }: Props = $props();
+  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject, cloudSessions = [], activeCloudSessionId = null, onSelectCloudSession, onNewCloudSession }: Props = $props();
 
   /** Deleted or renamed here, until the next poll of the IDE server agrees. */
   let deletedSessions = $state<Record<string, true>>({});
@@ -403,6 +410,32 @@
         {/each}
       </ul>
     {/if}
+
+    {#if onNewCloudSession || cloudSessions.length > 0}
+      <div class="group-label cloud-label">
+        <span>Cloud</span>
+        {#if onNewCloudSession}
+          <button class="row-btn add shown" type="button" aria-label="New session in the cloud" title="New session in the cloud: a GitHub repository, no Mac needed" onclick={onNewCloudSession}><Plus size={14} /></button>
+        {/if}
+      </div>
+      {#if cloudSessions.length === 0}
+        <p class="no-chats">Start a session from a GitHub repository.</p>
+      {:else}
+        <ul class="chats cloud" aria-label="Sessions in the cloud">
+          {#each cloudSessions as s (s.sessionId)}
+            <li class="chat-row" class:active={s.sessionId === activeCloudSessionId}>
+              <button class="chat-open cloud-open" type="button" data-cloud-session-id={s.sessionId} aria-current={s.sessionId === activeCloudSessionId ? "true" : undefined} title="{s.title} ({s.repo ?? 'cloud'})" onclick={() => onSelectCloudSession?.(s)}>
+                <Cloud size={13} aria-hidden="true" />
+                <span class="cloud-lines">
+                  <span class="chat-title">{s.title}</span>
+                  <span class="cloud-status">{cloudStatusText(s)}</span>
+                </span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
   </div>
 
   {#if user && onOpenSettings && onLogout}
@@ -695,5 +728,28 @@
   button:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
+  }
+  .cloud-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .cloud-open {
+    height: auto;
+    min-height: 32px;
+    padding: 3px 0;
+  }
+  .cloud-lines {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .cloud-status {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>
