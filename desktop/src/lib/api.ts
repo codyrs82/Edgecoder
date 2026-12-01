@@ -1592,6 +1592,30 @@ export interface SandboxSettingView {
 export const getSandboxSetting = () => fsCall<SandboxSettingView>("GET", "/v1/ide/sandbox");
 export const setSandboxSetting = (enabled: boolean) => fsCall<SandboxSettingView>("POST", "/v1/ide/sandbox", { enabled });
 
+/** Is the open project's checkout current (src/apps/ide/checkout-freshness.ts)? Fetches at most once a minute. */
+export type CheckoutView =
+  | { git: false }
+  | { git: true; branch: string | null; base: string | null; ahead: number; behind: number; dirty: boolean; fetched: boolean; fetchError?: string; blocker: string | null; autoUpdate: boolean };
+export const getCheckout = (refresh = false) => fsCall<CheckoutView>("GET", `/v1/ide/checkout${refresh ? "?refresh=1" : ""}`);
+/** Fast-forward only; refused (with the reason) when there are uncommitted changes, the branch diverged or HEAD is detached. */
+export const updateCheckout = () => fsCall<{ base: string; commits: number; state: CheckoutView }>("POST", "/v1/ide/checkout/update");
+/** Settings → General → "Keep the checkout current" (default on). */
+export const getCheckoutSetting = () => fsCall<{ autoUpdate: boolean; project?: boolean }>("GET", "/v1/ide/checkout/settings");
+export const setCheckoutSetting = (autoUpdate: boolean) => fsCall<{ autoUpdate: boolean; project?: boolean }>("POST", "/v1/ide/checkout/settings", { autoUpdate });
+
+/** A Code chat's latest session checkpoint (src/apps/ide/session-checkpoints.ts): the files the working tree lost. */
+export interface SessionCheckpointView {
+  ref: string;
+  commit: string;
+  at: number;
+  files: string[];
+  missing: string[];
+  fromBundle?: boolean;
+}
+export const getSessionCheckpoint = (session: string) =>
+  fsCall<{ checkpoint: SessionCheckpointView | null }>("GET", `/v1/ide/session-checkpoint?session=${encodeURIComponent(session)}`).then((r) => r.checkpoint);
+export const restoreSessionCheckpoint = (session: string) => fsCall<{ restored: string[]; ref: string }>("POST", "/v1/ide/session-checkpoint/restore", { session });
+
 /**
  * Settings → General → "Use my nearby devices over Bluetooth when offline" (src/mesh/ble/ble-offline-consent.ts):
  * bots on Network only run on these devices when the network and this computer can't take a call.
@@ -1641,7 +1665,7 @@ export const confirmBlePair = (pairId: string, accept: boolean, name?: string) =
 export const listBleNearby = () => fsCall<{ peers: BleNearbyDevice[]; available: boolean }>("GET", "/v1/ide/bluetooth/nearby");
 
 export interface IdeStreamEvent {
-  type: "text" | "status" | "tool_call" | "tool_result" | "diff" | "shell_request" | "shell_output" | "plan" | "turn" | "file_change" | "usage" | "web" | "web_off" | "context" | "compacted" | "cost_note" | "done";
+  type: "text" | "status" | "tool_call" | "tool_result" | "diff" | "shell_request" | "shell_output" | "plan" | "turn" | "file_change" | "usage" | "web" | "web_off" | "context" | "compacted" | "cost_note" | "checkout" | "done";
   [key: string]: unknown;
 }
 

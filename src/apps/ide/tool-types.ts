@@ -243,6 +243,11 @@ export type IdeStreamEvent =
   | { type: "cost_note"; kind: "saved" | "waste" | "suggest"; message: string; savedTokens?: number; suggest?: { id: string; name: string; factor?: number } }
   /** The chat's background tasks changed (src/common/background-tasks.ts): the whole list and the server's clock. */
   | { type: "tasks"; tasks: BackgroundTask[]; now: number }
+  /**
+   * Before the model starts (checkout-freshness.ts): the checkout was fast-forwarded ("Updated to
+   * origin/main (421 new commits)", `updated`), or it is `behind` its `base` and was left alone.
+   */
+  | { type: "checkout"; message: string; updated?: boolean; behind?: number; base?: string }
   | { type: "done" };
 
 // ---------------------------------------------------------------------------

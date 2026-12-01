@@ -203,11 +203,36 @@ struct CodeSessionView: View {
                     .foregroundColor(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            checkoutRow(s.session)
         }
         .font(.caption)
         .foregroundColor(Theme.textMuted)
         .padding(.horizontal, 20)
         .padding(.bottom, 4)
+    }
+
+    /// "421 commits behind origin/main · Update" and "Restore session changes" (newer Macs).
+    @ViewBuilder
+    private func checkoutRow(_ info: CodeSessionInfo) -> some View {
+        let drive = canDrive && info.checkoutActions && !info.running
+        if info.checkoutLine != nil || info.lostFiles > 0 {
+            HStack(spacing: 6) {
+                if let line = info.checkoutLine {
+                    Text(line).foregroundColor(Theme.textSecondary)
+                    if drive {
+                        Button("Update") { Task { _ = await act { try await store.api.updateCheckout(agentId: agentId, sessionId: sessionId) } } }
+                            .disabled(busy || info.checkout?.blocker != nil)
+                    }
+                }
+                if info.lostFiles > 0 && drive {
+                    Button("Restore session changes") { Task { _ = await act { try await store.api.restoreChanges(agentId: agentId, sessionId: sessionId) } } }
+                        .disabled(busy)
+                }
+            }
+            if let why = info.checkout?.blocker, info.checkoutLine != nil {
+                Text("Can't update: \(why)").foregroundColor(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     @ViewBuilder

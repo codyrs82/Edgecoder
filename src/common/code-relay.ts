@@ -156,7 +156,7 @@ export type CodeClient = z.infer<typeof codeClientSchema>;
 const model = z.string().min(1).max(200);
 
 /** Every action of code-remote.ts, with its arguments (never `requestedBy`: the frame names it). */
-export const CODE_CONTROL_ACTIONS = ["projects", "sessions", "snapshot", "changes", "messages", "create", "message", "approve", "cancel", "undo", "plan", "settings", "unqueue", "stop_task"] as const;
+export const CODE_CONTROL_ACTIONS = ["projects", "sessions", "snapshot", "changes", "messages", "create", "message", "approve", "cancel", "undo", "plan", "settings", "unqueue", "stop_task", "update_checkout", "restore_changes"] as const;
 export type CodeControlAction = (typeof CODE_CONTROL_ACTIONS)[number];
 /** Actions that only read (their own, larger rate limit). */
 export const CODE_READ_ACTIONS: ReadonlySet<CodeControlAction> = new Set(["projects", "sessions", "snapshot", "changes", "messages"]);
@@ -182,7 +182,10 @@ export const codeControlRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("settings"), args: z.object({ sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: mode.optional(), confirmFull: z.literal(true).optional(), via: codeClientSchema.optional() }).strict() }).strict(),
   z.object({ action: z.literal("unqueue"), args: z.object({ sessionId, queuedId: z.string().uuid() }).strict() }).strict(),
   // A background task (src/common/background-tasks.ts): newer Macs only (the session summary says `tasks: true`).
-  z.object({ action: z.literal("stop_task"), args: z.object({ sessionId, taskId: codeTaskIdSchema }).strict() }).strict()
+  z.object({ action: z.literal("stop_task"), args: z.object({ sessionId, taskId: codeTaskIdSchema }).strict() }).strict(),
+  // Fast-forward the checkout, or put back the session's lost changes: newer Macs only (`checkoutActions: true`).
+  z.object({ action: z.literal("update_checkout"), args: z.object({ sessionId }).strict() }).strict(),
+  z.object({ action: z.literal("restore_changes"), args: z.object({ sessionId }).strict() }).strict()
 ]);
 export type CodeControlRequest = z.infer<typeof codeControlRequestSchema>;
 

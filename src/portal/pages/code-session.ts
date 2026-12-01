@@ -177,6 +177,7 @@ export const CODE_SESSION_JS = String.raw`
       allowed.textContent = labels.length ? "Allowed this session without asking: " + labels.join(", ") : "";
       allowed.hidden = !labels.length;
       var drive = canDrive() && !!cs.snap;
+      renderCheckout(s || cs.summary, drive && !isActive());
       var mode = document.getElementById("csMode");
       mode.hidden = !drive;
       if (drive) {
@@ -189,6 +190,22 @@ export const CODE_SESSION_JS = String.raw`
       var active = isActive();
       document.getElementById("csStop").hidden = !(drive && active);
       document.getElementById("csUndo").hidden = !(drive && !active && lastTurnId());
+    }
+    /* "421 commits behind origin/main · Update", and "Restore session changes" when the Mac's folder lost them. */
+    function renderCheckout(s, drive) {
+      var co = s && s.checkout, lost = s && s.lostFiles ? s.lostFiles : 0;
+      var text = [co ? co.behind.toLocaleString() + (co.behind === 1 ? " commit" : " commits") + " behind " + co.base : "", lost ? lost + (lost === 1 ? " file" : " files") + " of this session's changes are missing" : ""].filter(Boolean).join(" · ");
+      var row = document.getElementById("csCheckout");
+      row.hidden = !text;
+      document.getElementById("csCheckoutText").textContent = text + (co && co.blocker && !lost ? " (" + co.blocker + ")" : "");
+      var newer = !!(s && s.checkoutActions === true);
+      var up = document.getElementById("csCheckoutUpdate");
+      up.hidden = !(co && drive && newer);
+      up.disabled = cs.busy || !!(co && co.blocker);
+      up.title = co && co.blocker ? "Can't update: " + co.blocker : "Fast-forward the Mac's checkout to " + (co ? co.base : "its remote branch");
+      var rs = document.getElementById("csRestore");
+      rs.hidden = !(lost && drive && newer);
+      rs.disabled = cs.busy;
     }
     function renderNote() {
       var note = codeMachineNote(cs.machine, true) || cs.error;
@@ -410,6 +427,8 @@ export const CODE_SESSION_JS = String.raw`
       document.getElementById("csOlder").addEventListener("click", loadOlder);
       document.getElementById("csSend").addEventListener("click", sendMessage);
       document.getElementById("csStop").addEventListener("click", function() { act("Stopping", "cancel"); });
+      document.getElementById("csCheckoutUpdate").addEventListener("click", function() { act("Updated", "update_checkout"); });
+      document.getElementById("csRestore").addEventListener("click", function() { act("Restored", "restore_changes"); });
       document.getElementById("csUndo").addEventListener("click", function() {
         var turn = lastTurnId();
         if (!turn || !confirm("Undo the last turn? Files it changed go back to how they were before it.")) return;

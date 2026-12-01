@@ -67,6 +67,8 @@ export const ideProviderConfigSchema = z.object({
   EDGECODER_SESSIONS_DIR: str(),
   /** Each agent turn's checkpoint (src/apps/ide/checkpoints.ts), so review / undo survives a restart. Default ~/.edgecoder/checkpoints. */
   EDGECODER_CHECKPOINTS_DIR: str(),
+  /** Bundles of Code sessions' git checkpoints (src/apps/ide/session-checkpoints.ts), so work survives a re-clone. Default ~/.edgecoder/session-checkpoints. */
+  EDGECODER_SESSION_CHECKPOINTS_DIR: str(),
   /** The hosted endpoint and an API key (src/apps/ide/hosted-backend.ts): network models without an enrolled agent. */
   EDGECODER_URL: str(),
   EDGECODER_API_KEY: str(),

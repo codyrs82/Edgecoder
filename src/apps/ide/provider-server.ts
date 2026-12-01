@@ -61,7 +61,7 @@ import { ATTACHMENT_BODY_LIMIT, attachmentsSchema, withAttachments } from "./att
 import { checkProject } from "./diagnostics.js";
 import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted, trustedProjectRoots } from "./workspace-trust.js";
 import { cachedFolderGitInfo, cloudBranchWebUrl, githubRepoForBit, pullCloudBranch } from "./cloud-branch.js";
-import { registerCodeRemoteRoutes } from "./code-remote.js";
+import { registerCodeRemoteRoutes, setRemoteSessionBundles } from "./code-remote.js";
 import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./desktop-chats.js";
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
 import { referenceReplyCost } from "../../common/reply-cost.js";
@@ -87,6 +87,8 @@ import { chooseLeadModel, estimateTokens, parseLeadCandidates } from "./lead-mod
 import { compactHistory, compactPaidTokens, estimateTokens as estimateContextTokens, isPaidLead } from "./context-budget.js";
 import { registerSessionRoutes } from "./session-routes.js";
 import { autoSandboxFor, registerSandboxRoutes } from "./sandbox-settings.js";
+import { autoUpdateEnabled, checkoutEvent, enterTurn, prepareTurnCheckout, registerCheckoutRoutes, settleGitWork, turnMayHaveChanged, turnsIn, type TurnCheckout } from "./checkout-freshness.js";
+import { defaultSessionCheckpointsDir, recordSessionCheckpoint, registerSessionCheckpointRoutes } from "./session-checkpoints.js";
 import { hostedBackend, hostedBalance, hostedConfigFromEnv } from "./hosted-backend.js";
 import { GitHubDeviceLogins } from "./github-device.js";
 import { FrontierAccess, autoWithFrontier, botSpendKey, frontierChat, type FrontierAccountState, type FrontierRequest } from "./frontier-access.js";
@@ -834,6 +836,17 @@ app.get("/v1/ide/fs/git-status", (_req, reply) =>
 // Agent turn checkpoints: what a turn changed, and undo (checkpoints.ts). Kept on disk too, so a
 // reply's review / undo still works after the agent restarts (an update, a crash).
 const checkpoints = new CheckpointStore({ dir: defaultCheckpointsDir() });
+
+// Around each Code turn (docs/checkout-freshness.md): before, is the checkout current (fast-forward
+// when safe, else the model is told); after a turn that changed files, the session checkpoint on a
+// hidden ref, with a bundle outside the folder so a re-clone doesn't lose it.
+const sessionBundles = defaultSessionCheckpointsDir();
+const turnCheckout = {
+  before: (root: string) => prepareTurnCheckout(root, { autoUpdate: autoUpdateEnabled(root), otherTurns: () => turnsIn(root) > 1 }),
+  after: (root: string, sessionKey: string, turnId: string) => recordSessionCheckpoint(root, sessionKey, turnId, { bundleDir: sessionBundles }),
+};
+registerCheckoutRoutes(app, { root: () => activeProjectRoot, otherTurns: (root) => turnsIn(root) > 0 });
+registerSessionCheckpointRoutes(app, { root: () => activeProjectRoot, bundleDir: sessionBundles });
 
 // A turn id the store can't hold (checkpoints.ts isTurnId) is the caller's mistake: 400 that says so, not a 500.
 const badTurnId = (reply: { status: (n: number) => { send: (b: unknown) => unknown } }) =>
@@ -1811,7 +1824,10 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   const mirror = body.origin !== "chat" ? desktopTurnFor(sessions, body.chatId, turnId, abort) : null;
   // The per-reply cost check (cost-guard.ts): set below for a paid lead, fed every usage event.
   let costMeter: ReplyCostMeter | null = null;
+  // Whether the turn wrote files or ran commands (then it gets a session checkpoint).
+  const turnEvents: Array<{ type: string; tool?: unknown }> = [];
   function sendEvent(event: IdeStreamEvent): void {
+    if (event.type === "tool_call" || event.type === "file_change") turnEvents.push({ type: event.type, ...(event.type === "tool_call" ? { tool: event.tool } : {}) });
     costMeter?.observe(event);
     tracked.event(event);
     mirror?.event(event);
@@ -1830,6 +1846,13 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   checkpoints.begin(turnId, projectRoot);
   runningChatTurns.set(turnId, { setMode: (m) => (chatMode = m), decide: (tool, args) => decideFor(chatMode, projectRoot, tool, args, allowanceKey) });
   sendEvent({ type: "turn", id: turnId });
+  // Code view turns: is the checkout current? Fast-forwarded when safe (the reply notes it), else
+  // the model is told how far behind it is (checkout-freshness.ts).
+  const leaveTurn = body.origin === "chat" ? () => undefined : enterTurn(projectRoot);
+  reply.raw.on("close", leaveTurn); // also if the turn fails before its end (leaving twice is a no-op)
+  const checkout: TurnCheckout = body.origin === "chat" ? { note: "" } : await turnCheckout.before(projectRoot);
+  const coEvent = checkoutEvent(checkout);
+  if (coEvent) sendEvent(coEvent);
   // "Allow for this session" answers last as long as the Code view chat (a chat without an id: this turn).
   const allowanceKey = body.chatId ? `chat:${body.chatId}` : `turn:${turnId}`;
 
@@ -1856,7 +1879,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   if (helperId) abort.signal.addEventListener("abort", () => void tentacles.cancelAll(helperId), { once: true });
   const baseTools = web ? [...projectTools, ...webToolSchemas()] : projectTools;
   const tools = helpersOn ? withTentacleTools(baseTools, true)! : baseTools;
-  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote() : "", briefing].filter(Boolean).join("\n\n");
+  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote() : "", briefing, checkout.note].filter(Boolean).join("\n\n");
   const executeTool = (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean; sandbox?: boolean; callId?: string }) => executor.execute(tool, args, opts);
   reply.raw.on("close", () => tracked.end("cancelled"));
   // Compaction (context-budget.ts): the lead's real window, a cheap summary call, and for a paid
@@ -1940,6 +1963,9 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
         : {}),
     });
   } finally {
+    // The turn's work, on a hidden ref the chat can restore from (session-checkpoints.ts).
+    if (body.origin !== "chat" && turnMayHaveChanged(turnEvents, [])) await turnCheckout.after(projectRoot, body.chatId ?? turnId, turnId).catch(() => undefined);
+    leaveTurn();
     runningChatTurns.delete(turnId);
     mirror?.end();
     if (!body.chatId) sharedAllowances.clear(allowanceKey);
@@ -2386,6 +2412,8 @@ const sessions: SessionHub = new SessionHub({
   },
   tools: (s) => withTentacleTools(hasGitHubOrigin(s.projectRoot) ? toolSchemas() : toolSchemas().filter((t) => t.function.name !== "open_pull_request"), tentacles.enabled(s.id)),
   checkpoints,
+  // A desktop chat's mirror keeps the chat's checkpoints (its id), so either view can restore them.
+  checkout: { before: (s) => turnCheckout.before(s.projectRoot), after: (s, turnId) => turnCheckout.after(s.projectRoot, s.chatId ?? s.id, turnId) },
   branch: currentBranch,
   sandbox: autoSandboxFor,
   contextWindow: (s) => sessionContextWindow(s),
@@ -2424,6 +2452,7 @@ registerTaskRoutes(app, sessions, {
   },
 });
 // Coding sessions driven from the phone, this Mac's side (code-remote.ts): trusted folders only, no paths out.
+setRemoteSessionBundles(sessionBundles);
 registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
 
 // Cloud workspaces hand-back (docs/cloud-workspaces.md, Phase 2), from the desktop only: Pull the
@@ -2514,6 +2543,8 @@ app.post("/v1/ide/frontier/settings", (req, reply) =>
   }));
 app.addHook("onClose", async () => {
   sessions.shutdown();
+  // Background fetches and checkpoint checks (checkout-freshness.ts) finish before the server is gone.
+  await settleGitWork();
 });
 
 // --- Legacy endpoints (backward compat) ---

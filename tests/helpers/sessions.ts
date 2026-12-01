@@ -3,7 +3,7 @@ import Fastify from "fastify";
 import type { ChatFn, ChatResult } from "../../src/apps/ide/agent-loop.js";
 import { CheckpointStore } from "../../src/apps/ide/checkpoints.js";
 import { registerSessionRoutes } from "../../src/apps/ide/session-routes.js";
-import { SessionHub } from "../../src/apps/ide/sessions.js";
+import { SessionHub, type TurnEnv } from "../../src/apps/ide/sessions.js";
 import { ToolExecutor } from "../../src/apps/ide/tool-executor.js";
 
 export type Reply = ChatResult | ((req: Parameters<ChatFn>[0]) => ChatResult | Promise<ChatResult>);
@@ -22,7 +22,7 @@ export function scriptedModel(replies: Reply[]) {
   return { chat, requests, replies };
 }
 
-export function makeHub(replies: Reply[], opts: { dir?: string | null; approvalTimeoutMs?: number; permissionsFile?: string | null; owner?: string } = {}) {
+export function makeHub(replies: Reply[], opts: { dir?: string | null; approvalTimeoutMs?: number; permissionsFile?: string | null; owner?: string; checkout?: TurnEnv["checkout"] } = {}) {
   const model = scriptedModel(replies);
   const checkpoints = new CheckpointStore();
   const hub = new SessionHub(
@@ -36,6 +36,7 @@ export function makeHub(replies: Reply[], opts: { dir?: string | null; approvalT
       checkpoints,
       branch: () => "main",
       ...(opts.owner ? { owner: () => opts.owner } : {}),
+      ...(opts.checkout ? { checkout: opts.checkout } : {}),
     },
     { dir: opts.dir ?? null, approvalTimeoutMs: opts.approvalTimeoutMs, permissionsFile: opts.permissionsFile ?? null },
   );

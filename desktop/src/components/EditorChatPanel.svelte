@@ -8,6 +8,7 @@
   import { menu } from "../lib/menu";
   import { onMount, onDestroy, untrack } from "svelte";
   import ChatProjectHeader from "./ChatProjectHeader.svelte";
+  import CheckoutLine from "./CheckoutLine.svelte";
   import ProjectChooser from "./ProjectChooser.svelte";
   import NoProjectPrompt from "./NoProjectPrompt.svelte";
   import { chatsChanged, isScratchRoot, lastChatFor, projectName, setLastChatFor } from "../lib/projects";
@@ -874,6 +875,7 @@
     {:else}
       <ChatProjectHeader projectRoot={chatRoot} refreshKey={gitRefreshKey} onChanged={onFilesChanged} {onReviewChanges} {onConnectGitHub} onMoveScratch={onMoveScratch && isScratchRoot(chatRoot) ? () => onMoveScratch?.(chatRoot!) : undefined} />
     {/if}
+    <CheckoutLine projectRoot={chatRoot} chatId={conversation.id} refreshKey={gitRefreshKey + (isStreaming ? 0 : 1)} busy={isStreaming} onChanged={onFilesChanged} />
   {:else if choosing}
     <div class="choose-row" role="group" aria-label="Project">{@render projectChip()}</div>
   {/if}
