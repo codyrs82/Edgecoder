@@ -9,6 +9,7 @@ import { envEnum, envEnumCi, envFlag, envInt, envNumber, envUrl } from "../commo
 import { computeClassEnv, discoveryEnv, reservesEnv, observabilityEnv, onchainEnv, postgresPoolEnv, promptCacheKeyEnv, rotationEnv, serviceUrlsEnv, webReplyEnv } from "../config/shared.js";
 import { parseSigningKey, parseVerifyKeys } from "../security/portal-action.js";
 import { DEFAULT_WORKSPACE_IMAGE, WORKSPACE_IMAGE_RE } from "./cloud-workspaces/logic.js";
+import { parseTaxInfoKey } from "./tax/seal.js";
 
 /*
  * #15: portal (port 4310) configuration, validated once at startup. Field-level checks
@@ -130,6 +131,15 @@ export const portalConfigSchema = z.object({
   PORTAL_BOT_SECRETS_KEY: optStr,
   // Web chat at rest (src/portal/chat-crypto.ts): AES-256-GCM key for message content and titles; unset: plaintext, with a warning.
   PORTAL_CHAT_KEY: optStr,
+  // Host tax info (docs/host-tax-info.md). Its own AES-256-GCM key for W-9/W-8 details and TINs; must differ from the other keys.
+  TAX_INFO_KEY: optStr,
+  /** Off by default. On: payouts of an account with earnings need a valid W-9 / W-8 on file. */
+  HOST_TAX_INFO_REQUIRED: envFlag({ on: ["1", "true", "on"] }),
+  /** With HOST_TAX_INFO_REQUIRED on: the end of the notice period (ISO date). Before it hosts see a banner and are still paid. */
+  HOST_TAX_INFO_ENFORCE_FROM: z
+    .string()
+    .optional()
+    .refine((v) => !v || Number.isFinite(Date.parse(v)), "must be an ISO date such as 2027-01-15"),
   CLOUD_BOTS_WORKER: envEnum(["on", "off"]).default("on"),
   CLOUD_BOTS_MAX_PER_ACCOUNT: envInt(20, { min: 1, max: 1000 }),
   CLOUD_BOTS_MAX_CONCURRENT_PER_ACCOUNT: envInt(2, { min: 1, max: 20 }),
@@ -283,5 +293,6 @@ export function portalProductionProblems(c: PortalConfig, discoveryConfigured: b
   const problems = missing.length ? [`Missing required production environment variables: ${missing.join(", ")}`] : [];
   if (!/^https:\/\//i.test(c.PORTAL_PUBLIC_URL)) problems.push("PORTAL_PUBLIC_URL must use https in production.");
   if (c.DOCS_SITE_URL && !/^https:\/\//i.test(c.DOCS_SITE_URL)) problems.push("DOCS_SITE_URL must use https in production.");
+  if (c.HOST_TAX_INFO_REQUIRED && !("key" in parseTaxInfoKey({ TAX_INFO_KEY: c.TAX_INFO_KEY, PORTAL_BOT_SECRETS_KEY: c.PORTAL_BOT_SECRETS_KEY, PORTAL_CHAT_KEY: c.PORTAL_CHAT_KEY, PORTAL_2FA_KEY: c.PORTAL_2FA_KEY }))) problems.push("HOST_TAX_INFO_REQUIRED needs TAX_INFO_KEY (32 bytes, distinct from the other portal keys).");
   return problems;
 }

@@ -15,8 +15,8 @@
   import { Zap, Copy, Check, Clock, ExternalLink, Bitcoin, Coins, TriangleAlert, Wallet } from "@lucide/svelte";
   import {
     computeOverview, computeBuy, computeIntent, portalWebUrl, getWalletOverview, getWalletSpend, getPlanState, withdrawToInvoice, getPaymentPaths, type PaymentPaths,
-    getPayoutDestination, savePayoutDestination, getWalletSendRequests, getOnchainAddress, getOnchainDeposits,
-    type ComputeOverview, type WalletOverview, type PayoutDestinationView, type WalletSendRequest, type OnchainFunding, type OnchainPolicyView, type TwoFactorRequired,
+    getPayoutDestination, savePayoutDestination, getTaxStatus, getWalletSendRequests, getOnchainAddress, getOnchainDeposits,
+    type ComputeOverview, type WalletOverview, type PayoutDestinationView, type TaxStatusView, type WalletSendRequest, type OnchainFunding, type OnchainPolicyView, type TwoFactorRequired,
   } from "../lib/api";
   import { scrollRegion } from "../lib/scroll-region";
   import { callsForCSats, FUND_EXAMPLE_CLASS, INSTALL_LINKS, testNetworkNote } from "../lib/onboarding";
@@ -75,6 +75,8 @@
 
   // Where we pay you
   let payout = $state<PayoutDestinationView | null>(null);
+  // Host tax info: shown only when a form is on file or one is needed (never for buyers).
+  let taxStatus = $state<TaxStatusView | null>(null);
   let destInput = $state("");
   let destCode = $state("");
   let destChallenge = $state<string | null>(null);
@@ -187,6 +189,7 @@
     void loadSpend();
   }
   async function loadPayoutDestination() {
+    void getTaxStatus().then((t) => (taxStatus = t)).catch(() => undefined);
     try {
       const [view, reqs] = await Promise.all([getPayoutDestination(), getWalletSendRequests()]);
       payout = view;
@@ -675,6 +678,16 @@
           {/if}
           {#if payout?.legacyAddressRetired && !payout?.destination}
             <p class="wl-banner">The address EdgeCoder generated for this account earlier has been retired because no one holds its keys. Nothing was ever paid to it.</p>
+          {/if}
+          {#if taxStatus?.show}
+            <p class={taxStatus.needed ? "wl-banner" : "wl-faint"} role="status" data-testid="tax-info-status">
+              {#if taxStatus.needed}
+                Tax info: needed. Add your tax info to keep getting paid{taxStatus.state === "notice" && taxStatus.enforceFromMs ? ` (payouts pause from ${when(taxStatus.enforceFromMs)} without it)` : ""}.
+              {:else}
+                Tax info: added{taxStatus.profile ? ` (${taxStatus.profile.form}${taxStatus.profile.tinLast4 ? `, ending ${taxStatus.profile.tinLast4}` : ""})` : ""}.
+              {/if}
+              <button class="small" onclick={() => openUrl(portalWebUrl("/portal/settings/tax"))}>{taxStatus.needed ? "Add on the web" : "Update on the web"} <ExternalLink size={12} /></button>
+            </p>
           {/if}
           <p class="wl-faint">Current: <strong class="mono">{payout?.destination ? payout.destination.destination : "Not set. Automatic payouts wait until you add one."}</strong></p>
           <label class="wl-label" for="payout-dest">{payout?.onchainSupported ? "Lightning address or Bitcoin address" : "Lightning address"}</label>

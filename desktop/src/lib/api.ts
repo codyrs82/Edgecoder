@@ -963,6 +963,32 @@ export interface WalletSendRequest {
   createdAtMs: number;
 }
 
+/**
+ * Host tax info (portal /portal/api/tax/status, docs/host-tax-info.md): whether a W-9 / W-8 is on
+ * file and whether payouts need one. The app only shows it and links to the web form; it never
+ * collects tax IDs. `show` is false for accounts that never earned (buyers are never asked).
+ */
+export interface TaxStatusView {
+  required: boolean;
+  state: "not_required" | "ok" | "notice" | "blocked";
+  needed: boolean;
+  show: boolean;
+  enforceFromMs: number | null;
+  profile: { form: string; tinLast4: string | null; signedAtMs: number; expiresAtMs: number | null } | null;
+  url: string;
+}
+
+/** The account's tax info status, or null when the portal doesn't answer (older portal, offline). */
+export async function getTaxStatus(): Promise<TaxStatusView | null> {
+  try {
+    const res = await fetch(`${portalBase()}/portal/api/tax/status`, { headers: { ...authHeaders() }, credentials: "include" });
+    if (!res.ok) return null;
+    return (await res.json()) as TaxStatusView;
+  } catch {
+    return null;
+  }
+}
+
 export async function getPayoutDestination(): Promise<PayoutDestinationView> {
   const res = await fetch(`${portalBase()}/wallet/payout-destination`, {
     headers: { ...authHeaders() },

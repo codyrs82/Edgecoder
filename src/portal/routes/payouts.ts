@@ -45,6 +45,11 @@ export interface WithdrawStepUpDeps {
   secondFactor?: SecondFactorGate;
   /** The receipt sent after every withdrawal the coordinator accepted. */
   sendReceipt?: (input: { email: string; amountSats: number; destination: string; atMs: number; lockToken: string; status: string }) => Promise<unknown>;
+  /**
+   * Host tax info (src/portal/tax/policy.ts): with HOST_TAX_INFO_REQUIRED on and the notice period
+   * over, an account with no valid W-9 / W-8 is refused 403 `tax_info_required`.
+   */
+  taxHold?: (userId: string) => Promise<{ status: number; body: Record<string, unknown> } | null>;
 }
 
 const withdrawBody = z.object({
@@ -142,6 +147,8 @@ export function registerPayoutRoutes(
     const body = parsed.data;
     const hold = await withdrawalHold(step.security, user.userId);
     if (hold) return reply.code(hold.status).send(hold.body);
+    const taxHold = step.taxHold ? await step.taxHold(user.userId) : null;
+    if (taxHold) return reply.code(taxHold.status).send(taxHold.body);
     if (step.secondFactor) {
       const check = await step.secondFactor(req, user);
       if (!check.ok) return reply.code(check.status).send(check.body);

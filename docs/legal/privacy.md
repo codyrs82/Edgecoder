@@ -24,7 +24,13 @@ EdgeCoder is a decentralized network. **When you send a prompt, code or data to 
 - If you buy a plan: the plan and term (monthly or annual, start and end), its invoices and how each term was paid, the monthly allowances granted, whether auto-renew is on, any change scheduled for the renewal, when we sent your renewal reminder, and the time and Terms version of your consent at checkout.
 - For Hosts: earnings, payouts, and the payout destination you set (a Lightning address or similar), with the verification codes used to confirm changes.
 - We do not collect card numbers or bank details. We do not hold your wallet's private keys.
-- If we are required to collect tax information from Hosts (see the [Host Agreement](/host-agreement)), we collect it as required.
+
+**Tax information (Hosts who are paid)**
+
+- Before we pay a Host, we ask for tax information: for US persons, the information on IRS Form W-9 (legal name, business name if any, federal tax classification, address and taxpayer identification number such as an SSN, ITIN or EIN); for everyone else, the information on IRS Form W-8BEN or W-8BEN-E (name, country of tax residence, address, foreign tax identification number if any, any US taxpayer identification number and any tax treaty claim). We also record your electronic signature: the name you type, your certification, the time and a keyed hash of your IP address.
+- We use it only to meet tax obligations: to decide whether payouts may be made, to prepare tax forms such as Form 1099 and the records behind them, and to answer tax authorities.
+- Your tax identification number is encrypted with a key used for nothing else. After you submit it we show only its last 4 characters; it is never sent to coordinators or Hosts, and only a small number of authorized EdgeCoder administrators can decrypt it, with a second sign-in step and an audit record, to prepare tax forms or share it with tax authorities and tax-filing service providers as the law requires.
+- Buyers who never earn on EdgeCoder are not asked for tax information.
 
 **Machine and agent telemetry (Hosts and anyone who runs the agent or app)**
 
@@ -72,6 +78,7 @@ EdgeCoder is a decentralized network. **When you send a prompt, code or data to 
 
 - **Hosts** receive the prompts, code and data of jobs their machines run, as described above. We do not intentionally send your email address to Hosts with a job.
 - **Other users** may see public network information such as agent IDs, hardware class, verification status and country, and market orders and trades without account details.
+- **Tax authorities** (such as the US Internal Revenue Service) receive the tax information and payment totals of Hosts we are required to report, and a tax-filing service provider may process it for us to prepare those reports.
 - **Service providers** that process data for us: hosting, including cloud workspace machines (Fly.io), DNS and edge (Cloudflare), email delivery (Resend), error tracking (Sentry), and sign-in providers you choose to use (Google, Microsoft, GitHub). When you connect GitHub, the repositories you work on are read from and pushed to GitHub.
 - **The Bitcoin and Lightning networks:** payments you make or receive are recorded or routed there and may be public or visible to routing nodes. Ledger checkpoints anchored on Bitcoin contain hashes, not personal data.
 - **Legal and safety:** when required by law or legal process, or to protect the rights, property or safety of EdgeCoder, our users, Hosts or the public.
@@ -82,6 +89,7 @@ We do not sell your personal information and we do not share it for cross-contex
 ## Retention
 
 - Account information: while your account is open (see "Deleting your account" below).
+- Tax information from Hosts (W-9 / W-8 forms): 7 years after the form is replaced or the account is deleted, then deleted. It is kept after account deletion because tax law requires it, separated from your email address.
 - Ledger, payment, invoice, plan payment and payout records: 7 years for accounting and tax purposes. Some ledger records are hash-chained and anchored, so they cannot be edited; personal data is kept out of them where possible.
 - Usage records, with their wallet activity labels: 7 years, as part of billing records.
 - Portal chats and synced chats: until you delete them or your account.

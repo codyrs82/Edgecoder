@@ -148,8 +148,35 @@ async function notifyPortalCallbackChanged(info: { accountId: string; destinatio
   await res.body.dump();
   return res.statusCode >= 200 && res.statusCode < 300;
 }
+// Host tax info (docs/host-tax-info.md): with HOST_TAX_INFO_REQUIRED on, a portal account (acct-*) is
+// paid only when the portal says its tax form is on file (or the notice period is still running).
+// The portal answers yes/no only; no tax details reach the coordinator. Unreachable portal = held.
+const TAX_STATUS_ALLOW_TTL_MS = 10 * 60_000;
+const taxStatusCache = new Map<string, number>();
+export async function portalTaxHold(accountId: string): Promise<{ code: string; detail?: string } | null> {
+  if (!accountId.startsWith("acct-")) return null;
+  const cached = taxStatusCache.get(accountId);
+  if (cached && cached > Date.now()) return null;
+  if (!PORTAL_SERVICE_URL) return { code: "tax_status_unavailable", detail: "HOST_TAX_INFO_REQUIRED is on but PORTAL_SERVICE_URL is not set." };
+  const url = `${PORTAL_SERVICE_URL.replace(/\/+$/, "")}/internal/payouts/tax-status`;
+  const body = JSON.stringify({ accountId });
+  const res = await request(url, {
+    method: "POST",
+    headers: portalOutboundHeaders(identity.peerId, "", PORTAL_OUTBOUND_TOKEN, portalOutboundSigning("POST", url, body)),
+    headersTimeout: 5_000,
+    bodyTimeout: 5_000,
+    body
+  });
+  const json = (await res.body.json().catch(() => null)) as { payoutsAllowed?: unknown } | null;
+  if (res.statusCode !== 200 || !json || typeof json.payoutsAllowed !== "boolean") return { code: "tax_status_unavailable", detail: "Could not confirm the account's tax info; the payout waits." };
+  if (!json.payoutsAllowed) return { code: "tax_info_required", detail: "Add your tax info (Settings > Tax info) to keep getting paid. Your earnings are kept." };
+  taxStatusCache.set(accountId, Date.now() + TAX_STATUS_ALLOW_TTL_MS);
+  if (taxStatusCache.size > 50_000) taxStatusCache.clear();
+  return null;
+}
 export const payoutService = new PayoutService({
   store: payoutStore,
+  ...(CC.HOST_TAX_INFO_REQUIRED ? { payoutHold: portalTaxHold } : {}),
   pins: callbackPins,
   onCallbackChanged: notifyPortalCallbackChanged,
   provider: payoutProvider,

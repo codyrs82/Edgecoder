@@ -18,6 +18,7 @@ const api = vi.hoisted(() => {
     getWalletSpend: vi.fn(async () => ({ sinceMs: 0, untilMs: 0, totalCSats: 0, categories: [] })),
     getPlanState: vi.fn(async () => null),
     withdrawToInvoice: vi.fn(),
+    getTaxStatus: vi.fn(async () => null),
     getPayoutDestination: vi.fn(async () => ({ accountId: "a", network: "regtest", destination: null, needsDestination: true, legacyAddressRetired: false, supportedKinds: [], onchainSupported: false })),
     savePayoutDestination: vi.fn(),
     getWalletSendRequests: vi.fn(async () => []),

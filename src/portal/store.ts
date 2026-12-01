@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { BotSecrets } from "./cloud-bots/secrets.js";
 import { openGithubToken, sealGithubToken, sealGithubTokensAtRest } from "./github-token-seal.js";
 import { migrateCloudWorkspaces } from "./cloud-workspaces/store.js";
+import { TAX_PROFILES_DETACH_SQL, migrateTaxProfiles, retainUntilMs } from "./tax/store.js";
 import {
   USER_DELETE_PLAN,
   PENDING_BOTS_KEY_PREFIX,
@@ -439,6 +440,8 @@ export class PortalStore {
     await migrateCloudWorkspaces(this.pool);
     // The GitHub connection sealed at rest with PORTAL_BOT_SECRETS_KEY (github-token-seal.ts). Owner-approved 2026-11-30.
     await sealGithubTokensAtRest(this.pool, this.botSecrets);
+    // Host tax info (docs/host-tax-info.md): one new table and its index, sealed with TAX_INFO_KEY. Owner approval needed.
+    await migrateTaxProfiles(this.pool);
   }
 
   /**
@@ -789,6 +792,8 @@ export class PortalStore {
         const { sql, params } = deleteStatement(step, input.userId, email);
         add(step.table, (await client.query(sql, params)).rowCount);
       }
+      // Tax forms are kept 7 years (IRS), detached: no email, marked deleted, swept after (src/portal/tax/store.ts).
+      add("portal_tax_profiles_retained", (await client.query(TAX_PROFILES_DETACH_SQL, [input.userId, nowMs, retainUntilMs(nowMs)])).rowCount);
       // A self-serve deletion keeps no hash of the address (nothing to match a later sign-up against).
       await client.query(
         `INSERT INTO portal_deleted_accounts (user_id, email_hash, account_kind, deleted_at_ms, deleted_by, reason) VALUES ($1,$2,$3,$4,$5,$6)

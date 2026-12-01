@@ -51,6 +51,7 @@ import {
   runFeePoolDistribution
 } from "../payouts.js";
 import { recordInfraHeartbeat } from "../infra-hosts.js";
+import { annualTotals, toLine, yearRangeMs, type AnnualPayoutRow } from "../../../economy/payout-annual.js";
 import { onchainPolicyView } from "../../../economy/onchain.js";
 import { onchainConfig, onchainPayoutStore } from "../onchain.js";
 import { verifyCreditLedger, alertLedgerMismatch } from "../ledger-verify.js";
@@ -111,6 +112,26 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
       onchainDestination: onchainDestination ? { address: onchainDestination.address, updatedAtMs: onchainDestination.updatedAtMs } : null,
       policy: { ...payoutPolicy, lightningEnabled: ECONOMY_PAYMENTS_ENABLED, limits: payoutLimits, paused: await payoutPause.isPaused(), onchain: onchainPolicyView(onchainConfig) }
     };
+  });
+  // Paid payouts in a calendar year (UTC) in sats and USD, for host tax reporting (docs/host-tax-info.md):
+  // per account (the portal's admin 1099 export), or one account's payouts (its earnings statement).
+  // Registered before /economy/payouts/:accountId's siblings; "annual" is never an account id (acct-*).
+  app.get("/economy/payouts/annual", async (req, reply) => {
+    if (!requirePortalServiceToken(req as any, reply)) return;
+    const q = z.object({ year: z.coerce.number().int().min(2020).max(2100), accountId: z.string().min(1).max(140).optional() }).safeParse(req.query ?? {});
+    if (!q.success) return reply.code(400).send({ error: "invalid_request" });
+    const { fromMs, toMs } = yearRangeMs(q.data.year);
+    let rows: AnnualPayoutRow[];
+    if (pgStore) rows = await pgStore.annualPayoutRows(fromMs, toMs, q.data.accountId);
+    else {
+      // In-memory mode keeps no epoch history: the current epoch's price stands in.
+      const btcUsd = mutable.latestRateEpoch?.btcUsd ?? null;
+      rows = [...(memoryPayoutStore?.payouts.values() ?? [])]
+        .filter((p) => p.status === "paid" && (p.settledAtMs ?? p.createdAtMs) >= fromMs && (p.settledAtMs ?? p.createdAtMs) < toMs && (!q.data.accountId || p.accountId === q.data.accountId))
+        .map((p) => ({ payoutId: p.payoutId, accountId: p.accountId, kind: p.kind, amountMsat: p.amountMsat, settledAtMs: p.settledAtMs ?? p.createdAtMs, btcUsd }));
+    }
+    if (q.data.accountId) return { year: q.data.year, accountId: q.data.accountId, payouts: rows.map(toLine) };
+    return { year: q.data.year, accounts: annualTotals(rows) };
   });
   app.post("/economy/payouts/withdraw", async (req, reply) => {
     if (!requirePortalServiceToken(req as any, reply)) return;

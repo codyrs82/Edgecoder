@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   getPlanState: vi.fn(async () => null),
   withdrawToInvoice: vi.fn(),
   getPayoutDestination: vi.fn(),
+  getTaxStatus: vi.fn(async () => null),
   savePayoutDestination: vi.fn(),
   getWalletSendRequests: vi.fn(async () => []),
   getOnchainAddress: vi.fn(),
@@ -157,5 +158,34 @@ describe("Wallet: from a Buy cSats button", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Wallet: host tax info status", () => {
+  const status = (over: Record<string, unknown>) => ({ required: true, state: "blocked", needed: true, show: true, enforceFromMs: null, profile: null, url: "/portal/settings/tax", ...over });
+
+  it("says tax info is needed and links to the web form (no tax ID is asked for here)", async () => {
+    api.getWalletOverview.mockResolvedValue(overview(null));
+    api.getPayoutDestination.mockResolvedValue(dest(false));
+    api.getTaxStatus.mockResolvedValue(status({}) as never);
+    render(PlanUsage);
+    const row = await screen.findByTestId("tax-info-status");
+    expect(row.textContent).toContain("Tax info: needed");
+    expect(within(row).getByRole("button", { name: /Add on the web/ })).toBeTruthy();
+    expect(screen.queryByLabelText(/SSN|taxpayer/i)).toBeNull();
+  });
+
+  it("shows the form on file with its last 4, and nothing for accounts that never earned", async () => {
+    api.getWalletOverview.mockResolvedValue(overview(null));
+    api.getPayoutDestination.mockResolvedValue(dest(false));
+    api.getTaxStatus.mockResolvedValue(status({ state: "ok", needed: false, profile: { form: "W-9", tinLast4: "4321", signedAtMs: 1, expiresAtMs: null } }) as never);
+    render(PlanUsage);
+    expect((await screen.findByTestId("tax-info-status")).textContent).toContain("Tax info: added (W-9, ending 4321)");
+    cleanup();
+    api.getTaxStatus.mockResolvedValue(status({ state: "blocked", needed: false, show: false }) as never);
+    render(PlanUsage);
+    await screen.findByRole("group", { name: "How to fund" });
+    await waitFor(() => expect(api.getTaxStatus).toHaveBeenCalled());
+    expect(screen.queryByTestId("tax-info-status")).toBeNull();
   });
 });
