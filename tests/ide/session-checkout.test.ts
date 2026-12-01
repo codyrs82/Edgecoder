@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { forgetFreshness, prepareTurnCheckout, turnsIn } from "../../src/apps/ide/checkout-freshness.js";
 import { recordSessionCheckpoint, SESSION_REF_PREFIX } from "../../src/apps/ide/session-checkpoints.js";
 import type { ClientRef, SessionEvent } from "../../src/apps/ide/sessions.js";
+import Fastify from "fastify";
+import { registerCodeRemoteRoutes } from "../../src/apps/ide/code-remote.js";
+import { setProjectTrusted } from "../../src/apps/ide/workspace-trust.js";
 import { makeHub } from "../helpers/sessions.js";
 
 // A session's turns on a real (temp) git checkout with a local bare "origin": the hub's checkout
@@ -137,4 +140,42 @@ describe("a session's checkpoint after each changed turn", () => {
     await hub.idle(s.id);
     expect(refs()).toHaveLength(2);
   });
+});
+
+describe("Update and Restore from the phone or web", () => {
+  it("fast-forwards when safe, refuses with a reason when not, and restores lost changes", async () => {
+    process.env.EDGECODER_TRUST_FILE = join(dir, "trusted.json");
+    try {
+      setProjectTrusted(work, true);
+      const { hub, checkpoints } = makeHub([], { owner: "acct_owner" });
+      const app = Fastify();
+      registerCodeRemoteRoutes(app, hub, { account: async () => "acct_owner", checkpoints, machineSalt: () => "salt", branch: () => "main" });
+      await app.ready();
+      const command = async (body: Record<string, unknown>) =>
+        (await app.inject({ method: "POST", url: "/v1/ide/code/remote/command", payload: { requestedBy: "acct_owner", ...body } })).json() as { status: string; error?: string; message?: string; data?: any };
+      const s = hub.create({ projectRoot: work, client: { clientId: "p", kind: "remote", accountId: "acct_owner" } });
+
+      pushCommits(2);
+      writeFileSync(join(work, "a.txt"), "dirty\n");
+      const refused = await command({ action: "update_checkout", sessionId: s.id });
+      expect(refused).toMatchObject({ status: "refused", error: "not_updated" });
+      expect(refused.message).toMatch(/uncommitted changes/);
+      run(work, "checkout", "--", "a.txt");
+      const ok = await command({ action: "update_checkout", sessionId: s.id });
+      expect(ok).toMatchObject({ status: "done", data: { base: "origin/main", commits: 2 } });
+      expect(head(work)).toBe(head(other));
+      expect(hub.snapshot(s.id).session.transcript.at(-1)?.content).toBe("Updated to origin/main (2 new commits)");
+
+      writeFileSync(join(work, "a.txt"), "agent work\n");
+      await recordSessionCheckpoint(work, s.id, "t1");
+      run(work, "checkout", "--", "a.txt");
+      const restored = await command({ action: "restore_changes", sessionId: s.id });
+      expect(restored).toMatchObject({ status: "done", data: { restored: ["a.txt"] } });
+      expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("agent work\n");
+      expect(run(work, "stash", "list")).toBe("");
+      await app.close();
+    } finally {
+      delete process.env.EDGECODER_TRUST_FILE;
+    }
+  }, 40_000);
 });

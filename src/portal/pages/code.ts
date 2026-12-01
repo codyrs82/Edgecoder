@@ -155,6 +155,7 @@ ${IMAGE_ATTACH_CSS}      @media (max-width:700px) {
               <h2 id="csTitle" class="visually-hidden">Session</h2>
               <div class="cs-status"><span class="chip" id="csChip"></span><span class="meta" id="csMeta"></span></div>
               <div class="meta" id="csAllowed" hidden></div>
+              <div class="meta cs-checkout" id="csCheckout" hidden><span id="csCheckoutText"></span> <button type="button" class="sm ghost" id="csCheckoutUpdate" hidden>Update</button><button type="button" class="sm ghost" id="csRestore" hidden>Restore session changes</button></div>
             </header>
             <div class="callout warn cs-note" id="csNote" role="status" hidden></div>
             <div class="older-row"><button type="button" class="sm ghost" id="csOlder" hidden>Load earlier messages</button></div>

@@ -116,6 +116,7 @@ export async function recordSessionCheckpoint(projectRoot: string, sessionId: st
   await git(root, ["update-ref", "-m", "edgecoder checkpoint", latestRef, commit]);
   await prune(root, key);
   if (opts.bundleDir) await writeBundle(root, key, opts.bundleDir).catch(() => undefined);
+  forgetLostFiles(projectRoot, sessionId);
   return { ref, commit };
 }
 
@@ -247,7 +248,33 @@ export async function restoreSessionCheckpoint(projectRoot: string, sessionId: s
       `Those files changed since, so nothing was restored (${(err as Error).message.split("\n")[0]}). The session's changes are kept at ${st.ref}: see them with \`git diff HEAD ${st.ref}\`.`,
     );
   }
+  forgetLostFiles(projectRoot, sessionId);
   return { restored: st.missing, ref: st.ref };
+}
+
+const lostCache = new Map<string, { at: number; lost: number }>();
+const PEEK_MS = 2 * 60_000;
+
+/**
+ * How many of the session's checkpointed files the working tree has lost, from the last check (for
+ * snapshots sent to the phone and web); a check runs in the background when it is older than 2 min.
+ */
+export function peekLostFiles(root: string, sessionId: string, bundleDir: string | null): number {
+  const key = `${resolve(root)}\0${sessionRefKey(sessionId)}`;
+  const c = lostCache.get(key);
+  if (!c || Date.now() - c.at > PEEK_MS) {
+    lostCache.set(key, { at: Date.now(), lost: c?.lost ?? 0 });
+    void sessionCheckpointStatus(root, sessionId, { bundleDir }).then(
+      (st) => lostCache.set(key, { at: Date.now(), lost: st?.missing.length ?? 0 }),
+      () => undefined,
+    );
+  }
+  return c?.lost ?? 0;
+}
+
+/** Forget the last check of a session's lost files (after a restore). */
+export function forgetLostFiles(root: string, sessionId: string): void {
+  lostCache.delete(`${resolve(root)}\0${sessionRefKey(sessionId)}`);
 }
 
 // --- Routes: the open project's session checkpoints ------------------------------------------------

@@ -61,7 +61,7 @@ import { ATTACHMENT_BODY_LIMIT, attachmentsSchema, withAttachments } from "./att
 import { checkProject } from "./diagnostics.js";
 import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted, trustedProjectRoots } from "./workspace-trust.js";
 import { cachedFolderGitInfo, cloudBranchWebUrl, githubRepoForBit, pullCloudBranch } from "./cloud-branch.js";
-import { registerCodeRemoteRoutes } from "./code-remote.js";
+import { registerCodeRemoteRoutes, setRemoteSessionBundles } from "./code-remote.js";
 import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./desktop-chats.js";
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
 import { referenceReplyCost } from "../../common/reply-cost.js";
@@ -842,7 +842,7 @@ const checkpoints = new CheckpointStore({ dir: defaultCheckpointsDir() });
 // hidden ref, with a bundle outside the folder so a re-clone doesn't lose it.
 const sessionBundles = defaultSessionCheckpointsDir();
 const turnCheckout = {
-  before: (root: string) => prepareTurnCheckout(root, { autoUpdate: autoUpdateEnabled(root), otherTurns: turnsIn(root) > 1 }),
+  before: (root: string) => prepareTurnCheckout(root, { autoUpdate: autoUpdateEnabled(root), otherTurns: () => turnsIn(root) > 1 }),
   after: (root: string, sessionKey: string, turnId: string) => recordSessionCheckpoint(root, sessionKey, turnId, { bundleDir: sessionBundles }),
 };
 registerCheckoutRoutes(app, { root: () => activeProjectRoot, otherTurns: (root) => turnsIn(root) > 0 });
@@ -2452,6 +2452,7 @@ registerTaskRoutes(app, sessions, {
   },
 });
 // Coding sessions driven from the phone, this Mac's side (code-remote.ts): trusted folders only, no paths out.
+setRemoteSessionBundles(sessionBundles);
 registerCodeRemoteRoutes(app, sessions, { account: machineAccount, checkpoints, machineSalt: (() => { let salt: string | undefined; return () => (salt ??= loadOrCreateMachineSalt()); })(), branch: currentBranch, gitInfo: cachedFolderGitInfo() });
 
 // Cloud workspaces hand-back (docs/cloud-workspaces.md, Phase 2), from the desktop only: Pull the

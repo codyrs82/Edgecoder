@@ -91,6 +91,24 @@ The briefing is marked as context, not instructions: PR titles and other chats' 
 by other people and agents, and the model treats them as data. `EDGECODER_BRIEFING=0` on the
 provider server turns it off.
 
+### Up-to-date code, and work that isn't lost
+
+Before every message in a Code chat or session, EdgeCoder fetches the project's remote (at most
+once a minute; offline is fine) and checks how far the checkout is behind its branch's upstream,
+or `origin`'s default branch. When it is behind and nothing could be lost (no uncommitted
+changes, no commits of its own on top), it fast-forwards first and the reply says so ("Updated to
+origin/main (421 new commits)"). Otherwise nothing is touched: the agent is told, and starts its
+reply by saying how far behind the checkout is and what it will do. The project line shows
+"N commits behind origin/main · Update" on the Mac, the web and the iPhone; Update only
+fast-forwards and says why when it can't. Settings → General → **Keep the checkout current**
+turns the automatic update off.
+
+After each turn that changed files, the chat's working tree is saved on a hidden git ref
+(`refs/edgecoder/sessions/…`), with a copy outside the folder, without touching your staged
+changes, branch or stash list. If the folder later loses those changes (reset, deleted and
+cloned again), **Restore session changes** puts them back. Nothing is pushed. Details:
+[checkout freshness and session checkpoints](https://github.com/codyrs82/Edgecoder/blob/main/docs/checkout-freshness.md).
+
 Shell commands the agent runs stop after 30 seconds unless it asks for longer (up to 10 minutes).
 A command stopped this way says so in its result, so the agent can retry with a longer timeout or
 run it in the background.

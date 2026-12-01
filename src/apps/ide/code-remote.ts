@@ -46,6 +46,8 @@ import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachmen
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
 import { createScratchProject } from "./new-project.js";
+import { checkFreshness, CheckoutError, fastForward, peekFreshness, turnsIn, updateBlocker } from "./checkout-freshness.js";
+import { peekLostFiles, restoreSessionCheckpoint, SessionCheckpointError } from "./session-checkpoints.js";
 import { isProjectOpenToPhone, listTrustedProjects, markCodeProject, projectIdOf, trustedRootForId, type ProjectGitInfo, type TrustedProject } from "./workspace-trust.js";
 
 /** A pending command longer than this is shown cut and must be approved on the Mac. */
@@ -83,6 +85,15 @@ export interface RemoteSessionSummary {
   tasks?: true;
   /** Background tasks running now (the "N running tasks" link). */
   runningTasks?: number;
+  /** This Mac takes "update_checkout" and "restore_changes"; older Macs leave it out. */
+  checkoutActions?: true;
+  /**
+   * The checkout is behind its remote branch (checkout-freshness.ts, last check): how far, the branch
+   * it's compared with ("origin/main"), and why Update can't run now (unset: it can).
+   */
+  checkout?: { behind: number; base: string; blocker?: string };
+  /** Files of the session's checkpoint the working tree has lost: "Restore session changes" (session-checkpoints.ts). */
+  lostFiles?: number;
 }
 
 export interface RemoteMessage {
@@ -206,6 +217,8 @@ function summaryOf(hub: SessionHub, s: SessionData, salt: string): RemoteSession
     images: true,
     remoteModes: true,
     tasks: true,
+    checkoutActions: true,
+    ...checkoutSummary(s, sessionBundles),
     ...(() => {
       const n = snap.tasks.filter((t) => t.state === "running").length;
       return n ? { runningTasks: n } : {};
@@ -374,6 +387,8 @@ export const codeRemoteCommandSchema = z.discriminatedUnion("action", [
   z.object({ requestedBy: account, action: z.literal("settings"), sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.optional(), confirmFull: z.literal(true).optional(), via: via.optional() }).strict(),
   z.object({ requestedBy: account, action: z.literal("unqueue"), sessionId, queuedId: z.string().uuid() }).strict(),
   z.object({ requestedBy: account, action: z.literal("stop_task"), sessionId, taskId: codeTaskIdSchema }).strict(),
+  z.object({ requestedBy: account, action: z.literal("update_checkout"), sessionId }).strict(),
+  z.object({ requestedBy: account, action: z.literal("restore_changes"), sessionId }).strict(),
 ]);
 export type CodeRemoteCommand = z.infer<typeof codeRemoteCommandSchema>;
 
@@ -558,6 +573,47 @@ export function registerCodeRemoteRoutes(app: FastifyInstance, hub: SessionHub, 
     if (!signedIn || !requestedBy || signedIn !== requestedBy) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
     const cmd = codeRemoteCommandSchema.safeParse(body);
     if (!cmd.success) return reply.status(400).send({ status: "refused", error: "invalid_request", message: cmd.error.issues[0]?.message });
+    if (cmd.data.action === "update_checkout" || cmd.data.action === "restore_changes") return runCheckoutCommand(hub, cmd.data, deps.machineSalt);
     return runCodeRemoteCommand(hub, cmd.data, deps);
   });
+}
+
+/** Bundles of session checkpoints (session-checkpoints.ts): set by the provider (setRemoteSessionBundles). */
+let sessionBundles: string | null = null;
+export function setRemoteSessionBundles(dir: string | null): void {
+  sessionBundles = dir;
+}
+
+/** The summary's checkout line and lost files, from the last checks (each refreshes in the background). */
+function checkoutSummary(s: SessionData, bundles: string | null): Pick<RemoteSessionSummary, "checkout" | "lostFiles"> {
+  const f = peekFreshness(s.projectRoot);
+  const blocker = f ? updateBlocker(f, { otherTurns: turnsIn(s.projectRoot) > 0 }) : null;
+  // Only sessions whose turns changed files can have lost them.
+  const lost = s.transcript.some((e) => e.changedFiles?.length) ? peekLostFiles(s.projectRoot, s.chatId ?? s.id, bundles) : 0;
+  return {
+    ...(f?.base && f.behind > 0 ? { checkout: { behind: f.behind, base: cap(f.base, 200), ...(blocker ? { blocker: scrubPaths(cap(blocker, 200), s.projectRoot) } : {}) } } : {}),
+    ...(lost > 0 ? { lostFiles: lost } : {}),
+  };
+}
+
+/** "update_checkout" (fast-forward only, refused when it isn't safe) and "restore_changes" from the phone or web. */
+export async function runCheckoutCommand(hub: SessionHub, cmd: Extract<CodeRemoteCommand, { action: "update_checkout" | "restore_changes" }>, machineSalt: () => string): Promise<CodeRemoteOutcome> {
+  const s = visible(hub, cmd.requestedBy).find((x) => x.id === cmd.sessionId);
+  if (!s) return NO_SESSION;
+  const root = s.projectRoot;
+  if (hub.snapshot(s.id).running) return { status: "refused", error: "busy", message: "Wait for the reply to finish first." };
+  try {
+    if (cmd.action === "update_checkout") {
+      await checkFreshness(root);
+      const r = await fastForward(root, { otherTurns: turnsIn(root) > 0 });
+      if (r.commits > 0) hub.recordNote(s.id, { content: `Updated to ${r.base} (${r.commits.toLocaleString("en-US")} new commit${r.commits === 1 ? "" : "s"})` });
+      return { status: "done", data: { ...r, session: summaryOf(hub, hub.peek(s.id) ?? s, machineSalt()) } };
+    }
+    const r = await restoreSessionCheckpoint(root, s.chatId ?? s.id, { bundleDir: sessionBundles });
+    hub.recordNote(s.id, { content: `Restored the session's changes to ${r.restored.length} file${r.restored.length === 1 ? "" : "s"}` });
+    return { status: "done", data: { restored: r.restored.slice(0, MAX_CHANGED_FILES).map((f) => scrubPaths(f, root)) } };
+  } catch (err) {
+    if (err instanceof CheckoutError || err instanceof SessionCheckpointError) return { status: "refused", error: cmd.action === "update_checkout" ? "not_updated" : "not_restored", message: scrubPaths(err.message, root).slice(0, 300) };
+    return { status: "failed", error: "git_error", message: scrubPaths(String((err as Error)?.message ?? err), root).slice(0, 300) };
+  }
 }

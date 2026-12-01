@@ -13,6 +13,7 @@
   import FrontierKeys from "../components/FrontierKeys.svelte";
   import PermissionSettings from "../components/PermissionSettings.svelte";
   import SandboxSettings from "../components/SandboxSettings.svelte";
+  import CheckoutSettings from "../components/CheckoutSettings.svelte";
   import HelpersSettings from "../components/HelpersSettings.svelte";
   import CompactSettings from "../components/CompactSettings.svelte";
   import CostAskSettings from "../components/CostAskSettings.svelte";
@@ -478,6 +479,8 @@
   <PermissionSettings />
 
   <SandboxSettings />
+
+  <CheckoutSettings />
 
   <HelpersSettings />
 

@@ -460,6 +460,22 @@ struct CodeQueuedMessage: Decodable, Identifiable, Equatable {
     }
 }
 
+/// How far the Mac's checkout is behind its remote branch (code-remote.ts RemoteSessionSummary.checkout).
+struct CodeCheckoutInfo: Decodable, Equatable {
+    let behind: Int
+    let base: String
+    /// Why Update can't fast-forward now (uncommitted changes, diverged, detached); nil when it can.
+    let blocker: String?
+
+    enum CodingKeys: String, CodingKey { case behind, base, blocker }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        behind = c.lenient(.behind, 0)
+        base = c.lenient(.base, "")
+        blocker = c.lenient(.blocker)
+    }
+}
+
 /// The session header in a snapshot (code-remote.ts RemoteSessionSummary).
 struct CodeSessionInfo: Decodable, Equatable {
     let id: String
@@ -482,8 +498,14 @@ struct CodeSessionInfo: Decodable, Equatable {
     let allowances: [String]
     /// This Mac (or the cloud) lists background tasks and stops one from here ("stop_task").
     let stopsTasks: Bool
+    /// This Mac takes "update_checkout" and "restore_changes" from here.
+    let checkoutActions: Bool
+    /// The Mac's checkout is behind its remote branch (last check), and why Update can't run now.
+    let checkout: CodeCheckoutInfo?
+    /// Files of the session's saved changes that the Mac's folder lost ("Restore session changes").
+    let lostFiles: Int
 
-    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks }
+    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, "")
@@ -504,6 +526,15 @@ struct CodeSessionInfo: Decodable, Equatable {
         let list: [String] = c.lenientList(.allowances)
         allowances = list.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         stopsTasks = c.lenient(.tasks, false)
+        checkoutActions = c.lenient(.checkoutActions, false)
+        checkout = c.lenient(.checkout)
+        lostFiles = max(0, c.lenient(.lostFiles, 0))
+    }
+
+    /// "421 commits behind origin/main", or nil when the checkout is current.
+    var checkoutLine: String? {
+        guard let co = checkout, co.behind > 0, !co.base.isEmpty else { return nil }
+        return "\(co.behind.formatted()) \(co.behind == 1 ? "commit" : "commits") behind \(co.base)"
     }
 
     var modeLabel: String { CodeMode.label(for: mode, remoteModes: remoteModes) }

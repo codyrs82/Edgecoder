@@ -58,8 +58,8 @@ function git(root: string, args: string[], timeoutMs = 30_000): Promise<string> 
     execFile(
       "git",
       hardenedGitArgs(args, root),
-      // No prompt for a password or a host key: offline or unauthorised just fails.
-      { cwd: root, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: gitExecEnv({ GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" }) },
+      // No password prompt (and a timeout): offline or unauthorised just fails.
+      { cwd: root, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: gitExecEnv({ GIT_TERMINAL_PROMPT: "0" }) },
       (err, stdout, stderr) => (err ? reject(new CheckoutError((stderr || err.message).trim())) : resolvePromise(stdout)),
     );
   });
@@ -67,7 +67,20 @@ function git(root: string, args: string[], timeoutMs = 30_000): Promise<string> 
 
 const tryGit = (root: string, args: string[], timeoutMs?: number) => git(root, args, timeoutMs).then((s) => s.trim(), () => null);
 
-const cache = new Map<string, { at: number; fetchedAt: number; p: Promise<Freshness | null> }>();
+const cache = new Map<string, { at: number; fetchedAt: number; p: Promise<Freshness | null>; value?: Freshness | null }>();
+
+/** How old a background check behind peekFreshness may get before another runs. */
+export const PEEK_MAX_AGE_MS = 5 * 60_000;
+
+/**
+ * The folder's last known freshness, synchronously (for snapshots sent to the phone and web); starts
+ * a check in the background when there is none or it is older than PEEK_MAX_AGE_MS.
+ */
+export function peekFreshness(root: string): Freshness | null {
+  const c = cache.get(resolve(root));
+  if (!c || Date.now() - c.fetchedAt > PEEK_MAX_AGE_MS) void checkFreshness(root, { maxAgeMs: PEEK_MAX_AGE_MS });
+  return c?.value ?? null;
+}
 
 /** Forget a folder's last check (after an update, a pull or a branch switch). */
 export function forgetFreshness(root: string): void {
@@ -92,7 +105,11 @@ export function checkFreshness(root: string, opts: { maxAgeMs?: number; fetch?: 
   const c = cache.get(key);
   if (c && now - c.at < maxAge && (!wantFetch || now - c.fetchedAt < maxAge)) return c.p;
   const p = compute(key, wantFetch, opts.timeoutMs ?? FETCH_TIMEOUT_MS).catch(() => null);
-  cache.set(key, { at: now, fetchedAt: wantFetch ? now : (c?.fetchedAt ?? 0), p });
+  const entry: { at: number; fetchedAt: number; p: Promise<Freshness | null>; value?: Freshness | null } = { at: now, fetchedAt: wantFetch ? now : (c?.fetchedAt ?? 0), p, ...(c && "value" in c ? { value: c.value } : {}) };
+  cache.set(key, entry);
+  void p.then((v) => {
+    entry.value = v;
+  });
   return p;
 }
 
@@ -216,7 +233,9 @@ export interface TurnCheckout {
  * Before a new message: check the checkout (cached for a minute), fast-forward it when it's behind,
  * safe and `autoUpdate` is on, and say what the model needs to know. Never throws.
  */
-export async function prepareTurnCheckout(root: string, opts: { autoUpdate: boolean; otherTurns?: boolean; maxAgeMs?: number }): Promise<TurnCheckout> {
+export async function prepareTurnCheckout(root: string, opts: { autoUpdate: boolean; otherTurns?: boolean | (() => boolean); maxAgeMs?: number }): Promise<TurnCheckout> {
+  // Asked again right before moving anything (another turn may have started during the fetch).
+  const others = () => (typeof opts.otherTurns === "function" ? opts.otherTurns() : !!opts.otherTurns);
   try {
     const f = await checkFreshness(root, { maxAgeMs: opts.maxAgeMs });
     if (!f) return { note: "" };
@@ -225,10 +244,10 @@ export async function prepareTurnCheckout(root: string, opts: { autoUpdate: bool
     if (f.behind === 0) {
       return { note: `Checkout: ${f.branch ?? "detached HEAD"} is up to date with ${f.base}${f.fetched ? " (fetched just now)" : offline}${f.ahead ? `, with ${plural(f.ahead, "local commit")} on top` : ""}.` };
     }
-    const why = updateBlocker(f, { otherTurns: opts.otherTurns }) ?? (opts.autoUpdate ? null : "\"Keep the checkout current\" is off");
+    const why = updateBlocker(f, { otherTurns: others() }) ?? (opts.autoUpdate ? null : "\"Keep the checkout current\" is off");
     if (!why) {
       try {
-        const r = await fastForward(root, { otherTurns: opts.otherTurns });
+        const r = await fastForward(root, { otherTurns: others() });
         const line = `Updated to ${r.base} (${plural(r.commits, "new commit")})`;
         return { note: `Checkout: ${f.branch} was fast-forwarded to ${r.base} just before this message (${plural(r.commits, "new commit")}). The files are current; anything you remember from earlier in this chat about the code may be out of date, so read again.`, updated: { ...r, line } };
       } catch (err) {

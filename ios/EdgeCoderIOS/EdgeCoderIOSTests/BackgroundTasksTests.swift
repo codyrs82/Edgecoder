@@ -37,6 +37,21 @@ final class BackgroundTasksTests: XCTestCase {
         XCTAssertFalse(snap.session.stopsTasks)
     }
 
+    /// The header's "N commits behind origin/main · Update" and "Restore session changes" (checkout-freshness.ts).
+    func testDecodesTheCheckoutLine() throws {
+        let json = #"{"session":{"id":"s1","title":"T","mode":"ask","running":false,"checkoutActions":true,"checkout":{"behind":421,"base":"origin/main","blocker":"there are uncommitted changes"},"lostFiles":3},"seq":1,"pending":[],"queue":[],"tail":[]}"#
+        let s = try JSONDecoder().decode(CodeSessionSnapshot.self, from: Data(json.utf8)).session
+        XCTAssertTrue(s.checkoutActions)
+        XCTAssertEqual(s.checkout?.blocker, "there are uncommitted changes")
+        XCTAssertEqual(s.lostFiles, 3)
+        XCTAssertTrue(s.checkoutLine?.hasSuffix("commits behind origin/main") == true)
+        // An older Mac, or a current checkout: no line.
+        let old = try JSONDecoder().decode(CodeSessionSnapshot.self, from: Data(#"{"session":{"id":"s1","title":"T","mode":"ask","running":false},"seq":1,"pending":[],"queue":[],"tail":[]}"#.utf8)).session
+        XCTAssertNil(old.checkoutLine)
+        XCTAssertFalse(old.checkoutActions)
+        XCTAssertEqual(old.lostFiles, 0)
+    }
+
     func testElapsedUsesTheServersClock() throws {
         let snap = try JSONDecoder().decode(CodeSessionSnapshot.self, from: Data(snapshotJSON.utf8))
         // Decoded now; with the device 5 s ahead of the server the times read the same.
