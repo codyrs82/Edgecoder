@@ -295,3 +295,43 @@ describe("model auto and a call that would not finish in time (run 4)", () => {
     }
   });
 });
+
+describe("what spent it (docs/wallet-activity.md)", () => {
+  test("the descriptor stays on the buyer's usage record and Activity; never in the subtask a host pulls", async () => {
+    await sleep(bestFitConfig.preferMs + 50);
+    const taskId = `inf-${randomUUID()}`;
+    const r = await post("/inference/submit", {
+      taskId, submitterAccountId: requester.peerId, model: "qwen2.5-coder:1.5b", timeoutMs: 60_000, maxTokens: 64,
+      messages: [{ role: "user", content: "Say ok." }], origin: { kind: "chat", id: "chat-btig", title: "BTIG proposal" },
+    }, requester);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(usagePending.get(taskId)?.origin).toEqual({ kind: "chat", id: "chat-btig", title: "BTIG proposal" });
+    const pulled = await post("/pull", { agentId: small.peerId, inferenceSlots: 1, freeInferenceSlots: 1 }, small);
+    expect(pulled.statusCode).toBe(200);
+    expect(pulled.body).not.toContain("BTIG proposal");
+    expect(pulled.body).not.toContain("chat-btig");
+    const subtaskId = (pulled.json().subtask?.id ?? pulled.json().envelope?.subtaskId) as string;
+    expect(subtaskId).toBe(r.json().subtaskId);
+    await finish(small, taskId, subtaskId, "qwen2.5-coder:1.5b");
+    for (let i = 0; i < 40 && usagePending.has(taskId); i++) await sleep(25);
+    const summary = await post("/account/summary", {}, requester);
+    expect(summary.statusCode, summary.body).toBe(200);
+    const item = (summary.json().items as Array<Record<string, any>>).find((i) => i.taskId === taskId);
+    expect(item).toMatchObject({ kind: "model_call", origin: { kind: "chat", id: "chat-btig", title: "BTIG proposal" }, model: "qwen2.5-coder:1.5b" });
+    // The host's own summary never names the buyer's chat.
+    const hostSummary = await post("/account/summary", {}, small);
+    expect(hostSummary.body).not.toContain("BTIG proposal");
+  });
+
+  test("an encrypted chat's title is dropped at the coordinator", async () => {
+    const taskId = `inf-${randomUUID()}`;
+    const r = await post("/inference/submit", {
+      taskId, submitterAccountId: requester.peerId, model: "qwen2.5-coder:1.5b", timeoutMs: 60_000, maxTokens: 64,
+      messages: [{ role: "user", content: "Say ok." }], origin: { kind: "chat", id: "chat-e2e", title: "Secret plans", encrypted: true },
+    }, requester);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(usagePending.get(taskId)?.origin).toEqual({ kind: "chat", id: "chat-e2e", encrypted: true });
+    const subtaskId = await pull(small);
+    if (subtaskId) await finish(small, taskId, subtaskId, "qwen2.5-coder:1.5b");
+  });
+});

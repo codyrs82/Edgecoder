@@ -180,6 +180,8 @@ function makeStore() {
     // u-owner enrolled a coordinator node: that grants the view of coordinator operations, nothing more.
     listNodesByOwner: (userId: string) => (userId === "u-owner" ? [{ nodeId: "coord-1", nodeKind: "coordinator", ownerUserId: "u-owner", active: true }] : []),
     userForApiKeyHash: (hash: string) => apiKeys.get(hash) ?? null,
+    // The hosted endpoint resolves a key with its id and name (the Wallet's Activity names a key's spends).
+    apiKeyForHash: (hash: string) => (apiKeys.has(hash) ? { userId: apiKeys.get(hash), keyId: "key-1", name: "test key" } : null),
     getNodeEnrollmentByRegistrationTokenHash: (hash: string) =>
       registrationTokens.has(hash) ? { nodeId: "node-1", nodeKind: "agent", ownerUserId: "u-user", active: true } : null
   };
@@ -313,7 +315,7 @@ const API_KEY_ALSO_ACCEPTED = new Set(["POST /nodes/enroll"]);
 const API_KEY_VARIANT = "API key instead of a session";
 
 /** Lookups that resolve a credential. A rejected request may make these and nothing else. */
-const CREDENTIAL_LOOKUPS = new Set(["getSessionByTokenHash", "getUserById", "userForApiKeyHash", "getNodeEnrollmentByRegistrationTokenHash"]);
+const CREDENTIAL_LOOKUPS = new Set(["getSessionByTokenHash", "getUserById", "userForApiKeyHash", "apiKeyForHash", "getNodeEnrollmentByRegistrationTokenHash"]);
 
 /** Requests that must be refused, per credential type: missing, unknown, expired, or the wrong kind. */
 const REJECTED: Record<Credential, Array<[string, Record<string, string>]>> = {

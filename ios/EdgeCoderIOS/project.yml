@@ -8,8 +8,8 @@ settings:
     PRODUCT_NAME: EdgeCoder
     SWIFT_VERSION: "5.0"
     # Bump CURRENT_PROJECT_VERSION for every TestFlight upload (App Store Connect refuses a repeat).
-    CURRENT_PROJECT_VERSION: 57
-    MARKETING_VERSION: 1.0.14
+    CURRENT_PROJECT_VERSION: 59
+    MARKETING_VERSION: 1.0.15
 targets:
   EdgeCoderIOS:
     type: application
@@ -150,6 +150,7 @@ targets:
       - path: EdgeCoderIOS/Core/ChatFailures.swift
       - path: EdgeCoderIOS/Core/ServedFormatter.swift
       - path: EdgeCoderIOS/Core/BuyLimits.swift
+      - path: EdgeCoderIOS/Wallet/WalletActivity.swift
       - path: EdgeCoderIOS/Core/PortalChatClient.swift
       - path: EdgeCoderIOS/Core/APIClient.swift
       - path: EdgeCoderIOS/Core/AppConfig.swift

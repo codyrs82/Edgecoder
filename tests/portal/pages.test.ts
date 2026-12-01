@@ -105,11 +105,13 @@ describe("portal pages module (#16)", () => {
     expect(plan).toMatch(/id="fundBtcBtn" aria-pressed="false" disabled title="Coming soon"/);
     expect(plan).toContain('"/portal/api/wallet/onchain/address"');
     expect(plan).toMatch(/Zcash on-chain<\/span> <span class="wl-pill soon">Coming soon<\/span>/);
-    // Fees are stated, and motion stops under reduced motion.
-    expect(plan).toContain("Where your sats go");
+    // Fees are stated, and motion stops under reduced motion. Usage by class replaces "Where your sats go" (owner, 2026-11-30).
+    expect(plan).not.toContain("Where your sats go");
+    expect(plan).toContain('id="usageCard"');
+    expect(plan).toContain('"/portal/api/wallet/spend?"');
     // Owner fee policy (2026-11-15): buying is free unless the coordinator sets a fee; EdgeCoder keeps 5 % of compute payments.
     expect(plan).toContain("No purchase fee: 1 sat buys 1 cSat.");
-    expect(plan).toContain("kept by EdgeCoder");
+    expect(plan).toContain("EdgeCoder keeps 5 %");
     expect(plan).not.toMatch(/paid to the hosts that run coordinators/);
     expect(plan).toContain("prefers-reduced-motion: reduce");
     // Buying help for a first-time buyer: no wallet yet, what the amount buys, and expiry explained.

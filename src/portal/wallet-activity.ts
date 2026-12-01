@@ -65,7 +65,11 @@ export async function enrichActivityItems(items: unknown[], userId: string, look
         wsCache.set(item.taskId, ws && ws.userId === userId ? { sessionKey: ws.sessionKey, repo: ws.repo } : null);
       }
       const ws = wsCache.get(item.taskId);
-      if (ws) next.origin = withTitle(cleanSpendOrigin({ kind: "cloud-code", id: ws.sessionKey, title: ws.repo })!, titles);
+      if (ws) {
+        // The session's title from the user's chats, else the repository it works on.
+        const named = withTitle(cleanSpendOrigin({ kind: "cloud-code", id: ws.sessionKey })!, titles);
+        next.origin = named.title || named.encrypted ? named : cleanSpendOrigin({ ...named, title: ws.repo });
+      }
       const rate = look.workspaceRate;
       const cSats = Number(item.cSats);
       if (rate && rate.cSatsPerVcpuMinute > 0 && rate.vcpus > 0 && Number.isFinite(cSats)) next.minutes = Math.round((cSats / (rate.cSatsPerVcpuMinute * rate.vcpus)) * 10) / 10;

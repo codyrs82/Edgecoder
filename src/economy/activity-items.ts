@@ -247,6 +247,6 @@ export function spendByCategory(input: { history: LedgerRow[]; usage: UsageRecor
     sinceMs: input.sinceMs,
     untilMs: nowMs,
     totalCSats: r3(total),
-    categories: rows.map((r) => ({ ...r, pct: total > 0 ? Math.round((r.cSats / total) * 1000) / 10 : 0 })).sort((a, b) => b.cSats - a.cSats),
+    categories: rows.map((r) => ({ ...r, pct: total > 0 ? Math.round((r.cSats / total) * 1000) / 10 : 0 })).sort((a, b) => b.cSats - a.cSats || SPEND_CATEGORIES.indexOf(a.key) - SPEND_CATEGORIES.indexOf(b.key)),
   };
 }
