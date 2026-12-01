@@ -73,6 +73,8 @@ Most coordinator endpoints require the `x-mesh-token` header matching `MESH_AUTH
 | `POST` | `/economy/payments/reconcile` | Poll pending intents for settlement/expiry | mesh token + admin token |
 | `POST` | `/account/plan/invoice` | Plans: a Lightning invoice for a plan price `{ accountId, amountSats ≤ 20,000,000 }`; no fee, no cSats quoted (state: `/account/intent`) | portal only |
 | `POST` | `/account/plan/grant` | Plans: grant the monthly allowances a payment funds `{ accountId, funding: { kind: invoice \| balance, id }, grants: [{ m, paidCredits, bonusCredits, expiresAtMs }] }`; once per month; refused `funding_not_paid` (409), `over_funding`, `unknown_funding`, `not_a_plan_invoice` (422) | portal only |
+| `POST` | `/account/zcash/invoice` | Zcash (`ZCASH_PAYMENTS_ENABLED`): a quote and a fresh shielded address `{ accountId, purpose: plan \| topup, usd }` → `{ invoiceId, address, uri, quote: { zat, usd, usdPerZec, btcUsd, sats, expiresAtMs }, confirmations }`; 503 `price_unavailable` without two agreeing price sources | portal only |
+| `POST` | `/account/zcash/settle` | Zcash: credit what the invoice's address received, with fixed intent ids (`zcash:<invoice>:plan`, `:main`, `:n:<txid>:<i>`) → `{ status: waiting \| partial \| confirming \| settled \| underpaid \| late \| expired, receivedZat, confirmations, required, plan: { intentId, sats } \| null, boughtCSats }`; a plan payment is granted through `/account/plan/grant` | portal only |
 | `POST` | `/account/plan/renew` | Plans: auto-renew from bought cSats `{ accountId, key, amountCSats }` → `{ status: renewed \| duplicate \| insufficient, boughtCSats, paidCSats }`; once per key | portal only |
 
 ### Treasury and Issuance

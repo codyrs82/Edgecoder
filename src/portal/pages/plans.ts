@@ -3,7 +3,7 @@
 
 /**
  * Settings > Plans (/portal/settings/plans; docs/plans-design.md): compare tiers, buy a month or a
- * year with Lightning, the current plan, allowance left, renewal date, auto-renew, cancel. Short
+ * year with Lightning (or Zcash, when ZCASH_PAYMENTS_ENABLED), the current plan, allowance left, renewal date, auto-renew, cancel. Short
  * copy only (owner rule): one line per section at most; the details are in the docs. Everything
  * comes from /portal/api/plans*; the page prices nothing itself.
  *
@@ -74,6 +74,10 @@ const CONTENT = `${CSS}
       <button type="button" class="btn" id="plMonthly" aria-pressed="true">Monthly</button>
       <button type="button" class="btn" id="plAnnual" aria-pressed="false">Annual</button>
     </div>
+    <div class="pl-cycle" role="group" aria-label="Pay with" id="plRail" hidden>
+      <button type="button" class="btn" id="plRailLn" aria-pressed="true">Lightning</button>
+      <button type="button" class="btn" id="plRailZec" aria-pressed="false">Zcash</button>
+    </div>
     <label class="pl-consent" for="plConsent"><input id="plConsent" type="checkbox" /><span>${PLAN_CHECKOUT_CONSENT} <a href="/terms#4a-plans" target="_blank" rel="noopener">Terms</a></span></label>
     <div class="pl-tiers" id="plTiers"></div>
   </div>
@@ -91,7 +95,7 @@ const CONTENT = `${CSS}
 
 const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
     const $ = (id) => document.getElementById(id);
-    const st = { view: null, cycle: "monthly", poll: null, intent: null };
+    const st = { view: null, cycle: "monthly", poll: null, intent: null, rail: "lightning", zec: null };
     const day = (ms) => ms ? new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "–";
     const usd = (n) => "$" + Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
     const PRIORITY = { standard: "Standard queue", priority: "Priority queue", top: "Top of the queue" };
@@ -114,6 +118,8 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
       $("plChange").textContent = c.pendingChange ? "At renewal: " + c.pendingChange.tier + " · " + c.pendingChange.cycle : "";
       $("plMonthly").setAttribute("aria-pressed", String(st.cycle === "monthly"));
       $("plAnnual").setAttribute("aria-pressed", String(st.cycle === "annual"));
+      $("plRailLn").setAttribute("aria-pressed", String(st.rail === "lightning"));
+      $("plRailZec").setAttribute("aria-pressed", String(st.rail === "zcash"));
       const box = $("plTiers");
       box.replaceChildren();
       for (const t of v.tiers) {
@@ -148,13 +154,49 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
       if (r.ok) { st.view = r.json; render(); }
     }
     async function buy(tier) {
-      const r = await call("/portal/api/plans/buy", { method: "POST", body: JSON.stringify({ tier, cycle: st.cycle, consentImmediateSupply: $("plConsent").checked }) });
+      const r = await call("/portal/api/plans/buy", { method: "POST", body: JSON.stringify({ tier, cycle: st.cycle, consentImmediateSupply: $("plConsent").checked, rail: st.rail }) });
       if (!r.ok) { $("plChange").textContent = r.json.message || "Couldn't start the purchase."; return; }
       if (r.json.scheduled) { $("plChange").textContent = "Scheduled for your renewal."; return load(); }
+      if (r.json.zcash) return showZcash(r.json.zcash, r.json.qrSvg);
       showInvoice(r.json);
     }
+    const ZEC_STATUS = {
+      waiting: () => "Waiting for payment…",
+      partial: (d) => "Received " + d.receivedZec + " of " + d.zec + " ZEC.",
+      confirming: (d) => "Payment seen. Confirmations: " + (d.confirmations ?? 0) + " of " + d.required + ".",
+      settled: () => "Paid. Your plan is on.",
+      underpaid: (d) => "Paid too little for the plan: +" + fmtSats(d.boughtCSats) + " cSats to your balance instead.",
+      late: (d) => "Paid after the quote expired: +" + fmtSats(d.boughtCSats) + " cSats to your balance instead.",
+      expired: () => "This quote expired. Choose the plan again for a new one.",
+    };
+    function showZcash(d, qrSvg) {
+      st.intent = null; st.zec = d;
+      $("plInvoice").hidden = false;
+      $("plInvoiceTitle").textContent = "Send " + d.zec + " ZEC (" + usd(d.usd) + ") within 30 minutes";
+      $("plInvoiceText").textContent = d.address;
+      $("plCopy").textContent = "Copy address";
+      const qr = typeof qrSvg === "string" && qrSvg.startsWith("<svg") ? qrSvg : "";
+      $("plQr").hidden = !qr;
+      if (qr) { $("plQr").setAttribute("src", "data:image/svg+xml;base64," + btoa(qr)); $("plQr").setAttribute("alt", "Zcash payment QR code"); }
+      $("plOpenWallet").setAttribute("href", d.uri);
+      renderZecStatus(d);
+      if (st.poll) clearInterval(st.poll);
+      st.poll = setInterval(checkZcash, 15000);
+      $("plInvoice").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    function renderZecStatus(d) {
+      $("plInvoiceStatus").textContent = (ZEC_STATUS[d.status] || ZEC_STATUS.waiting)(d);
+      if (["settled", "underpaid", "late", "expired"].includes(d.status) && !(d.status === "settled" && d.plan && !d.plan.applied)) { clearInterval(st.poll); st.poll = null; if (d.status !== "expired") load(); }
+    }
+    async function checkZcash() {
+      if (!st.zec || document.hidden) return;
+      const r = await call("/portal/api/zcash/invoices/" + encodeURIComponent(st.zec.invoiceId));
+      if (r.ok && r.json.zcash) { st.zec = r.json.zcash; renderZecStatus(r.json.zcash); }
+    }
     function showInvoice(d) {
-      st.intent = d.intentId;
+      st.intent = d.intentId; st.zec = null;
+      $("plCopy").textContent = "Copy invoice";
+      $("plQr").setAttribute("alt", "Lightning invoice QR code");
       $("plInvoice").hidden = false;
       $("plInvoiceTitle").textContent = "Pay " + fmtSats(d.amountSats) + " sats (" + usd(d.usd) + ")";
       $("plInvoiceText").textContent = d.invoice;
@@ -188,6 +230,9 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
     $("plConsent").addEventListener("change", () => { for (const b of document.querySelectorAll(".pl-needs-consent")) b.disabled = !$("plConsent").checked; });
     $("plMonthly").addEventListener("click", () => { st.cycle = "monthly"; render(); });
     $("plAnnual").addEventListener("click", () => { st.cycle = "annual"; render(); });
+    $("plRailLn").addEventListener("click", () => { st.rail = "lightning"; render(); });
+    $("plRailZec").addEventListener("click", () => { st.rail = "zcash"; render(); });
+    call("/portal/api/zcash").then((r) => { if (r && r.ok && r.json.enabled) $("plRail").hidden = false; }).catch(() => undefined);
     $("plAutoRenew").addEventListener("change", (e) => settings({ autoRenew: e.target.checked }));
     $("plCancel").addEventListener("click", () => settings({ cancel: true }));
     $("plCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("plInvoiceText").textContent); $("plCopy").textContent = "Copied"; } catch {} });

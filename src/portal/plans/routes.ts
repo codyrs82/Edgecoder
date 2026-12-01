@@ -9,6 +9,8 @@
  *   `qrSvg`), or a change scheduled for the renewal (a lower tier, another cycle, or Free while a
  *   term runs). An invoice needs `consentImmediateSupply: true` (the checkout checkbox, Terms
  *   section 4A), else 400 `consent_required`; the time and TERMS_VERSION are kept with the purchase.
+ *   `rail: "zcash"` (ZCASH_PAYMENTS_ENABLED) answers `{ zcash: invoice }` instead: a shielded address
+ *   and ZEC amount for the price, followed at /portal/api/zcash/invoices/:invoiceId (zcash/routes.ts).
  * - GET /portal/api/plans/purchase/:intentId: an invoice's state; once paid, the plan is applied.
  * - POST /portal/api/plans/settings { autoRenew?, change?, cancel? }.
  */
@@ -17,6 +19,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { TERMS_VERSION } from "../../common/legal-notices.js";
 import { withInvoiceQr } from "../invoice-qr.js";
+import { withZcashQr } from "../zcash/routes.js";
+import { zcashInvoiceView } from "../zcash/service.js";
 import { PLAN_CYCLES, PLAN_TIERS } from "./logic.js";
 import type { PlanService } from "./service.js";
 
@@ -41,13 +45,14 @@ export function registerPlanRoutes(app: FastifyInstance, deps: PlanRoutesDeps): 
   app.post("/portal/api/plans/buy", async (req, reply) => {
     const user = await userOf(req, reply);
     if (!user) return reply;
-    const parsed = z.object({ tier: z.enum(PLAN_TIERS), cycle: z.enum(PLAN_CYCLES).default("monthly"), consentImmediateSupply: z.boolean().optional() }).safeParse(req.body ?? {});
+    const parsed = z.object({ tier: z.enum(PLAN_TIERS), cycle: z.enum(PLAN_CYCLES).default("monthly"), consentImmediateSupply: z.boolean().optional(), rail: z.enum(["lightning", "zcash"]).default("lightning") }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_plan" });
     // Only an explicit true counts as consent; the service refuses an invoice without it.
     const consent = parsed.data.consentImmediateSupply === true ? { atMs: Date.now(), termsVersion: TERMS_VERSION } : null;
-    const r = await deps.plans.buy(user.userId, parsed.data.tier, parsed.data.cycle, consent);
+    const r = await deps.plans.buy(user.userId, parsed.data.tier, parsed.data.cycle, consent, parsed.data.rail);
     if (!r.ok) return reply.code(r.status).send({ error: r.error, message: r.message });
     if (r.kind === "scheduled") return reply.send({ scheduled: r.change });
+    if (r.kind === "zcash") return reply.send(withZcashQr({ zcash: zcashInvoiceView(r.invoice) }));
     const p = r.purchase;
     return reply.send(withInvoiceQr(200, { intentId: p.intentId, invoice: p.invoice, kind: p.kind, tier: p.tier, cycle: p.cycle, usd: p.usd, amountSats: p.sats, expiresAtMs: p.expiresAtMs }));
   });

@@ -3,8 +3,9 @@
 Status: design approved by the owner on 2026-11-30 (prices, prepaid model, Zcash in the first
 version). Built: step 1 (ledger buckets and expiry, admin plan grants; "Plan cSats and bought cSats"
 in docs/economy-math.md, `src/db/plan-ledger.ts`) and step 2 (Lightning plans on the web, renewal,
-auto-renew, the perks that already had settings; "Built: step 2" below) and step 3 (queue priority;
-"Built: step 3" below) and step 5 (app plan views; "Built: step 5" below), behind `PLANS_ENABLED`.
+auto-renew, the perks that already had settings; "Built: step 2" below), step 3 (queue priority;
+"Built: step 3" below) and step 5 (app plan views; "Built: step 5" below), behind `PLANS_ENABLED`;
+and step 4 (Zcash plans and top-ups, "Built: step 4"), behind `ZCASH_PAYMENTS_ENABLED`.
 
 ## Summary
 
@@ -148,7 +149,7 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
    with the perks that already had settings (workspace hours, sessions at once, daily cap, Bits).
 3. Perks: workspace hours, concurrency, caps, Bits; queue priority. **Built** (the first four came
    with step 2; queue priority: "Built: step 3" below).
-4. Zcash plans and top-ups.
+4. Zcash plans and top-ups. **Built** (behind `ZCASH_PAYMENTS_ENABLED`; the Fly app is not created yet).
 5. Desktop and iPhone plan views. **Built** ("Built: step 5" below).
 
 ## Built: step 2
@@ -224,11 +225,44 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
 - **iPhone/iPad** (Wallet): the same card. Plans aren't sold in the app; the link to the web Plans page shows
   only where `PlansWebLink` allows it (docs/ios-app-store-release.md: TestFlight and Debug by default).
 
+## Built: step 4
+
+- **Pieces.** A Zcash Fly app (`deploy/fly/fly.zcash.toml`, `deploy/zcash/`): zebrad, Zallet holding
+  only the owner's unified full viewing key, and the wallet service (`src/zcash-wallet/`), which
+  derives a fresh Orchard address per invoice (`POST /v1/addresses`, one per label, indexes never
+  reused) and reports the notes paid to it (`GET /v1/addresses/:label`). It has no call that spends.
+  The seeds (`src/economy/zcash-seed.ts`, `POST /account/zcash/invoice` and `/account/zcash/settle`)
+  quote and credit; the portal (`src/portal/zcash/`) asks and remembers, in a keyed row per account
+  (`zcash:<userId>` in `portal_onboarding`; no schema change).
+- **Quote.** USD → ZEC at the median of agreeing ZEC/USD sources (Coinbase, Kraken, Gemini,
+  CoinGecko; at least two within 5%), and → sats at the rate oracle's BTC/USD sources fetched at the
+  same moment. Locked 30 minutes; the quote is stored with the address on the wallet service, so
+  any seed settles any invoice. A plan's allowance follows the quote's BTC price.
+- **Settling.** A note counts after 10 confirmations. A plan paid within ±1% starts with what was
+  paid; more than 1% over, the plan gets the quote and the rest is bought cSats; more than 1% short
+  (once the quote has expired), it is all bought cSats and the plan doesn't start. A note first seen
+  after the quote expired is bought cSats at the lower of the quote and the price then. Each
+  payment is a settled payment intent (`wallet_type` `zcash`) with a fixed id
+  (`zcash:<invoice>:plan`, `:main`, `:n:<txid>:<index>`) and the notes it covers, so a repeat or a
+  second seed writes nothing. A plan payment quotes no cSats and funds the plan's grants through
+  `/account/plan/grant` exactly like a paid Lightning plan invoice; a top-up's bought cSats carry the
+  purchase fee as Lightning does (`COORDINATOR_FEE_BPS`, 0 by default).
+- **Watching.** The portal checks open invoices every minute and finished ones hourly for 7 days
+  (late notes are still credited). Web: Zcash on the Plans page and Fund with Zcash in the wallet,
+  both hidden while the flag is off.
+- **Treasury.** Host payouts stay in sats; ZEC is converted to BTC by hand in batches
+  (docs/zcash-treasury-runbook.md). The spending key never touches the app.
+- **Before go-live** (owner): create the Fly app and volume, pin zebrad and Zallet, import the
+  viewing key, check Zallet's RPC against the wallet service's three calls, then turn the flag on
+  (runbook, "Go live").
+
 ## Open questions
 
 1. Refunds and expiry wording: to check with counsel (consumer rules on prepaid credit differ by
    country).
 2. Zcash custody: who holds the spending key, and the ZEC → BTC conversion route and cadence.
+   Proposed in step 4: the owner holds it offline; conversion by hand in batches
+   (docs/zcash-treasury-runbook.md). The exchange and the cadence are still the owner's call.
 3. Whether reused-prompt tokens get a lower price (proposed 50% of the input rate, only on calls that
    ran on the session's previous host); it lowers plan users' spend per task and helps break-even.
 4. Business/team plans (shared allowance across seats): later.

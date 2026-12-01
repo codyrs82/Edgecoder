@@ -114,6 +114,25 @@ Hybrid payments, docs/design/noncustodial-payments.md. The prepaid cSats wallet 
 | `DIRECT_PAY_DEV_HTTP`, `DIRECT_PAY_ALLOW_UNCOMMITTED` | unset | Test harness only, refused on mainnet: allow `http://127.0.0.1` LNURL endpoints, and invoices without the LNURL metadata hash (faucet-minted). |
 | `ZCASH_NETWORK`, `ZCASHD_RPC_URL`, `ZCASHD_RPC_USER`, `ZCASHD_RPC_PASSWORD`, `ZCASH_MIN_CONFIRMATIONS`, `ZEC_USD` | `test`, unset, unset, unset, 3, unset | Zcash viewing-key verifier: a zcashd-compatible JSON-RPC wallet node, confirmations, and the ZEC/USD price used for quotes (no ZEC oracle yet). |
 
+### Zcash plans and top-ups (coordinator, portal, wallet service)
+
+Plans and bought cSats paid in shielded ZEC (docs/plans-design.md "Built: step 4"; treasury: docs/zcash-treasury-runbook.md). The seeds quote and credit; the wallet service runs on its own Fly app next to zebrad and holds only a viewing key. Off by default.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ZCASH_PAYMENTS_ENABLED` | `off` | `on` (coordinator and portal): Zcash appears on the Plans page and as Fund with Zcash in the wallet, and the seeds answer `/account/zcash/*`. The coordinator also needs `ZCASH_WALLET_URL` and `ZCASH_WALLET_TOKEN` (and Postgres). |
+| `ZCASH_WALLET_URL` | unset | Coordinator: the wallet service's private URL (for example `http://edgecoder-zcash.flycast:4320`). |
+| `ZCASH_WALLET_TOKEN` | unset | Bearer token between the seeds and the wallet service (set the same value on both; at least 32 characters on the wallet service). |
+| `ZCASH_PAYMENTS_CONFIRMATIONS` | `10` | Coordinator: confirmations before a Zcash payment is credited (about 12.5 minutes). |
+| `ZCASH_QUOTE_TTL_MS` | `1800000` | Coordinator: how long a ZEC quote holds (30 minutes). A payment first seen later is bought cSats at the lower of the quote and the price then. |
+| `ZCASH_TOLERANCE_BPS` | `100` | Coordinator: a plan paid within this much of the quote (1%) starts; more than that over, the rest is bought cSats; more than that short, everything is bought cSats and the plan doesn't start. |
+| `ZCASH_PRICE_SOURCES_JSON` | Coinbase, Kraken, Gemini, CoinGecko | Coordinator: JSON list `[{ name, url (https), path }]` of ZEC/USD sources (two or more). The quote uses the median of agreeing sources (within 5%, at least two) and BTC/USD from the rate oracle's sources at the same moment. |
+| `ZCASH_TOPUP_MAX_USD` | `1000` | Coordinator: the largest Zcash top-up. |
+| `ZCASH_WALLET_PORT` | `4320` | Wallet service: listen port (Fly private network only). |
+| `ZCASH_WALLET_DATA_DIR` | `/data/wallet` | Wallet service: where the address registry (labels, quotes, first-seen times) is kept. |
+| `ZCASH_WALLET_RPC_URL`, `ZCASH_WALLET_RPC_USER`, `ZCASH_WALLET_RPC_PASSWORD` | required, unset, unset | Wallet service: the zcashd-compatible wallet RPC (Zallet) holding the imported viewing key. |
+| `ZCASH_WALLET_ACCOUNT` | `0` | Wallet service: the viewing-key account in that wallet (a number, or Zallet's account UUID). |
+
 ### On-chain Bitcoin (coordinator, LND only)
 
 Fund with Bitcoin (deposit addresses from the coordinator's LND wallet, credited after confirmations) and batched on-chain payouts (LND `SendMany`). See docs/economy-math.md "On-chain" and docs/going-to-mainnet.md. The LND macaroon also needs `address:write`, `onchain:read` and `onchain:write`.

@@ -21,6 +21,7 @@ import { CSP_NONCE } from "../csp-nonce.js";
 import { icon } from "./design-system.js";
 import { SETTINGS_HELPERS_SCRIPT } from "./settings-shell.js";
 import { WALLET_DIRECT_CONTENT, WALLET_DIRECT_SCRIPT } from "./wallet-direct.js";
+import { WALLET_ZCASH_SCRIPT, WALLET_ZCASH_STEP } from "./wallet-zcash.js";
 
 /** Styles shared by the Wallet page and the Compute page's price board. */
 export const WALLET_CSS = `
@@ -178,6 +179,7 @@ export const WALLET_CONTENT = `
         <div class="wl-fund-methods" id="fundMethods" role="group" aria-label="How to fund">
           <button type="button" class="wl-fund active" id="fundLnBtn" aria-pressed="true">${icon("zap", 14)}<span>Fund with Lightning</span></button>
           <button type="button" class="wl-fund soon" id="fundBtcBtn" aria-pressed="false" disabled title="Coming soon">${icon("bitcoin", 14)}<span>Fund with Bitcoin</span><small id="fundBtcSoon">Coming soon</small></button>
+          <button type="button" class="wl-fund" id="fundZecBtn" aria-pressed="false" hidden>${icon("layers", 14)}<span>Fund with Zcash</span></button>
         </div>
         <div class="wl-step" id="stepAmount">
           <div class="wl-faint">Pay from any Lightning wallet. Your cSats arrive the moment the payment lands.</div>
@@ -230,6 +232,7 @@ export const WALLET_CONTENT = `
           </div>
         </div>
 
+${WALLET_ZCASH_STEP}
         <div class="wl-step" id="stepInvoice" hidden>
           <h3>Scan to pay <span class="wl-pill" id="invoiceNet">Lightning</span></h3>
           <div class="wl-faint" id="invoiceSummary"></div>
@@ -486,7 +489,7 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
       routing_fee: "Routing fee",
       plan_grant: "Plan allowance", plan_bonus: "Plan bonus", plan_expiry: "Plan cSats expired", plan_renewal: "Plan renewed from cSats"
     };
-    function reasonText(r) { if (/^credit_purchase:onchain:/.test(String(r || ""))) return "Bitcoin deposit"; const base = String(r || "").replace(/:.*/, ""); return REASONS[base] || base.replace(/_/g, " ") || "–"; }
+    function reasonText(r) { if (/^credit_purchase:onchain:/.test(String(r || ""))) return "Bitcoin deposit"; if (/^credit_purchase:zcash:/.test(String(r || ""))) return "Zcash payment"; const base = String(r || "").replace(/:.*/, ""); return REASONS[base] || base.replace(/_/g, " ") || "–"; }
     /** A ledger row in words; a routing fee names the coordinator that routed the call. */
     function activityText(t) { const base = reasonText(t.reason); return /^routing_fee:/.test(String(t.reason || "")) && t.coordinator ? base + " (coordinator " + t.coordinator + ")" : base; }
     /** "incl. 1.2 sats routing fees" when some of the earnings are routing fees. */
@@ -562,14 +565,15 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
     }
     $("topupAmount").addEventListener("input", () => { const n = Number($("topupAmount").value); state.amount = Number.isFinite(n) ? n : 0; renderBreakdown(); });
     function showStep(id) {
-      for (const s of ["stepAmount", "stepOnchain", "stepInvoice", "stepPaid", "stepExpired"]) $(s).hidden = s !== id;
+      for (const s of ["stepAmount", "stepOnchain", "stepZcash", "stepInvoice", "stepPaid", "stepExpired"]) $(s).hidden = s !== id;
       // The method switch belongs to choosing how to pay, not to a payment in progress.
-      $("fundMethods").hidden = !(id === "stepAmount" || id === "stepOnchain");
-      $("fundTitle").textContent = id === "stepOnchain" ? "Fund with Bitcoin" : "Buy cSats";
-      const btc = id === "stepOnchain";
-      $("fundLnBtn").classList.toggle("active", !btc); $("fundLnBtn").setAttribute("aria-pressed", btc ? "false" : "true");
+      $("fundMethods").hidden = !(id === "stepAmount" || id === "stepOnchain" || id === "stepZcash");
+      $("fundTitle").textContent = id === "stepOnchain" ? "Fund with Bitcoin" : id === "stepZcash" ? "Fund with Zcash" : "Buy cSats";
+      const btc = id === "stepOnchain", zec = id === "stepZcash";
+      $("fundLnBtn").classList.toggle("active", !btc && !zec); $("fundLnBtn").setAttribute("aria-pressed", btc || zec ? "false" : "true");
       $("fundBtcBtn").classList.toggle("active", btc); $("fundBtcBtn").setAttribute("aria-pressed", btc ? "true" : "false");
-      if (!btc) stopOnchainPolling();
+      $("fundZecBtn").classList.toggle("active", zec); $("fundZecBtn").setAttribute("aria-pressed", zec ? "true" : "false");
+      if (!zec) stopZecPolling(); if (!btc) stopOnchainPolling();
     }
     function stopPolling() { clearInterval(state.poll); clearInterval(state.tick); state.poll = null; state.tick = null; }
     function topupError(text) { const e = $("topupError"); e.textContent = text || ""; e.classList.toggle("hidden", !text); }
@@ -689,6 +693,8 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
     }
     $("fundBtcBtn").addEventListener("click", () => openOnchain().catch((e) => onchainError(String(e.message || e))));
     $("fundLnBtn").addEventListener("click", () => { showStep("stepAmount"); renderBreakdown(); });
+
+${WALLET_ZCASH_SCRIPT}
     $("copyAddressBtn").addEventListener("click", async () => {
       const a = $("onchainAddress").textContent || "";
       if (!/^(bc|tb|bcrt)1/i.test(a)) return;
