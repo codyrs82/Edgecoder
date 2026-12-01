@@ -470,7 +470,7 @@ describe("tentacles with BYOK: helpers never run on a frontier model (1)", () =>
     await tentacles.idle(s.id);
     expect(tentacles.get(s.id, v.id)!.status).toBe("passed");
     expect(backendCalls.length).toBeGreaterThan(0);
-    for (const c of backendCalls) expect(c).toEqual({ model: "auto", ctx: { role: "worker" } });
+    for (const c of backendCalls) expect(c).toEqual({ model: "auto", ctx: { role: "worker", helper: { id: expect.any(String), task: expect.any(String) } } });
     // The helper's requests carry routing hints for the network, nothing that names a frontier model.
     for (const r of worker.requests) expect(JSON.stringify(r)).not.toMatch(/frontier|claude/);
   });
@@ -836,7 +836,7 @@ describe("tentacles local first", () => {
     expect(localModels).toHaveLength(0);
     expect(local.requests).toHaveLength(0);
     expect(backendCalls.length).toBeGreaterThan(0);
-    for (const c of backendCalls) expect(c).toEqual({ model: "auto", ctx: { role: "worker" } });
+    for (const c of backendCalls) expect(c).toEqual({ model: "auto", ctx: { role: "worker", helper: { id: expect.any(String), task: expect.any(String) } } });
   });
 
   it("is off when the session's config turns it off", async () => {

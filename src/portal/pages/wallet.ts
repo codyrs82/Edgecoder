@@ -14,7 +14,7 @@
  *
  * Under the CSP: styles in one nonce'd block, no style attributes, no inline handlers.
  */
-import { WALLET_ACTIVITY_LIB } from "./wallet-activity-script.js";
+import { WALLET_ACTIVITY_CSS, WALLET_ACTIVITY_LIB, WALLET_ACTIVITY_RENDER } from "./wallet-activity-script.js";
 import * as BL from "../../common/buy-limits.js";
 import * as O from "../../common/onboarding.js";
 import { CSP_NONCE } from "../csp-nonce.js";
@@ -99,28 +99,7 @@ export const WALLET_CSS = `
     .wl-err { margin-top: 10px; color: var(--danger-ink); font-size: 13px; }
     .wl-testnote { margin-top: 10px; font-size: 12.5px; color: var(--yellow); display: flex; gap: 6px; align-items: flex-start; }
     .wl-testnote svg { flex: none; margin-top: 2px; }
-    /* Usage and plan budget */
-    .wl-usage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-    .wl-seg { display: inline-flex; border: 1px solid var(--card-border); border-radius: 999px; overflow: hidden; }
-    .wl-seg button { border: 0; background: transparent; padding: 4px 10px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
-    .wl-seg button[aria-checked="true"] { background: var(--bg-elevated); color: var(--text); font-weight: 600; }
-    .wl-usage-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--bg-elevated); margin: 10px 0 8px; }
-    .wl-usage-bar span { display: block; min-width: 2px; }
-    .wl-usage-list { list-style: none; margin: 0; padding: 0; font-size: 13px; }
-    .wl-usage-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--card-border); }
-    .wl-usage-list li:last-child { border-bottom: 0; }
-    .wl-usage-list i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
-    .wl-usage-list .n { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-    .wl-c0 { background: var(--brand); } .wl-c1 { background: var(--ok); } .wl-c2 { background: var(--yellow); } .wl-c3 { background: var(--danger-ink); } .wl-c4 { background: var(--muted); } .wl-c5 { background: var(--text-secondary); } .wl-c6 { background: var(--card-border); } .wl-c7 { background: var(--bg-surface); }
-    /* Activity rows: one short line, details on expand */
-    tr.wl-act { cursor: pointer; }
-    tr.wl-act:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
-    .wl-act .sec { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
-    tr.wl-act-detail td { background: var(--bg-surface); font-size: 12.5px; }
-    .wl-act-detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
-    .wl-act-detail dt { color: var(--muted); }
-    .wl-act-detail dd { margin: 0; overflow-wrap: anywhere; }
-    .wl-group-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); font-weight: 400; }
+${WALLET_ACTIVITY_CSS}
     /* Earnings */
     .wl-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 12px 0 14px; }
     @media (max-width: 860px) { .wl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -812,70 +791,7 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
         : (legacy || []).map((t) => "<tr><td>" + escapeHtml(fmtTime(t.timestampMs)) + "</td><td>" + escapeHtml(reasonText(t.reason) + " · " + t.type) + "</td><td class='num'>" + escapeHtml(t.credits) + "</td></tr>");
       $("creditHistoryBody").innerHTML = rows.length ? rows.join("") : "<tr><td colspan='3' class='muted'>Nothing yet. Buy cSats or connect a machine to get started.</td></tr>";
     }
-    /* ── Activity: one row per thing, details on expand (docs/wallet-activity.md) ── */
-    function activityRows(items) {
-      return items.map((it, i) => {
-        const earn = it.type === "earn";
-        const sec = itemSecondary(it);
-        const det = itemDetail(it).map((p) => "<dt>" + escapeHtml(p[0]) + "</dt><dd>" + escapeHtml(p[1]) + "</dd>").join("");
-        return "<tr class='wl-act' tabindex='0' aria-expanded='false' data-act='" + i + "'><td>" + escapeHtml(fmtTime(it.atMs)) + "</td><td>" + escapeHtml(itemTitle(it)) + (sec ? "<span class='sec'>" + escapeHtml(sec) + "</span>" : "") +
-          "</td><td class='num" + (earn ? " pos" : "") + "'>" + escapeHtml(itemAmount(it)) + "</td></tr>" +
-          "<tr class='wl-act-detail' hidden data-det='" + i + "'><td></td><td colspan='2'>" + (det ? "<dl>" + det + "</dl>" : "<span class='muted'>No more detail.</span>") + "</td></tr>";
-      }).join("");
-    }
-    function renderActivity() {
-      const items = (state.items || []).slice();
-      if (!items.length) { $("creditHistoryBody").innerHTML = "<tr><td colspan='3' class='muted'>Nothing yet. Buy cSats or connect a machine to get started.</td></tr>"; return; }
-      if (state.groupActivity) {
-        $("creditHistoryBody").innerHTML = groupItems(items).map((g) => "<tr><td>" + escapeHtml(fmtTime(g.atMs)) + "</td><td>" + escapeHtml(groupLine(g)) + "</td><td class='num'>" + (g.spent ? "−" + escapeHtml(fmtNum(g.spent, 3)) : "+" + escapeHtml(fmtNum(g.earned, 3))) + "</td></tr>").join("");
-        return;
-      }
-      $("creditHistoryBody").innerHTML = activityRows(items);
-    }
-    function toggleActivityRow(tr) {
-      const det = document.querySelector("tr[data-det='" + tr.getAttribute("data-act") + "']");
-      if (!det) return;
-      det.hidden = !det.hidden;
-      tr.setAttribute("aria-expanded", det.hidden ? "false" : "true");
-    }
-    /* ── Usage by class and plan budget ── */
-    const USAGE_COLORS = 8;
-    async function loadSpend(period) {
-      state.usagePeriod = period;
-      let q;
-      if (period === "7" || period === "30") q = "days=" + period;
-      else {
-        const p = usagePeriodStart(state.plan, Date.now());
-        $("usagePeriodCurrent").textContent = p.label;
-        q = "sinceMs=" + p.sinceMs;
-      }
-      const r = await call("/portal/api/wallet/spend?" + q).catch(() => null);
-      if (state.usagePeriod !== period) return;
-      if (!r || !r.ok || !Array.isArray(r.json.categories)) { $("usageTotal").textContent = ""; $("usageBar").innerHTML = ""; $("usageList").innerHTML = "<li class='muted'>Usage is unavailable right now.</li>"; return; }
-      const cats = r.json.categories;
-      $("usageTotal").textContent = fmtNum(r.json.totalCSats || 0, 3) + " cSats spent" + (r.json.requests ? " · " + fmtNum(r.json.requests, 0) + " requests" : "");
-      if (!cats.length) { $("usageBar").innerHTML = ""; $("usageList").innerHTML = "<li class='muted'>Nothing spent in this period.</li>"; return; }
-      $("usageBar").innerHTML = cats.map((c, i) => "<span class='wl-c" + (i % USAGE_COLORS) + "' data-w='" + Number(c.pct || 0) + "'></span>").join("");
-      // Widths through CSSOM (allowed under the CSP; no style attribute in markup).
-      for (const el of $("usageBar").querySelectorAll("span")) el.style.flexGrow = String(Math.max(0.5, Number(el.getAttribute("data-w")) || 0));
-      $("usageBar").setAttribute("aria-label", cats.map((c) => categoryLabel(c.key) + " " + c.pct + " %").join(", "));
-      $("usageList").innerHTML = cats.map((c, i) => "<li><i class='wl-c" + (i % USAGE_COLORS) + "'></i>" + escapeHtml(categoryLabel(c.key)) + "<span class='n'>" + escapeHtml(fmtNum(c.pct, 1)) + " % · " + escapeHtml(fmtNum(c.cSats, 3)) + " cSats</span></li>").join("");
-    }
-    function renderPlanBudget(o) {
-      const plan = typeof o.planCSats === "number" ? o.planCSats : null;
-      $("planBudgetCard").classList.toggle("hidden", !(plan > 0));
-      if (!(plan > 0)) return;
-      $("planLeft").textContent = fmtNum(plan, 0);
-      const exp = o.nextPlanExpiry;
-      $("planLeftNote").textContent = exp && exp.atMs ? fmtNum(exp.credits, 0) + " lapse " + fmtTime(exp.atMs) : "At today's prices, that covers about:";
-      const cover = planCoverage(plan, o.classes || {}, Number(o.workspaceCSatsPerHour) || 0);
-      $("planCoverList").innerHTML = cover.length ? cover.map((c) => "<li>" + escapeHtml(c.label) + "<span class='n'>≈ " + escapeHtml(fmtHours(c.hours)) + "</span></li>").join("") : "<li class='muted'>Prices are unavailable right now.</li>";
-    }
-    async function loadPlan() {
-      const r = await call("/portal/api/plans").catch(() => null);
-      state.plan = r && r.ok ? r.json : null;
-    }
-
+${WALLET_ACTIVITY_RENDER}
     async function loadOverview() {
       const r = await call("/portal/api/wallet/overview").catch(() => null);
       if (!r || !r.ok) {

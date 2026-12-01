@@ -2104,9 +2104,9 @@ const chatHelpers = new Map<string, ChatHelpers>();
 /** A Code view chat's spend descriptor (title as the app sent it), for its helpers' spends. */
 const chatHelperOrigins = new Map<string, SpendOrigin>();
 
-/** This machine's name as the Activity shows it ("Code on Cody's Mac Studio"); EDGECODER_MACHINE_NAME overrides. */
+/** This machine's name as the Activity shows it ("Code on Codys Mac Studio"). */
 function machineLabel(): string {
-  return (process.env.EDGECODER_MACHINE_NAME || hostname()).replace(/\.local$/i, "").replace(/-/g, " ").slice(0, 40);
+  return hostname().replace(/\.local$/i, "").replace(/-/g, " ").slice(0, 40);
 }
 
 /** A desktop chat's or Code chat's spend descriptor (src/common/spend-origin.ts). */
