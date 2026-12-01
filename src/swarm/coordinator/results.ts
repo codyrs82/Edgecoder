@@ -68,6 +68,8 @@ import {
   remoteGrants,
   peerGrants
 } from "./context.js";
+import { servedBy } from "./served-by-route.js";
+import type { UsageRecord } from "../../economy/usage.js";
 import { mutable } from "./mutable-state.js";
 import { autoBlacklister, agentCapabilities, behaviorTracker, ordering } from "./agent-state.js";
 import {
@@ -468,6 +470,13 @@ export async function accrueResultCredits(r: ExecutionResult<ResultMeta>, opts: 
   }
   const { cap, eff, computeClass, hardwareWeight, modelParamSizeB, perCredit, rateMsat, priced } = priceExecution(r);
   claimedTradePrice.delete(r.subtaskId);
+  // The Wallet's Activity says how the call was priced (and what the host read from its cache).
+  const usageRec = usagePending.get(taskId);
+  if (usageRec) {
+    usageRec.basis = priced.basis;
+    const cached = taskBilling.get(taskId)?.cachedPromptTokens;
+    if (cached) usageRec.cachedPromptTokens = cached;
+  }
   // Paid out of a peer coordinator's charge (takeTaskBudget), not a reserve here.
   const peerOffered = peerOfferBudgetMsat.has(r.subtaskId);
   if (peerOffered && (opts.originCharge?.hostPaidByOrigin || remoteLedger())) {
@@ -957,6 +966,15 @@ export function holdPricing(taskId: string): () => void {
   return holdIn(pricingInFlight, taskId);
 }
 
+/** A settled request's usage record, with where it ran as its buyer may see it (masked; served-by.ts). */
+export async function saveSettledUsage(usage: UsageRecord): Promise<void> {
+  if (usage.agentId && !usage.where) {
+    const s = await servedBy(usage.agentId, usage.accountId, {}).catch(() => undefined);
+    if (s) usage.where = { label: s.label, own: s.own, hardware: s.hardware, ...(s.region ? { region: s.region } : {}), ...(s.city ? { city: s.city } : {}) };
+  }
+  await saveUsage(usage);
+}
+
 /** Once a task has no open subtasks: return what was set aside but not used. */
 export async function settleTaskIfDone(taskId: string): Promise<void> {
   if (!taskBilling.has(taskId)) return;
@@ -985,7 +1003,7 @@ export async function refundTaskSubmit(taskId: string): Promise<boolean> {
         // A cost past the reserve: what the balance covered and what went unpaid (reports show both).
         if (billing.overflowMsat) usage.overflowMsat = billing.overflowMsat;
         if (billing.unpaidMsat) usage.unpaidMsat = billing.unpaidMsat;
-        void saveUsage(usage);
+        void saveSettledUsage(usage);
       }
       rememberSettled(taskId, billing);
       taskBilling.delete(taskId);

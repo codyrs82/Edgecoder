@@ -6,6 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { activityItems, usageWindowStart, type ActivityItem, type LedgerRow } from "../../../economy/activity-items.js";
 import {
   accruePricedJob,
   creditEngine,
@@ -139,6 +140,13 @@ setInterval(async () => {
   for (const [id, u] of usagePending) if (now - u.atMs > 86_400_000) usagePending.delete(id);
 }, 30_000).unref?.();
 
+/** The Activity list's items; without usage records (a database error) the rows still collapse. */
+async function activityItemsFor(accountId: string, history: LedgerRow[], coordinatorFor: (taskId: string) => string | undefined): Promise<ActivityItem[]> {
+  const since = usageWindowStart(history);
+  const usage = pgStore ? await pgStore.listUsage(accountId, since, 2_000).catch(() => []) : memoryUsage.forAccount(accountId, since);
+  return activityItems({ history, usage, coordinatorFor });
+}
+
 export function registerAccountRoutes(app: CoordinatorApp): void {
   /** The signing agent's owner account: cSats balance, earnings and recent activity (for the app's Compute page). */
   app.post("/account/summary", async (req, reply) => {
@@ -151,6 +159,12 @@ export function registerAccountRoutes(app: CoordinatorApp): void {
     const routingTasks = [...new Set(history.map((t) => (routingFeeTaskId(t.reason) ? t.relatedTaskId ?? routingFeeTaskId(t.reason)! : null)).filter((x): x is string => !!x))];
     const routedBy = routingTasks.length > 0 && pgStore ? await pgStore.ledgerServiceTaskPeers(routingTasks).catch(() => new Map<string, string>()) : new Map<string, string>();
     const { recent, routingFeeSats } = accountActivity(history, (taskId) => {
+      const peerId = routedBy.get(taskId);
+      return peerId ? coordinatorLabel(peerId, registryTrust.member(peerId)) : undefined;
+    });
+    // One row per thing (activity-items.ts): a call's set-aside and its return as one net cost, with
+    // what spent it, model, class, where and tokens from the account's own usage records.
+    const items = await activityItemsFor(accountId, history, (taskId) => {
       const peerId = routedBy.get(taskId);
       return peerId ? coordinatorLabel(peerId, registryTrust.member(peerId)) : undefined;
     });
@@ -189,7 +203,7 @@ export function registerAccountRoutes(app: CoordinatorApp): void {
       });
     let networkAgents = 0;
     for (const cap of agentCapabilities.values()) if (now - cap.lastSeenMs < 2 * 60_000) networkAgents++;
-    return reply.send({ accountId, cSats: Number(balance.toFixed(3)), earnedSats: Math.floor((await earnedMsat(accountId)) / 1000), routingFeeSats, recent, machines, networkAgents, coordinator: { peerId: identity.peerId, url: COORDINATOR_PUBLIC_URL } });
+    return reply.send({ accountId, cSats: Number(balance.toFixed(3)), earnedSats: Math.floor((await earnedMsat(accountId)) / 1000), routingFeeSats, recent, items, machines, networkAgents, coordinator: { peerId: identity.peerId, url: COORDINATOR_PUBLIC_URL } });
   });
 
   /** Your usage over the last N days: totals, per day, per model / class / source / placement, newest records. */
