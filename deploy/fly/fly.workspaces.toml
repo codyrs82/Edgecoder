@@ -2,8 +2,10 @@
 #
 # No [http_service] and no machines of its own: the portal creates one machine per workspace
 # through the Machines API (src/portal/cloud-workspaces/manager.ts) with its services, size and
-# env. This file only builds and pushes the image (.github/workflows/deploy-workspaces.yml):
-#   flyctl deploy --config deploy/fly/fly.workspaces.toml --build-only --push --image-label latest
+# env. CI builds and pushes the image with docker (.github/workflows/deploy-workspaces.yml, tags
+# git-<sha> and latest); this file is for a build by hand with Fly's remote builder:
+#   flyctl deploy --config deploy/fly/fly.workspaces.toml --build-only --push --image-label git-$(git rev-parse HEAD)
+# Then pin the portal to it: fly secrets set CLOUD_WORKSPACES_IMAGE=registry.fly.io/edgecoder-workspaces:git-<sha> -a edgecoder-portal
 #
 # Create the app on its own network so it can't reach the portal, coordinators, LND or Postgres
 # over 6PN:  fly apps create edgecoder-workspaces --network workspaces

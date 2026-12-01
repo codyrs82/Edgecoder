@@ -3,37 +3,67 @@
 # `edgecoder-workspaces` app, created by the portal through the Machines API. It holds the tool
 # executor only (src/workspace/): no agent loop, no model keys, no MESH token, no agent identity.
 #
-# Debian slim with git, Node 22, Python 3, build-essential, ripgrep and bubblewrap (the Phase 2b
+# Debian slim with git, Node, Python 3, a C/C++ toolchain, ripgrep and bubblewrap (the Phase 2b
 # shell). Egress is denied by nftables before anything starts (docker/workspace/entrypoint.sh); the
 # only way out is the allowlisting proxy, as the `egress` user, on 443.
 #
+# Size matters here: every new workspace machine pulls this image onto its Fly host before it boots,
+# so a smaller image is a faster first start. The build stage compiles the executor; the runtime
+# stage ships only the compiled files (they import Node builtins only: no node_modules), and apt
+# leaves no docs, man pages, locales, lists or caches behind.
+#
+# The base is pinned by digest (tests/repo/docker-digests.test.ts); Dependabot's docker entry for
+# /deploy/docker refreshes the digest (Node majors are moved by hand). It stays on Node 22 while the
+# other images are on 26: node:22's image is ~24 MB smaller and still ships yarn and corepack, which
+# Phase 2b package installs use; node:26's has neither.
+#
 # Build from the repo root: docker build -f deploy/docker/Dockerfile.workspace .
-FROM node:22-bookworm-slim AS build
+
+# node:22-bookworm-slim
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --omit=optional --ignore-scripts
+RUN npm ci --omit=optional --ignore-scripts --no-audit --no-fund
 COPY tsconfig.json ./
 COPY src ./src
-# Only src/workspace is shipped; it imports Node builtins only, so no node_modules in the image.
+# Only src/workspace (and the sandbox profile below) is shipped; they import Node builtins only.
 RUN npx tsc -p tsconfig.json --outDir /app/dist
 
-FROM node:22-bookworm-slim AS runtime
+# node:22-bookworm-slim
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runtime
 ENV NODE_ENV=production
-RUN apt-get update \
+# dpkg skips docs, man pages and translations for everything installed below (copyright files stay).
+# gcc, g++, make and libc6-dev are build-essential without dpkg-dev (only needed to build .debs):
+# enough for node-gyp and native pip builds (Phase 2b). /usr/local/include/node stays: node-gyp
+# needs those headers and can't download them (nodejs.org isn't on the egress allowlist).
+# Removed after install (~50 MB): gcc's lto-dump (a debugging tool) and the sanitizer runtimes
+# (only for -fsanitize builds); compiling, linking and -flto still work.
+RUN printf '%s\n' \
+     'path-exclude=/usr/share/doc/*' 'path-include=/usr/share/doc/*/copyright' \
+     'path-exclude=/usr/share/man/*' 'path-exclude=/usr/share/info/*' \
+     'path-exclude=/usr/share/locale/*' 'path-include=/usr/share/locale/locale.alias' \
+     'path-exclude=/usr/share/lintian/*' 'path-exclude=/usr/share/linda/*' \
+     > /etc/dpkg/dpkg.cfg.d/01-slim \
+  && apt-get update \
   && apt-get install -y --no-install-recommends \
      ca-certificates git ripgrep bubblewrap nftables tini util-linux procps \
-     python3 python3-venv python3-pip build-essential \
-  && rm -rf /var/lib/apt/lists/* \
+     python3 python3-venv python3-pip gcc g++ make libc6-dev \
+  && apt-get clean \
+  && rm -f /usr/bin/x86_64-linux-gnu-lto-dump-12 /usr/bin/lto-dump-12 \
+     /usr/lib/x86_64-linux-gnu/libasan.so* /usr/lib/x86_64-linux-gnu/libtsan.so* \
+     /usr/lib/x86_64-linux-gnu/liblsan.so* /usr/lib/x86_64-linux-gnu/libubsan.so* /usr/lib/x86_64-linux-gnu/libhwasan.so* \
+  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/cache/debconf/*-old /var/log/apt /var/log/dpkg.log \
+     /usr/local/share/doc /usr/local/share/man /usr/local/lib/node_modules/npm/docs /usr/local/lib/node_modules/npm/man \
+     /root/.npm /root/.cache /tmp/* \
   && groupadd --system egress && useradd --system --gid egress --no-create-home --shell /usr/sbin/nologin egress \
-  && groupadd --gid 2000 ws && useradd --uid 2000 --gid ws --create-home --home-dir /home/ws --shell /bin/bash ws
+  && groupadd --gid 2000 ws && useradd --uid 2000 --gid ws --create-home --home-dir /home/ws --shell /bin/bash ws \
+  && mkdir -p /app /etc/workspace && printf '{"type":"module"}\n' > /app/package.json
 WORKDIR /app
 COPY --from=build /app/dist/workspace ./dist/workspace
 # Phase 2b: the shell uses the Mac's Auto sandbox profile (bwrapArgs), the same file (Node builtins only).
 COPY --from=build /app/dist/apps/ide/sandbox.js ./dist/apps/ide/sandbox.js
-RUN printf '{"type":"module"}\n' > /app/package.json
-COPY docker/workspace/nftables.conf /etc/workspace/nftables.conf
-COPY docker/workspace/entrypoint.sh /usr/local/bin/workspace-entrypoint
-RUN chmod 0755 /usr/local/bin/workspace-entrypoint && chmod 0644 /etc/workspace/nftables.conf
+COPY --chmod=0644 docker/workspace/nftables.conf /etc/workspace/nftables.conf
+COPY --chmod=0755 docker/workspace/entrypoint.sh /usr/local/bin/workspace-entrypoint
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/workspace-entrypoint"]

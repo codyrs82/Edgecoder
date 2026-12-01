@@ -5,7 +5,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Deployed by hand (docs/cloud-host.md): one machine, its own spend caps, so no workflow deploys it.
-export const IGNORED = new Set(["deploy/fly/fly.cloud-host.toml"]);
+// fly.workspaces.toml: never deployed; deploy-workspaces.yml builds and pushes its image with docker
+// (the file is for a build by hand with Fly's remote builder; docs/cloud-workspaces.md).
+export const IGNORED = new Set(["deploy/fly/fly.cloud-host.toml", "deploy/fly/fly.workspaces.toml"]);
 const REF_RE = /(?:--config[ =]|config:\s*)["']?(deploy\/fly\/[\w.-]+\.toml)/g;
 
 export function checkFlyConfigs(root) {

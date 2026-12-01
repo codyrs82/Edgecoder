@@ -27,7 +27,6 @@ describe("Fly deploy config (#33)", () => {
       "deploy/fly/fly.portal.toml",
       "deploy/fly/fly.seed-eu.toml",
       "deploy/fly/fly.seed-node.toml",
-      "deploy/fly/fly.workspaces.toml",
     ]);
   });
 

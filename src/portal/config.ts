@@ -8,6 +8,7 @@ import { growthEnv } from "../growth/config.js";
 import { envEnum, envEnumCi, envFlag, envInt, envNumber, envUrl } from "../common/config.js";
 import { computeClassEnv, discoveryEnv, reservesEnv, observabilityEnv, onchainEnv, postgresPoolEnv, promptCacheKeyEnv, rotationEnv, serviceUrlsEnv, webReplyEnv } from "../config/shared.js";
 import { parseSigningKey, parseVerifyKeys } from "../security/portal-action.js";
+import { DEFAULT_WORKSPACE_IMAGE, WORKSPACE_IMAGE_RE } from "./cloud-workspaces/logic.js";
 
 /*
  * #15: portal (port 4310) configuration, validated once at startup. Field-level checks
@@ -146,7 +147,8 @@ export const portalConfigSchema = z.object({
   CLOUD_WORKSPACES_APP: z.string().regex(/^[a-z0-9-]{1,63}$/, { message: "must be a Fly app name" }).default("edgecoder-workspaces"),
   /** A Fly deploy token for the workspaces app only (fly tokens create deploy -a edgecoder-workspaces). */
   FLY_WORKSPACES_TOKEN: optStr,
-  CLOUD_WORKSPACES_IMAGE: z.string().default("registry.fly.io/edgecoder-workspaces:latest"),
+  /** The image workspace machines are made from; pin it (a digest or the git-<sha> tag deploy-workspaces.yml pushes). */
+  CLOUD_WORKSPACES_IMAGE: z.string().trim().regex(WORKSPACE_IMAGE_RE, { message: "must be an image reference (registry/repo:tag or @sha256:digest)" }).default(DEFAULT_WORKSPACE_IMAGE),
   /** Where the portal reaches the executors (default https://<CLOUD_WORKSPACES_APP>.fly.dev, Fly's proxy). */
   CLOUD_WORKSPACES_EXECUTOR_URL: optStr,
   CLOUD_WORKSPACES_REGION: z.string().regex(/^[a-z]{3}$/, { message: "must be a Fly region code" }).default("ord"),

@@ -91,6 +91,8 @@ export function createCloudWorkspaces(deps: {
   const log = { info: (o: object, m: string) => deps.log.info(o, m), warn: (o: object, m: string) => deps.log.warn(o, m) };
   const billing = deps.charge ? new WorkspaceBilling({ rows: deps.rows, charge: deps.charge, rate: config.cSatsPerVcpuMinute, log }) : null;
   const manager = new WorkspaceManager({ config, store: new PgWorkspaceStore(deps.store.pool), fly, secrets, billing, log });
+  // A moving tag means new workspaces run whatever was pushed last (docs/cloud-workspaces.md, "The image").
+  if (fly && !config.imagePinned) log.warn({ image: config.image }, "cloud_workspaces_image_unpinned: set CLOUD_WORKSPACES_IMAGE to a digest or git-<sha> tag");
   const store = deps.store;
   const codeFailover = new CodeFailover({
     failover: failoverConfigFromEnv(env),
