@@ -7,7 +7,7 @@ import { icon } from "./design-system.js";
 import { DOCS_SITE_URL } from "./urls.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { CLIENT_SAFE_MARKDOWN_JS } from "./safe-markdown.js";
-import { CLOUD_FIELDS, CLOUD_BOTS_PAGE_JS } from "./bots-cloud.js";
+import { CLOUD_FIELDS, CLOUD_BOTS_PAGE_JS, REPO_PICKER } from "./bots-cloud.js";
 import { BOT_FRONTIER_PAGE_JS } from "./bots-frontier.js";
 import { BOT_ASKS_PAGE_JS } from "./bots-asks.js";
 import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript } from "./quote-selection.js";
@@ -188,7 +188,8 @@ export function registerBotsPage(app: FastifyInstance): void {
             <label id="bnClassWrap" hidden>Network class<select name="computeClass" id="bnClass"></select></label>
           </div>
           <label>Permissions<select name="mode" id="bnMode"></select><span class="hint" id="bnModeHint"></span></label>
-          <label>GitHub repository (optional)<input name="repository" maxlength="500" placeholder="owner/repo" autocomplete="off" /><span class="hint">Cloned on the machine that runs the bit, once its folder is set.</span></label>
+          <label>GitHub repository (optional)<input name="repository" list="bnmRepoList" maxlength="500" placeholder="Search your repositories, or type owner/repo" autocomplete="off" spellcheck="false" /><span class="hint">Cloned on the machine that runs the bit, once its folder is set.</span></label>
+          ${REPO_PICKER("bnm")}
           <fieldset class="u-m-0" id="bnTriggers" disabled><legend>GitHub triggers</legend>
             <span class="hint" id="bnTriggersHint">Add a repository to use triggers</span>
             <label class="trig"><input type="checkbox" name="trigPr" />PR opened or updated by others</label>
@@ -437,6 +438,8 @@ const BOTS_PAGE_JS = String.raw`
         '<option value=""' + (useCloud ? "" : " selected") + ">" + escapeHtml(ready.length ? "First available: " + ready[0].machineName : "The first of my machines that comes online") + "</option>" +
         machines.map(function(t) { return '<option value="' + escapeHtml(t.agentId) + '">' + escapeHtml(t.machineName + (t.canCreate ? "" : t.online ? " (update the app to create bits)" : " (not connected: waits for it)")) + "</option>"; }).join("");
       if (hasCloud) loadCloudCompute("bnCloudCompute", "auto");
+      loadRepoList("bnm");
+      if (hasCloud) loadRepoList("bn");
       newFormChanged();
       document.getElementById("bnError").hidden = true;
       document.getElementById("bnDialog").showModal();
@@ -466,7 +469,7 @@ const BOTS_PAGE_JS = String.raw`
     function newBotSpec() {
       var f = document.getElementById("bnForm");
       if (f.agentId.value === "cloud") {
-        var cb = cloudSpec(f, true);
+        var cb = cloudSpec(f);
         cb.name = f.name.value.trim(); cb.role = f.role.value.trim(); cb.instructions = f.instructions.value;
         if (f.maxRunsPerDay.value !== "") cb.maxRunsPerDay = Number(f.maxRunsPerDay.value);
         if (f.budgetCSatsPerDay.value !== "") cb.budgetCSatsPerDay = Number(f.budgetCSatsPerDay.value);
@@ -839,7 +842,7 @@ const BOTS_PAGE_JS = String.raw`
         var bad = cloudCheck(f);
         if (!bad && f.budgetCSatsPerDay.value !== "" && !(Number(f.budgetCSatsPerDay.value) > 0)) bad = "The daily budget must be more than 0 cSats.";
         if (bad) { var eb = document.getElementById("bpEditError"); eb.hidden = false; eb.textContent = bad; return; }
-        var cs = cloudSpec(f, false);
+        var cs = cloudSpec(f);
         Object.keys(cs).forEach(function(k) { patch[k] = cs[k]; });
         if (f.maxRunsPerDay.value !== "") patch.maxRunsPerDay = Number(f.maxRunsPerDay.value);
         if (f.budgetCSatsPerDay.value !== "") patch.budgetCSatsPerDay = Number(f.budgetCSatsPerDay.value);
