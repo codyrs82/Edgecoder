@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RETAINED_USER_COLUMNS, USER_DELETE_PLAN, emailHash } from "../../src/portal/account-admin.js";
+import { RETAINED_USER_COLUMNS, SELF_DELETE_ACTOR, USER_DELETE_PLAN, USER_KEYED_ROW_PREFIXES, emailHash, userIdHash } from "../../src/portal/account-admin.js";
 import { PortalStore } from "../../src/portal/store.js";
 
 /*
@@ -104,7 +104,7 @@ const input = (over: Partial<Parameters<PortalStore["deleteUserAccount"]>[0]> = 
 });
 
 const mentions = (r: Row, uid: string, email: string) =>
-  Object.values(r).some((v) => v === uid || v === `pk-${uid}` || v === `acctsec:${uid}` || v === `conv-${uid}` || (typeof v === "string" && v.toLowerCase() === email.toLowerCase()));
+  Object.values(r).some((v) => v === uid || v === `pk-${uid}` || USER_KEYED_ROW_PREFIXES.some((p) => v === `${p}${uid}`) || v === `conv-${uid}` || (typeof v === "string" && v.toLowerCase() === email.toLowerCase()));
 
 describe("PortalStore.deleteUserAccount", () => {
   it("removes the account's rows from every table, leaves other accounts alone, and writes tombstone and audit", async () => {
@@ -160,6 +160,37 @@ describe("PortalStore.deleteUserAccount", () => {
     expect(r).toMatchObject({ deleted: false, error: "has_machines" });
     expect(tables.get("portal_users")!.some((u) => u.user_id === "u-gone")).toBe(true);
     expect(tables.get("portal_admin_audit") ?? []).toEqual([]);
+  });
+
+  it("self-serve: unenrolls machines, keeps no email hash, and audits only a hash of the account id", async () => {
+    const tables = seed((t) => t.get("portal_node_enrollments")!.push({ owner_user_id: "u-gone", node_id: "mac-1" }));
+    const store = new PortalStore(memoryPool(tables).pool as never);
+    const r = await store.deleteUserAccount(input({ actorUserId: "self", actorEmail: "self", reason: "self-serve", self: { requestedVia: "passkey", requestedAtMs: 123 } }));
+    expect(r.deleted).toBe(true);
+    for (const [table, rows] of tables) {
+      if (table === "portal_deleted_accounts") continue;
+      expect(rows.filter((row) => mentions(row, "u-gone", "codyrs82+ecagent3@gmail.com")), table).toEqual([]);
+    }
+    // Every keyed row of the account went, including the plan and the deletion's own row.
+    for (const p of USER_KEYED_ROW_PREFIXES) expect(tables.get("portal_onboarding")!.some((row) => row.user_id === `${p}u-gone`), p).toBe(false);
+    expect(tables.get("portal_node_enrollments")!.map((n) => n.node_id)).toEqual(["n1"]);
+    const [tomb] = tables.get("portal_deleted_accounts")!;
+    expect(tomb).toMatchObject({ user_id: "u-gone", email_hash: "", deleted_by: "self" });
+    const [audit] = tables.get("portal_admin_audit")!;
+    expect(audit).toMatchObject({ action: "account.self_delete", actor_user_id: SELF_DELETE_ACTOR, actor_email: SELF_DELETE_ACTOR, target_user_id: userIdHash("u-gone"), target_email_hash: null, target_email_hint: null });
+    const text = JSON.stringify(audit);
+    expect(text).not.toContain("u-gone");
+    expect(text).not.toContain("ecagent3");
+    expect(JSON.parse(String(audit!.detail))).toMatchObject({ requestedVia: "passkey", requestedAtMs: 123 });
+  });
+
+  it("is a no-op the second time (the account is gone)", async () => {
+    const tables = seed();
+    const store = new PortalStore(memoryPool(tables).pool as never);
+    const self = { actorUserId: "self", actorEmail: "self", self: { requestedVia: "password", requestedAtMs: 1 } };
+    expect((await store.deleteUserAccount(input(self))).deleted).toBe(true);
+    expect(await store.deleteUserAccount(input(self))).toMatchObject({ deleted: false, error: "user_not_found" });
+    expect(tables.get("portal_admin_audit")!.length).toBe(1);
   });
 
   it("refuses an admin inside the transaction", async () => {

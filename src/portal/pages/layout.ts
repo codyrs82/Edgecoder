@@ -324,6 +324,9 @@ export function portalAuthedPageHtml(input: {
               <div class="verify-banner-text"><strong>Verify your email:</strong> we sent a link to <span id="verifyEmailMasked"></span>. <button type="button" class="link-btn" id="verifyEmailResend">Resend</button></div>
               <button type="button" class="ghost verify-banner-close" id="verifyEmailDismiss" aria-label="Dismiss">${icon("x", 14)}</button>
             </div>
+            <div id="deletionBanner" class="callout danger verify-banner" role="status" hidden>
+              <div class="verify-banner-text"><strong>Account deletion scheduled</strong> for <span id="deletionWhen"></span>. <button type="button" class="link-btn" id="deletionCancel">Cancel deletion</button></div>
+            </div>
             <div id="admin2faBanner" class="callout warn verify-banner" role="status" hidden>
               <div class="verify-banner-text"><strong>Turn on two-factor authentication:</strong> admins must have it. <span id="admin2faWhen"></span> <a href="/portal/settings#profile">Set it up in Settings, Profile</a>.</div>
             </div>
@@ -406,6 +409,21 @@ export function portalAuthedPageHtml(input: {
             return origFetch(input, init);
           };
         })();
+        /* ── A self-serve deletion in its 7-day grace period: a banner with Cancel on every page ── */
+        function showDeletionBanner(user) {
+          var d = user && user.deletionScheduled;
+          var banner = document.getElementById("deletionBanner");
+          if (!banner || !d) return;
+          document.getElementById("deletionWhen").textContent = new Date(d.executeAfterMs).toLocaleString();
+          var cancel = document.getElementById("deletionCancel");
+          if (d.started) cancel.hidden = true;
+          banner.hidden = false;
+          cancel.addEventListener("click", async function() {
+            cancel.disabled = true;
+            var r = await fetch("/portal/api/account/deletion/cancel", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: "{}" });
+            if (r.ok) { banner.hidden = true; showToast("Deletion cancelled."); } else { cancel.disabled = false; showToast("Could not cancel the deletion.", true); }
+          });
+        }
         /* ── Admins without 2FA: a banner until they turn it on (enforced after ADMIN_2FA_GRACE_DAYS) ── */
         async function showAdmin2faBanner() {
           try {
@@ -511,6 +529,7 @@ export function portalAuthedPageHtml(input: {
               document.querySelectorAll("[data-admin-only]").forEach(function(e) { e.hidden = false; e.classList.remove("hidden"); });
             }
             showVerifyEmailBanner(user);
+            showDeletionBanner(user);
             if (user.roles && user.roles.isSystemAdmin) showAdmin2faBanner();
           } catch { return; }
           // The balance lives on the coordinator (cSats); the control plane's credits are a fallback.

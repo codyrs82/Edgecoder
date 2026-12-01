@@ -113,6 +113,22 @@ const PROFILE = section(
             .join(" "),
           { keywords: "google microsoft github sso oauth connect link sign-in" }
         )
+    ) +
+    group("Delete account") +
+    card(
+      settingRow(
+        "Delete account",
+        `<span id="delAcctDesc">Deleted 7 days after you confirm. You can cancel until then.</span>`,
+        `<button class="danger" id="delAcctBtn" type="button">Delete account…</button><button id="delAcctCancelBtn" type="button" class="hidden">Cancel deletion</button>`,
+        { keywords: "delete account remove close erase gdpr", id: "delete-account" }
+      ) +
+        `<div id="delAcctBox" class="hidden set-row wide" data-keywords="delete account"><div class="set-text">` +
+        `<ul class="set-desc"><li>Unspent cSats are lost. <a href="/portal/settings/plan">Withdraw first</a>.</li><li>Your machines are unenrolled and cloud workspaces destroyed.</li><li>Chats, bits, keys and sign-ins are deleted.</li></ul>` +
+        `<div class="row" id="delAcctPwRow"><input id="delAcctPw" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" /></div>` +
+        `<div class="row"><button id="delAcctPasskeyBtn" type="button" class="hidden">Use passkey</button><button id="delAcctCodeBtn" type="button" class="hidden">Email me a code</button><input id="delAcctCode" class="hidden" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Code from the email" /></div>` +
+        `<label class="check"><input id="delAcctConfirm" type="checkbox" /> I understand this can't be undone after 7 days.</label>` +
+        `<div class="row"><button class="danger" id="delAcctGoBtn" type="button" disabled>Delete my account</button></div>` +
+        `</div></div>`
     )
 );
 
@@ -256,7 +272,69 @@ export const CLOUD_FAILOVER_SCRIPT = `
     })();
 `;
 
-const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + CLOUD_FAILOVER_SCRIPT + `
+/** Settings > Profile > Delete account (routes/account-deletion.ts): re-auth, confirm, then the 7-day grace with cancel. */
+const DELETE_ACCOUNT_SCRIPT = `
+    (function () {
+      const $ = (id) => document.getElementById(id);
+      const btn = $("delAcctBtn"), cancelBtn = $("delAcctCancelBtn"), box = $("delAcctBox"), desc = $("delAcctDesc");
+      const go = $("delAcctGoBtn"), confirmBox = $("delAcctConfirm"), pw = $("delAcctPw"), code = $("delAcctCode");
+      let methods = {};
+      let passkeyProof = null;
+      async function call(path, body) {
+        const r = await fetch(path, { method: body === undefined ? "GET" : "POST", credentials: "include", headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+        let j = {}; try { j = await r.json(); } catch {}
+        return { ok: r.ok, status: r.status, json: j };
+      }
+      function render(s) {
+        const sch = s && s.scheduled;
+        btn.classList.toggle("hidden", !!sch);
+        cancelBtn.classList.toggle("hidden", !sch || sch.started);
+        if (sch) { box.classList.add("hidden"); desc.textContent = sch.started ? "Your account is being deleted." : "Your account will be deleted on " + new Date(sch.executeAfterMs).toLocaleString() + "."; }
+        else desc.textContent = "Deleted 7 days after you confirm. You can cancel until then.";
+      }
+      function update() { go.disabled = !confirmBox.checked || !(pw.value || code.value.trim().length >= 6 || passkeyProof); }
+      async function load() {
+        const r = await call("/portal/api/account/deletion");
+        if (!r.ok) return;
+        methods = r.json.methods || {};
+        if (r.json.allowed === false) { btn.disabled = true; desc.textContent = "Admin accounts can't be deleted here."; }
+        $("delAcctPwRow").classList.toggle("hidden", !methods.password);
+        $("delAcctPasskeyBtn").classList.toggle("hidden", !methods.passkey || !window.PublicKeyCredential);
+        $("delAcctCodeBtn").classList.toggle("hidden", !methods.emailCode);
+        render(r.json);
+        if (new URLSearchParams(location.search).get("delete") === "1" && !r.json.scheduled && r.json.allowed !== false) { box.classList.remove("hidden"); $("delete-account").scrollIntoView({ block: "center" }); }
+      }
+      btn.addEventListener("click", () => { box.classList.toggle("hidden"); });
+      confirmBox.addEventListener("change", update);
+      pw.addEventListener("input", update);
+      code.addEventListener("input", update);
+      $("delAcctCodeBtn").addEventListener("click", async () => {
+        const r = await call("/portal/api/account/deletion/email-code", {});
+        if (r.ok) { code.classList.remove("hidden"); code.focus(); showToast("Code sent to your email."); }
+        else showToast(r.json.message || "Could not send the code.", true);
+      });
+      $("delAcctPasskeyBtn").addEventListener("click", async () => {
+        try { passkeyProof = await window.edgecoderPasskeyAssertion("/portal/api/account/deletion/passkey-options"); showToast("Passkey confirmed."); }
+        catch { passkeyProof = null; showToast("Passkey confirmation did not complete.", true); }
+        update();
+      });
+      go.addEventListener("click", async () => {
+        const body = passkeyProof ? { method: "passkey", passkey: passkeyProof, confirm: true } : code.value.trim() ? { method: "email_code", code: code.value.trim(), confirm: true } : { method: "password", password: pw.value, confirm: true };
+        go.disabled = true;
+        const r = await call("/portal/api/account/deletion", body);
+        passkeyProof = null; pw.value = ""; code.value = "";
+        if (r.ok) { render(r.json); showToast("Deletion scheduled. We emailed you a link to cancel."); }
+        else { showToast(r.json.message || "Could not delete the account.", true); update(); }
+      });
+      cancelBtn.addEventListener("click", async () => {
+        const r = await call("/portal/api/account/deletion/cancel", {});
+        if (r.ok) { render(null); showToast("Deletion cancelled."); } else showToast(r.json.message || "Could not cancel.", true);
+      });
+      load();
+    })();
+`;
+
+const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + CLOUD_FAILOVER_SCRIPT + DELETE_ACCOUNT_SCRIPT + `
     function b64urlToArrayBuffer(base64url) {
       const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
       const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);

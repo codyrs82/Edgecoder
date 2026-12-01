@@ -116,6 +116,19 @@ describe("workspace manager (Fly Machines API mocked)", () => {
     expect(await t.open("conv-8aaaaaaa", "u3")).toMatchObject({ ok: false, reason: "account_full" });
   });
 
+  it("destroys every live workspace of an account being deleted, and only those (safe to repeat)", async () => {
+    const t = setup({ maxPerAccount: 3, maxTotal: 5 });
+    await t.open("conv-1aaaaaaa", "u1");
+    await t.open("conv-2aaaaaaa", "u1");
+    await t.open("conv-3aaaaaaa", "u2");
+    expect(t.fly.machines.size).toBe(3);
+    expect(await t.manager.destroyAllForUser("u1")).toBe(2);
+    expect(t.fly.machines.size).toBe(1);
+    expect(await t.store.countLive("u1")).toBe(0);
+    expect(await t.store.countLive("u2")).toBe(1);
+    expect(await t.manager.destroyAllForUser("u1")).toBe(0);
+  });
+
   it("is off without the flag, the Fly token or the secrets key", async () => {
     const off = new WorkspaceManager({ config: workspaceConfigFromEnv({}), store: new MemoryWorkspaceStore(), fly: null, secrets: new BotSecrets(KEY) });
     expect(off.available).toBe(false);

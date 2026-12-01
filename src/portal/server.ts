@@ -83,15 +83,12 @@ import { getCoordinatorHostname, deleteDnsRecord } from "./dns-manager.js";
 import { createPlatformCoordinatorPicker, OperatorShareCap, parsePlatformCoordinators } from "./platform-coordinators.js";
 import { parseIpIntelligence } from "./ip-intelligence.js";
 import { PgRegistryStore } from "./coordinator-registry-store.js";
-import { passkeyAssertion } from "./routes/account-security.js";
-import { setupAccountDeletion } from "./account-deletion-setup.js";
-import type { AccountDeletion } from "./account-deletion.js";
+import { passkeyAssertion } from "./routes/account-security.js"; import { setupAccountDeletion } from "./account-deletion-setup.js"; import type { AccountDeletion } from "./account-deletion.js";
 import type { CoordinatorRegistryService } from "./coordinator-registry.js";
 import { nativeRedirectMatches } from "./native-app-auth.js";
 import { autoRequestHosting, autoRequestHostingSafe, hostApprovalPolicyFromEnv, isApprovedHost, registerHostRequestRoutes } from "./host-requests.js";
 import { renderHostFormResult } from "./pages/host.js";
 import { registerSecurityResearchForPortal, registerSecurityResearchInternalRoute } from "./security-research.js";
-
 // #13: X-Forwarded-* is not trusted; the rate-limit client IP comes from clientIp() in security.ts
 // (Fly-Client-IP behind PORTAL_TRUST_FLY_CLIENT_IP on Fly, else the socket address).
 const app = Fastify({ ...serviceLoggerOptions("portal"), trustProxy: false });
@@ -853,8 +850,7 @@ async function lookupCallerCountry(req: FastifyRequest): Promise<string | undefi
   if (!ip || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd|fe80)/i.test(ip)) return undefined;
   return (await resolveIpIntelligence(ip)).countryCode;
 }
-let accountDeletion: AccountDeletion | null = null; // set below (setupAccountDeletion); /me reports a scheduled deletion
-const accountRouteDeps = { deletionStatus: (userId: string) => (accountDeletion ? accountDeletion.status(userId) : Promise.resolve(null)), lookupCallerCountry, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store };
+let accountDeletion: AccountDeletion | null = null; /* set below (setupAccountDeletion); /me reports a scheduled deletion */ const accountRouteDeps = { deletionStatus: (userId: string) => (accountDeletion ? accountDeletion.status(userId) : Promise.resolve(null)), lookupCallerCountry, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store };
 export type AccountApiRoutesDeps = typeof accountRouteDeps;
 registerAccountApiRoutes(app, accountRouteDeps);
 function autoRequestHost(node: Parameters<typeof autoRequestHosting>[1]) { return autoRequestHostingSafe({ store, policy: HOST_APPROVAL_POLICY, log: app.log }, node); }
@@ -954,16 +950,7 @@ startUnverifiedPurge(
     : null,
   C.PORTAL_PURGE_UNVERIFIED_AFTER_DAYS
 );
-// Self-serve account deletion: re-auth, 7-day grace with cancel, then the run on any portal machine (account-deletion.ts).
-accountDeletion = setupAccountDeletion(app, {
-  store, getCurrentUser, verifyPassword, isAdmin: async (u) => u.role === "admin" || (await buildAccessContext(u)).isSystemAdmin,
-  passkey: store ? passkeyAssertion(passkeyStepUpDeps, store) : null,
-  balances: (userId) => fetchAccountBalances(accountBalanceDeps, userId),
-  destroyWorkspaces: cloudWorkspaces ? (userId) => cloudWorkspaces.manager.destroyAllForUser(userId) : null,
-  deleteDnsRecord,
-  controlPlane: { url: CONTROL_PLANE_URL, adminToken: CONTROL_PLANE_ADMIN_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS },
-  mail: { configured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), sendCode: sendAccountDeletionCodeEmail, sendScheduled: sendAccountDeletionScheduledEmail, sendDeleted: sendAccountDeletedEmail }
-});
+accountDeletion = setupAccountDeletion(app, { store, getCurrentUser, verifyPassword, isAdmin: async (u) => u.role === "admin" || (await buildAccessContext(u)).isSystemAdmin, passkey: store ? passkeyAssertion(passkeyStepUpDeps, store) : null, balances: (userId) => fetchAccountBalances(accountBalanceDeps, userId), destroyWorkspaces: cloudWorkspaces ? (userId) => cloudWorkspaces.manager.destroyAllForUser(userId) : null, deleteDnsRecord, controlPlane: { url: CONTROL_PLANE_URL, adminToken: CONTROL_PLANE_ADMIN_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS }, mail: { configured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), sendCode: sendAccountDeletionCodeEmail, sendScheduled: sendAccountDeletionScheduledEmail, sendDeleted: sendAccountDeletedEmail } }); // Self-serve account deletion: re-auth, 7-day grace with cancel, then the run on any portal machine (account-deletion.ts).
 
 // #16: HTML pages live in src/portal/pages/; the home page shows live sats pricing (public-pricing.ts).
 registerPortalPages(app, { getPricing: coordinatorPricingSource({ EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: everyCoordinatorUrl }), getReserves: coordinatorReservesSource({ EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: everyCoordinatorUrl }) }); // the first that answers
