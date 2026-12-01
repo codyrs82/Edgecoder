@@ -3,37 +3,45 @@ import SwiftUI
 /// The share sheet's screen: what is being shared, which chat it goes to, and a note.
 struct ShareView: View {
     @ObservedObject var model: ShareModel
-    @FocusState private var noteFocused: Bool
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    ForEach(model.items) { item in
-                        Label(item.name, systemImage: item.systemImage)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                if model.signedOut {
+                    Section {
+                        Label("Open EdgeCoder and sign in, then share again.", systemImage: "person.crop.circle.badge.exclamationmark")
+                    } footer: {
+                        Text("Files go to the chats of the account signed in to the EdgeCoder app.")
                     }
-                    TextField("Add a note (optional)", text: $model.note, axis: .vertical)
-                        .lineLimit(1...4)
-                        .focused($noteFocused)
                 }
 
                 Section {
-                    chatRow(id: nil, title: "New chat", subtitle: nil, systemImage: "square.and.pencil")
-                    ForEach(model.chats, id: \.id) { chat in
-                        chatRow(id: chat.id, title: chat.title.isEmpty ? "Untitled chat" : chat.title,
-                                subtitle: Self.when(chat.updatedAtMs), systemImage: "bubble.left.and.bubble.right")
+                    ForEach(model.rows) { row in
+                        itemRow(row)
                     }
-                } header: {
-                    Text("Send to")
+                    TextField("Add a note (optional)", text: $model.note, axis: .vertical)
+                        .lineLimit(1...4)
                 } footer: {
-                    if !model.hasContainer {
-                        Text("EdgeCoder can't receive files here. Update the EdgeCoder app and try again.")
-                    } else if model.chats.isEmpty {
-                        Text("Open EdgeCoder once to list your chats here.")
-                    } else {
-                        Text("The chat opens in EdgeCoder with your files ready to send.")
+                    let left = model.fitting.left
+                    if !left.isEmpty {
+                        Text("\(left.map(\.name).joined(separator: ", ")) won't be sent: one message can hold up to \(ChatAttachmentFormat.maxAttachments) files and \(ChatAttachmentFormat.messageMaxChars.formatted()) characters.")
+                    }
+                }
+
+                if !model.signedOut {
+                    Section {
+                        chatRow(id: nil, title: "New chat", subtitle: nil, systemImage: "square.and.pencil")
+                        ForEach(model.chats) { chat in
+                            chatRow(id: chat.id, title: chat.title.isEmpty ? "Untitled chat" : chat.title,
+                                    subtitle: Self.when(chat.updatedAtMs), systemImage: "bubble.left.and.bubble.right")
+                        }
+                        if model.loadingChats {
+                            HStack { ProgressView(); Text("Loading your chats").foregroundColor(.secondary) }
+                        }
+                    } header: {
+                        Text("Send to")
+                    } footer: {
+                        Text(model.chatsError ?? "The chat opens in EdgeCoder with your files ready to send.")
                     }
                 }
 
@@ -50,15 +58,41 @@ struct ShareView: View {
                     Button("Cancel") { model.cancel() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if model.saving {
+                    if model.sending {
                         ProgressView()
                     } else {
-                        Button("Send") { model.save() }
+                        Button("Send") { model.send() }
                             .bold()
-                            .disabled(!model.hasContainer)
+                            .disabled(!model.canSend)
                     }
                 }
             }
+        }
+    }
+
+    private func itemRow(_ row: SharedItemRow) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: row.systemImage)
+                .foregroundColor(.secondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                switch row.status {
+                case .reading:
+                    Text("Reading\u{2026}").font(.caption).foregroundColor(.secondary)
+                case .ready(let a):
+                    Text([ChatAttachmentFormat.formatBytes(a.size), a.detail].compactMap { $0 }.joined(separator: " \u{00B7} "))
+                        .font(.caption).foregroundColor(.secondary).lineLimit(2)
+                case .inNote:
+                    Text("Goes in the message").font(.caption).foregroundColor(.secondary)
+                case .failed(let why):
+                    Text(why).font(.caption).foregroundColor(.red).lineLimit(3)
+                }
+            }
+            Spacer()
+            if row.status == .reading { ProgressView() }
         }
     }
 

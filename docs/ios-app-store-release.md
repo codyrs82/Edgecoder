@@ -70,14 +70,26 @@ Project and target:
 - Xcode project: `ios/EdgeCoderIOS/EdgeCoderIOS.xcodeproj` (generated: `cd ios/EdgeCoderIOS && xcodegen generate`)
 - Schemes: `EdgeCoderIOS` (app), `EdgeCoderIOSTests` (unit tests, no host app)
 - App target: `EdgeCoderIOS`; the only package is SwiftLlama (`swift-llama-cpp` 1.2.0, pinned)
+- Share extension target: `EdgeCoderShare` (`io.edgecoder.ios.share`, embedded in the app): "EdgeCoder" in
+  the share sheet. It reads the shared files on the phone and posts them to the portal's share inbox
+  (`/portal/api/share-inbox`, docs/API.md); the app opens them in a chat's composer.
 
 Signing/capabilities baseline:
 
 - Code signing style: `Automatic`
 - `DEVELOPMENT_TEAM` in `ios/EdgeCoderIOS/project.yml`
-- Associated domains entitlement:
+- Associated domains entitlement (app only):
   - `webcredentials:edgecoder.io`
   - `webcredentials:portal.edgecoder.io`
+- Keychain sharing (`keychain-access-groups`): the app has `$(AppIdentifierPrefix)io.edgecoder.ios` (first,
+  so the app's own keychain items stay in its own group) and `$(AppIdentifierPrefix)io.edgecoder.shared`;
+  the extension has only `…io.edgecoder.shared`. The app keeps the signed-in account's portal session there
+  for the extension (written on sign-in and launch, removed on sign-out). Team profiles already allow
+  `63CL88WY7G.*`, so no profile change is needed.
+- No App Groups. An App Group must be registered in the developer portal (the App Store Connect API can't
+  create one, and automatic signing with only an API key can't either), so the extension and the app
+  share nothing but that keychain group and the portal. Don't add capabilities the cached team profiles
+  lack, or archives signed with the API key fail.
 - Background modes: `fetch`, `processing`, `bluetooth-central`, `bluetooth-peripheral` (BLE mesh and the
   on-device runtime; see site-docs/operations/ios-power-scheduling.md). Expect App Review to ask why; the
   review notes should explain the nearby-Mac BLE mesh and that background work runs only on external power.

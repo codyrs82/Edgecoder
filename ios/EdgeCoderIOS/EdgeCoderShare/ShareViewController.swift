@@ -3,10 +3,10 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The "EdgeCoder" share extension: pick one of your chats (or a new one), add a note, and the files
-/// wait in the App Group container for the app to put on that chat's composer (ShareHandoff). No
-/// network and no sign-in here.
+/// go to your account's share inbox on the portal; EdgeCoder opens them in that chat's composer
+/// (ShareHandoff). Signed in with the app's session from the shared keychain group.
 final class ShareViewController: UIViewController {
-    private lazy var model = ShareModel(providers: Self.providers(of: extensionContext), root: ShareHandoff.containerURL) { [weak self] done in
+    private lazy var model = ShareModel(providers: Self.providers(of: extensionContext), session: ShareSession.load()) { [weak self] done in
         guard let self else { return }
         if done {
             self.extensionContext?.completeRequest(returningItems: nil)
@@ -28,6 +28,7 @@ final class ShareViewController: UIViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         host.didMove(toParent: self)
+        model.start()
     }
 
     private static func providers(of context: NSExtensionContext?) -> [NSItemProvider] {
@@ -35,62 +36,153 @@ final class ShareViewController: UIViewController {
     }
 }
 
-/// One shared item, as the sheet lists it before anything is read.
-struct SharedItemPreview: Identifiable {
+/// One shared item in the sheet: being read, read into a composer chip, or why it can't go.
+struct SharedItemRow: Identifiable {
+    enum Status: Equatable {
+        case reading
+        case ready(ChatAttachment)
+        /// Shared text or a link: it goes in the message box.
+        case inNote
+        case failed(String)
+    }
+
     let id = UUID()
-    let name: String
+    var name: String
     let systemImage: String
+    var status: Status = .reading
 }
 
 @MainActor
 final class ShareModel: ObservableObject {
     @Published var chats: [ShareHandoff.ChatSummary] = []
+    @Published var loadingChats = false
+    @Published var chatsError: String?
     /// The chosen chat; nil is a new chat.
     @Published var chatId: String?
     @Published var note = ""
-    @Published var saving = false
+    @Published var rows: [SharedItemRow]
+    @Published var sending = false
     @Published var error: String?
-    let items: [SharedItemPreview]
+    /// No session in the shared keychain, or the portal refused it.
+    @Published private(set) var signedOut: Bool
 
     private let providers: [NSItemProvider]
-    private let root: URL?
+    private var session: ShareSession?
+    private var sharedTexts: [String] = []
     private let finish: (Bool) -> Void
+    private var started = false
 
-    init(providers: [NSItemProvider], root: URL?, finish: @escaping (Bool) -> Void) {
-        self.providers = providers
-        self.root = root
+    init(providers: [NSItemProvider], session: ShareSession?, finish: @escaping (Bool) -> Void) {
+        self.providers = Array(providers.prefix(ShareHandoff.maxSharedItems))
+        self.session = session
         self.finish = finish
-        self.items = providers.map(Self.preview)
-        if let root, let recent = ShareHandoff.readRecentChats(root: root) {
-            chats = recent.chats
-        }
+        self.signedOut = session == nil
+        self.rows = self.providers.map(Self.row)
     }
 
-    var hasContainer: Bool { root != nil }
+    var reading: Bool { rows.contains { $0.status == .reading } }
+
+    private var readyAttachments: [ChatAttachment] {
+        rows.compactMap { if case .ready(let a) = $0.status { return a } else { return nil } }
+    }
+
+    private var noteToSend: String { ShareHandoff.noteText(note: note, sharedText: sharedTexts) }
+
+    /// The files that fit in one message with the note, and the ones left out.
+    var fitting: (sent: [ChatAttachment], left: [ChatAttachment]) {
+        ShareHandoff.fitting(note: noteToSend, attachments: readyAttachments)
+    }
+
+    var canSend: Bool {
+        !signedOut && !sending && !reading && (!fitting.sent.isEmpty || !noteToSend.isEmpty)
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        guard let session else { return }
+        Task { await loadChats(session) }
+        Task { await readItems() }
+    }
 
     func cancel() { finish(false) }
 
-    /// Copies the shared files and writes the manifest, then closes the sheet.
-    func save() {
-        guard let root, !saving else { return }
-        saving = true
+    private func loadChats(_ s: ShareSession) async {
+        loadingChats = true
+        defer { loadingChats = false }
+        do {
+            chats = try await ShareInboxAPI(shared: s).recentChats()
+            chatsError = nil
+        } catch let e as ShareInboxAPI.HTTPError where e.status == 401 {
+            signedOut = true
+        } catch {
+            chatsError = "Couldn't load your chats. You can still send to a new chat."
+        }
+    }
+
+    /// Reads the items one at a time (the extension has little memory): files become composer
+    /// chips with their text, read here; text and links go in the message box.
+    private func readItems() async {
+        for (i, p) in providers.enumerated() {
+            let status: SharedItemRow.Status
+            do {
+                switch try await ShareItemLoader.load(p) {
+                case .text(let t):
+                    if t.count > ShareItemLoader.inlineTextMax {
+                        status = Self.status(ChatAttachmentReader.text(data: Data(t.utf8), name: "Shared text.txt"))
+                        if case .ready = status { rows[i].name = "Shared text.txt" }
+                    } else {
+                        sharedTexts.append(t)
+                        status = .inNote
+                    }
+                case .file(let url, let name):
+                    let result = await ChatAttachmentReader.read(url: url, name: name)
+                    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                    status = Self.status(result)
+                case .none:
+                    status = .failed("This item can't be sent to a chat.")
+                }
+            } catch {
+                status = .failed((error as? ShareItemLoader.Failure)?.message ?? "This item couldn't be read.")
+            }
+            rows[i].status = status
+        }
+    }
+
+    private static func status(_ r: Result<ChatAttachment, ChatAttachmentReader.Failure>) -> SharedItemRow.Status {
+        switch r {
+        case .success(let a): return .ready(a)
+        case .failure(let e): return .failed(e.message)
+        }
+    }
+
+    /// Posts the share to the portal's inbox, then closes the sheet.
+    func send() {
+        guard canSend, let session else { return }
+        sending = true
         error = nil
-        let providers = self.providers
-        let chatId = self.chatId
-        let note = self.note
+        let item = ShareHandoff.NewItem(chatId: chatId, note: noteToSend, attachments: fitting.sent.map(ShareHandoff.attachment))
         Task {
             do {
-                try await ShareWriter.write(providers: providers, chatId: chatId, note: note, root: root)
+                try await ShareInboxAPI(shared: session).post(item)
                 ShareHandoff.postWaiting()
                 finish(true)
+            } catch let e as ShareInboxAPI.HTTPError {
+                sending = false
+                switch (e.status, e.code) {
+                case (401, _): signedOut = true
+                case (409, _): error = "Files you shared before are still waiting. Open EdgeCoder to take them, then try again."
+                case (413, _): error = "These files have too much text for one chat message. Share fewer of them."
+                default: error = "Couldn't send the files to EdgeCoder (\(e.status)). Try again."
+                }
             } catch {
-                self.error = (error as? ShareWriter.Failure)?.message ?? "Couldn't save the files for EdgeCoder: \(error.localizedDescription)"
-                saving = false
+                sending = false
+                self.error = "Couldn't reach EdgeCoder. Check your connection and try again."
             }
         }
     }
 
-    private static func preview(_ p: NSItemProvider) -> SharedItemPreview {
+    private static func row(_ p: NSItemProvider) -> SharedItemRow {
         let types = p.registeredTypeIdentifiers.compactMap(UTType.init)
         let image: String
         if types.contains(where: { $0.conforms(to: .pdf) }) { image = "doc.richtext" }
@@ -99,73 +191,27 @@ final class ShareModel: ObservableObject {
         else if types.contains(where: { $0.conforms(to: .text) }) { image = "doc.text" }
         else { image = "doc" }
         let name = p.suggestedName ?? (image == "link" ? "Link" : image == "doc.text" ? "Text" : image == "photo" ? "Photo" : "File")
-        return SharedItemPreview(name: name, systemImage: image)
+        return SharedItemRow(name: name, systemImage: image)
     }
 }
 
-/// Reads the shared items into a new share folder (files copied, text and links into the note).
-enum ShareWriter {
+/// Loads one shared item: a file copied to a temporary folder, or text.
+enum ShareItemLoader {
     struct Failure: Error { let message: String }
 
     /// Text longer than this goes as a text file rather than into the message box.
     static let inlineTextMax = 4_000
-    /// Each file at most this (the largest any attachment can be: a zip).
-    static let fileMaxBytes = 50 * 1024 * 1024
 
-    static func write(providers: [NSItemProvider], chatId: String?, note: String, root: URL) async throws {
-        let fm = FileManager.default
-        let id = UUID().uuidString
-        let folder = ShareHandoff.inboxURL(in: root).appendingPathComponent(id, isDirectory: true)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        var files: [ShareHandoff.File] = []
-        var texts: [String] = []
-        var skipped: [String] = []
-        do {
-            for p in providers.prefix(ShareHandoff.maxFiles) {
-                switch try await load(p) {
-                case .text(let t):
-                    if t.count > inlineTextMax {
-                        let path = ShareHandoff.storedName(for: "Shared text.txt", taken: Set(files.map(\.path)))
-                        try Data(t.utf8).write(to: folder.appendingPathComponent(path))
-                        files.append(.init(path: path, name: path, typeIdentifier: UTType.plainText.identifier))
-                    } else {
-                        texts.append(t)
-                    }
-                case .file(let url, let name, let type):
-                    let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                    if size > fileMaxBytes { skipped.append(name); continue }
-                    let path = ShareHandoff.storedName(for: name, taken: Set(files.map(\.path)))
-                    try fm.copyItem(at: url, to: folder.appendingPathComponent(path))
-                    files.append(.init(path: path, name: name, typeIdentifier: type))
-                case .none:
-                    continue
-                }
-            }
-            if !skipped.isEmpty && files.isEmpty && texts.isEmpty {
-                throw Failure(message: "\(skipped.joined(separator: ", ")) is too large to send to a chat.")
-            }
-            let text = ShareHandoff.noteText(note: note, sharedText: texts)
-            guard !files.isEmpty || !text.isEmpty else { throw Failure(message: "Nothing here can be sent to a chat.") }
-            let manifest = ShareHandoff.Manifest(version: ShareHandoff.manifestVersion, id: id, createdAtMs: Int64(Date().timeIntervalSince1970 * 1000),
-                                                 chatId: chatId, note: text, files: files)
-            // Written last: the app only takes a folder once its manifest is there.
-            try ShareHandoff.encode(manifest).write(to: folder.appendingPathComponent("manifest.json"), options: .atomic)
-        } catch {
-            try? fm.removeItem(at: folder)
-            throw error
-        }
-    }
-
-    private enum Loaded {
+    enum Loaded {
         case text(String)
-        /// A file to copy now (a temporary copy is only valid in the callback; see loadFile).
-        case file(URL, name: String, type: String?)
+        /// A temporary copy in its own folder (the caller removes the folder).
+        case file(URL, name: String)
         case none
     }
 
     /// One item: a file (a PDF, an image, a document, a text file from Files), else a web link or
     /// plain text.
-    private static func load(_ p: NSItemProvider) async throws -> Loaded {
+    static func load(_ p: NSItemProvider) async throws -> Loaded {
         let types = p.registeredTypeIdentifiers.compactMap(UTType.init)
         // A file: any data type, except bare text or a link with no file name behind it.
         if let fileType = types.first(where: { t in
@@ -174,11 +220,11 @@ enum ShareWriter {
             return try await loadFile(p, type: fileType)
         }
         if types.contains(where: { $0.conforms(to: .fileURL) }), let url = try await loadItem(p, .fileURL) as? URL {
-            return .file(url, name: url.lastPathComponent, type: UTType(filenameExtension: url.pathExtension)?.identifier)
+            return try copy(url, name: url.lastPathComponent)
         }
         if types.contains(where: { $0.conforms(to: .url) }) {
             let item = try await loadItem(p, .url)
-            if let url = item as? URL { return url.isFileURL ? .file(url, name: url.lastPathComponent, type: nil) : .text(url.absoluteString) }
+            if let url = item as? URL { return url.isFileURL ? try copy(url, name: url.lastPathComponent) : .text(url.absoluteString) }
             if let s = item as? String { return .text(s) }
         }
         if types.contains(where: { $0.conforms(to: .text) }) {
@@ -198,7 +244,23 @@ enum ShareWriter {
         }
     }
 
-    /// The file's bytes, copied out of the system's temporary file into our own temporary folder.
+    /// A copy in a new temporary folder, under the file's own name.
+    private static func copy(_ url: URL, name: String) throws -> Loaded {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let dest = tmp.appendingPathComponent(safeName(url.lastPathComponent))
+        try FileManager.default.copyItem(at: url, to: dest)
+        return .file(dest, name: name)
+    }
+
+    private static func safeName(_ s: String) -> String {
+        let n = s.replacingOccurrences(of: "/", with: "_")
+        return n.isEmpty || n == "." || n == ".." ? "file" : n
+    }
+
+    /// The file's bytes, copied out of the system's temporary file (valid only in the callback).
     private static func loadFile(_ p: NSItemProvider, type: UTType) async throws -> Loaded {
         try await withCheckedThrowingContinuation { c in
             _ = p.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
@@ -208,12 +270,8 @@ enum ShareWriter {
                 }
                 var name = p.suggestedName ?? url.lastPathComponent
                 if (name as NSString).pathExtension.isEmpty, let ext = type.preferredFilenameExtension { name += ".\(ext)" }
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 do {
-                    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-                    let copy = tmp.appendingPathComponent(url.lastPathComponent)
-                    try FileManager.default.copyItem(at: url, to: copy)
-                    c.resume(returning: .file(copy, name: name, type: type.identifier))
+                    c.resume(returning: try copy(url, name: name))
                 } catch {
                     c.resume(throwing: error)
                 }

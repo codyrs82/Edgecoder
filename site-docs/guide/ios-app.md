@@ -38,6 +38,19 @@ A conversation with a model. Tap the model name to open the model picker, which 
 Work on your own device and your own machines costs nothing. Network models are paid from your cSats
 balance.
 
+#### Attach files and send files from other apps
+
+The **+** menu attaches files, photos or a new photo to a message (up to 5 files). The model gets
+their text: a text or code file as it is, the text of a PDF, and the text found in an image. It gets
+only the name of a Word, Excel, PowerPoint or zip file. One message, with its files, can hold up to
+32,000 characters.
+
+To send a file from another app, tap **Share** there and pick **EdgeCoder**. Choose one of your recent
+chats or **New chat**, add a note if you like, and tap **Send**. The next time you open EdgeCoder, that
+chat opens with the files and your note in the message box; check them and tap send. The share sheet
+needs you signed in to the app: if it says so, open EdgeCoder, sign in, and share again. The files'
+text is read on your phone and waits on your account for up to 7 days until the app opens it.
+
 ### Code
 
 Code mode drives a coding session that runs **on one of your computers**, not on the phone. The phone

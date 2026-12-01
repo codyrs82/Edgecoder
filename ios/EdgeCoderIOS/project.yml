@@ -8,7 +8,7 @@ settings:
     PRODUCT_NAME: EdgeCoder
     SWIFT_VERSION: "5.0"
     # Bump CURRENT_PROJECT_VERSION for every TestFlight upload (App Store Connect refuses a repeat).
-    CURRENT_PROJECT_VERSION: 55
+    CURRENT_PROJECT_VERSION: 56
     MARKETING_VERSION: 1.0.13
 targets:
   EdgeCoderIOS:
@@ -48,6 +48,8 @@ targets:
         CFBundleIconName: AppIcon
         EdgeCoderPurchaseMode: $(EDGECODER_PURCHASE_MODE)
         EdgeCoderHostEarningsInApp: $(EDGECODER_HOST_EARNINGS_IN_APP)
+        # The keychain group shared with the share extension (ShareHandoff.swift ShareSession).
+        EdgeCoderKeychainGroup: $(AppIdentifierPrefix)io.edgecoder.shared
         NSBluetoothAlwaysUsageDescription: EdgeCoder uses Bluetooth to share your device's AI compute with nearby machines when internet is unavailable, enabling local AI task execution without a coordinator.
         NSBluetoothPeripheralUsageDescription: EdgeCoder advertises as a Bluetooth peripheral to allow nearby devices to discover and route tasks.
         NSLocalNetworkUsageDescription: EdgeCoder runs a local HTTP server and connects to mesh peers on your network for P2P task routing and execution.
@@ -89,15 +91,20 @@ targets:
         product: SwiftLlama
       # "EdgeCoder" in the share sheet: files shared from any app go to one of your chats.
       - target: EdgeCoderShare
-  # The share extension (EdgeCoderShare/, ShareHandoff.swift): lists your recent chats from the App
-  # Group container, copies the shared files there and the app attaches them to that chat's composer.
-  # Both targets carry the App Group group.io.edgecoder.ios (automatic signing registers it).
+  # The share extension (EdgeCoderShare/, ShareHandoff.swift): lists your recent chats from the
+  # portal, reads the shared files on the phone with the composer's code (ChatAttachments*.swift) and
+  # posts them to the portal's share inbox; the app opens them in that chat's composer. No App Group
+  # (it can't be registered with the App Store Connect API key alone): the two targets share only the
+  # keychain group <team>.io.edgecoder.shared, which the cached team profiles allow (63CL88WY7G.*),
+  # holding the signed-in account's portal session.
   EdgeCoderShare:
     type: app-extension
     platform: iOS
     sources:
       - path: EdgeCoderShare
       - path: EdgeCoderIOS/Shared/ShareHandoff.swift
+      - path: EdgeCoderIOS/Chat/ChatAttachments.swift
+      - path: EdgeCoderIOS/Chat/ChatAttachmentReader.swift
     settings:
       base:
         PRODUCT_NAME: EdgeCoderShare
@@ -117,6 +124,7 @@ targets:
         CFBundleDisplayName: EdgeCoder
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        EdgeCoderKeychainGroup: $(AppIdentifierPrefix)io.edgecoder.shared
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -160,6 +168,7 @@ targets:
       - path: EdgeCoderIOS/Chat/ChatAttachments.swift
       - path: EdgeCoderIOS/Chat/ChatAttachmentReader.swift
       - path: EdgeCoderIOS/Shared/ShareHandoff.swift
+      - path: EdgeCoderIOS/Chat/ShareInbox.swift
       # Chat model picker: portal models + your machines' models, sections and the compute choice.
       - path: EdgeCoderIOS/Chat/ModelPickerModels.swift
       # PR4 side drawer: drawer state, data sources, Chat | Code mode.
