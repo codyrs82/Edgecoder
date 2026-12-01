@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -57,6 +57,23 @@ describe("session checkpoints", () => {
     expect(refs.sort()).toEqual([c1.ref, c2.ref, `${SESSION_REF_PREFIX}chat-1/latest`].sort());
     expect(git(root, "rev-parse", `${SESSION_REF_PREFIX}chat-1/latest`).trim()).toBe(c2.commit);
     expect(git(root, "stash", "list")).toBe("");
+  });
+
+  it("sees an edit made in the same second the index was written (racily clean)", async () => {
+    // The worst case, made deterministic: the edit keeps the size and the timestamp the index
+    // recorded, and the index was written in that same second.
+    const past = new Date("2020-01-01T00:00:00Z");
+    writeFileSync(join(root, "a.txt"), "turn one\n");
+    utimesSync(join(root, "a.txt"), past, past);
+    git(root, "add", "a.txt");
+    utimesSync(join(root, ".git", "index"), past, past);
+    const c1 = (await recordSessionCheckpoint(root, "racy", "t1"))!;
+    writeFileSync(join(root, "a.txt"), "turn two\n");
+    utimesSync(join(root, "a.txt"), past, past);
+    const c2 = (await recordSessionCheckpoint(root, "racy", "t2"))!;
+    expect(c2).not.toBeNull();
+    expect(git(root, "show", `${c2.commit}:a.txt`)).toBe("turn two\n");
+    expect(c2.commit).not.toBe(c1.commit);
   });
 
   it("records nothing when the tree matches HEAD or outside git", async () => {

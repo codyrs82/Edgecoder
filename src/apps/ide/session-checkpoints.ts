@@ -17,7 +17,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -79,7 +79,13 @@ async function worktreeTree(root: string): Promise<string> {
     const p = (await git(root, ["rev-parse", "--git-path", "index"])).trim();
     const real = isAbsolute(p) ? p : resolve(root, p);
     // The real index's stat cache makes `add -A` fast; without one, start from HEAD.
-    if (existsSync(real)) copyFileSync(real, tmpIndex);
+    if (existsSync(real)) {
+      copyFileSync(real, tmpIndex);
+      // Keep the index's own time: git rehashes entries changed in the same second as the index was
+      // written ("racily clean"), and a fresh copy's newer time would hide such an edit.
+      const st = statSync(real);
+      utimesSync(tmpIndex, st.atime, st.mtime);
+    }
     const env = { GIT_INDEX_FILE: tmpIndex };
     if (!existsSync(real) && (await tryGit(root, ["rev-parse", "--verify", "-q", "HEAD"]))) await git(root, ["read-tree", "HEAD"], { env });
     await git(root, ["add", "-A", "--", "."], { env, timeoutMs: 120_000 });
