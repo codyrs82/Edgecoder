@@ -28,6 +28,11 @@
  * The account is always acct-<session user> (never from the request). The portal asks only about
  * the user's enrolled agent nodes; each coordinator checks the agent's verified ownership row again
  * before it shows anything or signs a command for the agent. Nothing here is cached across users.
+ *
+ * The signed-in account is the identity (owner, 2026-12-01): a desktop app signed in to this account
+ * is listed as a machine "app-<deviceId>" through its own relay (app-relay.ts), whatever account its
+ * computer's hosting agent is enrolled to. Its bits win over the same ids a hosting agent relays, and
+ * that agent's own listing is left out (the app is the same computer).
  */
 
 import type { FastifyInstance } from "fastify";
@@ -37,6 +42,9 @@ import { CLOUD_AGENT_ID, CLOUD_MACHINE, normalizeCompute } from "../cloud-bots/t
 import type { CloudBotService } from "./cloud-bots.js";
 import { desktopBitsFor, registerDesktopBitsRoutes } from "./desktop-bits.js";
 import { desktopBitsView, type DesktopBits } from "../desktop-bits.js";
+import { appRelayFor, hostAgentsOf, isAppAgentId, type AppMachine, type AppRelay } from "../app-relay.js";
+import { registerAppRelayRoutes } from "./app-relay.js";
+import { resolvedBitAvatar, withoutPathsNote } from "../../common/bit-avatars.js";
 import type { CloudFailover } from "../cloud-failover/service.js";
 import { leaseKey, runnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import { pickRunner } from "../run-routing.js";
@@ -91,6 +99,12 @@ export interface BotRoutesDeps {
   failover?: CloudFailover | null;
   /** How often the failover sweep runs (0: never; default 30 s; only with CLOUD_FAILOVER_ENABLED). */
   failoverSweepMs?: number;
+}
+
+/** What every app shows of a bit: its real avatar (never a letter), and no raw "(Files used so far…" note in its summary. */
+export function shownBit<T extends { name: string; avatarShape?: unknown; color?: unknown; lastRun?: unknown }>(b: T): T {
+  const run = b.lastRun as { summary?: unknown } | undefined;
+  return { ...b, ...resolvedBitAvatar(b), ...(run && typeof run.summary === "string" ? { lastRun: { ...run, summary: withoutPathsNote(run.summary) } } : {}) };
 }
 
 /** A desktop bit's status without the failover service (it never says "offline"). */
@@ -210,13 +224,41 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     const res = await coordinatorRequest(url, { method: "POST", headers: headers(), body: JSON.stringify(body), headersTimeout: deps.EXTERNAL_HTTP_TIMEOUT_MS, bodyTimeout: deps.EXTERNAL_HTTP_TIMEOUT_MS });
     return { status: res.statusCode, body: await res.body.json().catch(() => ({})) };
   }
-  async function agentNodes(userId: string): Promise<string[]> {
+  let relayStore: AppRelay | null | undefined;
+  const appRelay = () => (relayStore === undefined ? (relayStore = appRelayFor(deps.store)) : relayStore);
+  registerAppRelayRoutes(app, { getCurrentUser: deps.getCurrentUser, appRelay });
+  async function appMachines(userId: string): Promise<AppMachine[]> {
+    return (await appRelay()?.machines(userId).catch(() => [])) ?? [];
+  }
+  async function enrolledAgents(userId: string): Promise<string[]> {
     if (!deps.store) return [];
     return (await deps.store.listNodesByOwner(userId)).filter((n) => n.nodeKind === "agent").map((n) => n.nodeId).slice(0, 100);
   }
+  /** The account's machines: its enrolled agents and its signed-in apps. */
+  async function agentNodes(userId: string): Promise<string[]> {
+    const [agents, apps] = await Promise.all([enrolledAgents(userId), appMachines(userId)]);
+    return [...agents, ...apps.map((a) => a.agentId)];
+  }
   async function machinesFor(userId: string) {
-    const accountId = `acct-${userId}`;
-    const agentIds = await agentNodes(userId);
+    const apps = await appMachines(userId);
+    const fromApps: CoordinatorBotMachine[] = apps
+      .filter((a) => a.bots)
+      .map((a) => ({
+        agentId: a.agentId,
+        connected: a.connected,
+        snapshot: { v: 1, machineName: a.machineName, controls: a.bots!.controls, features: a.bots!.features ?? [], bots: a.bots!.bots as unknown as RemoteBotSummary[], generatedAtMs: a.reportedAtMs },
+        reportedAtMs: a.connected ? (a.lastSeenMs ?? a.reportedAtMs) : a.reportedAtMs,
+        lastSeenMs: a.lastSeenMs,
+      }));
+    // An agent an app stands in for (the same computer) isn't listed a second time.
+    const hosts = hostAgentsOf(apps);
+    const agentIds = (await enrolledAgents(userId)).filter((id) => !hosts.has(id));
+    const merged = mergeMachines([fromApps, ...(await agentAnswers(`acct-${userId}`, agentIds))]);
+    // One row per bit: an app's copy wins over the same id a hosting agent relays.
+    const appBits = new Set(merged.filter((m) => isAppAgentId(m.machine.agentId)).flatMap((m) => m.bots.map((b) => b.id)));
+    return merged.map((m) => (isAppAgentId(m.machine.agentId) ? m : { ...m, bots: m.bots.filter((b) => !appBits.has(b.id)) }));
+  }
+  async function agentAnswers(accountId: string, agentIds: string[]): Promise<CoordinatorBotMachine[][]> {
     if (!agentIds.length) return [];
     const answers = await Promise.all(
       (await coordinators()).map(async (base) => {
@@ -230,11 +272,16 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     );
     // Only the user's own enrolled machines, whatever a coordinator answered.
     const mine = new Set(agentIds);
-    return mergeMachines(answers.map((list) => list.filter((m) => mine.has(m.agentId))));
+    return answers.map((list) => list.filter((m) => mine.has(m.agentId)));
   }
 
-  /** One command to the coordinator holding the machine's connection (each is tried in turn). */
+  /** One command to the coordinator holding the machine's connection (each is tried in turn); an app's goes to its relay. */
   async function sendCommand(agentId: string, body: Record<string, unknown>): Promise<{ status: number; body: any }> {
+    if (isAppAgentId(agentId)) {
+      const relay = appRelay();
+      const userId = typeof body.accountId === "string" ? body.accountId.replace(/^acct-/, "") : "";
+      return relay && userId ? relay.send(userId, agentId, "bot", body) : { status: 409, body: { error: "agent_not_connected" } };
+    }
     let last: { status: number; body: any } = { status: 409, body: { error: "agent_not_connected" } };
     for (const base of await coordinators()) {
       try {
@@ -252,6 +299,10 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     return last;
   }
   async function commandState(accountId: string, agentId: string, commandId: string): Promise<any | null> {
+    if (isAppAgentId(agentId)) {
+      const st = await appRelay()?.state(accountId.replace(/^acct-/, ""), commandId);
+      return st && st.agentId === agentId ? st : null;
+    }
     for (const base of await coordinators()) {
       try {
         const r = await postJson(`${base}/agent-control/bot-commands/${encodeURIComponent(commandId)}`, { accountId });
@@ -452,31 +503,30 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
   /** The list's one-line preview: the newest message (not an event), its first 160 characters. */
   const lastPreview = (tail: Array<{ role: string; content: string; atMs: number }> | undefined) => {
     const m = [...(tail ?? [])].reverse().find((x) => x.role === "user" || x.role === "assistant");
-    return m ? { last: { role: m.role, content: String(m.content ?? "").replace(/\s+/g, " ").trim().slice(0, 160), atMs: m.atMs } } : {};
+    return m ? { last: { role: m.role, content: withoutPathsNote(String(m.content ?? "")).replace(/\s+/g, " ").trim().slice(0, 160), atMs: m.atMs } } : {};
   };
 
   app.get("/portal/api/bots", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (req, reply) => {
     const user = await deps.getCurrentUser(req as never);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const [machines, cloudBots] = await Promise.all([machinesFor(user.userId), cloud ? cloud.list(user.userId).catch(() => []) : Promise.resolve([])]);
-    const [pending, runners, reported, nodes] = await Promise.all([
+    const [pending, runners, reported] = await Promise.all([
       reconcile(user.userId, machines).catch(() => [] as PendingBot[]),
       runnersFor(user.userId, machines),
       desktopBits()?.list(user.userId).catch(() => []) ?? Promise.resolve([]),
-      agentNodes(user.userId).catch(() => [] as string[]),
     ]);
     const relayed = new Set([...cloudBots.map((b) => b.id), ...machines.flatMap((m) => m.bots.map((b) => b.id))]);
     reply.header("cache-control", "no-store");
     return reply.send({
       machines: machines.map((m) => m.machine),
-      // Bits a desktop app reported itself that no relay lists, once each; a desktop whose agent left the account is dropped.
-      desktopBits: desktopBitsView(reported, relayed, new Set(nodes)),
+      // Bits a desktop app reported itself that no relay lists, once each (whatever account its hosting agent is on).
+      desktopBits: desktopBitsView(reported, relayed),
       bots: [
-        ...cloudBots.map(({ tail, instructions: _i, ...b }) => ({ ...b, ...lastPreview(tail) })),
+        ...cloudBots.map(({ tail, instructions: _i, ...b }) => ({ ...shownBit(b), ...lastPreview(tail) })),
         ...machines.flatMap((m) =>
           m.bots.map(({ tail, instructions: _i, ...b }) => {
             const runner = runners.get(leaseKey(m.machine.agentId, b.id));
-            return { ...b, ...lastPreview(tail), runtime: "desktop", machine: m.machine, ...(runner ? { runner } : {}) };
+            return { ...shownBit(b), ...lastPreview(tail), runtime: "desktop", machine: m.machine, ...(runner ? { runner } : {}) };
           }),
         ),
       ],
@@ -555,7 +605,7 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     reply.header("cache-control", "no-store");
     // While the cloud carries on for an away Mac, its messages follow the Mac's last ones.
     const got = failover ? await failover.detail(user.userId, m.machine, bot).catch(() => null) : null;
-    return reply.send({ bot: got?.bot ?? bot, machine: m.machine, runner: got?.runner ?? plainRunnerStatus(m.machine, now()) });
+    return reply.send({ bot: shownBit(got?.bot ?? bot), machine: m.machine, runner: got?.runner ?? plainRunnerStatus(m.machine, now()) });
   });
 
   app.post("/portal/api/bots/:agentId/:botId/commands", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {

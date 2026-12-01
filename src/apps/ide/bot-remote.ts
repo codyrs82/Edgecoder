@@ -34,6 +34,7 @@ import {
 } from "../../common/bot-relay.js";
 import { BotError, botPatchSchema, type BotInput, type BotManager, type BotMessage, type BotRun, type BotView } from "./bots.js";
 import { frontierLeadName } from "./frontier-access.js";
+import { resolvedBitAvatar, withoutPathsNote } from "../../common/bit-avatars.js";
 import { FRONTIER_ASK_TOOL } from "./bot-frontier.js";
 
 /** Where each run's model calls ran, from its replies' usage events (runId -> served). */
@@ -61,7 +62,7 @@ function remoteRun(r: BotRun, served?: ReadonlyMap<string, RemoteServed>): Remot
     startedAtMs: r.startedAtMs,
     ...(r.endedAtMs ? { endedAtMs: r.endedAtMs } : {}),
     status: r.status,
-    summary: (r.summary ?? "").slice(0, 400),
+    summary: withoutPathsNote(r.summary ?? "").slice(0, 400),
     cSats: r.cSats,
     ...(r.where ? { where: r.where.slice(0, 200) } : {}),
     ...(ran ? { served: ran } : {}),
@@ -113,8 +114,8 @@ export function remoteSummary(b: BotView, messages: BotMessage[]): RemoteBotSumm
     id: b.id,
     name: b.name,
     role: b.role,
-    color: b.color,
-    ...(b.avatarShape ? { avatarShape: b.avatarShape } : {}),
+    // Its real avatar, resolved as the app draws it, so every app shows the same character (never a letter).
+    ...resolvedBitAvatar(b),
     status: b.status,
     ...(b.activity ? { activity: b.activity.slice(0, 200) } : {}),
     enabled: b.enabled,
@@ -272,11 +273,19 @@ const commandBody = z.object({ requestedBy: z.string().min(1).max(160), botId: b
 export interface RemoteBotRouteDeps {
   /** The EdgeCoder account signed in on this computer (null: unknown, so nothing from the web runs). */
   account: () => Promise<string | null>;
+  /**
+   * The account signed in to this computer's app (app-relay-client.ts), when the app said. Then only
+   * a caller asking for that account gets the snapshot: a network agent here enrolled to another
+   * account (it asks without one) gets nothing (owner, 2026-12-01: the signed-in account is the identity).
+   */
+  appAccount?: () => string | null;
 }
 
 export function registerRemoteBotRoutes(app: FastifyInstance, bots: BotManager, deps: RemoteBotRouteDeps): void {
-  app.get("/v1/ide/bots/remote/snapshot", async (req) => {
-    const q = z.object({ machine: z.string().max(80).default(""), controls: z.enum(["on", "view"]).default("on") }).catch({ machine: "", controls: "view" }).parse(req.query ?? {});
+  app.get("/v1/ide/bots/remote/snapshot", async (req, reply) => {
+    const q = z.object({ machine: z.string().max(80).default(""), controls: z.enum(["on", "view"]).default("on"), account: z.string().max(160).optional() }).catch({ machine: "", controls: "view" }).parse(req.query ?? {});
+    const signedIn = deps.appAccount?.() ?? null;
+    if (signedIn && q.account !== signedIn) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
     return botsSnapshot(bots, q.machine, q.controls);
   });
   app.post("/v1/ide/bots/remote/command", async (req, reply) => {

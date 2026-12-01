@@ -58,13 +58,24 @@ describe("desktop bits store", () => {
     expect(desktopBitsView(devices, new Set()).map((b) => [b.id, b.role, b.deviceId])).toEqual([["harry", "Lead Developer", "dev-bbbbbbbb"]]);
   });
 
-  it("drops the bits of a desktop whose agent left the account (older reports without an agent stay until they go stale)", () => {
+  it("lists a desktop's bits whatever account its hosting agent is enrolled to (the signed-in account is the identity)", () => {
     const devices: DesktopBitsDevice[] = [
       { deviceId: "dev-aaaaaaaa", machineName: "Kept", agentId: "agent-1", reportedAtMs: T0, bits: [bit("a")] as never },
-      { deviceId: "dev-bbbbbbbb", machineName: "Unlinked", agentId: "agent-2", reportedAtMs: T0, bits: [bit("b")] as never },
+      { deviceId: "dev-bbbbbbbb", machineName: "Agent on another account", agentId: "agent-2", reportedAtMs: T0, bits: [bit("b")] as never },
       { deviceId: "dev-cccccccc", machineName: "Older app", reportedAtMs: T0, bits: [bit("c")] as never },
     ];
-    expect(desktopBitsView(devices, new Set(), new Set(["agent-1"])).map((b) => b.id)).toEqual(["a", "c"]);
+    expect(desktopBitsView(devices, new Set()).map((b) => b.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("sends each bit's real avatar and its line without the raw paths note", () => {
+    const devices: DesktopBitsDevice[] = [
+      { deviceId: "dev-aaaaaaaa", machineName: "Mac", reportedAtMs: T0, bits: [{ ...bit("t", { name: "Trader Boy" }), statusLine: "(Files used so far (exact paths, use these): /a/b.ts)" }, { ...bit("h", { name: "Harry" }), avatarShape: "coin", color: "#e5484d" }] as never },
+    ];
+    const [t, h] = desktopBitsView(devices, new Set());
+    expect(t.statusLine).toBe("");
+    expect(["robot", "orb", "hex", "block"]).toContain(t.avatarShape);
+    expect(t.color).toMatch(/^#[0-9a-f]{6}$/);
+    expect(h).toMatchObject({ avatarShape: "coin", color: "#e5484d" });
   });
 
   it("forgets a device that signed out", async () => {
@@ -111,9 +122,10 @@ describe("PUT /portal/api/bots/desktop and GET /portal/api/bots", () => {
     expect(mine.desktopBits[0]).not.toHaveProperty("instructions");
     const theirs = (await a.inject({ method: "GET", url: "/portal/api/bots", headers: { "x-test-user": "u2" } })).json();
     expect(theirs.desktopBits).toEqual([]);
-    // A desktop whose agent isn't one of the account's nodes (unlinked) is left out.
-    expect((await put("u1", { deviceId: "dev-bbbbbbbb", machineName: "Gone", agentId: "agent-gone", bits: [bit("sally")] })).statusCode).toBe(200);
-    expect((await a.inject({ method: "GET", url: "/portal/api/bots", headers: { "x-test-user": "u1" } })).json().desktopBits.map((b: { id: string }) => b.id)).toEqual(["harry"]);
+    // A desktop whose hosting agent is on another account is listed all the same (it reported signed in to u1).
+    expect((await put("u1", { deviceId: "dev-bbbbbbbb", machineName: "Other", agentId: "agent-elsewhere", bits: [bit("sally")] })).statusCode).toBe(200);
+    expect((await a.inject({ method: "GET", url: "/portal/api/bots", headers: { "x-test-user": "u1" } })).json().desktopBits.map((b: { id: string }) => b.id).sort()).toEqual(["harry", "sally"]);
+    await a.inject({ method: "DELETE", url: "/portal/api/bots/desktop/dev-bbbbbbbb", headers: { "x-test-user": "u1" } });
     // Signing out drops this device's bits.
     expect((await a.inject({ method: "DELETE", url: "/portal/api/bots/desktop/dev-aaaaaaaa" })).statusCode).toBe(401);
     expect((await a.inject({ method: "DELETE", url: "/portal/api/bots/desktop/bad%20id", headers: { "x-test-user": "u1" } })).statusCode).toBe(400);
