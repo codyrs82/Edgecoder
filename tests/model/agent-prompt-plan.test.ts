@@ -28,4 +28,12 @@ describe("IDE agent system prompt", () => {
   it("keeps the plan format for text-mode tools", () => {
     expect(prompt("text")).toContain("## Plan Format");
   });
+  it("asks for no narration before each tool call and a short closing summary", () => {
+    for (const f of ["native", "text"] as const) {
+      const p = prompt(f);
+      expect(p).not.toContain("before each tool call.");
+      expect(p).toContain("Don't narrate tool calls");
+      expect(p).toContain("end with a short summary");
+    }
+  });
 });

@@ -59,7 +59,7 @@ export function stepStatus(call: ToolEvent, shell?: ShellOutput): StepStatus {
 }
 
 /** Each tool call paired with its command output, in order; other events stay as they are. */
-function collect(events: ToolEvent[]): Array<ToolStep | { event: ToolEvent; key: string }> {
+export function collect(events: ToolEvent[]): Array<ToolStep | { event: ToolEvent; key: string }> {
   const out: Array<ToolStep | { event: ToolEvent; key: string }> = [];
   const byId = new Map<string, number>();
   events.forEach((e, i) => {

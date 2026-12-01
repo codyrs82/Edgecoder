@@ -27,6 +27,7 @@
   import { streamPortalChat, streamIdeChat, setIdeChatTurnMode, ideCompact, ideSendToolApproval, agentGitHubToken, portalCreateConversation, getModelPullProgress, isRemoteMode, backendReady } from "../lib/api";
   import type { StreamProgress, ModelPullProgress, IdeStreamEvent } from "../lib/api";
   import { applyAgentEvent, markApproval } from "../lib/agent-events";
+  import { turnMs } from "../lib/reply-work";
   import { expandMentions, mentionSuggestions } from "../lib/mentions";
   import { autoApplySetting } from "../lib/project-mode";
   import PermissionModePicker from "./PermissionModePicker.svelte";
@@ -930,7 +931,7 @@
       </div>
     {:else}
       <div class="messages">
-        {#each conversation.messages as msg (msg.id)}
+        {#each conversation.messages as msg, i (msg.id)}
           <ChatMessage
             role={msg.role as "user" | "assistant"}
             content={msg.content}
@@ -946,6 +947,7 @@
             onOpenInEditor={onApplyCode}
             model={$computeChoice}
             onUseAuto={msg === conversation.messages.at(-1) && !isStreaming ? useAutoAndResend : undefined}
+            workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined}
           />
           {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
         {/each}

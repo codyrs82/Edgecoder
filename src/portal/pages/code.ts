@@ -90,6 +90,9 @@ export function registerCodePage(app: FastifyInstance): void {
       .code-wait { text-align:center; padding:40px 0; font-size:13px; }
       .cmsg-foot { font-size:12px; color:var(--muted); margin-top:4px; }
       .cmsg.running .working { display:inline-flex; align-items:center; gap:6px; color:var(--brand-2); font-size:13px; margin-bottom:4px; }
+      .work-latest { margin:-6px 0 8px 28px; font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .work-notes { margin:4px 0 6px 26px; font-size:13px; color:var(--text-secondary); }
+      .work-notes p { margin:0 0 6px; }
       details.chg-d { margin:6px 0; }
       .chg-d > summary { list-style:none; display:inline-flex; align-items:center; gap:8px; min-height:32px; padding:4px 12px; border-radius:12px; background:var(--bg-soft); border:1px solid color-mix(in srgb, var(--text) 8%, transparent); color:var(--text-secondary); font-size:13px; font-weight:500; cursor:pointer; }
       .chg-d > summary::-webkit-details-marker { display:none; }

@@ -2,6 +2,7 @@
   import { chatSpend } from "../lib/chat-spend";
   import { NO_VISION, attachmentLabel, attachmentsText, type AttachmentPayload } from "../lib/attachments";
   import { applyAgentEvent, markApproval } from "../lib/agent-events";
+  import { turnMs } from "../lib/reply-work";
   import { setBusy as setRestartBusy, clearBusy as clearRestartBusy } from "../lib/auto-restart";
   import { expandMentions } from "../lib/mentions";
   import { autoApplySetting } from "../lib/project-mode";
@@ -732,8 +733,8 @@
     </div>
   {:else}
     <div class="messages">
-      {#each conversation.messages as msg (msg.id)}
-        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={msg.inProgress ? undefined : handleToolApproval} />
+      {#each conversation.messages as msg, i (msg.id)}
+        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={msg.inProgress ? undefined : handleToolApproval} workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined} />
         {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
       {/each}
       {#if interrupted}

@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_APPROVABLE_COMMAND_BYTES, phoneClient, registerCodeRemoteRoutes, type RemoteSessionSnapshot } from "../../src/apps/ide/code-remote.js";
+import { MAX_APPROVABLE_COMMAND_BYTES, answerStart, phoneClient, registerCodeRemoteRoutes, type RemoteSessionSnapshot } from "../../src/apps/ide/code-remote.js";
 import { listTrustedProjects, loadOrCreateMachineSalt, projectIdOf, setProjectTrusted, trustedRootForId } from "../../src/apps/ide/workspace-trust.js";
 import { makeHub, until, type Reply } from "../helpers/sessions.js";
 
@@ -170,6 +170,28 @@ describe("what the phone sees", () => {
     // Untrusting the folder hides its sessions.
     setProjectTrusted(root, false);
     expect((await command({ action: "snapshot", sessionId: mine })).body).toMatchObject({ status: "refused", error: "no_such_session" });
+  });
+});
+
+describe("what the phone sees: notes between steps", () => {
+  it("says where the final answer starts, after the notes before each tool call", async () => {
+    setProjectTrusted(root, true);
+    const { command, hub } = await server([
+      { content: `Let me read ${root}/a.txt:`, toolCalls: [{ name: "read_file", arguments: { path: join(root, "a.txt") } }] },
+      { content: "It says one.", toolCalls: [] },
+    ]);
+    const id = (await command({ action: "create", projectId: projectIdOf(root, SALT) })).body.data.sessionId as string;
+    await command({ action: "message", sessionId: id, text: "look" });
+    await hub.idle(id);
+    const last = ((await command({ action: "snapshot", sessionId: id })).body.data as RemoteSessionSnapshot).tail.at(-1)!;
+    expect(last.content).toMatch(/^Let me read <project>\/a.txt:\s+It says one.$/);
+    expect(last.content.slice(last.answerAt).trim()).toBe("It says one.");
+    expect(last.content.slice(0, last.answerAt).trim()).toBe("Let me read <project>/a.txt:");
+  });
+
+  it("no tool calls: no answerAt (the whole reply is the answer)", () => {
+    expect(answerStart([{ type: "text", content: "Hi" }])).toBeUndefined();
+    expect(answerStart([{ type: "text", content: "ab" }, { type: "tool_call" }, { type: "text", content: "c" }, { type: "tool_call" }, { type: "text", content: "de" }])).toBe(3);
   });
 });
 

@@ -380,8 +380,11 @@ struct CodeMessage: Decodable, Identifiable, Equatable {
     let undone: Bool
     let plan: Bool
     let steps: [CodeToolStep]
+    /// Where the final answer starts in `content` (UTF-16 offset, newer Macs); the text before it is
+    /// the model's notes between tool calls.
+    let answerAt: Int?
 
-    enum CodingKeys: String, CodingKey { case id, role, content, at, by, turnId, changedFiles, undone, plan, steps }
+    enum CodingKeys: String, CodingKey { case id, role, content, at, by, turnId, changedFiles, undone, plan, steps, answerAt }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, UUID().uuidString)
@@ -394,7 +397,11 @@ struct CodeMessage: Decodable, Identifiable, Equatable {
         undone = c.lenient(.undone, false)
         plan = c.lenient(.plan, false)
         steps = c.lenientList(.steps)
+        answerAt = c.lenient(.answerAt)
     }
+
+    /// The notes folded with the steps, and the final answer.
+    var parts: CodeReplyParts { CodeReplyParts.split(content, answerAt: answerAt, hasSteps: !steps.isEmpty, running: false) }
 }
 
 struct CodeApproval: Decodable, Identifiable, Equatable {
@@ -511,13 +518,111 @@ struct CodeRunningTurn: Decodable, Equatable {
     let turnId: String
     let text: String
     let steps: [CodeToolStep]
+    /// As on CodeMessage: where the answer starts in `text`.
+    let answerAt: Int?
 
-    enum CodingKeys: String, CodingKey { case turnId, text, steps }
+    enum CodingKeys: String, CodingKey { case turnId, text, steps, answerAt }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         turnId = c.lenient(.turnId, "")
         text = c.lenient(.text, "")
         steps = c.lenientList(.steps)
+        answerAt = c.lenient(.answerAt)
+    }
+
+    var parts: CodeReplyParts { CodeReplyParts.split(text, answerAt: answerAt, hasSteps: !steps.isEmpty, running: true) }
+}
+
+// MARK: - A reply's work (like other coding agents: one line, the answer full size)
+
+/// A reply split into the model's notes before its last tool call (folded with the steps) and the
+/// final answer. Without `answerAt` (an older Mac) the whole text is the answer.
+struct CodeReplyParts: Equatable {
+    let notes: String
+    let answer: String
+    /// While running: a trailing note before the next step ("Let me read a.ts:"), the live line.
+    let live: String
+
+    static func split(_ text: String, answerAt: Int?, hasSteps: Bool, running: Bool) -> CodeReplyParts {
+        var notes = ""
+        var answer = text
+        if let at = answerAt, at >= 0, let idx = text.utf16.index(text.utf16.startIndex, offsetBy: at, limitedBy: text.utf16.endIndex) {
+            notes = String(text[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            answer = String(text[idx...])
+        }
+        let tail = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if running && hasSteps && !tail.isEmpty && tail.count <= 200 && !tail.contains("\n")
+            && (tail.hasSuffix(":") || tail.hasSuffix("\u{2026}") || tail.hasSuffix("...")) {
+            return CodeReplyParts(notes: notes.isEmpty ? tail : notes + "\n\n" + tail, answer: "", live: tail)
+        }
+        return CodeReplyParts(notes: notes, answer: answer, live: "")
+    }
+}
+
+enum CodeWork {
+    /// Edits, failures and refusals stay in view; the rest folds into the work line.
+    static func keptOut(_ s: CodeToolStep) -> Bool {
+        s.status == "error" || s.status == "denied" || s.tool == "edit_file" || s.tool == "write_file"
+    }
+
+    /// "read 2 files, searched 1 time, ran 1 command".
+    static func counts(_ steps: [CodeToolStep]) -> String {
+        var read = 0, searched = 0, edited = 0, ran = 0, other = 0, failed = 0
+        for s in steps {
+            switch s.tool {
+            case "read_file", "list_directory": read += 1
+            case "search_files", "search_codebase": searched += 1
+            case "edit_file", "write_file": edited += 1
+            case "run_shell": ran += 1
+            default: other += 1
+            }
+            if s.status == "error" { failed += 1 }
+        }
+        func n(_ k: Int, _ one: String, _ many: String) -> String { "\(k) \(k == 1 ? one : many)" }
+        var parts: [String] = []
+        if read > 0 { parts.append("read " + n(read, "file", "files")) }
+        if searched > 0 { parts.append("searched " + n(searched, "time", "times")) }
+        if edited > 0 { parts.append("edited " + n(edited, "file", "files")) }
+        if ran > 0 { parts.append("ran " + n(ran, "command", "commands")) }
+        if other > 0 { parts.append(n(other, "other step", "other steps")) }
+        if failed > 0 { parts.append("\(failed) failed") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// "Working… · read 6 files" while running; "Worked for 2m 10s · read 9 files" after.
+    static func line(steps: [CodeToolStep], running: Bool, seconds: Double? = nil) -> String {
+        let c = counts(steps)
+        if running { return c.isEmpty ? "Working\u{2026}" : "Working\u{2026} \u{00B7} " + c }
+        if let s = seconds, s >= 1, s < 86_400 {
+            let took = "Worked for " + duration(s)
+            return c.isEmpty ? took : took + " \u{00B7} " + c
+        }
+        return c.isEmpty ? "Worked" : c.prefix(1).uppercased() + c.dropFirst()
+    }
+
+    /// "45s", "2m 10s", "1h 5m".
+    static func duration(_ seconds: Double) -> String {
+        let s = max(1, Int(seconds.rounded()))
+        if s < 60 { return "\(s)s" }
+        let m = s / 60
+        if m < 60 { return s % 60 == 0 ? "\(m)m" : "\(m)m \(s % 60)s" }
+        return m % 60 == 0 ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m"
+    }
+
+    /// Seconds from the user's message (or the reply before it, when it waited in the queue) to this reply.
+    static func turnSeconds(_ list: [CodeMessage], _ i: Int) -> Double? {
+        guard list.indices.contains(i), list[i].at > 0 else { return nil }
+        var start = 0.0
+        var j = i - 1
+        while j >= 0 {
+            start = max(start, list[j].at)
+            if list[j].role == "user" {
+                if j > 0 { start = max(start, list[j - 1].at) }
+                break
+            }
+            j -= 1
+        }
+        return start > 0 && list[i].at > start ? (list[i].at - start) / 1000 : nil
     }
 }
 

@@ -61,8 +61,9 @@ struct CodeSessionView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
-                        ForEach(older + snapshot.tail) { m in
-                            messageView(m)
+                        let all = older + snapshot.tail
+                        ForEach(Array(all.enumerated()), id: \.element.id) { i, m in
+                            messageView(m, seconds: m.role == "assistant" ? CodeWork.turnSeconds(all, i) : nil)
                         }
                         if let running = snapshot.running {
                             runningView(running)
@@ -209,14 +210,15 @@ struct CodeSessionView: View {
     }
 
     @ViewBuilder
-    private func messageView(_ m: CodeMessage) -> some View {
+    private func messageView(_ m: CodeMessage, seconds: Double? = nil) -> some View {
         switch m.role {
         case "user":
             MessageBubble(message: ChatMessage(role: .user, content: m.content))
         case "assistant":
             VStack(alignment: .leading, spacing: 4) {
-                if !m.steps.isEmpty { CodeStepsView(steps: m.steps).padding(.horizontal, 20) }
-                if !m.content.isEmpty { MessageBubble(message: ChatMessage(role: .assistant, content: m.content)) }
+                let parts = m.parts
+                CodeWorkView(steps: m.steps, notes: parts.notes, running: false, seconds: seconds).padding(.horizontal, 20)
+                if !parts.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { MessageBubble(message: ChatMessage(role: .assistant, content: parts.answer)) }
                 if let turnId = m.turnId, !m.changedFiles.isEmpty {
                     NavigationLink(value: CodeRoute.diff(agentId: agentId, sessionId: sessionId, turnId: turnId)) {
                         QuietChip {
@@ -250,8 +252,9 @@ struct CodeSessionView: View {
 
     private func runningView(_ r: CodeRunningTurn) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !r.steps.isEmpty { CodeStepsView(steps: r.steps, expanded: true).padding(.horizontal, 20) }
-            MessageBubble(message: ChatMessage(role: .assistant, content: r.text), streaming: status == .running, statusText: status == .waiting ? "Waiting for your approval" : "Working on your computer…")
+            let parts = r.parts
+            CodeWorkView(steps: r.steps, notes: parts.notes, running: true, live: parts.live).padding(.horizontal, 20)
+            MessageBubble(message: ChatMessage(role: .assistant, content: parts.answer), streaming: status == .running, statusText: status == .waiting ? "Waiting for your approval" : "Working on your computer…")
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { runningHeight = $0 }
     }
@@ -506,43 +509,84 @@ struct CodeSessionView: View {
 
 // MARK: - Tool steps
 
-/// A turn's tool calls, collapsed to one line ("3 steps") until tapped.
-struct CodeStepsView: View {
+/// A reply's work, like other coding agents show it: the model's notes and its steps folded into one
+/// line ("Worked for 2m 10s · read 9 files, searched 5 times"), opened with a tap; while running, the
+/// newest step on a quiet line under it. Edits, failures and refusals stay in view below.
+struct CodeWorkView: View {
     let steps: [CodeToolStep]
-    @State var expanded = false
+    let notes: String
+    let running: Bool
+    var seconds: Double?
+    /// A trailing note before the next step (running): shown as the newest step.
+    var live: String = ""
 
     var body: some View {
-        ToolActivityLine(summary: summary, systemImage: "list.bullet", expanded: expanded) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: icon(step.status))
-                            .foregroundColor(color(step.status))
-                            .font(.caption)
-                            .accessibilityLabel(step.status)
-                        Text(step.tool)
-                            .font(.caption.monospaced().weight(.semibold))
-                            .foregroundColor(Theme.textSecondary)
-                        Text(step.detail)
-                            .font(.caption.monospaced())
-                            .foregroundColor(Theme.textMuted)
-                            .lineLimit(2)
-                            .truncationMode(.middle)
-                        if step.sandboxed {
-                            Text("sandboxed")
-                                .font(.caption2)
-                                .foregroundColor(Theme.textMuted)
-                                .accessibilityLabel("Ran in the sandbox")
+        let folded = steps.filter { !CodeWork.keptOut($0) }
+        let kept = steps.filter(CodeWork.keptOut)
+        VStack(alignment: .leading, spacing: 4) {
+            if !folded.isEmpty || !notes.isEmpty {
+                ToolActivityLine(summary: CodeWork.line(steps: steps, running: running, seconds: seconds), systemImage: "list.bullet") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !notes.isEmpty {
+                            Text(notes)
+                                .font(.caption)
+                                .foregroundColor(Theme.textSecondary)
                         }
+                        CodeStepsView(steps: folded)
+                    }
+                }
+                if running, let latest {
+                    Text(latest)
+                        .font(.caption)
+                        .foregroundColor(Theme.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.leading, 26)
+                        .accessibilityLabel("Now: \(latest)")
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+            }
+            if !kept.isEmpty { CodeStepsView(steps: kept) }
+        }
+    }
+
+    private var latest: String? {
+        if !live.isEmpty { return live }
+        guard let last = steps.last else { return nil }
+        let text = last.tool.replacingOccurrences(of: "_", with: " ") + " " + last.detail
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// A turn's tool calls, one row each.
+struct CodeStepsView: View {
+    let steps: [CodeToolStep]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: icon(step.status))
+                        .foregroundColor(color(step.status))
+                        .font(.caption)
+                        .accessibilityLabel(step.status)
+                    Text(step.tool)
+                        .font(.caption.monospaced().weight(.semibold))
+                        .foregroundColor(Theme.textSecondary)
+                    Text(step.detail)
+                        .font(.caption.monospaced())
+                        .foregroundColor(Theme.textMuted)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    if step.sandboxed {
+                        Text("sandboxed")
+                            .font(.caption2)
+                            .foregroundColor(Theme.textMuted)
+                            .accessibilityLabel("Ran in the sandbox")
                     }
                 }
             }
         }
-    }
-
-    /// "Ran 2 commands", "Used edit_file", "Used 3 tools".
-    private var summary: String {
-        ToolActivityLine<EmptyView>.summary(tools: steps.map(\.tool))
     }
 
     private func icon(_ status: String) -> String {

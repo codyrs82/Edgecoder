@@ -1,0 +1,71 @@
+import vm from "node:vm";
+import { describe, expect, it } from "vitest";
+import { CLIENT_ESCAPE_JS } from "../../src/portal/pages/escape.js";
+import { CLIENT_SAFE_MARKDOWN_JS } from "../../src/portal/pages/safe-markdown.js";
+import { CODE_COMMON_JS } from "../../src/portal/pages/code-common.js";
+import { CODE_SESSION_JS } from "../../src/portal/pages/code-session.js";
+import { sleekClientJs } from "../../src/portal/pages/sleek.js";
+
+/*
+ * A coding reply on the web Code page reads like other coding agents: the model's notes and steps
+ * fold into one "Worked for …" line (a <details>, opened on click), the answer stays full size, and
+ * edits and failures stay in view. Running, the newest step is a quiet polite live line.
+ */
+function ctx(): vm.Context {
+  const c = vm.createContext({});
+  const icons = { tool: "<svg></svg>", chevron: "<svg></svg>", copy: "", check: "", down: "" };
+  vm.runInContext(CLIENT_ESCAPE_JS + CLIENT_SAFE_MARKDOWN_JS + CODE_COMMON_JS + sleekClientJs(icons) + CODE_SESSION_JS, c);
+  return c;
+}
+
+const notes = "Let me search for the tab:\n\nLet me read <b>a.swift</b>:";
+const answer = "\n\nThe tab is in RootTabView.swift.";
+const steps = [
+  { tool: "search_files", detail: "Tab", status: "ok" },
+  { tool: "read_file", detail: "a.swift", status: "ok" },
+  { tool: "edit_file", detail: "b.swift", status: "ok" },
+  { tool: "read_file", detail: "gone.swift", status: "error" },
+];
+
+describe("the web Code page: a reply's work folds into one line", () => {
+  it("done: \"Worked for …\", the notes and steps inside, the answer full size, edits and failures in view", () => {
+    const c = ctx();
+    c.list = [
+      { id: "u", role: "user", content: "where?", at: 1_000 },
+      { id: "a", role: "assistant", content: notes + answer, answerAt: notes.length, at: 131_000, steps },
+    ];
+    const html = vm.runInContext("messageHtml(list[1], 1, list)", c) as string;
+    expect(html).toContain("<span>Worked for 2m 10s · ");
+    const details = /<details class="tool-line steps-d work"[^>]*>([\s\S]*?)<\/details>/.exec(html)![1];
+    expect(details).toContain("Let me search for the tab:");
+    expect(details).toContain("&lt;b&gt;a.swift&lt;/b&gt;");
+    expect(details).toContain("search_files");
+    expect(details).not.toContain("b.swift<");
+    const after = html.slice(html.indexOf("</details>"));
+    expect(after).toContain("edit_file");
+    expect(after).toContain("gone.swift");
+    expect(after).toContain('<div class="msg-body">');
+    expect(after).toContain("The tab is in RootTabView.swift.");
+    expect(after).not.toContain("Let me search");
+    expect(html).not.toContain("work-latest");
+  });
+
+  it("an older Mac (no answerAt): the whole text stays the answer", () => {
+    const c = ctx();
+    c.m = { id: "a", role: "assistant", content: "Let me look:\n\nDone.", steps: [steps[0]] };
+    const html = vm.runInContext("messageHtml(m, 0, [m])", c) as string;
+    expect(html.slice(html.indexOf('class="msg-body"'))).toContain("Let me look:");
+  });
+
+  it("running: Working… with the counts and a polite live line for the newest note", () => {
+    const c = ctx();
+    c.text = notes + "\n\nLet me re-read c.swift:";
+    const run = vm.runInContext("splitReply(text, " + notes.length + ", [{ tool: 'read_file', detail: 'a.swift', status: 'ok' }], true)", c) as { notes: string; answer: string; live: string };
+    expect(run.answer).toBe("");
+    expect(run.live).toBe("Let me re-read c.swift:");
+    c.run = run;
+    const html = vm.runInContext("workHtml([{ tool: 'read_file', detail: 'a.swift', status: 'ok' }], run.notes, 'k', true, 0, run.live)", c) as string;
+    expect(html).toMatch(/<span>Working… · /);
+    expect(html).toContain('<div class="work-latest" role="status" aria-live="polite">Let me re-read c.swift:</div>');
+  });
+});

@@ -112,6 +112,41 @@ final class CodeModeTests: XCTestCase {
         XCTAssertEqual(r.session.title, "Untitled session")
     }
 
+    // MARK: - A reply's work (one line, the answer full size)
+
+    func testReplyNotesFoldAndTheAnswerStaysFull() throws {
+        let json = #"""
+        {"session":{"running":true},"running":{"turnId":"t2","text":"Let me look:\n\nLet me re-read b.swift:","answerAt":12,
+          "steps":[{"tool":"read_file","detail":"a.swift","status":"ok"}]},"pending":[],"tail":[
+          {"id":"1","role":"user","content":"where?","at":1000},
+          {"id":"2","role":"assistant","content":"Let me search:\n\nLet me read a.swift:\n\nIt's in a.swift.","answerAt":36,"at":131000,
+           "steps":[{"tool":"search_files","detail":"Tab","status":"ok"},{"tool":"read_file","detail":"a.swift","status":"ok"},
+                    {"tool":"edit_file","detail":"a.swift","status":"ok"},{"tool":"read_file","detail":"gone.swift","status":"error"}]},
+          {"id":"3","role":"assistant","content":"Older Mac: all of it is the answer."}]}
+        """#
+        let s = try decode(CodeSessionSnapshot.self, json)
+        let done = s.tail[1].parts
+        XCTAssertEqual(done.notes, "Let me search:\n\nLet me read a.swift:")
+        XCTAssertEqual(done.answer.trimmingCharacters(in: .whitespacesAndNewlines), "It's in a.swift.")
+        XCTAssertEqual(s.tail[2].parts.answer, "Older Mac: all of it is the answer.")
+        XCTAssertEqual(s.tail[2].parts.notes, "")
+        // Edits and failures stay in view.
+        XCTAssertEqual(s.tail[1].steps.filter(CodeWork.keptOut).map(\.detail), ["a.swift", "gone.swift"])
+        let seconds = CodeWork.turnSeconds(s.tail, 1)
+        XCTAssertEqual(seconds, 130)
+        XCTAssertEqual(CodeWork.line(steps: s.tail[1].steps, running: false, seconds: seconds),
+                       "Worked for 2m 10s \u{00B7} read 2 files, searched 1 time, edited 1 file, 1 failed")
+        XCTAssertEqual(CodeWork.line(steps: s.tail[1].steps, running: false), "Read 2 files, searched 1 time, edited 1 file, 1 failed")
+
+        // Running: the trailing note before the next step is the live line, not the answer.
+        let run = try XCTUnwrap(s.running).parts
+        XCTAssertEqual(run.answer, "")
+        XCTAssertEqual(run.live, "Let me re-read b.swift:")
+        XCTAssertEqual(CodeWork.line(steps: s.running!.steps, running: true), "Working\u{2026} \u{00B7} read 1 file")
+        XCTAssertEqual(CodeWork.duration(45), "45s")
+        XCTAssertEqual(CodeWork.duration(3_900), "1h 5m")
+    }
+
     func testApprovalTooLongForThePhone() throws {
         let json = #"{"callId":"c1","tool":"run_shell","detail":"long","command":"echo …","approvable":false,"message":"This command is too long to check on the phone. Approve it on the Mac."}"#
         let a = try decode(CodeApproval.self, json)

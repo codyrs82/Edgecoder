@@ -42,12 +42,63 @@ export const CODE_SESSION_JS = String.raw`
     function timeText(ms) { return ms ? new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; }
 
     var STEP_STATUS = { ok: "done", error: "failed", denied: "denied", pending: "waiting for you", running: "running" };
-    function stepsHtml(steps, key, openByDefault) {
-      if (!steps || !steps.length) return "";
-      var open = key in cs.open ? cs.open[key] : openByDefault;
-      return toolLineHtml(steps, '<ul class="steps">' + steps.map(function(s) {
+    function stepListHtml(steps) {
+      return '<ul class="steps">' + steps.map(function(s) {
         return '<li class="st-' + escapeHtml(s.status) + '"><span class="s-tool">' + escapeHtml(s.tool) + '</span><span class="s-detail" title="' + escapeHtml(s.detail) + '">' + escapeHtml(s.detail) + '</span>' + (s.sandboxed === true ? '<span class="chip" title="Ran in the sandbox on the Mac: project-only writes, no network">sandboxed</span>' : "") + '<span class="s-status">' + escapeHtml(STEP_STATUS[s.status] || s.status) + "</span></li>";
-      }).join("") + "</ul>", key, open);
+      }).join("") + "</ul>";
+    }
+    /* Edits, failures and refusals stay in view; the rest of the work folds into one line. */
+    function keptOut(s) { return s.status === "error" || s.status === "denied" || s.tool === "edit_file" || s.tool === "write_file"; }
+    /* The model's notes before its last tool call (answerAt, newer Macs) and the final answer. */
+    function splitReply(text, answerAt, steps, running) {
+      text = text || "";
+      var at = typeof answerAt === "number" && answerAt >= 0 && answerAt <= text.length ? answerAt : 0;
+      var notes = text.slice(0, at).trim(), answer = text.slice(at);
+      // Running: a last line like "Let me read a.ts:" is a note before the next step, not the answer.
+      var t = answer.trim();
+      if (running && steps && steps.length && t && t.length <= 200 && t.indexOf("\n") < 0 && /(:|…|\.\.\.)$/.test(t)) return { notes: (notes ? notes + "\n\n" : "") + t, answer: "", live: t };
+      return { notes: notes, answer: answer, live: "" };
+    }
+    function durationText(ms) {
+      var s = Math.max(1, Math.round(ms / 1000)), m = Math.floor(s / 60);
+      if (s < 60) return s + "s";
+      if (m < 60) return s % 60 ? m + "m " + (s % 60) + "s" : m + "m";
+      return m % 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : Math.floor(m / 60) + "h";
+    }
+    /* From the user's message (or the reply before it, when the message waited in the queue) to this reply. */
+    function turnMs(list, i) {
+      var end = list[i] && list[i].at, start = 0;
+      if (!end) return 0;
+      for (var j = i - 1; j >= 0; j--) {
+        start = Math.max(start, list[j].at || 0);
+        if (list[j].role === "user") { if (j > 0) start = Math.max(start, list[j - 1].at || 0); break; }
+      }
+      return start && end > start && end - start < 86400000 ? end - start : 0;
+    }
+    function lowerFirst(t) { return t ? t.charAt(0).toLowerCase() + t.slice(1) : t; }
+    /*
+     * A reply's work, like other coding agents show it: one line ("Worked for 2m 10s · used read file ×4")
+     * that opens to the notes and every step; while running, the newest step on a quiet line under it.
+     * Edits and failures stay in view below it.
+     */
+    function workHtml(steps, notes, key, running, tookMs, liveNote) {
+      steps = steps || [];
+      if (!steps.length && !notes) return "";
+      var counts = steps.length ? toolLineLabel(steps) : "";
+      var label = running ? "Working…" + (counts ? " · " + lowerFirst(counts) : "") : tookMs >= 1000 ? "Worked for " + durationText(tookMs) + (counts ? " · " + lowerFirst(counts) : "") : counts || "Worked";
+      var folded = steps.filter(function(s) { return !keptOut(s); }), kept = steps.filter(keptOut);
+      var open = !!cs.open[key], html = "";
+      if (folded.length || notes) {
+        html += '<details class="tool-line steps-d work" data-key="' + escapeHtml(key) + '"' + (open ? " open" : "") + "><summary>" + SLEEK_ICONS.tool + "<span>" + escapeHtml(label) + "</span>" + SLEEK_ICONS.chevron + "</summary>" +
+          (notes ? '<div class="work-notes">' + renderMarkdown(notes) + "</div>" : "") + (folded.length ? stepListHtml(folded) : "") + "</details>";
+        if (running && !open) {
+          var last = steps[steps.length - 1];
+          var latest = liveNote || (last ? last.tool.replace(/_/g, " ") + " " + last.detail : "");
+          if (latest) html += '<div class="work-latest" role="status" aria-live="polite">' + escapeHtml(latest.length > 120 ? latest.slice(0, 119) + "…" : latest) + "</div>";
+        }
+      }
+      if (kept.length) html += stepListHtml(kept);
+      return html;
     }
     function changesHtml(m) {
       if (!m.turnId || !m.changedFiles || !m.changedFiles.length) return m.undone ? '<div class="cmsg-foot">Undone</div>' : "";
@@ -66,11 +117,12 @@ export const CODE_SESSION_JS = String.raw`
       }
       return null;
     }
-    function messageHtml(m) {
+    function messageHtml(m, i, list) {
       if (m.role === "note") return '<div class="cmsg sleek-msg note">' + escapeHtml(m.content) + "</div>";
+      var parts = m.role === "assistant" ? splitReply(m.content, m.answerAt, m.steps, false) : { notes: "", answer: m.content || "" };
       var who = m.role === "user" ? (m.by === "remote" ? "You (phone or web)" : m.by === "terminal" ? "You (terminal)" : "You") : "EdgeCoder";
       return '<article class="cmsg sleek-msg ' + (m.role === "user" ? "user" : "assistant") + '"><div class="cmsg-head msg-head"><span class="who">' + escapeHtml(who) + "</span>" + (m.plan ? '<span class="chip tone-accent">Plan</span>' : "") + "<time>" + escapeHtml(timeText(m.at)) + "</time></div>" +
-        stepsHtml(m.steps, "steps-" + m.id, false) + (m.content ? '<div class="msg-body">' + renderMarkdown(m.content) + "</div>" : "") + (m.role === "user" && sentImages(m) ? '<div data-sent-imgs="' + escapeHtml(m.id) + '"></div>' : "") + (m.role === "assistant" ? changesHtml(m) : "") + "</article>";
+        (m.role === "assistant" ? workHtml(m.steps, parts.notes, "steps-" + m.id, false, list ? turnMs(list, i) : 0, "") : "") + (parts.answer.trim() ? '<div class="msg-body">' + renderMarkdown(parts.answer) + "</div>" : "") + (m.role === "user" && sentImages(m) ? '<div data-sent-imgs="' + escapeHtml(m.id) + '"></div>' : "") + (m.role === "assistant" ? changesHtml(m) : "") + "</article>";
     }
     function newerMac() { return !!(cs.snap && cs.snap.session.remoteModes === true); }
     function approvalHtml(p) {
@@ -165,8 +217,9 @@ export const CODE_SESSION_JS = String.raw`
       box.querySelectorAll("[data-sent-imgs]").forEach(function(el) { imageAttachShow(el, cs.shown[el.getAttribute("data-sent-imgs")]); });
       var snap = cs.snap, html = "";
       if (snap.running) {
-        html += '<article class="cmsg sleek-msg assistant running"><div class="cmsg-head msg-head"><span class="who">EdgeCoder</span></div><div class="working"><span class="loading-spinner sm"></span>' + escapeHtml(snap.pending.length ? "Waiting for your approval" : "Working…") + "</div>" +
-          stepsHtml(snap.running.steps, "steps-run-" + snap.running.turnId, true) + (snap.running.text ? '<div class="msg-body">' + renderMarkdown(snap.running.text) + "</div>" : "") + "</article>";
+        var run = splitReply(snap.running.text, snap.running.answerAt, snap.running.steps, true);
+        html += '<article class="cmsg sleek-msg assistant running"><div class="cmsg-head msg-head"><span class="who">EdgeCoder</span></div>' + (snap.pending.length || !(snap.running.steps || []).length ? '<div class="working"><span class="loading-spinner sm"></span>' + escapeHtml(snap.pending.length ? "Waiting for your approval" : "Working…") + "</div>" : "") +
+          workHtml(snap.running.steps, run.notes, "steps-run-" + snap.running.turnId, true, 0, run.live) + (run.answer.trim() ? '<div class="msg-body">' + renderMarkdown(run.answer) + "</div>" : "") + "</article>";
       }
       snap.queue.forEach(function(q) {
         html += '<div class="queued"><div class="q-text"><span class="q-label">Queued</span>' + escapeHtml(q.text) + "</div>" + (canDrive() ? '<button type="button" class="sm ghost" data-unqueue="' + escapeHtml(q.id) + '" aria-label="Remove queued message">' + CODE_ICONS.x + "</button>" : "") + "</div>";

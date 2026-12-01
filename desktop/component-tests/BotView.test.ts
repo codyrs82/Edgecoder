@@ -203,7 +203,7 @@ describe("BotView header", () => {
 });
 
 describe("BotView live run", () => {
-  it("shows the reply and its steps as they arrive, as compact tool rows with the working indicator", async () => {
+  it("shows the run as it goes: one work line with its newest step", async () => {
     const running = harry({ status: "running", lastRun: { id: "run_5", trigger: "message", startedAtMs: 0, status: "running", summary: "", cSats: 0 } });
     api.botMessages.mockResolvedValue([
       { id: "u1", role: "user", content: "read them all", atMs: 0 },
@@ -216,12 +216,10 @@ describe("BotView live run", () => {
     ]);
     api.botHistory.mockResolvedValue([running.lastRun]);
     render(BotView, { bot: running, onEdit: vi.fn(), onDeleted: vi.fn() });
-    expect(await screen.findByText(/Listing your folder/)).toBeTruthy();
-    // Both steps show while it runs (not folded into a summary), and it still looks busy.
-    const rows = document.querySelectorAll(".tool-events > *");
-    expect(rows.length).toBe(2);
-    expect(document.querySelector(".steps-summary")).toBeNull();
-    expect(document.querySelector(".tool-events")?.textContent).toMatch(/TODO\.md/);
+    // While it runs: one work line with the counts, and the newest step under it (the note before
+    // the steps folds into the work).
+    expect((await screen.findByTestId("work-latest")).textContent).toMatch(/TODO\.md/);
+    expect(document.querySelector(".steps-summary")?.textContent).toMatch(/Working… · read 2 files/);
   });
 });
 

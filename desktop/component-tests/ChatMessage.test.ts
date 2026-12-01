@@ -5,6 +5,8 @@ vi.mock("@tauri-apps/plugin-shell", () => ({ open: vi.fn().mockResolvedValue(und
 
 import ChatMessage from "../src/components/ChatMessage.svelte";
 import { MAX_MARKDOWN, TRIMMED_TEXT } from "../src/lib/markdown";
+import { applyAgentEvent, type AgentTurn } from "../src/lib/agent-events";
+import type { IdeStreamEvent } from "../src/lib/api";
 
 afterEach(cleanup);
 
@@ -92,20 +94,19 @@ describe("ChatMessage: tool output folded like Claude Code's transcript", () => 
     expect(screen.queryByRole("button", { name: /Ran\s*ls -la/ })).toBeNull();
   });
 
-  it("while streaming: a running command is its own compact row, its output hidden once it lands", async () => {
+  it("while streaming: a running command is the live line under the work line, its output hidden once it lands", async () => {
     const { rerender } = render(ChatMessage, { role: "assistant", content: "", streaming: true, toolEvents: [shellCall("a", "npm test")] });
-    const row = screen.getByRole("button", { name: /Running\s*npm test/ });
-    expect(row.getAttribute("aria-expanded")).toBe("false");
-    expect(document.querySelector(".spinner")).toBeTruthy();
+    const work = screen.getByRole("button", { name: /^Working… · ran 1 command$/ });
+    expect(work.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("work-latest").textContent).toBe("Running npm test");
     await rerender({ role: "assistant", content: "", streaming: true, toolEvents: [shellCall("a", "npm test"), shellOut("a", lots)] });
     expect(document.body.textContent).not.toContain("file-12.ts");
-    expect(screen.getByRole("button", { name: /Ran\s*npm test/ })).toBeTruthy();
-    expect(document.querySelector(".spinner")).toBeNull();
+    expect(screen.getByTestId("work-latest").textContent).toBe("Ran npm test");
   });
 
   it("a failed command stays out of the group, marked", () => {
     render(ChatMessage, { role: "assistant", content: "", toolEvents: [shellCall("a", "ls"), shellOut("a", "x"), shellCall("b", "pwd"), shellOut("b", "/"), shellCall("c", "npm test"), shellOut("c", "1 failing", 1)] });
-    expect(screen.getByRole("button", { name: /Ran 2 commands/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Ran 3 commands$/ })).toBeTruthy();
     const failed = screen.getByRole("button", { name: /npm test/ });
     expect(failed.textContent).toContain("exit 1");
     expect(failed.querySelector("[aria-label='Failed']")).toBeTruthy();
@@ -116,9 +117,69 @@ describe("ChatMessage: tool output folded like Claude Code's transcript", () => 
       shellCall("a", "ls"), shellOut("a", "x"), shellCall("b", "pwd"), shellOut("b", "/"),
       { type: "tool_call", id: "w", tool: "write_file", args: { path: "a.txt", content: "hi" }, requires_approval: true, approval_status: "pending" },
     ] });
-    expect(screen.getByRole("button", { name: /Ran 2 commands/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Working… · .*ran 2 commands/ })).toBeTruthy();
     expect(screen.getByTestId("approval-details")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  });
+});
+
+describe("ChatMessage: the work folds into one line, the answer stays full size", () => {
+  const text = (content: string) => ({ type: "text", content }) as IdeStreamEvent;
+  const call = (id: string, tool: string, args: Record<string, unknown> = {}) => ({ type: "tool_call", id, tool, args, requires_approval: false }) as IdeStreamEvent;
+  const result = (id: string, r = "ok", error?: string) => ({ type: "tool_result", id, result: r, ...(error ? { error } : {}) }) as IdeStreamEvent;
+  function fold(events: IdeStreamEvent[]): AgentTurn {
+    let t: AgentTurn = { text: "", toolEvents: [] };
+    for (const e of events) t = applyAgentEvent(t, e).turn;
+    return t;
+  }
+  const narrated = [
+    text("Let me search for the Network tab:"), call("a", "search_files", { pattern: "Network" }), result("a"),
+    text("\n\nLet me read SettingsView.swift:"), call("b", "read_file", { path: "SettingsView.swift" }), result("b"),
+    text("\n\nLet me read DashboardView.swift:"), call("c", "read_file", { path: "DashboardView.swift" }), result("c"),
+  ];
+
+  it("running: one work line with the counts and the newest step; no narration paragraphs", () => {
+    const t = fold([...narrated, text("\n\nLet me re-read SwarmView.swift:")]);
+    render(ChatMessage, { role: "assistant", content: t.text, toolEvents: t.toolEvents, streaming: true });
+    const work = screen.getByRole("button", { name: /^Working… · read 2 files, searched 1 time$/ });
+    expect(work.getAttribute("aria-expanded")).toBe("false");
+    const live = screen.getByTestId("work-latest");
+    expect(live.getAttribute("role")).toBe("status");
+    expect(live.getAttribute("aria-live")).toBe("polite");
+    expect(live.textContent).toBe("Let me re-read SwarmView.swift:");
+    expect(document.body.textContent).not.toContain("Let me read SettingsView.swift");
+  });
+
+  it("done: \"Worked for …\" with the counts, the answer full size; opening it shows every note and step", async () => {
+    const t = fold([...narrated, text("\n\nThe Network tab is in RootTabView.swift.")]);
+    render(ChatMessage, { role: "assistant", content: t.text, toolEvents: t.toolEvents, workedMs: 130_000 });
+    const work = screen.getByRole("button", { name: "Worked for 2m 10s · read 2 files, searched 1 time" });
+    expect(screen.queryByTestId("work-latest")).toBeNull();
+    expect(document.querySelector("[data-quotable] .markdown")?.textContent?.trim()).toBe("The Network tab is in RootTabView.swift.");
+    expect(document.body.textContent).not.toContain("Let me read SettingsView.swift");
+    await fireEvent.click(work);
+    expect(work.getAttribute("aria-expanded")).toBe("true");
+    const steps = document.getElementById(work.getAttribute("aria-controls")!)!;
+    expect(steps.textContent).toContain("Let me read SettingsView.swift:");
+    expect(steps.querySelectorAll(".work-note")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: /Read\s*DashboardView\.swift/ })).toBeTruthy();
+    await fireEvent.click(work);
+    expect(document.body.textContent).not.toContain("Let me read SettingsView.swift");
+  });
+
+  it("edits and errors stay visible outside the folded work", () => {
+    const t = fold([
+      text("Let me read a.ts:"), call("a", "read_file", { path: "a.ts" }), result("a"),
+      call("b", "edit_file", { path: "a.ts", old_string: "x", new_string: "y" }), result("b"),
+      call("c", "read_file", { path: "gone.ts" }), result("c", "", "ENOENT: no such file"),
+      text("\n\nFixed a.ts."),
+    ]);
+    render(ChatMessage, { role: "assistant", content: t.text, toolEvents: t.toolEvents });
+    expect(screen.getByRole("button", { name: /^Read 2 files, edited 1 file, 1 failed$/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: /Edited\s*a\.ts/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /gone\.ts/ }).querySelector("[aria-label='Failed']")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Let me read a.ts");
+    expect(document.body.textContent).toContain("Fixed a.ts.");
   });
 });
