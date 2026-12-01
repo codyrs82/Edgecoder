@@ -905,13 +905,22 @@ export class ToolExecutor {
         proc.kill("SIGKILL");
       }, timeout);
       // The background tasks sheet's stop (running-shells.ts): this command only, the turn goes on.
-      let hardKill: ReturnType<typeof setTimeout> | null = null;
+      // SIGTERM, SIGKILL after 3 s; a child of `sh -c` still holding the output pipes can't keep
+      // the turn waiting: after a short grace the command counts as ended with what it printed.
+      let afterStop: ReturnType<typeof setTimeout>[] = [];
       const untrack = callId
         ? trackShell(callId, () => {
             stopped = true;
             proc.kill("SIGTERM");
-            hardKill = setTimeout(() => proc.kill("SIGKILL"), 3_000);
-            hardKill.unref?.();
+            afterStop = [
+              setTimeout(() => proc.kill("SIGKILL"), 3_000),
+              setTimeout(() => {
+                proc.stdout?.destroy();
+                proc.stderr?.destroy();
+                finish(null);
+              }, 1_000),
+            ];
+            for (const t of afterStop) t.unref?.();
           })
         : () => {};
 
@@ -926,16 +935,18 @@ export class ToolExecutor {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (hardKill) clearTimeout(hardKill);
+        for (const t of afterStop) clearTimeout(t);
         untrack();
         resolvePromise({ error: `run_shell failed: ${error.message}` });
       });
 
-      proc.on("close", (code) => {
+      proc.on("close", (code) => finish(code));
+
+      function finish(code: number | null): void {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (hardKill) clearTimeout(hardKill);
+        for (const t of afterStop) clearTimeout(t);
         untrack();
         const exitCode = killed ? 137 : stopped ? (code ?? 143) : (code ?? 1);
         const denied = boxed ? sandboxDenial(stdout, stderr, exitCode) : null;
@@ -949,7 +960,7 @@ export class ToolExecutor {
             ...(boxed ? { sandboxed: true, ...(denied ? { sandbox_denied: denied } : {}) } : {}),
           }),
         });
-      });
+      }
     });
   }
 

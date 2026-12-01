@@ -244,7 +244,7 @@ describe("the tool runner", () => {
     const r = runner({ result: JSON.stringify({ stdout: "1", stderr: "", exit_code: 0, sandboxed: true }) }, true);
     await r.run("run_shell", { command: "python3 -c 'print(1)'" });
     expect(r.asked).toEqual([]);
-    expect(r.calls).toEqual([{ approved: true, sandbox: true }]);
+    expect(r.calls).toEqual([{ approved: true, sandbox: true, callId: expect.stringMatching(/^tc_/) }]);
     expect(r.events.find((e) => e.type === "tool_call")).toMatchObject({ requires_approval: false, sandboxed: true });
     expect(r.events.find((e) => e.type === "shell_output")).toMatchObject({ sandboxed: true });
   });
@@ -256,7 +256,7 @@ describe("the tool runner", () => {
     const retry = r.events.filter((e) => e.type === "tool_call")[1];
     expect(retry).toMatchObject({ requires_approval: true, sandbox_retry: expect.any(String), allow_rule: "python3 tools/x.py:*" });
     expect(r.asked).toHaveLength(1);
-    expect(r.calls).toEqual([{ approved: true, sandbox: true }, { approved: true }]);
+    expect(r.calls).toEqual([{ approved: true, sandbox: true, callId: expect.stringMatching(/^tc_/) }, { approved: true, callId: expect.stringMatching(/^tc_/) }]);
     expect(text).toContain("approved running it outside the sandbox");
     expect(text).toContain("ran outside");
   });
