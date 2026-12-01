@@ -164,6 +164,10 @@ enum BitsFixture {
        "lastRun":{"id":"r4","startedAtMs":1763373600000,"endedAtMs":1763373700000,"status":"ok","summary":"No new advisories for this repository's dependencies."}}
      ],
      "targets":[{"agentId":"cloud","machineName":"Cloud","online":true,"canCreate":true}],
+     "desktopBits":[
+      {"id":"d-simp","name":"Cyber SIMP","role":"Coder","color":"#0090ff","status":"paused","statusLine":"Paused · Stopped after 40 steps","atMs":1763459950000,"deviceId":"dev-studio01","machineName":"Mac Studio"},
+      {"id":"d-harry","name":"Harry","role":"Developer","status":"idle","statusLine":"Waiting for a message","atMs":1763455000000,"deviceId":"dev-studio01","machineName":"Mac Studio"}
+     ],
      "canCreate":true}
     """#
 

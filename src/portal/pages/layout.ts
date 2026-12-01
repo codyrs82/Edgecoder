@@ -13,8 +13,10 @@ import { SLEEK_CSS, sleekClientJs } from "./sleek.js";
 import { SIDEBAR_BITS_CSS, SIDEBAR_BITS_JS } from "./sidebar-bits.js";
 
 /** Account menu entries (the popup above the avatar row), in the desktop app's order. */
-export const ACCOUNT_MENU_ITEMS: Array<{ href: string; label: string; icon: string; external?: boolean; adminOnly?: boolean; separatorBefore?: boolean }> = [
+export const ACCOUNT_MENU_ITEMS: Array<{ href: string; label: string; icon: string; external?: boolean; adminOnly?: boolean; separatorBefore?: boolean; badge?: string }> = [
   { href: "/portal/welcome", label: "Getting started", icon: "check" },
+  { href: "/portal/dashboard", label: "Overview", icon: "dashboard" },
+  { href: "/portal/reviews", label: "Reviews", icon: "reviews", badge: "reviewsBadge" },
   { href: "/portal/settings#profile", label: "Profile", icon: "user" },
   { href: "/portal/settings/plan", label: "Wallet", icon: "wallet" },
   { href: "/portal/settings#usage", label: "Usage", icon: "zap" },
@@ -27,21 +29,16 @@ export const ACCOUNT_MENU_ITEMS: Array<{ href: string; label: string; icon: stri
 ];
 
 /**
- * The short primary list under New chat and Search, in the desktop app's order (its Chat sidebar:
- * Compute, Connect your tools, Overview). Reviews is web-only: the desktop has no review page.
- * Chat and Code are the switch at the top of the sidebar (pages/sidebar-mode.ts). Everything else
- * about the account and the economy lives in Settings.
+ * Settings pages never sit in the sidebar (owner, 2026-12-01): it holds the Chat / Code switch, New
+ * chat, Search, Bits (with +), your chats by date and Archived chats, the same on the web, the Mac
+ * and the iPhone. Overview, Reviews, Compute and Connect your tools are in the account menu above and
+ * in Settings (settings-shell.ts SETTINGS_NAV).
  */
-export const PRIMARY_NAV_ITEMS: Array<{ key: string; href: string; label: string; icon: string; badge?: string }> = [
-  { key: "compute", href: "/portal/settings/compute", label: "Compute", icon: "cpu" },
-  { key: "tools", href: "/portal/settings#tools", label: "Connect your tools", icon: "key" },
-  { key: "dashboard", href: "/portal/dashboard", label: "Overview", icon: "dashboard" },
-  { key: "reviews", href: "/portal/reviews", label: "Reviews", icon: "reviews", badge: "reviewsBadge" }
-];
+export const SIDEBAR_FORBIDDEN_LABELS: readonly string[] = ["Compute", "Connect your tools", "Overview", "Reviews", "Settings"];
 
 /**
  * Authenticated app shell, laid out like the desktop app: a left sidebar with the Chat / Code switch,
- * New chat (or New session) and Search, a short primary list (Overview, Reviews), then your recent
+ * New chat (or New session) and Search, Bits, then your recent
  * chats grouped by date in Chat mode or your Macs' coding sessions in Code mode, and an avatar
  * row at the bottom (name and cSats balance, a gear that opens Settings). Clicking the avatar opens
  * the account menu. Market, Wallet, Install agent and the rest live in Settings. Top bar (page
@@ -87,16 +84,12 @@ export function portalAuthedPageHtml(input: {
     : `<a class="nav-link nav-action chat-only" id="newChatBtn" href="/portal/chat?new=1">${icon("edit", 16)}<span class="nav-label">New chat</span></a>`;
   // Code mode: sessions start on a Mac, so New session opens the Code page's list of Macs.
   const newSession = `<a class="nav-link nav-action code-only" id="newSessionBtn" href="/portal/code">${icon("plus", 16)}<span class="nav-label">New session</span></a>`;
-  const primaryHtml = PRIMARY_NAV_ITEMS.map((item) => {
-    const active = item.key === input.activeTab;
-    const badge = item.badge ? `<span class="nav-badge hidden" id="${item.badge}">0</span>` : "";
-    return `<a class="nav-link${active ? " active" : ""}" href="${item.href}" title="${item.label}"${active ? ' aria-current="page"' : ""}>${icon(item.icon, 16)}<span class="nav-label">${item.label}</span>${badge}</a>`;
-  }).join("");
   const menuHtml = ACCOUNT_MENU_ITEMS.map((m) => {
     const sep = m.separatorBefore ? "<hr />" : "";
     const ext = m.external ? ' target="_blank" rel="noreferrer"' : "";
     const admin = m.adminOnly ? ' data-admin-only hidden' : "";
-    return `${sep}<a role="menuitem" tabindex="-1" href="${m.href}"${ext}${admin}>${icon(m.icon, 15)}<span>${m.label}</span>${m.external ? icon("external", 12, "nav-ext") : ""}</a>`;
+    const badge = m.badge ? `<span class="nav-badge hidden" id="${m.badge}">0</span>` : "";
+    return `${sep}<a role="menuitem" tabindex="-1" href="${m.href}"${ext}${admin}>${icon(m.icon, 15)}<span>${m.label}</span>${badge}${m.external ? icon("external", 12, "nav-ext") : ""}</a>`;
   }).join("");
 
   return `<!doctype html>
@@ -278,7 +271,6 @@ export function portalAuthedPageHtml(input: {
               <button type="button" class="nav-link" id="sidebarSearchBtn" aria-expanded="false" aria-controls="sidebarSearch">${icon("search", 16)}<span class="nav-label">Search</span></button>
               <div class="sidebar-search" id="sidebarSearch" hidden><input id="convSearch" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" /></div>
             </div>
-            <div class="nav-group">${primaryHtml}</div>
             <div class="nav-group bots-nav" role="group" aria-labelledby="botsNavLabel">
               <div class="bits-head"><a class="nav-group-label nav-group-link${input.activeTab === "bots" ? " active" : ""}" id="botsNavLabel" href="/portal/bots"${input.activeTab === "bots" ? ' aria-current="page"' : ""}><img class="bits-mark" src="/assets/bits/bits-mark.svg" alt="" width="14" height="14" /><span>Bits</span></a><a class="bits-add" id="bitsAddBtn" href="/portal/bots?new=1" title="New bit" aria-label="New bit">${icon("plus", 14)}</a></div>
               <div class="bot-nav-list" id="botNavList"></div>

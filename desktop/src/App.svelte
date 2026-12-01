@@ -1,6 +1,8 @@
 <script lang="ts">
   import { NO_VISION, visionFor, type AttachmentPayload } from "./lib/attachments";
-  import { ensureNetworkEnrollment } from "./lib/network-enrollment";
+  import { ensureNetworkEnrollment, linkThisMac, thisMacAgentId } from "./lib/network-enrollment";
+  import { linkState, otherMachines as otherMachinesFrom, type RemoteCodeMachine, type RemoteCodeSession } from "./lib/account-code";
+  import MachineSessionPanel from "./components/MachineSessionPanel.svelte";
   import { openWalletRequest } from "./lib/buy-csats";
   import { openSettingsRequest } from "./lib/model-unavailable";
   import { isProjectMissing, markFound, markMissing, relocateProject, removeProjectFromList } from "./lib/missing-projects";
@@ -411,6 +413,18 @@
   let cloudSessionId = $state<string | null>(null);
   let cloudStarted = $state<CloudSessionSummary | null>(null);
   let cloudSheet = $state(false);
+  // The account's sessions on its other Macs (account-code.ts), the one open here, and whether this
+  // Mac's agent is on the signed-in account (else its sessions don't reach the account's other devices).
+  let otherMachines = $state<RemoteCodeMachine[]>([]);
+  let remoteKey = $state<string | null>(null);
+  let codeLink = $state<"linked" | "other_account" | "unknown">("unknown");
+  let linkBusy = $state(false);
+  let linkMessage = $state<string | null>(null);
+  const activeRemote = $derived.by(() => {
+    if (!remoteKey) return null;
+    for (const m of otherMachines) for (const s of m.sessions) if (`${m.agentId}/${s.sessionId}` === remoteKey) return { machine: m, session: s };
+    return null;
+  });
   const activeCloudSession = $derived(cloudSessionId ? (cloudSessions.find((x) => x.sessionId === cloudSessionId) ?? (cloudStarted?.sessionId === cloudSessionId ? cloudStarted : null)) : null);
   /** The New project sheet: closed, new, or on "Clone from GitHub". */
   let newProjectSheet = $state<null | "new" | "clone">(null);
@@ -575,7 +589,11 @@
   // The account's cloud sessions (GET /portal/api/code/machines, the Cloud machine), every 15 s.
   async function refreshCloudSessions() {
     try {
-      cloudSessions = cloudSessionsFrom((await listCodeMachines()) as Parameters<typeof cloudSessionsFrom>[0]);
+      const answer = await listCodeMachines();
+      cloudSessions = cloudSessionsFrom(answer as Parameters<typeof cloudSessionsFrom>[0]);
+      const mine = await thisMacAgentId();
+      otherMachines = otherMachinesFrom(answer as Parameters<typeof otherMachinesFrom>[0], mine);
+      codeLink = linkState(answer as Parameters<typeof linkState>[0], mine);
     } catch {
       // signed out, an older portal, or not reachable: the list stays as it was
     }
@@ -598,8 +616,41 @@
   function openCloudSession(s: CloudSessionSummary) {
     activeTab = "editor";
     liveSessionId = null;
+    remoteKey = null;
     cloudSessionId = s.sessionId;
   }
+
+  /** A session on another of the account's Macs: followed here through the portal. */
+  function openRemoteSession(m: RemoteCodeMachine, s: RemoteCodeSession) {
+    activeTab = "editor";
+    liveSessionId = cloudSessionId = null;
+    remoteKey = `${m.agentId}/${s.sessionId}`;
+  }
+
+  /** Link this Mac's agent to the account signed in here (network-enrollment.ts linkThisMac). */
+  async function linkMac() {
+    if (!user || linkBusy) return;
+    linkBusy = true;
+    linkMessage = null;
+    const r = await linkThisMac(user);
+    linkBusy = false;
+    if (r.state === "enrolled") {
+      linkMessage = null;
+      codeLink = "linked";
+      void refreshCloudSessions();
+    } else if (r.state === "error" && r.message === "node_owned_by_another_user") {
+      linkMessage = "Your other account still has this Mac. Remove it there (Settings › Nodes on the web), then link again.";
+    } else if (r.state === "needs_verified_email") {
+      linkMessage = "Verify your email address first, then link this Mac.";
+    } else {
+      linkMessage = "Couldn't link this Mac. Try again.";
+    }
+  }
+  const codeLinkNote = $derived(
+    codeLink === "other_account"
+      ? { text: linkMessage ?? `This Mac's agent is on another account, so its sessions aren't on ${(user as AuthUser | null)?.email ?? "this account"}'s other devices.`, action: "Link to this account", busy: linkBusy, onAction: () => void linkMac() }
+      : null,
+  );
 
   function newCloudSession() {
     activeTab = "editor";
@@ -616,6 +667,7 @@
   async function openLiveSession(x: SessionSummary) {
     activeTab = "editor";
     cloudSessionId = null;
+    remoteKey = null;
     // A session whose folder is missing still opens (its transcript lives on the IDE server).
     if (x.projectRoot !== projectRoot && !isProjectMissing(x.projectRoot)) await openProjectRoot(x.projectRoot);
     liveSessionId = x.id;
@@ -625,6 +677,7 @@
   async function newCodingChat(root: string | null) {
     liveSessionId = null;
     cloudSessionId = null;
+    remoteKey = null;
     activeTab = "editor";
     if (root && !(await openProjectRoot(root))) return;
     await tick();
@@ -635,6 +688,7 @@
   async function openCodingChat(c: Conversation) {
     liveSessionId = null;
     cloudSessionId = null;
+    remoteKey = null;
     activeTab = "editor";
     if (c.projectRoot && !(await openProjectRoot(c.projectRoot))) {
       if (!isProjectMissing(c.projectRoot)) return;
@@ -926,10 +980,20 @@
             activeCloudSessionId={cloudSessionId}
             onSelectCloudSession={openCloudSession}
             onNewCloudSession={newCloudSession}
+            {otherMachines}
+            activeRemoteKey={remoteKey}
+            onSelectRemoteSession={openRemoteSession}
+            linkNote={codeLinkNote}
             top={switchSpot === "code-sidebar" ? viewSwitch : undefined}
           />
         </div>
-        {#if activeCloudSession}
+        {#if activeRemote}
+          <div class="chat-main">
+            {#key remoteKey}
+              <MachineSessionPanel machine={activeRemote.machine} session={activeRemote.session} />
+            {/key}
+          </div>
+        {:else if activeCloudSession}
           <div class="chat-main">
             {#key activeCloudSession.sessionId}
               <CloudSessionPanel session={activeCloudSession} currentProject={projectRoot} onPulled={(root) => void openProjectRoot(root)} />
@@ -942,7 +1006,7 @@
             {/key}
           </div>
         {/if}
-        <div class="chat-main" class:hidden={!!liveSessionId || !!activeCloudSession}>
+        <div class="chat-main" class:hidden={!!liveSessionId || !!activeCloudSession || !!activeRemote}>
           <EditorView
             bind:this={editorView}
             {projectRoot}

@@ -12,6 +12,8 @@ struct SyncHead: Codable, Equatable {
     let source: String?
     let createdAtMs: Int64
     let updatedAtMs: Int64
+    /// Archived in any app (the web's, the Mac's or this one's Archive); nil while in the main list.
+    var archivedAtMs: Int64? = nil
 }
 
 /// GET /portal/api/conversations/index.

@@ -2450,6 +2450,24 @@ export const chooseCloudSessionRepo = (sessionId: string, repo: string) =>
 /** A command for a cloud session (snapshot, message, approve, cancel): { commandId }. */
 export const cloudSessionCommand = (action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
   portalCode<{ commandId: string }>("POST", "/portal/api/code/cloud-workspaces/commands", { action, ...args });
+/** A command for a session on another of the account's machines, through the portal relay the web and the iPhone use. */
+export const machineSessionCommand = (agentId: string, action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
+  portalCode<{ commandId: string }>("POST", `/portal/api/code/${encodeURIComponent(agentId)}/commands`, { action, ...args });
+/**
+ * Send a command to another machine and wait for its answer (the Mac answers through its
+ * coordinator within seconds; the cloud at once). Throws { code } on a refusal or a timeout.
+ */
+export async function machineCommandResult(agentId: string, action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>, timeoutMs = 20_000): Promise<unknown> {
+  const { commandId } = await machineSessionCommand(agentId, action, args);
+  const until = Date.now() + timeoutMs;
+  for (let wait = 300; ; wait = Math.min(wait * 1.6, 2_000)) {
+    const r = await codeCommandResult(commandId);
+    if (r.status === "done") return r.result;
+    if (r.status === "failed" || r.status === "expired") throw Object.assign(new Error(r.message || r.error || r.status), { code: r.error ?? r.status, message: r.message ?? r.error ?? r.status });
+    if (Date.now() + wait > until) throw Object.assign(new Error("timeout"), { code: "timeout", message: "The Mac didn't answer in time." });
+    await new Promise((res) => setTimeout(res, wait));
+  }
+}
 export const codeCommandResult = (commandId: string) =>
   portalCode<{ status: string; result?: unknown; error?: string; message?: string }>("GET", `/portal/api/code/commands/${encodeURIComponent(commandId)}`);
 /** A cloud session's snapshot (the cloud answers at once: no polling). */

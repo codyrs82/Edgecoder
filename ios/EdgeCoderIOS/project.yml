@@ -165,6 +165,8 @@ targets:
       - path: EdgeCoderIOS/Core/Theme.swift
       - path: EdgeCoderIOS/Shared/NetworkBadge.swift
       - path: EdgeCoderIOS/Bots/BotsModels.swift
+      # The account's bits as every app lists them (cloud, relayed, reported by a Mac).
+      - path: EdgeCoderIOS/Bots/AccountBits.swift
       - path: EdgeCoderIOS/Machines/MachinesModels.swift
       - path: EdgeCoderIOS/Network/NetworkModels.swift
       - path: EdgeCoderIOS/Network/NetworkFixture.swift

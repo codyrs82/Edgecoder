@@ -145,14 +145,16 @@ describe("ConversationSidebar: bot status lines", () => {
 
 // The same account shows the same things on the Mac and on the web (src/portal/pages/layout.ts).
 describe("ConversationSidebar: parity with the web's sidebar", () => {
-  it("lists Compute, Connect your tools and Overview, in the web's order", async () => {
+  // Owner (2026-12-01): no settings pages in the sidebar, on the Mac, the web or the iPhone.
+  it("has no settings items: only New chat and Search above Bits and the chats", async () => {
     store.listConversationsBySource.mockResolvedValue([]);
     const onOpenSettings = vi.fn();
-    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null, onOpenSettings } });
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null, onOpenSettings, onSelectBot: vi.fn(), onNewBot: vi.fn() } });
     const nav = screen.getByRole("navigation", { name: "Chat" });
-    expect([...nav.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["New chat", "Search", "Compute", "Connect your tools", "Overview"]);
-    await fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-    expect(onOpenSettings).toHaveBeenCalledWith("dashboard");
+    expect([...nav.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["New chat", "Search"]);
+    for (const label of ["Compute", "Connect your tools", "Overview", "Reviews", "Dashboard"]) expect(screen.queryByRole("button", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: "New bit" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Archived chats" })).toBeTruthy();
   });
 
   it("pulls the account's chats when it opens, and keeps archived chats under Archived chats", async () => {

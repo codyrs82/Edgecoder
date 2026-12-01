@@ -16,6 +16,13 @@ protocol ConversationSyncAPI {
     func pull(id: String, after: SyncCursor?) async throws -> SyncPullResponse
     func push(id: String, body: SyncPushBody) async throws -> SyncPushResponse
     func remove(id: String) async throws
+    /// Rename and/or archive (restore) one chat on the account: PATCH /portal/api/conversations/:id,
+    /// the same call the web and the Mac make.
+    func update(id: String, title: String?, archived: Bool?) async throws
+}
+
+extension ConversationSyncAPI {
+    func update(id: String, title: String?, archived: Bool?) async throws {}
 }
 
 struct PortalConversationSyncAPI: ConversationSyncAPI {
@@ -61,6 +68,14 @@ struct PortalConversationSyncAPI: ConversationSyncAPI {
 
     func remove(id: String) async throws {
         _ = try await call("/portal/api/conversations/\(id)", method: "DELETE")
+    }
+
+    func update(id: String, title: String?, archived: Bool?) async throws {
+        var body: [String: Any] = [:]
+        if let title { body["title"] = title }
+        if let archived { body["archived"] = archived }
+        guard !body.isEmpty else { return }
+        _ = try await call("/portal/api/conversations/\(id)", method: "PATCH", body: try JSONSerialization.data(withJSONObject: body))
     }
 }
 
@@ -123,6 +138,7 @@ final class ConversationSync: ObservableObject {
         }
         store.onSaved = { [weak self] c in self?.noteSaved(c) }
         store.onDeleted = { [weak self] id in self?.noteDeleted(id) }
+        store.onDeletedPortalChat = { [weak self] id in self?.noteDeletedPortalChat(id) }
     }
 
     private func saveQueue() {
@@ -182,6 +198,56 @@ final class ConversationSync: ObservableObject {
         queue.remove[id] = rec.userId
         saveQueue()
         if userId != nil { Task { await flush() } }
+    }
+
+    /// A chat deleted here ran through a separate web chat on the portal (portalConversationId ≠
+    /// its id): that one goes too, so the web and the Mac don't keep it. Signed in only (the portal
+    /// answers 404 for another account's chat, which drops it from the queue).
+    func noteDeletedPortalChat(_ portalId: String) {
+        guard let user = userId, ConversationSyncLogic.validId(portalId) else { return }
+        queue.remove[portalId] = user
+        saveQueue()
+        Task { await flush() }
+    }
+
+    /// The chat's id on the account: the separate web chat it runs through, else its own id when
+    /// the portal has it under that id (synced, or pulled from the web). Nil: only on this phone.
+    func portalId(of c: Conversation) -> String? {
+        if let p = c.portalConversationId, p != c.id { return p }
+        guard let user = userId, let rec = store.record(c.id), rec.userId == user, rec.isRemote || c.portalConversationId == c.id else { return nil }
+        return c.id
+    }
+
+    /// Archive (or restore) a chat here and on your account (the web's and the Mac's Archive are the
+    /// same flag). A chat only on this phone is archived here only.
+    func archive(id: String, archived: Bool) async {
+        guard var c = store.load(id: id) else { return }
+        c.archived = archived ? true : nil
+        // Written without a push: archiving isn't a message change. The open chat takes it too.
+        store.write(c)
+        NotificationCenter.default.post(name: .edgeCoderConversationSynced, object: id)
+        guard let target = portalId(of: c) else { return }
+        try? await api.update(id: target, title: nil, archived: archived)
+    }
+
+    /// Rename a chat here and on your account. A synced chat also sends the title with its next
+    /// push; the PATCH reaches chats the push doesn't (pulled from the web with no messages fetched
+    /// yet, or run through a separate web chat).
+    func rename(id: String, title: String) async {
+        let t = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ConversationSyncLogic.titleMaxChars))
+        guard !t.isEmpty, var c = store.load(id: id), c.title != t else { return }
+        c.title = t
+        c.updatedAt = Date()
+        store.save(c)
+        NotificationCenter.default.post(name: .edgeCoderConversationSynced, object: id)
+        guard let target = portalId(of: c) else { return }
+        do {
+            try await api.update(id: target, title: t, archived: nil)
+            // The portal has it: not sent again as a sync title.
+            if target == id, var rec = store.record(id), rec.userId == userId { rec.title = t; store.putRecord(rec) }
+        } catch {
+            // Offline, or an end-to-end encrypted chat (the portal can't rename it): the sealed push carries it.
+        }
     }
 
     /// Push everything queued now (on start, on retry).
@@ -396,13 +462,23 @@ final class ConversationSync: ObservableObject {
         } catch {
             return
         }
+        // Chats made on the web come too (the web's and the Mac's list), unless end-to-end encryption
+        // is on: the web runs those in plain text, so they stay on the web and are never sealed here
+        // (desktop/src/lib/chat-cloud.ts does the same).
+        let takeWebChats = await pushMode(user) == .plain
         guard userId == user else { return }
         store.loadAll()
         let byId = Dictionary(store.conversations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for head in idx.conversations {
-            guard let applied = ConversationSyncLogic.applyIndex(head, local: byId[head.conversationId], record: store.record(head.conversationId), userId: user) else { continue }
+        // A chat here that runs through a separate web chat already shows that chat: not listed twice.
+        let portalRun = ConversationSyncLogic.portalRunIds(store.conversations)
+        for head in idx.conversations where !portalRun.contains(head.conversationId) {
+            guard let applied = ConversationSyncLogic.applyIndex(head, local: byId[head.conversationId], record: store.record(head.conversationId), userId: user, takeWebChats: takeWebChats) else { continue }
             store.putRecord(applied.record)
-            if applied.changed { store.write(applied.conversation) }
+            if applied.changed {
+                store.write(applied.conversation)
+                // Renamed or archived elsewhere: the open chat shows it (and its next save keeps it).
+                if byId[head.conversationId] != nil { NotificationCenter.default.post(name: .edgeCoderConversationSynced, object: head.conversationId) }
+            }
         }
         let pending = queue.push.union(busy.keys).union(pushedSince).union(timers.keys)
         let gone = ConversationSyncLogic.deletedElsewhere(local: store.conversations, records: store.allRecords, index: idx, userId: user, pending: pending)

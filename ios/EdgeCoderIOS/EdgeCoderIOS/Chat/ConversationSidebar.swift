@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// The side drawer's content, top to bottom: a heading with a search button, the Chat | Code
-/// switch, the source's rows grouped by day (each group folds shut), and a bottom bar with the
-/// account row and, where the screen has no other one, a round "New" button. The other tabs are in
-/// the tab bar, so the drawer doesn't repeat them. Works with any DrawerDataSource (chats, code sessions).
+/// switch, Bits (with +), the source's rows grouped by day (each group folds shut), "Archived
+/// chats", and a bottom bar with the account row and, where the screen has no other one, a round
+/// "New" button: the same sidebar as the web's and the Mac's. No settings pages here (they are in
+/// Settings, from the account row). The other tabs are in the tab bar, so the drawer doesn't repeat
+/// them. Works with any DrawerDataSource (chats, code sessions).
 struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
     @ObservedObject var source: Source
     /// The Chat | Code switch under the heading; nil leaves it out.
@@ -13,6 +15,8 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
     var showsNewButton = true
     /// Shown as a small close button beside the heading (the overlay drawer); nil hides it.
     var onClose: (() -> Void)? = nil
+    /// Rows above the source's (the Bits section); left out while searching.
+    var accessory: AnyView? = nil
     let onSelect: (String) -> Void
     let onNew: () -> Void
     @ViewBuilder var footer: () -> Footer
@@ -23,6 +27,9 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
     @FocusState private var searchFocused: Bool
     /// Sections folded shut with their chevron (by section id).
     @State private var collapsed: Set<String> = []
+    /// The row being renamed, and the name being typed.
+    @State private var renamingId: String?
+    @State private var renameText = ""
     @AccessibilityFocusState private var headingFocused: Bool
 
     /// One grid for every row: text starts 20 pt in, icons sit in a fixed column.
@@ -43,6 +50,11 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
             }
 
             List {
+                if source.showingArchived {
+                    archiveToggle("Back to chats", systemImage: "chevron.left", on: false)
+                } else if let accessory, searchQuery.isEmpty {
+                    accessory
+                }
                 if !hasAnything {
                     emptyView(title: source.emptyTitle, message: source.emptyMessage)
                 } else if sections.isEmpty {
@@ -58,6 +70,10 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
                         }
                     }
                 }
+                if source.canArchive && !source.showingArchived && searchQuery.isEmpty {
+                    // The web's and the Mac's "Archived chats", always at the end of the list.
+                    archiveToggle("Archived chats", systemImage: "archivebox", on: true)
+                }
             }
             .listStyle(.plain)
             .refreshable { await source.refresh() }
@@ -70,6 +86,14 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.bgBase)
+        .alert("Rename chat", isPresented: Binding(get: { renamingId != nil }, set: { if !$0 { renamingId = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Cancel", role: .cancel) { renamingId = nil }
+            Button("Rename") {
+                if let id = renamingId { source.rename(id: id, title: renameText) }
+                renamingId = nil
+            }
+        }
         .onAppear {
             source.reload()
             if UIAccessibility.isVoiceOverRunning { headingFocused = true }
@@ -297,16 +321,68 @@ struct ConversationSidebar<Source: DrawerDataSource, Footer: View>: View {
         )
 
         if source.canDelete {
-            button.swipeActions(edge: .trailing) {
-                Button(role: .destructive) {
-                    source.delete(id: row.id)
-                } label: {
-                    Label("Delete", systemImage: "trash")
+            let archived = source.isArchived(id: row.id)
+            button
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        source.delete(id: row.id)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    if source.canArchive {
+                        Button {
+                            source.archive(id: row.id, archived: !archived)
+                        } label: {
+                            Label(archived ? "Restore" : "Archive", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+                        }
+                        .tint(Theme.accentSecondary)
+                    }
                 }
-            }
+                // Rename, Archive and Delete act on the one chat everywhere (the web's and the Mac's menu).
+                .contextMenu {
+                    if source.canRename {
+                        Button {
+                            renameText = row.title
+                            renamingId = row.id
+                        } label: { Label("Rename", systemImage: "pencil") }
+                    }
+                    if source.canArchive {
+                        Button {
+                            source.archive(id: row.id, archived: !archived)
+                        } label: { Label(archived ? "Restore" : "Archive", systemImage: archived ? "tray.and.arrow.up" : "archivebox") }
+                    }
+                    Button(role: .destructive) {
+                        source.delete(id: row.id)
+                    } label: { Label("Delete", systemImage: "trash") }
+                }
         } else {
             button
         }
+    }
+
+    /// "Archived chats" at the end of the list, and "Back to chats" at the top of the archived list.
+    private func archiveToggle(_ title: String, systemImage: String, on: Bool) -> some View {
+        Button {
+            source.setShowingArchived(on)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textMuted)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textSecondary)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(on ? "drawerArchivedChats" : "drawerBackToChats")
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: on ? 10 : 0, leading: gutter, bottom: 0, trailing: gutter))
     }
 
     // MARK: - Bottom bar

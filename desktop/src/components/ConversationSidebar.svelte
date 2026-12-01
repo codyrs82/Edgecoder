@@ -10,7 +10,7 @@
   } from "../lib/api";
   import type { Conversation } from "../lib/types";
   import type { AuthUser } from "../lib/api";
-  import { SquarePen, Search, Cpu, Plug, LayoutDashboard, Laptop, Server, Cloud, Plus, X, EllipsisVertical, Pencil, Trash2, Archive, ArchiveRestore } from "@lucide/svelte";
+  import { SquarePen, Search, Laptop, Server, Cloud, Plus, X, EllipsisVertical, Pencil, Trash2, Archive, ArchiveRestore } from "@lucide/svelte";
   import { bots, cloudBots, remoteBits } from "../lib/bots-store";
   import { botStatusLine, type Bot, type BotStatus } from "../lib/bots";
   import { botRowTime, cloudLine, cloudRowTime, type RemoteBit } from "../lib/account-bits";
@@ -349,12 +349,8 @@
   <nav class="side-nav" aria-label="Chat">
     <button class="nav-row primary" onclick={handleNewChat}><SquarePen size={16} /> New chat</button>
     <button class="nav-row" onclick={toggleSearch} aria-expanded={searchOpen}><Search size={16} /> Search</button>
-    {#if onOpenSettings}
-      <!-- The web's sidebar has the same three, in this order (src/portal/pages/layout.ts); its Reviews has no page here. -->
-      <button class="nav-row" onclick={() => onOpenSettings?.("compute")}><Cpu size={16} /> Compute</button>
-      <button class="nav-row" onclick={() => onOpenSettings?.("connect")}><Plug size={16} /> Connect your tools</button>
-      <button class="nav-row" onclick={() => onOpenSettings?.("dashboard")}><LayoutDashboard size={16} /> Overview</button>
-    {/if}
+    <!-- No settings pages here (owner, 2026-12-01): Compute, Connect your tools and Overview are in the
+         profile menu and Settings, as on the web (src/portal/pages/layout.ts) and the iPhone. -->
   </nav>
 
   {#if onSelectBot}
