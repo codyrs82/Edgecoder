@@ -14,6 +14,8 @@ export interface ShellOutput {
   exitCode?: number;
   sandboxed?: boolean;
   sandboxDenied?: string;
+  /** The failure digest (src/common/failure-digest.ts): where it failed and why, with the source lines. */
+  digest?: string;
 }
 
 /** One tool call with what came back for it. */
@@ -42,6 +44,7 @@ function shellOf(e: ToolEvent): ShellOutput {
     exitCode: e.exit_code,
     ...(e.sandboxed === true ? { sandboxed: true } : {}),
     ...(e.sandbox_denied ? { sandboxDenied: e.sandbox_denied } : {}),
+    ...(e.digest ? { digest: e.digest } : {}),
   };
 }
 

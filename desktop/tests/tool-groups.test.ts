@@ -57,6 +57,14 @@ describe("tool groups", () => {
     expect(stepStatus(shellCall("s", "curl x"), { exitCode: 0, sandboxDenied: "network" })).toBe("failed");
   });
 
+  it("carries a failed command's digest onto its step", () => {
+    const digest = "[Failure digest] `npx tsc` failed (exit 2) · tsc\nsrc/a.ts:3:5: TS2322: nope\n> 3 | const x: number = 'a';";
+    const items = toolItems([shellCall("t", "npx tsc"), { ...shellOut("t", 2), digest }]);
+    const it0 = items[0] as { step: { shell?: { digest?: string }; status: string } };
+    expect(it0.step.shell?.digest).toBe(digest);
+    expect(it0.step.status).toBe("failed");
+  });
+
   it("keeps a denied call visible", () => {
     const denied: ToolEvent = { type: "tool_call", id: "2", tool: "run_shell", args: { command: "rm -rf /" }, requires_approval: true, approval_status: "rejected" };
     expect(shape([done("1", "read_file"), denied, done("3", "read_file")])).toEqual(["step(1:completed)", "step(2:rejected)", "step(3:completed)"]);

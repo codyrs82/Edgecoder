@@ -28,6 +28,7 @@ import { extractTextToolCalls, TextToolCallFilter } from "./text-tool-calls.js";
 import { COMPACT_AT, compactMessages, compactThreshold, DEFAULT_CONTEXT_WINDOW, estimateTokens, isContextTooLong, isTransient, pathsLine, REPLY_RESERVE_TOKENS } from "./context-budget.js";
 import type { CostCheckContext, CostVerdict } from "./cost-guard.js";
 import { TurnWaste } from "./turn-waste.js";
+import { FAILURE_DIGEST_HEADER, FixLoop, hasFailureDigest, type FailureDigest } from "../../common/failure-digest.js";
 
 export interface ChatMessage {
   role: string;
@@ -316,7 +317,38 @@ export interface AgentLoopDeps {
    * results and, with `helpers`, steers lookups to helpers; `stamp` gives a file's mtime/size.
    */
   waste?: { stamp?: (path: string) => string | null; act?: boolean; helpers?: boolean };
+  /**
+   * Small fixes (docs/failure-digest.md): after a command failed with a failure digest and the model
+   * then edited a file, the loop re-runs that command once on its own (at most `max` times per
+   * command per turn, default 3). `rerun` runs it only when the permission mode would run it without
+   * asking (never in Plan mode, never escalating); null when it would ask or refuse, and then the
+   * command isn't re-run again this turn.
+   */
+  autoFix?: {
+    /** The run_shell arguments of the failed call (its command and timeout), unchanged. */
+    rerun: (args: Record<string, unknown>) => Promise<string | null>;
+    max?: number;
+    /**
+     * Optional (EDGECODER_FIX_SMALL_MODEL): a cheaper model for the step right after a digest. It
+     * sees only the digest and may call the edit tool; after FIX_MODEL_TRIES of its fixes fail (the
+     * re-run fails again, or it made no edit) the session's model takes over for the rest of the turn.
+     */
+    fixChat?: ChatFn;
+  };
 }
+
+/** What the fix model hears (autoFix.fixChat): one failure, one small edit. */
+export const FIX_STEP_PROMPT = [
+  "You fix one failing check with the smallest possible edit.",
+  "Below is a failure digest: the command, the faulting file and line, the message, and the source lines around it (the `> 12 |` gutter is not part of the file).",
+  "Call the edit tool once: the exact text to replace (copied from the source lines without the gutter, enough of it to be unique) and its corrected version. Change nothing else. No explanation.",
+].join(" ");
+
+/** The fix model's fixes that may fail before the session's model takes over. */
+export const FIX_MODEL_TRIES = 2;
+
+/** Tool results that didn't do anything (the edit failed, was rejected or refused). */
+const FAILED_RESULT = /^\[(Error|Rejected|Refused)\]/;
 
 /** What the lead hears when the turn looks wasteful and helpers are on. */
 export const HELPERS_NUDGE =
@@ -429,6 +461,13 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
   const labels = new WeakMap<ChatMessage, string>();
   const paths: string[] = [];
   let window = DEFAULT_CONTEXT_WINDOW;
+  // Small fixes: never in Plan mode (nothing is edited there, and nothing re-runs).
+  const fix = d.autoFix && !d.plan ? new FixLoop(d.autoFix.max) : null;
+  /** The fix model's failed fixes this turn, and whether the latest edit was its. */
+  let fixModelFailures = 0;
+  let fixByFixModel = false;
+  /** Each command's latest run_shell arguments (a re-run keeps its timeout). */
+  const shellArgs = new Map<string, Record<string, unknown>>();
   try {
     const w = typeof d.contextWindow === "function" ? await d.contextWindow() : d.contextWindow;
     if (typeof w === "number" && Number.isFinite(w) && w >= 2048) window = w;
@@ -454,6 +493,12 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
     }
     waste?.beforeTool(tool, args);
     const result = await d.runTool(tool, args);
+    if (fix && tool === "run_shell") {
+      const command = String(args.command ?? "");
+      shellArgs.set(command, args);
+      fix.noteShell(command, hasFailureDigest(result));
+    }
+    if (fix && (tool === "edit_file" || tool === "write_file")) fix.noteEdit(!FAILED_RESULT.test(result));
     const label = callLabel(tool, args, result);
     if (waste && tool === "read_file") {
       const r = waste.afterRead(args, result, (ref) => messages.includes(ref as ChatMessage));
@@ -571,6 +616,85 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
     if (rest) d.sendEvent({ type: "text", content: rest });
   };
 
+  /** Extra text on the latest message (the last tool result), so every backend's turn order stays valid. */
+  const appendToLast = (text: string) => {
+    const last = messages[messages.length - 1];
+    if (last && last.role !== "system" && last.role !== "assistant") last.content = `${last.content}\n\n${text}`;
+    else messages.push({ role: "user", content: text });
+  };
+
+  /**
+   * After a reply's tool calls: when a command failed with a digest and the reply then edited a
+   * file, re-run the command once (only if the mode runs it without asking) and add its result to
+   * the last tool result. Past the cap, say so once instead.
+   */
+  const afterCalls = async () => {
+    if (!fix || !d.autoFix || d.isCancelled()) return;
+    const command = fix.takeRerun();
+    if (!command) {
+      const capped = fix.capReached();
+      if (capped) appendToLast(`[EdgeCoder: \`${capped}\` still fails after ${fix.max} automatic re-runs. Stop patching line by line: re-read the failure and the code around it, then decide what to change.]`);
+      return;
+    }
+    const n = fix.count(command);
+    d.sendEvent({ type: "status", message: `Re-running \`${command.length > 80 ? `${command.slice(0, 79)}…` : command}\` after the fix (${n}/${fix.max})…` });
+    let out: string | null;
+    try {
+      out = await d.autoFix.rerun(shellArgs.get(command) ?? { command });
+    } catch {
+      out = null;
+    }
+    if (out === null) {
+      fix.block(command);
+      if (fixByFixModel) fixByFixModel = false;
+      return;
+    }
+    const failedAgain = hasFailureDigest(out);
+    fix.noteShell(command, failedAgain);
+    if (fixByFixModel && failedAgain) fixModelFailures++;
+    fixByFixModel = false;
+    appendToLast(`[EdgeCoder re-ran \`${command}\` after your edit (automatic re-run ${n}/${fix.max})]:\n${out}`);
+  };
+
+  /**
+   * The fix model's step (autoFix.fixChat, native tools only): it sees just the latest digest and
+   * may call the edit tool; its calls join the conversation as the assistant's. False when it made
+   * no edit (the session's model takes this step).
+   */
+  const fixStep = async (): Promise<boolean> => {
+    const fixChat = d.autoFix?.fixChat;
+    if (!fixChat || !fix?.awaitingFix() || fixModelFailures >= FIX_MODEL_TRIES) return false;
+    const editTools = tools.filter((t) => t.function.name === "edit_file");
+    const source = [...messages].reverse().find((m) => m.content.includes(FAILURE_DIGEST_HEADER));
+    if (!editTools.length || !source) return false;
+    const digest = source.content.slice(source.content.indexOf(FAILURE_DIGEST_HEADER)).slice(0, 6_000);
+    let calls: ChatResult["toolCalls"] = [];
+    try {
+      const r = await fixChat({ messages: [{ role: "system", content: FIX_STEP_PROMPT }, { role: "user", content: digest }], tools: editTools });
+      calls = r.toolCalls.filter((c) => c.name === "edit_file").slice(0, 2);
+    } catch {
+      calls = [];
+    }
+    if (d.isCancelled()) return true;
+    if (!calls.length) {
+      fixModelFailures++;
+      return false;
+    }
+    d.sendEvent({ type: "status", message: "A smaller model is making the fix…" });
+    messages.push({ role: "assistant", content: "", tool_calls: calls.map((c) => ({ function: { name: c.name, arguments: c.arguments } })) });
+    let edited = false;
+    for (const c of calls) {
+      const r = await runTool(c.name as ToolName, c.arguments);
+      if (!FAILED_RESULT.test(r.result)) edited = true;
+      const m: ChatMessage = { role: "tool", content: r.result, tool_name: c.name };
+      labels.set(m, r.label);
+      messages.push(m);
+    }
+    if (edited) fixByFixModel = true;
+    else fixModelFailures++;
+    return true;
+  };
+
   // Grounding: the server's own calls before the first turn, in the conversation as the model's.
   for (const p of d.prefetch ?? []) {
     if (d.isCancelled()) return;
@@ -637,6 +761,12 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
     if (i > 0 && (d.costCheck || d.waste?.act) && !(await beforeCall())) return;
     if (d.isCancelled()) return;
     if (native) {
+      // A failure digest waiting for its fix: the fix model (when on) tries the small edit first.
+      if (await fixStep()) {
+        if (d.isCancelled()) return;
+        await afterCalls();
+        continue;
+      }
       let reply: ChatResult;
       // Tool calls written as text are held back from the screen while they stream, then run.
       const filter = new TextToolCallFilter(known);
@@ -693,6 +823,7 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
           labels.set(m, resultLabels.join("; "));
           messages.push(m);
           attachReads(m);
+          await afterCalls();
         } else {
           // Only a plan: ask once for the first step as a real tool call (not in plan mode: the plan is the answer).
           if (nudged || d.plan) return;
@@ -712,6 +843,7 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
         messages.push(m);
         attachReads(m);
       }
+      await afterCalls();
       continue;
     }
 
@@ -744,6 +876,7 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
         labels.set(m, resultLabels.join("; "));
         messages.push(m);
         attachReads(m);
+        await afterCalls();
         continue;
       }
       say(content);
@@ -790,6 +923,7 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
       labels.set(m, resultLabels.join("; "));
       messages.push(m);
       attachReads(m);
+      await afterCalls();
     }
     if (!hadToolCall) return;
   }
@@ -849,7 +983,17 @@ export interface ToolRunnerDeps {
    * right version. Only a hint: nothing runs because of it.
    */
   shellHint?: (command: string, output: string) => string | null;
+  /**
+   * A failed command's failure digest (src/common/failure-digest.ts, with the source lines around
+   * the faulting line), or null. The model then reads the digest first and the raw output cut short.
+   */
+  failureDigest?: (command: string, output: string, exitCode: number, timedOut: boolean) => FailureDigest | null;
+  /** The loop re-runs a failed command after the fix (AgentLoopDeps.autoFix): a digest's nudge says so when the command ran without asking. */
+  autoRerun?: boolean;
 }
+
+/** makeToolRunner's runner, plus `unattended`: run a call only when it needs no answer from anyone (null otherwise). */
+export type ToolRunner = AgentLoopDeps["runTool"] & { unattended: (tool: ToolName, args: Record<string, unknown>) => Promise<string | null> };
 
 /** Tools that ask every time, whatever auto-approve settings say (except a Full access verdict from decide). */
 export const ALWAYS_ASK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(["open_pull_request", "git_push", "git_commit"]);
@@ -863,7 +1007,7 @@ function deepFreeze<T>(value: T): T {
 }
 
 /** One tool call: announce it, wait for approval when needed, checkpoint writes, run, report. */
-export function makeToolRunner(d: ToolRunnerDeps): AgentLoopDeps["runTool"] {
+export function makeToolRunner(d: ToolRunnerDeps): ToolRunner {
   // Prompt-injection guard (docs/web-tool.md): once read_page has put a web page's text into the
   // context, commands and other calls that act beyond the project's files don't happen on their own
   // for the rest of the turn or run: a call the mode (or an "always allow" rule) would have run asks
@@ -880,13 +1024,19 @@ export function makeToolRunner(d: ToolRunnerDeps): AgentLoopDeps["runTool"] {
   let guardLifted = false;
   /** Files this run wrote or edited (editKey form). */
   const edited = new Set<string>();
-  return async (tool, rawArgs) => {
+  // `unattended` (the loop's automatic re-run after a fix): only a call the mode runs without asking
+  // runs, with the same checks, events and sandbox; anything that would ask, be refused, be held by
+  // the web-page guard, or need the sandbox's run-outside answer returns null instead.
+  async function run(tool: ToolName, rawArgs: Record<string, unknown>, unattended: false): Promise<string>;
+  async function run(tool: ToolName, rawArgs: Record<string, unknown>, unattended: boolean): Promise<string | null>;
+  async function run(tool: ToolName, rawArgs: Record<string, unknown>, unattended: boolean): Promise<string | null> {
     const callId = `tc_${randomUUID().slice(0, 8)}`;
     let args = rawArgs;
     if (d.prepare) {
       try {
         args = await d.prepare(tool, rawArgs);
       } catch (err) {
+        if (unattended) return null;
         const msg = (err as Error).message ?? String(err);
         d.sendEvent({ type: "tool_call", id: callId, tool, args: rawArgs, requires_approval: false });
         d.sendEvent({ type: "tool_result", id: callId, error: msg });
@@ -914,6 +1064,7 @@ export function makeToolRunner(d: ToolRunnerDeps): AgentLoopDeps["runTool"] {
     if (d.decide) {
       const verdict = d.decide(tool, args);
       if (verdict.action === "refuse") {
+        if (unattended) return null;
         d.sendEvent({ type: "tool_call", id: callId, tool, args, requires_approval: false });
         d.sendEvent({ type: "tool_result", id: callId, error: verdict.reason });
         return `[Refused]: ${verdict.reason}`;
@@ -944,6 +1095,8 @@ export function makeToolRunner(d: ToolRunnerDeps): AgentLoopDeps["runTool"] {
       requiresApproval = true;
       always = false;
     }
+    // Nobody is asked about an automatic re-run: it runs only as the mode would run it anyway.
+    if (unattended && requiresApproval) return null;
     d.sendEvent({
       type: "tool_call",
       id: callId,
@@ -975,11 +1128,14 @@ export function makeToolRunner(d: ToolRunnerDeps): AgentLoopDeps["runTool"] {
       const k = editKey(args.path);
       if (k) edited.add(k);
     }
-    const first = reportToolResult(d, callId, tool, args, result);
+    // A digest's nudge promises the automatic re-run only when this command ran without asking.
+    const first = reportToolResult(d, callId, tool, args, result, { autoRerun: d.autoRerun === true && !requiresApproval });
     // The sandbox blocked it (a write outside the project, the network): never re-run outside on
     // its own; ask, as the mode would without the sandbox, and run it outside only on a yes.
     const blocked = sandboxed ? (first.denied ?? (result.error?.startsWith(SANDBOX_UNAVAILABLE) ? "the sandbox couldn't start" : null)) : null;
     if (!blocked) return first.text;
+    // An automatic re-run never asks to leave the sandbox.
+    if (unattended) return null;
     const retryId = `tc_${randomUUID().slice(0, 8)}`;
     d.sendEvent({ type: "tool_call", id: retryId, tool, args, requires_approval: true, sandbox_retry: blocked, ...(offer.length ? { allow_rule: offer[0], ...(offer.length > 1 ? { allow_rules: offer } : {}) } : {}) });
     const note = `[Sandbox]: the sandbox blocked ${blocked}.`;
@@ -989,5 +1145,8 @@ export function makeToolRunner(d: ToolRunnerDeps): AgentLoopDeps["runTool"] {
     }
     const again = reportToolResult(d, retryId, tool, args, await d.execute(tool, args, { approved: true }));
     return `${first.text}\n\n${note} The user approved running it outside the sandbox:\n${again.text}`;
-  };
+  }
+  const runner = ((tool: ToolName, args: Record<string, unknown>) => run(tool, args, false)) as ToolRunner;
+  runner.unattended = (tool, args) => run(tool, args, true);
+  return runner;
 }

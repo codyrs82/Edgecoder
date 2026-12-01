@@ -188,6 +188,10 @@ instead of stopping (`src/apps/ide/toolchain.ts`):
   node-gyp or `better-sqlite3` build errors while the versions differ), the result the model sees
   ends with an `[EdgeCoder hint]` giving the same diagnosis and the failed command rewritten under
   the right version. It is only a hint: nothing runs by itself.
+- **Failure digests and re-runs.** A failed test, build or crash shows the model the faulting
+  `file:line` and the source around it first. After its fix, the command re-runs once on its own
+  only when the mode would run that command without asking (never in Plan, never with an ask);
+  see [failure-digest.md](failure-digest.md).
 
 How these commands are judged:
 

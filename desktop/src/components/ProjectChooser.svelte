@@ -3,7 +3,7 @@
   // project") for a plain New chat; a recent project, No project (a fresh scratch folder), Open
   // folder or Clone from GitHub. After the chat's first message the header shows the folder fixed.
   import { Popover } from "bits-ui";
-  import { Check, ChevronDown, Folder, FolderGit2, FolderOpen, FolderDot } from "@lucide/svelte";
+  import { Check, ChevronDown, Cloud, Folder, FolderGit2, FolderOpen, FolderDot } from "@lucide/svelte";
   import { loadRecentProjects, projectName, tildePath } from "../lib/projects";
 
   interface Props {
@@ -14,8 +14,10 @@
     onScratch?: () => void;
     onOpenFolder?: () => void;
     onClone?: () => void;
+    /** Run it in the cloud instead (a GitHub repository, no Mac): the New session sheet. */
+    onCloud?: () => void;
   }
-  let { root, onPick, onScratch, onOpenFolder, onClone }: Props = $props();
+  let { root, onPick, onScratch, onOpenFolder, onClone, onCloud }: Props = $props();
 
   let open = $state(false);
   let recent = $state(loadRecentProjects().slice(0, 6));
@@ -60,6 +62,12 @@
           <li><button class="item" type="button" onclick={() => choose(onClone)}><span class="tick"><FolderGit2 size={13} /></span><span class="label">Clone from GitHub…</span></button></li>
         {/if}
       </ul>
+      {#if onCloud}
+        <div class="sep" role="separator"></div>
+        <ul class="list">
+          <li><button class="item" type="button" onclick={() => choose(onCloud)}><span class="tick"><Cloud size={13} /></span><span class="label">In the cloud…</span><span class="path">a GitHub repository, no Mac needed</span></button></li>
+        </ul>
+      {/if}
     </Popover.Content>
   </Popover.Portal>
 </Popover.Root>

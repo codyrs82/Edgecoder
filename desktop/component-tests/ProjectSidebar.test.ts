@@ -212,3 +212,23 @@ describe("ProjectSidebar: a missing project folder", () => {
     expect(within(screen.getByRole("list", { name: "Chats without a project" })).getByText("Tentacle test")).toBeTruthy();
   });
 });
+
+describe("ProjectSidebar: sessions in the cloud", () => {
+  it("lists cloud sessions with their runner line, opens one, and + starts a new one", async () => {
+    const onSelectCloudSession = vi.fn();
+    const onNewCloudSession = vi.fn();
+    const cloudSessions = [
+      { sessionId: "s1", title: "Fix CI", status: "running" as const, updatedAtMs: 2, pendingApprovals: 0, repo: "acme/app", branch: null },
+      { sessionId: "s2", title: "Docs", status: "idle" as const, updatedAtMs: 1, pendingApprovals: 0, repo: "acme/site", branch: null, runner: { state: "cloud", text: "In the cloud" } },
+    ];
+    render(ProjectSidebar, props({ cloudSessions, activeCloudSessionId: "s2", onSelectCloudSession, onNewCloudSession }));
+    const list = await screen.findByRole("list", { name: "Sessions in the cloud" });
+    expect(within(list).getByText("Running in the cloud")).toBeTruthy();
+    expect(within(list).getByText("In the cloud")).toBeTruthy();
+    expect(list.textContent?.toLowerCase()).not.toContain("offline");
+    await fireEvent.click(within(list).getByText("Fix CI"));
+    expect(onSelectCloudSession).toHaveBeenCalledWith(cloudSessions[0]);
+    await fireEvent.click(screen.getByRole("button", { name: "New session in the cloud" }));
+    expect(onNewCloudSession).toHaveBeenCalled();
+  });
+});

@@ -5,6 +5,7 @@ import type { OtherChat } from "./workstream";
 import type { WebStatus } from "./web-tool";
 import { fetchLocalService, serviceErrorText } from "./local-service";
 import { compactPaidTokensSetting } from "./compaction";
+import { parseCloudSnapshot, type CloudRepo, type CloudSnapshot, type CloudStartArgs } from "./cloud-sessions";
 import { replyAskCSatsSetting, replyAskUsdSetting } from "./cost-check";
 import { coordinatorUrl, defaultEndpoints, fetchEndpoint, portalUrl, type EndpointKind } from "./endpoints";
 import type {
@@ -2288,6 +2289,51 @@ export const portalCodeLease = (conversationId: string) =>
 /** Pull a Code chat's edgecoder/cloud/* branch into its project folder (only on a clean checkout). */
 export const pullCodeCloudBranch = (projectRoot: string, branch: string) =>
   fsCall<{ ok: boolean; branch?: string; message: string; dirty?: string[]; url?: string | null }>("POST", "/v1/ide/code/cloud-branch/pull", { projectRoot, branch });
+
+// Code sessions started in the cloud (cloud-sessions.ts; portal routes/code.ts). Errors carry the
+// portal's status, code and message (cloudErrorText turns them into one line).
+async function portalCode<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (!loadSessionToken()) throw Object.assign(new Error("signed out"), { status: 401, code: "not_authenticated" });
+  let res: Response;
+  try {
+    res = await fetch(`${portalBase()}${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders() },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      credentials: "include",
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw Object.assign(new Error("portal unreachable"), { status: 0 });
+  }
+  const json = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string };
+  if (!res.ok) throw Object.assign(new Error(json.message || json.error || `HTTP ${res.status}`), { status: res.status, code: json.error, message: json.message ?? json.error ?? `HTTP ${res.status}` });
+  return json;
+}
+const CLOUD_CODE = "/portal/api/code/cloud";
+/** The account's machines and the virtual Cloud machine (GET /portal/api/code/machines). */
+export const listCodeMachines = () => portalCode<{ machines: unknown[]; cloudSessions?: boolean }>("GET", "/portal/api/code/machines");
+/** The repositories the account's GitHub connection can read, newest push first. */
+export const listCloudRepos = (q = "") =>
+  portalCode<{ repos: CloudRepo[] }>("GET", `${CLOUD_CODE}/repos${q ? `?q=${encodeURIComponent(q.slice(0, 100))}` : ""}`).then((r) => r.repos ?? []);
+/** A repository's branches, the default first. */
+export const listCloudBranches = (repo: string) => {
+  const [owner, name] = repo.split("/");
+  return portalCode<{ defaultBranch: string | null; branches: string[] }>("GET", `${CLOUD_CODE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/branches`);
+};
+/** Start a Code session in the cloud: 201 { sessionId, agentId }. */
+export const startCloudSession = (args: CloudStartArgs) => portalCode<{ sessionId: string; agentId: string }>("POST", `${CLOUD_CODE}/sessions`, args);
+/** A command for a cloud session (snapshot, message, approve, cancel): { commandId }. */
+export const cloudSessionCommand = (action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
+  portalCode<{ commandId: string }>("POST", "/portal/api/code/cloud-workspaces/commands", { action, ...args });
+export const codeCommandResult = (commandId: string) =>
+  portalCode<{ status: string; result?: unknown; error?: string; message?: string }>("GET", `/portal/api/code/commands/${encodeURIComponent(commandId)}`);
+/** A cloud session's snapshot (the cloud answers at once: no polling). */
+export async function getCloudSnapshot(sessionId: string): Promise<CloudSnapshot | null> {
+  const { commandId } = await cloudSessionCommand("snapshot", { sessionId });
+  const r = await codeCommandResult(commandId);
+  return r.status === "done" ? parseCloudSnapshot(r.result) : null;
+}
 
 /** The account's cloud failover switch (portal GET/PUT /portal/api/cloud-failover; docs/cloud-workspaces.md). */
 export interface CloudFailoverSettings {

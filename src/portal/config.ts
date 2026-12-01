@@ -158,6 +158,8 @@ export const portalConfigSchema = z.object({
   CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE: envNumber(0.4, { min: 0, max: 1_000 }),
   /** Phase 2b: the sandboxed shell (bubblewrap) and package installs through the registry allowlist. */
   CLOUD_WORKSPACES_SHELL: envEnum(["on", "off"]).default("off"),
+  /** After a fix, a failed command re-runs once in Auto (docs/failure-digest.md). */
+  CLOUD_WORKSPACES_FIX_RERUN: envEnum(["on", "off"]).default("on"),
   /** The least balance (cSats) an account needs for a workspace. */
   CLOUD_WORKSPACES_MIN_BALANCE_CSATS: envInt(100, { min: 0, max: 10_000_000 }),
   // #39: read by chatCapacityOptionsFromEnv (src/portal/chat-capacity.ts); declared here so a bad value stops startup.

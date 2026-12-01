@@ -238,6 +238,7 @@ Reputation, abandonment and replica exclusion are keyed on the agent's reward ac
 | `CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY` | `500` | cSats one account's Code sessions may spend in the cloud per UTC day. |
 | `CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE` | `0.4` | Workspace time price per vCPU-minute of running machine, taken from the owner's wallet every 5 running minutes and when the workspace is suspended or destroyed. A running workspace (shared-cpu-2x, 2 vCPUs) costs 0.8 cSats a minute, 48 an hour; suspended time is free. Fly charges about $0.0156 a running hour for it, about 26 cSats at 1 cSat = 1 sat and $59k/BTC (the price stays above cost down to about $32.5k/BTC). |
 | `CLOUD_WORKSPACES_SHELL` | off | `on`: new workspaces get the sandboxed shell (`run_shell`: the `ws` user in bubblewrap with the Mac's Auto sandbox profile, the checkout and a temp folder writable, no network) and package installs (npm, pnpm, yarn, pip, uv, cargo) through the egress proxy, which then also allows registry.npmjs.org, pypi.org, files.pythonhosted.org, crates.io, static.crates.io and index.crates.io (Phase 2b). Shell commands ask in Manual and Accept edits, and run in Auto. |
+| `CLOUD_WORKSPACES_FIX_RERUN` | on | `off`: a failed command is not re-run on its own after the agent edits a fix (Auto only; see docs/failure-digest.md). Failure digests are shown either way. |
 | `CLOUD_WORKSPACES_MIN_BALANCE_CSATS` | `100` | The least cSats balance an account needs before its sessions continue in the cloud (with a verified email). |
 | `OAUTH_STATE_SECRET` | _(32+ random chars)_ | HMAC key for the browser-bound OAuth state cookie (`__Host-oauth_state`, #88). **Required in production** (at least 32 characters; the portal refuses to start without it). Set the same value on every instance. Outside production, unset means a random key per process. |
 
@@ -296,6 +297,8 @@ The inference service checks these values at startup against `inferenceConfigSch
 | `IDE_SHELL_ALLOW` | `npm,npx,node,python3,…` | Comma-separated binaries `run_shell` may run. |
 | `IDE_SHELL_AUTO_APPROVE` | unset | `1` skips the approval prompt for allowlisted shell commands (local opt-in). |
 | `EDGECODER_BRIEFING` | on | `0` leaves the workstream briefing (open PRs, latest commits, the project's other chats) out of Code turns. |
+| `EDGECODER_FIX_RERUN` | on | `0`: after a command fails with a failure digest and the agent edits a fix, the command is not re-run on its own. The re-run only ever happens when the permission mode would run the command without asking (never in Plan). |
+| `EDGECODER_FIX_SMALL_MODEL` | off | `1`: in Auto model selection, the step right after a failure digest goes to the worker model (auto, sized for a short job) with only the digest and the edit tool; after two failed fixes the session model takes over. Pricing is unchanged. |
 
 ## iOS power telemetry (reported by iOS agents)
 

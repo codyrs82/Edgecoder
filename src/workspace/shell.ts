@@ -78,7 +78,7 @@ export function shellArgv(o: ShellOptions, command: string, tmp: string, network
   const gh = join(o.root, ".github");
   // bwrapArgs ends with "--": what's added goes before it.
   const cut = sandbox.lastIndexOf("--");
-  const bw = [...sandbox.slice(0, cut), ...(exists(gh) ? ["--ro-bind", gh, gh] : []), "--setenv", "HOME", home, "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", ...env, "--"];
+  const bw = [...sandbox.slice(0, cut), ...(exists(gh) ? ["--ro-bind", gh, gh] : []), "--setenv", "HOME", tmp, "--setenv", "XDG_CACHE_HOME", `${tmp}/.cache`, "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", ...env, "--"];
   return [
     o.setpriv ?? "/usr/bin/setpriv",
     `--reuid=${o.owner.uid}`, `--regid=${o.owner.gid}`, "--clear-groups", "--no-new-privs", "--inh-caps=-all", "--bounding-set=-all",

@@ -37,6 +37,10 @@ export const ideProviderConfigSchema = z.object({
   /** Comma-separated command prefixes the agent may run without asking. */
   IDE_SHELL_ALLOW: str(),
   IDE_SHELL_AUTO_APPROVE: envFlag({ on: ["1"] }),
+  /** `0`: no automatic re-run of a failed command after the agent's fix (docs/failure-digest.md); digests are still shown. */
+  EDGECODER_FIX_RERUN: envFlag({ off: ["0"] }),
+  /** `1`: in Auto model selection, a fix step after a failure digest tries the worker model first (src/apps/ide/failure-feedback.ts). */
+  EDGECODER_FIX_SMALL_MODEL: envFlag({ on: ["1"] }),
   /** Comma-separated names of environment variables passed through to shell commands. */
   IDE_SHELL_ENV_PASS: str(),
   IDE_SWARM_EXPECTED_CREDITS: credits(),

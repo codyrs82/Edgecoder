@@ -29,6 +29,8 @@
     onPickProject?: (root: string) => void;
     onNewProject?: () => void;
     onClone?: () => void;
+    /** A new session that runs in the cloud (a GitHub repository, no Mac). */
+    onCloud?: () => void;
     /** No project: a fresh scratch folder. */
     onScratch?: () => void;
     onConnectGitHub?: () => void;
@@ -37,7 +39,7 @@
     /** Told when the view has nothing to edit (no files and editor showing): the chat then takes the room. */
     onBareChange?: (bare: boolean) => void;
   }
-  let { projectRoot = null, onOpenProject, onProjectOpened, onPickProject, onNewProject, onClone, onScratch, onConnectGitHub, onConversationChange, onBareChange }: Props = $props();
+  let { projectRoot = null, onOpenProject, onProjectOpened, onPickProject, onNewProject, onClone, onCloud, onScratch, onConnectGitHub, onConversationChange, onBareChange }: Props = $props();
 
   /** Prefix for buffers that are not (yet) a project file, e.g. code opened from chat. */
   const UNTITLED = "untitled:";
@@ -924,6 +926,7 @@
         {onNewProject}
         onOpenFolder={onOpenProject}
         {onClone}
+        {onCloud}
         {onScratch}
         {onConnectGitHub}
         onReviewChanges={reviewChanges}

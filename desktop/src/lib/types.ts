@@ -121,6 +121,8 @@ export interface ToolEvent {
   sandboxed?: boolean;
   /** shell_output: what the sandbox most likely blocked. */
   sandbox_denied?: string;
+  /** shell_output: the failure digest (faulting file:line, message, source lines) when the command failed at a known place. */
+  digest?: string;
   /** tool_call: asks to re-run outside the sandbox after it blocked this (what it blocked). */
   sandbox_retry?: string;
   /** "Allow for this session" may answer it: what later calls it lets run ("npm test commands"). Never with web_guard. */

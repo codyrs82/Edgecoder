@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ALWAYS_ASK_TOOLS, makeToolRunner, runAgentLoop, type ApprovalAnswer, type ApprovalAsk, type ChatFn, type ToolRunnerDeps, type ToolSchema } from "./agent-loop.js";
 import { toolchainFailureHint } from "./toolchain.js";
+import { fixRerunEnabled, fixSmallModelEnabled, projectFailureDigest } from "./failure-feedback.js";
 import { compactHistory, compactPaidTokens, estimateTokens, isPaidLead, type HistoryCompaction } from "./context-budget.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { defaultMode, defaultPermissionsFile, editsApply, EXECUTION_MODES, PermissionStore, riskOf, type PermissionMode } from "./permissions.js";
@@ -714,6 +715,21 @@ export class SessionHub {
         await this.compactTranscript(s, r.by ?? null, false, r.abort.signal, sendEvent).catch(() => null);
       }
       const messages = sessionHistory(s.transcript).messages;
+      const rerun = fixRerunEnabled();
+      const runTool = makeToolRunner({
+        prepare: exec.prepare,
+        execute: exec.execute,
+        sendEvent,
+        waitForApproval: (callId, tool, args, ask) => this.waitForApproval(s, l, r, callId, tool, args, ask),
+        captureBeforeWrite: (path) => this.env.checkpoints.capture(r.turnId, path),
+        turnId: r.turnId,
+        decide: (tool, args) => this.decide(s, tool, args, r.by ?? null),
+        // A Node version mismatch in a command's output: the diagnosis and the command to retry (toolchain.ts).
+        shellHint: (command, output) => toolchainFailureHint(s.projectRoot, command, output),
+        // A failed test, build or crash: the faulting line first (docs/failure-digest.md).
+        failureDigest: projectFailureDigest(s.projectRoot),
+        autoRerun: rerun && s.mode !== "plan",
+      });
       await runAgentLoop({
         chat: this.env.chat(s, sendEvent, r.abort.signal, { client: r.by ?? null, role: "lead" }),
         systemPrompt: await this.env.systemPrompt(s),
@@ -728,17 +744,17 @@ export class SessionHub {
         waste: { act: paid, helpers: false },
         // Plan mode is read when the turn starts: approving the plan starts the next turn.
         plan: s.mode === "plan",
-        runTool: makeToolRunner({
-          prepare: exec.prepare,
-          execute: exec.execute,
-          sendEvent,
-          waitForApproval: (callId, tool, args, ask) => this.waitForApproval(s, l, r, callId, tool, args, ask),
-          captureBeforeWrite: (path) => this.env.checkpoints.capture(r.turnId, path),
-          turnId: r.turnId,
-          decide: (tool, args) => this.decide(s, tool, args, r.by ?? null),
-          // A Node version mismatch in a command's output: the diagnosis and the command to retry (toolchain.ts).
-          shellHint: (command, output) => toolchainFailureHint(s.projectRoot, command, output),
-        }),
+        runTool,
+        // After a fix, the failed command re-runs once if the mode runs it without asking; in Auto
+        // model selection (and EDGECODER_FIX_SMALL_MODEL=1) the fix step tries the worker model first.
+        ...(rerun
+          ? {
+              autoFix: {
+                rerun: (args: Record<string, unknown>) => runTool.unattended("run_shell", args),
+                ...(fixSmallModelEnabled() && s.compute.target === "auto" ? { fixChat: this.env.chat(s, sendEvent, r.abort.signal, { client: r.by ?? null, role: "worker" }) } : {}),
+              },
+            }
+          : {}),
       });
     } catch (err) {
       sendEvent({ type: "text", content: `\n\nError: ${(err as Error).message}` });

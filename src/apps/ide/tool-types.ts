@@ -173,6 +173,8 @@ export type IdeStreamEvent =
       sandboxed?: true;
       /** What the sandbox most likely blocked when it failed (a write outside the project, the network). */
       sandbox_denied?: string;
+      /** It failed at a known place: the failure digest (src/common/failure-digest.ts renderDigest), first line a summary. */
+      digest?: string;
     }
   | {
       type: "plan";
