@@ -1,6 +1,6 @@
 # Terms of Service
 
-Version: 2026-11-22 · Effective date: 22 November 2026 · Last updated: 22 November 2026
+Version: 2026-11-30 · Effective date: 30 November 2026 · Last updated: 30 November 2026
 
 These Terms of Service (the "Terms") are an agreement between you and EdgeCoder ("EdgeCoder", "we", "us"). They govern your use of the EdgeCoder website (edgecoder.io), the EdgeCoder portal, the desktop and iOS apps, the EdgeCoder agent, the hosted API and any related services (together, the "Service").
 
@@ -34,14 +34,31 @@ If you use the Service for an organization, you confirm that you are authorized 
 ## 4. cSats: prepaid service credits
 
 - **What they are.** cSats are prepaid credits for using the Service. 1 cSat is priced at 1 satoshi (one hundred-millionth of a bitcoin) at the time of purchase. cSats are a record in EdgeCoder's ledger of service you have prepaid for.
+- **Two kinds.** cSats you buy, and cSats you earn as a Host, are "bought cSats". cSats that come with a plan are "plan cSats" (section 4A). Plan cSats are always spent before bought cSats.
 - **What they are not.** cSats are not currency, legal tender, e-money, a deposit, a bank account, a security, a commodity or an investment. They do not earn interest. They have no value outside the Service, and you have no ownership interest in EdgeCoder or the network by holding them.
 - **No transfer.** You may not sell, transfer or trade cSats outside the Service, except through features the Service provides.
-- **Prepaid credit for compute only.** Purchased cSats can be spent only on compute through the Service. They cannot be redeemed for cash or bitcoin.
-- **Non-refundable.** Purchases of cSats are final and non-refundable, except where the law requires a refund. If a service failure means compute you paid for is not delivered, the amount is credited back to your balance as cSats.
+- **Prepaid credit for the Service only.** Purchased cSats and plan cSats can be spent only on compute and other paid features of the Service (such as cloud workspace time or a plan renewal paid from bought cSats). They cannot be redeemed for cash or bitcoin. Only earnings from hosting can be paid out, under the [Host Agreement](/host-agreement).
+- **Non-refundable.** Purchases of cSats and plans are final and non-refundable, except where the law requires a refund. If a service failure means compute you paid for is not delivered, the amount is credited back to your balance as cSats.
 - **Direct payments.** Payments made directly between Buyers and Hosts (for example for reservations and commitments) are between those parties. They are not purchases of cSats from EdgeCoder.
-- **Expiry.** Unused cSats may expire 12 months after your last account activity, with notice where required by law.
+- **Expiry.** Bought cSats do not expire while your account is open. Plan cSats expire as described in section 4A.
 - **Pricing.** Prices for compute are set in cSats per unit of measured work, by hardware class, and move with the market and the daily BTC/USD rate. The price that applies to a job is the price shown or agreed when it is placed. We may change prices for future jobs at any time.
 - **Errors.** We may correct ledger errors, including credits applied by mistake, and reverse credits obtained through fraud, abuse or a defect in the Service.
+
+## 4A. Plans
+
+A plan is a prepaid term of the Service: a monthly allowance of plan cSats plus extra limits and features. The plans on offer, their prices and what each includes are shown on the [Plans page](/portal/settings/plans) and may change for terms bought later.
+
+- **What a plan includes.** Each month of a plan comes with an allowance of plan cSats worth the plan's monthly price plus a 5% bonus. Depending on the plan, it also includes cloud workspace hours, more cloud sessions at once, a higher daily cap on cloud spending, more Bits, and a higher place in the queue when hosts are busy. Priority in the queue never guarantees that a job runs or how fast.
+- **Prices.** Plan prices are set in US dollars and converted to sats at the BTC price when the invoice is made. The amount on an invoice is fixed while the invoice is open. You pay with Bitcoin over Lightning, and section 5 applies.
+- **Prepaid term.** You pay up front for one month or for one year. A term starts when your payment is received, or, if you renew early, when your current term ends. On an annual plan, the 12 monthly allowances are added one at a time, at the start of each month of the term.
+- **Renewal.** A plan renews only if you pay for the next term: by paying a renewal invoice (available from 3 days before the term ends and during the grace period), or by turning on auto-renew. Auto-renew is off unless you turn it on. When it is on, the next term is paid at the end of the current one from your bought cSats, at that day's price; plan cSats never pay for a plan. If you don't have enough bought cSats, we try again during the grace period. Nothing is ever charged to a card or taken from your own wallet.
+- **Reminder and grace.** We remind you 3 days before a term ends, by email and on the Plans page. If the plan is not renewed, its features continue for 3 days after the term ends; then your account is on Free.
+- **Cancelling.** You can cancel at any time on the Plans page. Cancelling means the plan won't renew: auto-renew and any scheduled change are turned off, and the plan ends when the paid term (and its grace period) ends. It does not end the current term early.
+- **Upgrades and downgrades.** An upgrade takes effect when paid: you pay the price difference for the time left in the term, and you get the difference in allowance for the rest of the current month (prorated) and, on an annual plan, for its later months. A downgrade, a change between monthly and annual, or a move to Free takes effect at the next renewal.
+- **Plan cSats.** Plan cSats are spent before bought cSats. Each month's allowance can be used in that month and the next; whatever is left of it then expires. Plan cSats cannot be transferred, withdrawn, paid out or refunded, and have no value outside the Service. They end if your account is deleted.
+- **Included workspace hours.** Included cloud workspace hours are counted per calendar month (UTC) and do not roll over. Workspace time beyond them is charged in cSats at the rate shown in the Service.
+- **No refunds.** Plan payments are not refunded, including for a term or month that has started, for unused plan cSats or hours, or for the remaining months of an annual plan, except where the law requires a refund.
+- **Right of withdrawal (consumers in the EU, EEA and UK).** Consumers there normally have 14 days to withdraw from a contract made online. A plan is a digital service that we start supplying as soon as your payment is received. At checkout you ask us to start your plan immediately, and you acknowledge that you lose your right of withdrawal once it starts, by ticking the box before you pay. If the law where you live still gives you a right to withdraw, we will refund the price less the value of what was supplied before you withdrew.
 
 ## 5. Bitcoin and Lightning payments
 
@@ -53,7 +70,7 @@ You pay for cSats, and Hosts are paid, in bitcoin, usually over the Lightning Ne
 - **Price volatility.** The value of bitcoin changes. cSats are priced in sats; we do not guarantee their value in any other currency.
 - **Network risk.** Lightning payments can fail, route slowly or be held in flight. Bitcoin and Lightning software, nodes, channels and third-party wallets may have bugs, outages or attacks. We are not responsible for losses caused by the Bitcoin or Lightning networks or by wallets and services we do not control.
 - **Your wallet.** You are responsible for the security of your own wallet, keys and devices. EdgeCoder does not hold your private keys.
-- **Holds and checks.** We may delay, hold or refuse a payout to check for fraud, abuse, errors, sanctions or legal requirements (see section 7 and the [Host Agreement](/host-agreement)).
+- **Holds and checks.** We may delay, hold or refuse a payout to check for fraud, abuse, errors, sanctions or legal requirements (see section 8 and the [Host Agreement](/host-agreement)).
 
 ## 6. Test mode
 
@@ -87,6 +104,7 @@ If you install the EdgeCoder agent and run work for others, the [Host Agreement]
 
 - You keep all rights you have in Your Content. You give EdgeCoder, and the Hosts whose machines run your jobs, a limited license to store, copy, transmit and process Your Content only to provide the Service to you, to secure the network, and as described in the [Privacy Policy](/privacy).
 - **Third-party machines.** Your jobs may run on machines owned and operated by Hosts who are not EdgeCoder. We use measures such as signed requests, encryption of task payloads in transit where supported, and sandboxing on the host, but a Host's machine necessarily processes your prompts, code and data in order to run them, and we cannot fully control what happens on a machine we do not own. Do not send secrets.
+- **Cloud workspaces.** When a Code session continues or starts in the cloud, your repository is cloned into an isolated machine run by EdgeCoder (on our hosting provider), not by a Host. An AI agent works there and pushes its changes only to `edgecoder/cloud/*` branches of your repository, using the GitHub connection you gave us. Its model calls still run on the network as described above. You decide what to merge.
 - You are responsible for backing up Your Content. We may delete content as described in the Privacy Policy.
 
 ## 10. AI output
@@ -107,10 +125,11 @@ The Service, including the software, the protocol, the EdgeCoder name and logos,
 
 ## 13. Suspension and termination
 
-- You may stop using the Service and ask us to close your account at any time.
+- You may stop using the Service at any time.
+- **Deleting your account.** You can delete your account yourself in Settings > Account > Delete account, on the web, in the Mac app or in the iPhone app, after confirming it's you. Deletion takes effect 7 days after you ask; until then you can cancel it from the email we send or by signing in. If a payout to you is in progress, deletion waits until it settles. When your account is deleted, any cSats left in it (plan or bought) are forfeited, and any plan ends without a refund, so withdraw any earnings you can withdraw first. What we delete and what we keep is described in the [Privacy Policy](/privacy).
 - We may suspend or limit your account, agents, API keys or payouts, or terminate your account, at any time if we reasonably believe you breached these Terms, created risk or possible legal exposure for us, Hosts or other users, or if required by law. Where reasonable we will tell you why, unless that would compromise security or an investigation or is prohibited by law.
 - We may discontinue the Service or any part of it. If we discontinue the Service as a whole, we will give 14 days' notice where practicable and handle unused purchased cSats as described in section 4.
-- On termination, your right to use the Service ends. Sections that by their nature should survive (including 4, 5, 9 to 10, 12 and 14 to 19) survive. Earned and unpaid Host amounts are handled under the [Host Agreement](/host-agreement).
+- On termination, your right to use the Service ends. Sections that by their nature should survive (including 4, 4A, 5, 9 to 10, 12 and 14 to 19) survive. Earned and unpaid Host amounts are handled under the [Host Agreement](/host-agreement).
 
 ## 14. No warranty
 

@@ -15,7 +15,7 @@ describe("legal notices", () => {
 
   it("the UI notices are the ones in docs/legal/ai-notices.md", () => {
     const md = readFileSync("docs/legal/ai-notices.md", "utf8");
-    for (const key of ["aiOutput", "networkJob", "testMode", "payments", "hosting"] as const) expect(md, key).toContain(NOTICES[key]);
+    for (const key of ["aiOutput", "networkJob", "testMode", "payments", "hosting", "planCheckout"] as const) expect(md, key).toContain(NOTICES[key]);
   });
 
   it("the installer tells the host about the Host Agreement, by its dated version", () => {
@@ -25,10 +25,11 @@ describe("legal notices", () => {
     expect(line).not.toMatch(/draft|legal review/i);
   });
 
-  it("versions are dated, without a draft label, and the draft-labelled ones still count", () => {
+  it("versions are dated, without a draft label; the Host Agreement's draft label still counts, older Terms don't", () => {
     for (const v of [TERMS_VERSION, HOST_AGREEMENT_VERSION]) expect(v).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(termsVersionIsCurrent(TERMS_VERSION)).toBe(true);
-    expect(termsVersionIsCurrent("2026-11-15-draft")).toBe(true);
+    // 2026-11-30 changed the Terms' text (plans, account deletion): earlier acceptances must be renewed.
+    for (const old of ["2026-11-15-draft", "2026-11-22"]) expect(termsVersionIsCurrent(old)).toBe(false);
     expect(hostAgreementVersionIsCurrent(HOST_AGREEMENT_VERSION)).toBe(true);
     expect(hostAgreementVersionIsCurrent("2026-11-15-draft")).toBe(true);
     for (const v of [null, undefined, "", "1999-01-01"]) {
@@ -42,7 +43,7 @@ describe("legal notices", () => {
     for (const f of ["terms", "privacy", "acceptable-use", "host-agreement", "ai-notices"]) {
       const md = readFileSync(`docs/legal/${f}.md`, "utf8");
       expect(md, f).not.toMatch(/draft|pending legal review/i);
-      expect(md, f).toContain(["terms", "privacy", "acceptable-use"].includes(f) ? "Last updated: 22 November 2026" : "Last updated: 16 November 2026");
+      expect(md, f).toContain(["terms", "privacy", "acceptable-use", "ai-notices"].includes(f) ? "Last updated: 30 November 2026" : "Last updated: 16 November 2026");
     }
   });
 });

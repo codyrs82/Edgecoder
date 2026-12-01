@@ -12,15 +12,17 @@
  */
 
 /** Terms of Service, Privacy Policy and Acceptable Use Policy, accepted together at sign-up. */
-export const TERMS_VERSION = "2026-11-22";
+export const TERMS_VERSION = "2026-11-30";
 /** Host Agreement, accepted on the Install agent page (and by installing the agent). */
 export const HOST_AGREEMENT_VERSION = "2026-11-16";
 
 /**
  * Earlier versions with the same text as the current ones. "2026-11-15-draft" is the same documents
- * under a draft label, so an account that accepted it has accepted the current version.
+ * under a draft label, so an account that accepted it has accepted the current version. The Terms
+ * have none: 2026-11-30 (plans, self-serve account deletion, cloud workspaces) changed their text, so
+ * every account that accepted an earlier version is asked to accept again (dashboard termsCard).
  */
-export const TERMS_EQUIVALENT_VERSIONS: readonly string[] = ["2026-11-15-draft"];
+export const TERMS_EQUIVALENT_VERSIONS: readonly string[] = [];
 export const HOST_AGREEMENT_EQUIVALENT_VERSIONS: readonly string[] = ["2026-11-15-draft"];
 
 /** Whether an accepted Terms version (stored on the account) covers the current Terms. */
@@ -46,5 +48,7 @@ export const NOTICES = {
   networkJob: "This runs on a machine operated by another EdgeCoder user, not by EdgeCoder. They can see what you send. Don't include passwords, keys or other secrets.",
   testMode: "Test mode: balances and payouts use Bitcoin test funds and have no real value. They may be reset.",
   payments: "Bitcoin and Lightning payments can't be reversed. Check the invoice or address before you pay or save it; network fees may apply.",
-  hosting: "Hosting runs other people's AI and code jobs on this machine. The sandbox reduces risk but doesn't guarantee isolation. Make sure your ISP and employer allow it, and you're responsible for taxes on what you earn."
+  hosting: "Hosting runs other people's AI and code jobs on this machine. The sandbox reduces risk but doesn't guarantee isolation. Make sure your ISP and employer allow it, and you're responsible for taxes on what you earn.",
+  /** The required checkbox at plan checkout (Terms section 4A): immediate supply, and the 14-day right lost once it starts. */
+  planCheckout: "Start my plan now. I understand that once it starts I lose my right to cancel within 14 days."
 } as const;
