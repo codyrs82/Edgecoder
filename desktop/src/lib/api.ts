@@ -1494,6 +1494,33 @@ export const getAvailableModels = () =>
   get<SwarmModelInfo[]>(agentBase(), "/models/available");
 
 // ---------------------------------------------------------------------------
+// Priority pass (lib/priority-pass.ts): from the portal, handed to this machine's agent
+// ---------------------------------------------------------------------------
+
+/** POST /portal/api/plans/priority-pass: the account's signed pass, `pass: null` for standard; null on failure. */
+export async function fetchPriorityPass(): Promise<{ pass: string | null; expiresAtMs?: number } | null> {
+  try {
+    const res = await fetch(`${portalBase()}/portal/api/plans/priority-pass`, { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: "{}", credentials: "include", signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { pass?: unknown; expiresAtMs?: unknown };
+    if (typeof j.pass !== "string" || !j.pass) return { pass: null };
+    return typeof j.expiresAtMs === "number" ? { pass: j.pass, expiresAtMs: j.expiresAtMs } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Hand the pass (or null: none) to the local IDE server, which gives it to this machine's agent. */
+export async function idePushPriorityPass(pass: string | null): Promise<boolean> {
+  try {
+    const res = await fetch(`${ideBase()}/v1/ide/priority-pass`, { method: "POST", headers: { ...(await ideHeaders()), "Content-Type": "application/json" }, body: JSON.stringify({ pass }), signal: AbortSignal.timeout(5_000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // IDE Agent (:4304)
 // ---------------------------------------------------------------------------
 

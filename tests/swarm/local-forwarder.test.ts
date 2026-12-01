@@ -88,6 +88,29 @@ describe("local forwarder", () => {
     expect(seen[0].headers.authorization).toBeUndefined();
   });
 
+  it("holds the owner's priority pass and sends it, signed, with each model call", async () => {
+    const pass = `${Buffer.from(JSON.stringify({ exp: Date.now() + 15 * 60_000 })).toString("base64url")}.sig`;
+    const post = (path: string, body: string) => request(`${fwdUrl}/forward${path}`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body });
+    const set = await post("/plan-pass", JSON.stringify({ pass }));
+    expect(set.statusCode).toBe(200);
+    expect(await set.body.json()).toMatchObject({ ok: true, held: true });
+    const raw = JSON.stringify({ taskId: "inf-1", model: "m" });
+    await (await post("/inference/submit", raw)).body.text();
+    const sent = seen.at(-1)!;
+    expect(sent.url).toBe("/inference/submit");
+    expect(JSON.parse(sent.body)).toEqual({ taskId: "inf-1", model: "m", planPass: pass });
+    // Signed over the bytes actually sent (pass included).
+    expect(sent.headers["x-signature"]).toBe(`sig:/inference/submit:${sent.body.length}`);
+    // Not added to other calls.
+    await (await post("/inference/stream", raw)).body.text();
+    expect(seen.at(-1)!.body).toBe(raw);
+    // Cleared (signed out): calls go without one.
+    expect(await (await post("/plan-pass", JSON.stringify({ pass: null }))).body.json()).toMatchObject({ held: false });
+    await (await post("/inference/submit", raw)).body.text();
+    expect(seen.at(-1)!.body).toBe(raw);
+    expect((await post("/plan-pass", JSON.stringify({ pass: 42 }))).statusCode).toBe(400);
+  });
+
   it("marks this machine's own web search/read as in flight while the coordinator answers (local web runs only for those)", async () => {
     const events: string[] = [];
     let open = 0;

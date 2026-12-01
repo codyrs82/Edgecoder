@@ -40,7 +40,7 @@ import { agentHasModel, agentHasModelForOwner, routableModels } from "../../mode
 import { agentsReportingInstalled } from "../model-control.js";
 import { rawBodyOf } from "../../../security/request-signing.js";
 import { app as coordinatorApp, type CoordinatorApp } from "../app.js";
-import { CC, FALLBACK_BTC_USD, claimedTradePrice, reservations, taskBilling, settledBilling, usagePending, queue, identity, securityLog, requestOrigin, agentRateLimiter, agentChunkRateLimiter, agentLeaseRateLimiter } from "../context.js";
+import { CC, FALLBACK_BTC_USD, portalActionKeys, claimedTradePrice, reservations, taskBilling, settledBilling, usagePending, queue, identity, securityLog, requestOrigin, agentRateLimiter, agentChunkRateLimiter, agentLeaseRateLimiter } from "../context.js";
 import { pickSameNetworkAgent } from "../../lan-proximity.js";
 import { mutable } from "../mutable-state.js";
 import { agentCapabilities, activeBlacklistRecord, autoBlacklister } from "../agent-state.js";
@@ -78,6 +78,7 @@ import { freeLocalHolders, LOCALITY_PREFER_MS, LOCALITY_PULL_HOLD_MS, nearestFre
 import { agentHeldBack, agentStolenRecently, agentWithholding, type ClassCompletion, completionByClass, completionLimitMs, hostServiceMs, hostSpeed, type HostSpeedSource, judgeCompletion, modelPickups, modelSlots, noteHeldCounts, parseCompletionPrior, promptTokenEstimate, serviceTimes, stalledClaimMs, startEtaLimitMs, startEtaMs, withholdingHolders } from "../start-eta.js";
 import { expectedOutputTokens, judgedOutputOf, noteJudgedOutput, pruneJudged } from "../expected-output.js";
 import { trustedPlanRank } from "../../../common/plan-priority.js";
+import { PLAN_PASS_MAX_CHARS, planPassRank } from "../../../common/plan-priority-pass.js";
 
 // ── Network inference (chat completions on agents' local models, streamed) ──────────────────
 export const inferenceStreams = new InferenceStreams();
@@ -890,6 +891,12 @@ const inferenceSubmitSchema = z.object({
    */
   planPriority: z.string().max(16).optional(),
   /**
+   * A signed priority pass (src/common/plan-priority-pass.ts) for calls that don't come through the
+   * portal (the desktop app or an agent, through this machine's agent). Ranks the call only when the
+   * portal's key signed it, it hasn't expired and it names the account the call is billed to.
+   */
+  planPass: z.string().max(PLAN_PASS_MAX_CHARS).optional(),
+  /**
    * Prompt cache affinity (prompt-cache-affinity.ts): a stable, opaque key per conversation (an HMAC
    * of its id, src/common/prompt-cache-key.ts), so its next call can go to the host holding its prefix.
    */
@@ -1681,7 +1688,8 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     const marketBid = billed ? orderBook.postBid(body.taskId, taskClass, resolved.msatPerCredit, MARKET_DEFAULT_BID_PREMIUM_BPS, Date.now(), {}) : undefined;
     // Plans step 3: a network call's place among waiting calls follows the buyer's plan, believed
     // only from the portal (its signature covers the body); never which hosts may take it.
-    const planRank = billed ? trustedPlanRank(body.planPriority, isPortalCaller((req as any).headers ?? {})) : 0;
+    // From anyone else, a signed priority pass for this very account (the desktop app, an agent).
+    const planRank = billed ? Math.max(trustedPlanRank(body.planPriority, isPortalCaller((req as any).headers ?? {})), planPassRank(body.planPass, portalActionKeys(), accountId)) : 0;
     const enqueueOpts = { ...(routed ? { excludeAccounts: [accountId] } : {}), ...(slowAgents.length ? { excludeAgents: slowAgents } : {}), ...(planRank > 0 ? { planRank } : {}) };
     const subtask = queue.enqueueSubtask({
       taskId: body.taskId,

@@ -197,8 +197,19 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
 - **Believed only from the portal.** The coordinator keeps it only when the request is the portal's
   (a verified portal signature, or its service token while `PORTAL_SERVICE_TOKEN_INBOUND` is on) and
   the call is billed network work; from an agent, the desktop app or the CLI calling directly, with a
-  bad signature or an unknown value, the call is standard (`src/common/plan-priority.ts`). Calls
-  from the desktop app and CLI that go straight to a coordinator are therefore standard for now.
+  bad signature or an unknown value, the call is standard (`src/common/plan-priority.ts`).
+- **Signed priority pass** for calls that don't go through the portal (the desktop app, local coding
+  agents and anything else sending through this machine's agent). `POST /portal/api/plans/priority-pass`
+  gives a signed-in Max or Ultra account a pass `{accountId, priority, nonce, iat, exp}` (15 minutes,
+  audience `coordinator-queue`) signed with the same `PORTAL_ACTION_SIGNING_KEY` (domain-separated,
+  so it is never valid as a portal action or request signature); Free, Pro, plans off or no key: no
+  pass. The desktop app (`desktop/src/lib/priority-pass.ts`) asks for it while signed in, hands it to
+  the local IDE server (`POST /v1/ide/priority-pass`), which gives it to the agent
+  (`POST /forward/plan-pass`); the agent adds it as `planPass` to each `/inference/submit` it relays,
+  inside its signed body. It asks again 3 minutes before the end; any failure just sends no pass. The
+  coordinator ranks the call by it only when a portal key it already trusts signed it, it hasn't
+  expired (at most 20 minutes' life) and its account is the one billed, so a copied pass can only move
+  that account's own calls (`src/common/plan-priority-pass.ts`). The pass is held in memory only.
 - **Order: priority with aging.** Among the calls a host may take when it pulls, only those with the
   highest rank right now are considered (top 2, priority 1, standard 0), and the usual fair share
   (fewest finished calls per account, then oldest) picks among them (`src/swarm/queue.ts`). A waiting

@@ -6,6 +6,7 @@ import { createPeerKeys, type PeerKeys } from "../../src/mesh/peer.js";
 import { hashRequestBody, signRequest } from "../../src/security/request-signing.js";
 import { parseSigningKey, publicKeyBase64 } from "../../src/security/portal-action.js";
 import { signPortalRequest } from "../../src/security/service-request-signing.js";
+import { signPlanPriorityPass } from "../../src/common/plan-priority-pass.js";
 
 /*
  * Plans step 3 on a real coordinator (Fastify inject): POST /inference/submit keeps the buyer's
@@ -111,5 +112,45 @@ describe("/inference/submit plan priority", () => {
     const bad = await asPortal(call({ planPriority: "top" }), other);
     if (bad.statusCode === 200) expect(queue.planRankOf(bad.json().subtaskId)).toBe(0);
     else expect(bad.statusCode).toBe(401);
+  });
+});
+
+/*
+ * Signed priority pass (src/common/plan-priority-pass.ts): a call the agent signs itself (the
+ * desktop app or an agent, through this machine's agent) ranks by a pass only when the portal's key
+ * signed it, it hasn't expired, and it names the account billed (an unowned agent bills itself).
+ */
+describe("/inference/submit priority pass", () => {
+  const billed = () => requester.peerId;
+
+  test("a valid pass for the billed account ranks the call up", async () => {
+    const { pass } = signPlanPriorityPass(key, { accountId: billed(), priority: "top" });
+    const res = await asAgent(call({ planPass: pass }));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(queue.planRankOf(res.json().subtaskId)).toBe(2);
+    const pri = await asAgent(call({ planPass: signPlanPriorityPass(key, { accountId: billed(), priority: "priority" }).pass }));
+    expect(queue.planRankOf(pri.json().subtaskId)).toBe(1);
+  });
+
+  test("a forged pass is standard", async () => {
+    const res = await asAgent(call({ planPass: signPlanPriorityPass(other, { accountId: billed(), priority: "top" }).pass }));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(queue.planRankOf(res.json().subtaskId)).toBe(0);
+    const junk = await asAgent(call({ planPass: "not.a-pass" }));
+    expect(queue.planRankOf(junk.json().subtaskId)).toBe(0);
+  });
+
+  test("an expired pass is standard", async () => {
+    const { pass } = signPlanPriorityPass(key, { accountId: billed(), priority: "top", nowMs: Date.now() - 16 * 60_000 });
+    const res = await asAgent(call({ planPass: pass }));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(queue.planRankOf(res.json().subtaskId)).toBe(0);
+  });
+
+  test("another account's pass never boosts this account's call", async () => {
+    const { pass } = signPlanPriorityPass(key, { accountId: ACCOUNT, priority: "top" });
+    const res = await asAgent(call({ planPass: pass }));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(queue.planRankOf(res.json().subtaskId)).toBe(0);
   });
 });
