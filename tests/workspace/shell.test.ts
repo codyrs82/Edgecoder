@@ -47,6 +47,13 @@ describe.skipIf(process.platform === "win32")("the sandboxed shell's command lin
     expect(shellArgv({ ...opts, packages: false }, "npm ci", "/tmp/ws-1", "packages", has([]))).toContain("--unshare-net");
   });
 
+  it("HOME and caches are the command's private temp folder (npm, pip, cargo write there; the real home is read-only)", () => {
+    const argv = shellArgv(opts, "npm ci", "/tmp/ws-1", "packages", has(["/workspace/repo/.git"]));
+    const at = (k: string) => argv[argv.findIndex((a, i) => a === "--setenv" && argv[i + 1] === k) + 2];
+    expect(at("HOME")).toBe("/tmp/ws-1");
+    expect(at("XDG_CACHE_HOME")).toBe("/tmp/ws-1/.cache");
+  });
+
   it("dropBind removes a bind and the binds under it", () => {
     expect(dropBind(["--ro-bind", "/a/nm", "/a/nm", "--bind", "/a/nm/.cache", "/a/nm/.cache", "--tmpfs", "/tmp"], "/a/nm")).toEqual(["--tmpfs", "/tmp"]);
   });
