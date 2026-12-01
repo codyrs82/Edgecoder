@@ -29,7 +29,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 const USER = { userId: "u_a11y", email: "a11y@example.org", displayName: "A11y", emailVerified: true };
-const CONVERSATION = { id: "c1", title: "Seeded chat", messages: [], createdAt: 0, updatedAt: 0, source: "chat" as const };
+const CONVERSATION = { id: "c1", title: "Seeded chat", messages: [{ id: "m1", role: "user" as const, content: "Hello", timestamp: 0 }], createdAt: 0, updatedAt: 0, source: "chat" as const };
 
 // IndexedDB is not in jsdom; the sidebar only needs a list to draw.
 vi.mock("../src/lib/chat-store", async (original) => ({

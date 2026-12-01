@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { REPORT_EVERY_MS, accountBits, desktopBitsReport, shouldReport } from "../src/lib/account-bits";
 import type { Bot } from "../src/lib/bots";
+import { shapeFor } from "../src/lib/bot-avatar";
 
 const now = Date.UTC(2026, 11, 1, 12, 0, 0);
 const bot = (over: Partial<Bot>): Bot =>
@@ -40,9 +41,9 @@ describe("accountBits", () => {
 describe("desktopBitsReport", () => {
   it("sends only what the sidebar row shows: no instructions or folders", () => {
     const r = desktopBitsReport([bot({ lastRun: { id: "r", trigger: "heartbeat", startedAtMs: 10, endedAtMs: 20, status: "cancelled", summary: "Stopped after 40 steps", cSats: 0 } as never })], "Mac Studio", "dev-me", now);
-    expect(r).toEqual({ deviceId: "dev-me", machineName: "Mac Studio", bits: [{ id: "b1", name: "Cyber SIMP", role: "Coder", color: "#0090ff", status: "paused", enabled: true, statusLine: "Paused · Stopped after 40 steps", atMs: 20 }] });
+    expect(r).toEqual({ deviceId: "dev-me", machineName: "Mac Studio", bits: [{ id: "b1", name: "Cyber SIMP", role: "Coder", color: "#0090ff", avatarShape: shapeFor({ name: "Cyber SIMP" }), status: "paused", enabled: true, statusLine: "Paused · Stopped after 40 steps", atMs: 20 }] });
     expect(JSON.stringify(r)).not.toMatch(/secret plan|\/Users\/me/);
-    // With this Mac's agent: the portal drops the report when that agent leaves the account.
+    // With this Mac's hosting agent (it no longer decides whose bits these are).
     expect(desktopBitsReport([bot({})], "Mac Studio", "dev-me", now, "agent-1").agentId).toBe("agent-1");
     expect(desktopBitsReport([bot({})], "Mac Studio", "dev-me", now, "bad id")).not.toHaveProperty("agentId");
   });

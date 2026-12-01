@@ -1,8 +1,10 @@
 <script lang="ts">
-  // The Code view's sidebar: projects (folders) with their coding chats nested under them, like
-  // Claude groups chats by project. Chats without a project are listed last.
+  // The Code view's sidebar, the same as the web's and the iPhone's: New session, Search, then the
+  // account's sessions grouped by project (this Mac's folders with their coding chats, and sessions
+  // from the cloud or the account's other desktops under the project of the same name). Chats without
+  // a project are listed last. Sessions are account items: nothing names a machine (owner, 2026-12-01).
   import { tick, type Snippet } from "svelte";
-  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, FolderX, FolderSearch, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor, X } from "@lucide/svelte";
+  import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderGit2, FolderX, FolderSearch, GitBranch, Search, SquarePen, Plus, EllipsisVertical, Pencil, Trash2, SquareTerminal, Monitor, X } from "@lucide/svelte";
   import { drivenRemotely } from "../lib/view-switch";
   import { listConversationsBySource, deleteConversation, renameConversation } from "../lib/chat-store";
   import { chatListVersion, chatsChanged, groupByProject, hiddenProjects, loadRecentProjects, projectRemote, tildePath, type ProjectGroup } from "../lib/projects";
@@ -46,26 +48,24 @@
     onRemoveProject?: (root: string) => void;
     /** Clone a missing folder's repository again (its chats follow the clone). */
     onCloneProject?: (root: string, remoteUrl: string) => void;
-    /** Sessions started from a GitHub repository (no desktop), listed under Sessions. */
+    /** Sessions started from a GitHub repository (no desktop), listed under the project named like the repo. */
     cloudSessions?: CloudSessionSummary[];
     activeCloudSessionId?: string | null;
     onSelectCloudSession?: (s: CloudSessionSummary) => void;
     /** The New session sheet, set to In the cloud. */
     onNewCloudSession?: () => void;
-    /** The account's sessions on its other machines (account-code.ts), in the same Sessions list (no machine names). */
+    /** The account's sessions on its other machines (account-code.ts), under their projects (no machine names). */
     otherMachines?: RemoteCodeMachine[];
     /** The open one: "<agentId>/<sessionId>". */
     activeRemoteKey?: string | null;
     onSelectRemoteSession?: (m: RemoteCodeMachine, s: RemoteCodeSession) => void;
-    /** One line when this Mac's sessions don't reach the signed-in account (its agent is on another account), with the fix. */
-    linkNote?: { text: string; action?: string; busy?: boolean; onAction?: () => void } | null;
   }
-  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject, cloudSessions = [], activeCloudSessionId = null, onSelectCloudSession, onNewCloudSession, otherMachines = [], activeRemoteKey = null, onSelectRemoteSession, linkNote = null }: Props = $props();
+  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject, cloudSessions = [], activeCloudSessionId = null, onSelectCloudSession, onNewCloudSession, otherMachines = [], activeRemoteKey = null, onSelectRemoteSession }: Props = $props();
 
   /**
-   * The account's sessions beyond this Mac's projects, one list newest first: started from a GitHub
-   * repository, or carried by another of its desktops. A session is an account item: no row names a
-   * machine or says Cloud (owner, 2026-12-01).
+   * The account's sessions beyond this Mac's own, newest first: started from a GitHub repository, or
+   * carried by another of its desktops. Each is listed under its project (accountGroups). A session is
+   * an account item: no row names a machine or says Cloud (owner, 2026-12-01).
    */
   type SessionRow = { kind: "cloud"; key: string; at: number; s: CloudSessionSummary } | { kind: "remote"; key: string; at: number; m: RemoteCodeMachine; s: RemoteCodeSession };
   const sessionRows = $derived.by((): SessionRow[] =>
@@ -114,6 +114,59 @@
     return { ...all, projects: all.projects.filter((g) => !hidden.has(g.root) || g.chats.length > 0 || g.root === currentProject) };
   });
 
+  /** A session's project: its project's name, or a cloud session's repository name (owner/<name>). */
+  function projectOf(r: SessionRow): string {
+    return (r.kind === "cloud" ? (r.s.repo ?? "").split("/").filter(Boolean).pop() ?? "" : r.s.projectName).trim();
+  }
+
+  /**
+   * The account's sessions by project: under this Mac's project of the same name (case-insensitive),
+   * else in a group of their own headed by that name; with no project, under "Without a project".
+   */
+  const accountGroups = $derived.by(() => {
+    const local = new Map<string, string>();
+    for (const g of grouped.projects) if (!local.has(g.name.toLowerCase())) local.set(g.name.toLowerCase(), g.root);
+    const inProject: Record<string, SessionRow[]> = {};
+    const extra = new Map<string, { key: string; name: string; rows: SessionRow[] }>();
+    const loose: SessionRow[] = [];
+    for (const r of sessionRows) {
+      const name = projectOf(r);
+      if (!name) { loose.push(r); continue; }
+      const k = name.toLowerCase();
+      const root = local.get(k);
+      if (root) { (inProject[root] ??= []).push(r); continue; }
+      let e = extra.get(k);
+      if (!e) extra.set(k, (e = { key: `account:${k}`, name, rows: [] }));
+      e.rows.push(r);
+    }
+    return { inProject, extra: [...extra.values()], loose };
+  });
+
+  // Search: rows whose title (or whose project's name) has the text.
+  let searchOpen = $state(false);
+  let query = $state("");
+  let searchEl: HTMLInputElement | undefined = $state();
+  const q = $derived(query.trim().toLowerCase());
+  const has = (text: string | null | undefined) => !q || (!!text && text.toLowerCase().includes(q));
+
+  function toggleSearch() {
+    searchOpen = !searchOpen;
+    if (searchOpen) void tick().then(() => searchEl?.focus());
+    else query = "";
+  }
+
+  /** The rows of a group that the search keeps (all of them when its name matches). */
+  function kept<T>(name: string, rows: T[], title: (r: T) => string): T[] {
+    return !q || has(name) ? rows : rows.filter((r) => has(title(r)));
+  }
+  const chatsOf = (g: ProjectGroup) => kept(g.name, g.chats, (c) => c.title);
+  const liveOf = (g: ProjectGroup) => kept(g.name, sessionsIn(g.root), (x) => x.title);
+  const accountOf = (g: ProjectGroup) => kept(g.name, accountGroups.inProject[g.root] ?? [], (r) => r.s.title);
+  const shownProjects = $derived(grouped.projects.filter((g) => !q || has(g.name) || chatsOf(g).length + liveOf(g).length + accountOf(g).length > 0));
+  const shownExtra = $derived(accountGroups.extra.map((e) => ({ ...e, rows: kept(e.name, e.rows, (r) => r.s.title) })).filter((e) => e.rows.length > 0));
+  const shownLoose = $derived(grouped.loose.filter((c) => has(c.title)));
+  const shownLooseSessions = $derived(accountGroups.loose.filter((r) => has(r.s.title)));
+
   // Check the folders exist before anything opens one: a missing one shows greyed with its fixes.
   let checkedKey = "";
   $effect(() => {
@@ -126,7 +179,7 @@
   const missing = $derived($missingProjects);
 
   function isOpen(g: ProjectGroup): boolean {
-    return expanded[g.root] ?? g.root === currentProject;
+    return !!q || (expanded[g.root] ?? g.root === currentProject);
   }
 
   function toggle(g: ProjectGroup) {
@@ -298,34 +351,85 @@
   </li>
 {/snippet}
 
+{#snippet accountRow(row: SessionRow)}
+  <!-- The account's session (the web's Code page and the iPhone list the same): opens here through the portal. -->
+  {#if row.kind === "cloud"}
+    {@const s = row.s}
+    <li class="chat-row" class:active={s.sessionId === activeCloudSessionId}>
+      <button class="chat-open cloud-open" type="button" data-cloud-session-id={s.sessionId} aria-current={s.sessionId === activeCloudSessionId ? "true" : undefined} title="{s.title}{s.repo ? ` (${s.repo})` : ''}" onclick={() => onSelectCloudSession?.(s)}>
+        <span class="cloud-lines">
+          <span class="chat-title">{s.title}</span>
+          <span class="cloud-status">{cloudStatusText(s)}</span>
+        </span>
+      </button>
+    </li>
+  {:else}
+    {@const s = row.s}
+    <li class="chat-row" class:active={row.key === activeRemoteKey}>
+      <button class="chat-open cloud-open" type="button" data-remote-session-id={s.sessionId} aria-current={row.key === activeRemoteKey ? "true" : undefined} title={s.title} onclick={() => onSelectRemoteSession?.(row.m, s)}>
+        <span class="cloud-lines">
+          <span class="chat-title">{s.title}</span>
+          <span class="cloud-status">{sessionLine(s)}</span>
+        </span>
+      </button>
+    </li>
+  {/if}
+{/snippet}
+
 <div class="project-sidebar">
   {@render top?.()}
   <nav class="side-nav" aria-label="Code">
-    <button class="nav-row primary" type="button" onclick={() => onNewChat(null)} title="A new coding chat: choose its project">
-      <SquarePen size={16} /> New chat
-    </button>
-    <button class="nav-row" type="button" onclick={onNewProject}><FolderPlus size={16} /> New project</button>
-    <button class="nav-row" type="button" onclick={onClone}><FolderGit2 size={16} /> Clone from GitHub</button>
-    <button class="nav-row" type="button" onclick={onOpenFolder}><FolderOpen size={16} /> Open folder</button>
+    <div class="new-session">
+      <button
+        class="nav-row primary"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={menuOpenId === "new"}
+        onclick={(e) => toggleMenu(e, "new")}
+      ><SquarePen size={16} /> New session</button>
+      {#if menuOpenId === "new"}
+        <div class="row-menu new-menu" role="menu" tabindex="-1" aria-label="New session" use:menu={{ onClose: closeMenu, trigger: menuTrigger }}>
+          <button role="menuitem" tabindex="-1" type="button" title="Choose its project" onclick={() => { closeMenu(false); onNewChat(null); }}><SquarePen size={14} /> New session</button>
+          {#if onNewCloudSession}
+            <button role="menuitem" tabindex="-1" type="button" onclick={() => { closeMenu(false); onNewCloudSession?.(); }}><GitBranch size={14} /> From a GitHub repository</button>
+          {/if}
+          <button role="menuitem" tabindex="-1" type="button" onclick={() => { closeMenu(false); onNewProject(); }}><FolderPlus size={14} /> New project</button>
+          <button role="menuitem" tabindex="-1" type="button" onclick={() => { closeMenu(false); onClone(); }}><FolderGit2 size={14} /> Clone from GitHub</button>
+          <button role="menuitem" tabindex="-1" type="button" onclick={() => { closeMenu(false); onOpenFolder(); }}><FolderOpen size={14} /> Open folder</button>
+        </div>
+      {/if}
+    </div>
+    <button class="nav-row" type="button" onclick={toggleSearch} aria-expanded={searchOpen}><Search size={16} /> Search</button>
+    {#if searchOpen}
+      <label class="search-row">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="text"
+          placeholder="Search sessions"
+          aria-label="Search sessions"
+          bind:this={searchEl}
+          bind:value={query}
+          onkeydown={(e) => { if (e.key === "Escape") { e.preventDefault(); toggleSearch(); } }}
+        />
+      </label>
+    {/if}
   </nav>
 
   <div class="list" bind:this={listEl}>
-    {#if linkNote}
-      <p class="link-note" role="status" data-testid="code-link-note">
-        {linkNote.text}
-        {#if linkNote.action && linkNote.onAction}<button type="button" class="link-note-action" disabled={linkNote.busy} onclick={linkNote.onAction}>{linkNote.busy ? "Linking…" : linkNote.action}</button>{/if}
-      </p>
-    {/if}
-    <div class="group-label">Projects</div>
-    {#if loaded && grouped.projects.length === 0}
-      <p class="empty">No projects yet. Create one, clone a repository from GitHub, or open a folder.</p>
+    {#if loaded && grouped.projects.length === 0 && sessionRows.length === 0}
+      <p class="empty">No projects yet. Start one with New session.</p>
+    {:else if q && shownProjects.length === 0 && shownExtra.length === 0 && shownLoose.length === 0 && shownLooseSessions.length === 0}
+      <p class="empty">Nothing matches "{query.trim()}"</p>
     {/if}
     <ul class="projects" aria-label="Projects">
-      {#each grouped.projects as g (g.root)}
+      {#each shownProjects as g (g.root)}
         {@const open = isOpen(g)}
         {@const current = g.root === currentProject}
         {@const gone = missing.has(g.root)}
         {@const remoteUrl = gone ? projectRemote(g.root) : null}
+        {@const live = liveOf(g)}
+        {@const account = accountOf(g)}
+        {@const groupChats = chatsOf(g)}
         <li class="project">
           <div class="project-row" class:current class:missing={gone}>
             <button class="row-btn chevron" type="button" aria-expanded={open} aria-label="{open ? 'Collapse' : 'Expand'} {g.name}" onclick={() => toggle(g)}>
@@ -363,11 +467,11 @@
               </button>
             {/if}
           </div>
-          {#if sessionsIn(g.root).length > 0}
+          {#if live.length > 0}
             <ul class="chats sessions" aria-label="Live sessions in {g.name}">
-              {#each sessionsIn(g.root) as x (x.id)}
+              {#each live as x (x.id)}
                 {@const remote = drivenRemotely(x)}
-                {@const live = sessionIsLive(x, gone)}
+                {@const isLive = sessionIsLive(x, gone)}
                 <li class="chat-row" class:active={x.id === activeSessionId}>
                   {#if renamingId === sessionMenuId(x.id)}
                     <!-- svelte-ignore a11y_autofocus -->
@@ -383,10 +487,10 @@
                       }}
                     />
                   {:else}
-                    <button class="chat-open" type="button" data-session-id={x.id} data-remote={remote ? "" : undefined} aria-current={x.id === activeSessionId ? "true" : undefined} title={remote ? `${x.title} (open from your phone or the web)` : `${x.title} (${live ? "live" : "shared"} from the terminal)`} onclick={() => onSelectSession?.(x)}>
+                    <button class="chat-open" type="button" data-session-id={x.id} data-remote={remote ? "" : undefined} aria-current={x.id === activeSessionId ? "true" : undefined} title={remote ? `${x.title} (open from your phone or the web)` : `${x.title} (${isLive ? "live" : "shared"} from the terminal)`} onclick={() => onSelectSession?.(x)}>
                       {#if remote}<Monitor size={13} aria-hidden="true" />{:else}<SquareTerminal size={13} />{/if}
                       <span class="chat-title">{x.title}</span>
-                      {#if live}<span class="live-dot" aria-label="live">Live</span>{:else}<span class="chat-age">{ago(x.updatedAt)}</span>{/if}
+                      {#if isLive}<span class="live-dot" aria-label="live">Live</span>{:else}<span class="chat-age">{ago(x.updatedAt)}</span>{/if}
                     </button>
                     <div class="row-actions">
                       <button
@@ -400,7 +504,7 @@
                       {#if menuOpenId === sessionMenuId(x.id)}
                         <div class="row-menu" role="menu" tabindex="-1" aria-label="Options for {x.title}" use:menu={{ onClose: closeMenu, trigger: menuTrigger }}>
                           <button role="menuitem" tabindex="-1" type="button" onclick={() => startRenameSession(x)}><Pencil size={14} /> Rename</button>
-                          <button role="menuitem" tabindex="-1" type="button" class="danger" onclick={() => void removeSession(x)}><Trash2 size={14} /> {confirmDeleteId === sessionMenuId(x.id) ? (live ? "Stop and delete?" : "Confirm delete?") : "Delete"}</button>
+                          <button role="menuitem" tabindex="-1" type="button" class="danger" onclick={() => void removeSession(x)}><Trash2 size={14} /> {confirmDeleteId === sessionMenuId(x.id) ? (isLive ? "Stop and delete?" : "Confirm delete?") : "Delete"}</button>
                         </div>
                       {/if}
                     </div>
@@ -409,72 +513,65 @@
               {/each}
             </ul>
           {/if}
+          {#if account.length > 0}
+            <ul class="chats cloud" aria-label="Sessions in {g.name}">
+              {#each account as row (row.key)}
+                {@render accountRow(row)}
+              {/each}
+            </ul>
+          {/if}
           {#if open}
-            {#if g.chats.length === 0 && sessionsIn(g.root).length === 0}
+            {#if groupChats.length === 0 && live.length === 0 && account.length === 0}
               <p class="no-chats">No chats yet</p>
-            {:else}
+            {:else if groupChats.length > 0}
               <ul class="chats" aria-label="Chats in {g.name}">
-                {#each showAll[g.root] ? g.chats : g.chats.slice(0, SHOWN) as c (c.id)}
+                {#each showAll[g.root] || q ? groupChats : groupChats.slice(0, SHOWN) as c (c.id)}
                   {@render chatRow(c)}
                 {/each}
               </ul>
-              {#if g.chats.length > SHOWN}
+              {#if groupChats.length > SHOWN && !q}
                 <button class="more" type="button" onclick={() => (showAll = { ...showAll, [g.root]: !showAll[g.root] })}>
-                  {showAll[g.root] ? "Show less" : `Show ${g.chats.length - SHOWN} more`}
+                  {showAll[g.root] ? "Show less" : `Show ${groupChats.length - SHOWN} more`}
                 </button>
               {/if}
             {/if}
           {/if}
         </li>
       {/each}
+      {#each shownExtra as e (e.key)}
+        {@const open = !!q || (expanded[e.key] ?? true)}
+        <!-- A project this Mac hasn't got: its sessions run in the cloud or on another of the account's desktops. -->
+        <li class="project">
+          <div class="project-row">
+            <button class="row-btn chevron" type="button" aria-expanded={open} aria-label="{open ? 'Collapse' : 'Expand'} {e.name}" onclick={() => (expanded = { ...expanded, [e.key]: !open })}>
+              <span class="chev" class:open><ChevronRight size={13} /></span>
+            </button>
+            <span class="project-open project-label" title={e.name}>
+              <Folder size={15} />
+              <span class="project-name">{e.name}</span>
+            </span>
+          </div>
+          {#if open}
+            <ul class="chats cloud" aria-label="Sessions in {e.name}">
+              {#each e.rows as row (row.key)}
+                {@render accountRow(row)}
+              {/each}
+            </ul>
+          {/if}
+        </li>
+      {/each}
     </ul>
 
-    {#if grouped.loose.length > 0}
+    {#if shownLoose.length > 0 || shownLooseSessions.length > 0}
       <div class="group-label">Without a project</div>
       <ul class="chats loose" aria-label="Chats without a project">
-        {#each grouped.loose as c (c.id)}
+        {#each shownLooseSessions as row (row.key)}
+          {@render accountRow(row)}
+        {/each}
+        {#each shownLoose as c (c.id)}
           {@render chatRow(c)}
         {/each}
       </ul>
-    {/if}
-
-    {#if onNewCloudSession || sessionRows.length > 0}
-      <div class="group-label cloud-label">
-        <span>Sessions</span>
-        {#if onNewCloudSession}
-          <button class="row-btn add shown" type="button" aria-label="New session" title="New session from a GitHub repository" onclick={onNewCloudSession}><Plus size={14} /></button>
-        {/if}
-      </div>
-      {#if sessionRows.length === 0}
-        <p class="no-chats">Start a session from a GitHub repository.</p>
-      {:else}
-        <!-- The account's sessions (the web's Code page and the iPhone list the same): open here through the portal. -->
-        <ul class="chats cloud" aria-label="Sessions">
-          {#each sessionRows as row (row.key)}
-            {#if row.kind === "cloud"}
-              {@const s = row.s}
-              <li class="chat-row" class:active={s.sessionId === activeCloudSessionId}>
-                <button class="chat-open cloud-open" type="button" data-cloud-session-id={s.sessionId} aria-current={s.sessionId === activeCloudSessionId ? "true" : undefined} title="{s.title}{s.repo ? ` (${s.repo})` : ''}" onclick={() => onSelectCloudSession?.(s)}>
-                  <span class="cloud-lines">
-                    <span class="chat-title">{s.title}</span>
-                    <span class="cloud-status">{s.repo ? `${s.repo.split("/").pop()} · ` : ""}{cloudStatusText(s)}</span>
-                  </span>
-                </button>
-              </li>
-            {:else}
-              {@const s = row.s}
-              <li class="chat-row" class:active={row.key === activeRemoteKey}>
-                <button class="chat-open cloud-open" type="button" data-remote-session-id={s.sessionId} aria-current={row.key === activeRemoteKey ? "true" : undefined} title={s.title} onclick={() => onSelectRemoteSession?.(row.m, s)}>
-                  <span class="cloud-lines">
-                    <span class="chat-title">{s.title}</span>
-                    <span class="cloud-status">{s.projectName ? `${s.projectName} · ` : ""}{sessionLine(s)}</span>
-                  </span>
-                </button>
-              </li>
-            {/if}
-          {/each}
-        </ul>
-      {/if}
     {/if}
   </div>
 
@@ -484,27 +581,6 @@
 </div>
 
 <style>
-  .link-note {
-    margin: 6px 10px 8px;
-    padding: 8px 10px;
-    border: 0.5px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
-    line-height: 1.4;
-  }
-  .link-note-action {
-    display: block;
-    margin-top: 6px;
-    padding: 3px 10px;
-    border: 0.5px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    cursor: pointer;
-  }
-  .link-note-action:disabled { opacity: 0.6; cursor: default; }
   .sessions .chat-open {
     gap: 6px;
   }
@@ -790,10 +866,47 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
-  .cloud-label {
+  .new-session {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .new-menu {
+    left: 0;
+    right: 0;
+    min-width: 0;
+  }
+  .nav-row[aria-expanded="true"] {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+  }
+  .search-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
+    margin: 2px 0 0;
+    padding: 0 12px;
+    height: 32px;
+    border: 0.5px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    color: var(--text-muted);
+  }
+  .search-row input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--fs-sm);
+    outline: none;
+  }
+  .project-label {
+    cursor: default;
+  }
+  .list > .projects {
+    padding-top: 6px;
   }
   .cloud-open {
     height: auto;
