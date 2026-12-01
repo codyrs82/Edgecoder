@@ -22,6 +22,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { inGitWorkTree, trackGitWork } from "./checkout-freshness.js";
 import { gitExecEnv, hardenedGitArgs } from "./git-safe.js";
 
 export const SESSION_REF_PREFIX = "refs/edgecoder/sessions/";
@@ -64,6 +65,8 @@ const tryGit = (root: string, args: string[]) => git(root, args).then((s) => s.t
 
 /** The repository's top folder (paths in checkpoints are relative to it); null outside a work tree. */
 async function toplevel(root: string): Promise<string | null> {
+  // A folder outside git never starts a git process.
+  if (!inGitWorkTree(root)) return null;
   if ((await tryGit(root, ["rev-parse", "--is-inside-work-tree"])) !== "true") return null;
   return tryGit(root, ["rev-parse", "--show-toplevel"]);
 }
@@ -261,10 +264,11 @@ const PEEK_MS = 2 * 60_000;
  */
 export function peekLostFiles(root: string, sessionId: string, bundleDir: string | null): number {
   const key = `${resolve(root)}\0${sessionRefKey(sessionId)}`;
+  if (!inGitWorkTree(root)) return 0;
   const c = lostCache.get(key);
   if (!c || Date.now() - c.at > PEEK_MS) {
     lostCache.set(key, { at: Date.now(), lost: c?.lost ?? 0 });
-    void sessionCheckpointStatus(root, sessionId, { bundleDir }).then(
+    void trackGitWork(sessionCheckpointStatus(root, sessionId, { bundleDir })).then(
       (st) => lostCache.set(key, { at: Date.now(), lost: st?.missing.length ?? 0 }),
       () => undefined,
     );

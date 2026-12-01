@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { forgetFreshness, prepareTurnCheckout, turnsIn } from "../../src/apps/ide/checkout-freshness.js";
+import { forgetFreshness, prepareTurnCheckout, settleGitWork, turnsIn } from "../../src/apps/ide/checkout-freshness.js";
 import { recordSessionCheckpoint, SESSION_REF_PREFIX } from "../../src/apps/ide/session-checkpoints.js";
 import type { ClientRef, SessionEvent } from "../../src/apps/ide/sessions.js";
 import Fastify from "fastify";
@@ -54,7 +54,9 @@ beforeEach(() => {
   run(dir, "clone", "-q", origin, other);
   forgetFreshness(work);
 });
-afterEach(() => {
+afterEach(async () => {
+  // Snapshot peeks may have started git in the background: let it finish before the folder goes.
+  await settleGitWork();
   forgetFreshness(work);
   rmSync(dir, { recursive: true, force: true });
 });

@@ -77,9 +77,41 @@ export const PEEK_MAX_AGE_MS = 5 * 60_000;
  * a check in the background when there is none or it is older than PEEK_MAX_AGE_MS.
  */
 export function peekFreshness(root: string): Freshness | null {
+  if (!inGitWorkTree(root)) return null;
   const c = cache.get(resolve(root));
   if (!c || Date.now() - c.fetchedAt > PEEK_MAX_AGE_MS) void checkFreshness(root, { maxAgeMs: PEEK_MAX_AGE_MS });
   return c?.value ?? null;
+}
+
+/**
+ * Whether `root` is in a git work tree, without starting git: a `.git` folder or file in it or a
+ * folder above. Folders that aren't never start a git process (none is left holding them open).
+ */
+export function inGitWorkTree(root: string): boolean {
+  let dir = resolve(root);
+  for (let i = 0; i < 64; i++) {
+    if (existsSync(join(dir, ".git"))) return true;
+    const up = dirname(dir);
+    if (up === dir) return false;
+    dir = up;
+  }
+  return false;
+}
+
+// Git work started in the background (snapshot peeks): settleGitWork waits for it (shutdown, tests).
+const inFlight = new Set<Promise<unknown>>();
+
+/** Run `p` as tracked background git work. */
+export function trackGitWork<T>(p: Promise<T>): Promise<T> {
+  inFlight.add(p);
+  const done = () => inFlight.delete(p);
+  p.then(done, done);
+  return p;
+}
+
+/** Wait until no background git work (fetches, checkpoint checks) is running. */
+export async function settleGitWork(): Promise<void> {
+  while (inFlight.size) await Promise.allSettled([...inFlight]);
 }
 
 /** Forget a folder's last check (after an update, a pull or a branch switch). */
@@ -104,7 +136,8 @@ export function checkFreshness(root: string, opts: { maxAgeMs?: number; fetch?: 
   const now = Date.now();
   const c = cache.get(key);
   if (c && now - c.at < maxAge && (!wantFetch || now - c.fetchedAt < maxAge)) return c.p;
-  const p = compute(key, wantFetch, opts.timeoutMs ?? FETCH_TIMEOUT_MS).catch(() => null);
+  if (!inGitWorkTree(key)) return Promise.resolve(null);
+  const p = trackGitWork(compute(key, wantFetch, opts.timeoutMs ?? FETCH_TIMEOUT_MS).catch(() => null));
   const entry: { at: number; fetchedAt: number; p: Promise<Freshness | null>; value?: Freshness | null } = { at: now, fetchedAt: wantFetch ? now : (c?.fetchedAt ?? 0), p, ...(c && "value" in c ? { value: c.value } : {}) };
   cache.set(key, entry);
   void p.then((v) => {

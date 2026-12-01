@@ -116,7 +116,8 @@ describe("session checkpoints", () => {
     expect(existsSync(join(bundles, "chat-5.bundle"))).toBe(true);
 
     rmSync(root, { recursive: true, force: true });
-    git(dir, "clone", "-q", origin, root);
+    // As in beforeEach: Windows runners default to core.autocrlf=true, which writes "\r\n" on checkout.
+    git(dir, "clone", "-q", "-c", "core.autocrlf=false", origin, root);
     expect(await sessionCheckpointStatus(root, "chat-5")).toBeNull();
     const st = (await sessionCheckpointStatus(root, "chat-5", { bundleDir: bundles }))!;
     expect(st).toMatchObject({ missing: ["a.txt"], fromBundle: true });

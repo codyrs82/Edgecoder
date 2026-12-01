@@ -87,7 +87,7 @@ import { chooseLeadModel, estimateTokens, parseLeadCandidates } from "./lead-mod
 import { compactHistory, compactPaidTokens, estimateTokens as estimateContextTokens, isPaidLead } from "./context-budget.js";
 import { registerSessionRoutes } from "./session-routes.js";
 import { autoSandboxFor, registerSandboxRoutes } from "./sandbox-settings.js";
-import { autoUpdateEnabled, checkoutEvent, enterTurn, prepareTurnCheckout, registerCheckoutRoutes, turnMayHaveChanged, turnsIn, type TurnCheckout } from "./checkout-freshness.js";
+import { autoUpdateEnabled, checkoutEvent, enterTurn, prepareTurnCheckout, registerCheckoutRoutes, settleGitWork, turnMayHaveChanged, turnsIn, type TurnCheckout } from "./checkout-freshness.js";
 import { defaultSessionCheckpointsDir, recordSessionCheckpoint, registerSessionCheckpointRoutes } from "./session-checkpoints.js";
 import { hostedBackend, hostedBalance, hostedConfigFromEnv } from "./hosted-backend.js";
 import { GitHubDeviceLogins } from "./github-device.js";
@@ -2543,6 +2543,8 @@ app.post("/v1/ide/frontier/settings", (req, reply) =>
   }));
 app.addHook("onClose", async () => {
   sessions.shutdown();
+  // Background fetches and checkpoint checks (checkout-freshness.ts) finish before the server is gone.
+  await settleGitWork();
 });
 
 // --- Legacy endpoints (backward compat) ---

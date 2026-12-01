@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  autoUpdateEnabled, checkFreshness, CheckoutError, enterTurn, fastForward, forgetFreshness, prepareTurnCheckout, setAutoUpdate, turnsIn, updateBlocker,
+  autoUpdateEnabled, checkFreshness, CheckoutError, enterTurn, fastForward, forgetFreshness, inGitWorkTree, peekFreshness, prepareTurnCheckout, setAutoUpdate, settleGitWork, turnsIn, updateBlocker,
 } from "../../src/apps/ide/checkout-freshness.js";
 
 // Every repository here is a temp folder: a bare "origin", the checkout under test, and a second
@@ -40,7 +40,8 @@ beforeEach(() => {
   run(dir, "clone", "-q", origin, other);
   forgetFreshness(work);
 });
-afterEach(() => {
+afterEach(async () => {
+  await settleGitWork();
   forgetFreshness(work);
   rmSync(dir, { recursive: true, force: true });
 });
@@ -72,8 +73,24 @@ describe("checkFreshness", () => {
     expect(updateBlocker(f)).toMatch(/detached/);
   });
 
-  it("is null outside git", async () => {
-    expect(await checkFreshness(dir, { maxAgeMs: 0 })).toBeNull();
+  it("is null outside git, without starting git (nothing left holding the folder)", async () => {
+    const plain = mkdtempSync(join(tmpdir(), "not-git-"));
+    try {
+      expect(inGitWorkTree(plain)).toBe(false);
+      expect(inGitWorkTree(join(work, "sub", "dir"))).toBe(true);
+      expect(peekFreshness(plain)).toBeNull();
+      expect(await checkFreshness(plain, { maxAgeMs: 0 })).toBeNull();
+      expect(await prepareTurnCheckout(plain, { autoUpdate: true, maxAgeMs: 0 })).toEqual({ note: "" });
+      await settleGitWork();
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  it("tracks background checks so they can be awaited", async () => {
+    expect(peekFreshness(work)).toBeNull(); // none yet: a check starts in the background
+    await settleGitWork();
+    expect(peekFreshness(work)).toMatchObject({ branch: "main", base: "origin/main" });
   });
 });
 
