@@ -29,6 +29,7 @@
 		13DB69C311266D33430FF5F9 /* OfflineLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10DAC1310BC95E99485B1D2 /* OfflineLedger.swift */; };
 		13ED689E127B2952CBA018B1 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B2D03BEBEB092AA1E44BC0A /* AppConfig.swift */; };
 		14CAA0AE958AD1BB645F2BC2 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 779E2AB1376A5FBD38731F04 /* Models.swift */; };
+		14D38C13DE9358728B5BF452 /* AccountDeletionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8048D6AACCF262E2FC6B9AA /* AccountDeletionView.swift */; };
 		185992B9806925366D3A4258 /* CodeFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8031DDE788FAE97AC6F54031 /* CodeFixture.swift */; };
 		19DD56837B15699DEC3346B4 /* EdgeCoderIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD6A52065D67AE6D4BF8759 /* EdgeCoderIOSApp.swift */; };
 		1B16A10E05AC8CDDE469EA28 /* PasskeyProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0BDF006DD7B1DA4499F2BAD /* PasskeyProtocol.swift */; };
@@ -293,6 +294,7 @@
 		B19B2FB61BE0D7E3386F6D9F /* ConversationSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSync.swift; sourceTree = "<group>"; };
 		B56B7A9E3DF1E1FDF5ED2A8B /* UnifiedDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedDiff.swift; sourceTree = "<group>"; };
 		B79575DD8A20DD4FF2BC73C3 /* CloudBotsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudBotsTests.swift; sourceTree = "<group>"; };
+		B8048D6AACCF262E2FC6B9AA /* AccountDeletionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletionView.swift; sourceTree = "<group>"; };
 		BE8E161A0ADC90132E5B3989 /* EdgeCoderIOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EdgeCoderIOS.entitlements; sourceTree = "<group>"; };
 		C130AD45E99C70D1C8201AEE /* AppTabRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTabRail.swift; sourceTree = "<group>"; };
 		C3A4C3E5BF20EF662B00D426 /* BLEConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEConstants.swift; sourceTree = "<group>"; };
@@ -551,6 +553,7 @@
 		BFD567845246254C2BD775EA /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				B8048D6AACCF262E2FC6B9AA /* AccountDeletionView.swift */,
 				ACCD35E08EF76FDEFE7BB69D /* ChatE2ESection.swift */,
 				58F68F1BB89F29F23B394ED2 /* SettingsView.swift */,
 			);
@@ -820,6 +823,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F2BFB001CBA9534326B90B6B /* APIClient.swift in Sources */,
+				14D38C13DE9358728B5BF452 /* AccountDeletionView.swift in Sources */,
 				13ED689E127B2952CBA018B1 /* AppConfig.swift in Sources */,
 				0EF1E3CE7517360A0AFB8E33 /* AppDelegate.swift in Sources */,
 				2E3CAEA97237870D4D218421 /* AppTabRail.swift in Sources */,

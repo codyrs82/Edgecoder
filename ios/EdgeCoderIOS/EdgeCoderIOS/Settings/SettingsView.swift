@@ -110,14 +110,7 @@ struct SettingsView: View {
                         .font(.subheadline)
                         .foregroundColor(Theme.red)
                 }
-                .confirmationDialog("Delete your EdgeCoder account?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Request deletion", role: .destructive) {
-                        if let url = Self.deletionRequestURL(email: sessionStore.user?.email) { openURL(url) }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This sends a deletion request for your account, its machines, conversations and bits to support@edgecoder.io. Withdraw any earnings first: unspent cSats cannot be refunded after deletion.")
-                }
+                .sheet(isPresented: $confirmDelete) { AccountDeletionView() }
             } else {
                 HStack(spacing: 14) {
                     ZStack {
@@ -203,19 +196,6 @@ struct SettingsView: View {
                 }
             }
         }
-    }
-
-    /// A prefilled deletion request (the portal has no self-service deletion API yet; see
-    /// docs/ios-app-store-release.md, "Account deletion").
-    static func deletionRequestURL(email: String?) -> URL? {
-        var c = URLComponents()
-        c.scheme = "mailto"
-        c.path = "support@edgecoder.io"
-        c.queryItems = [
-            URLQueryItem(name: "subject", value: "Delete my EdgeCoder account"),
-            URLQueryItem(name: "body", value: "Please delete my EdgeCoder account\(email.map { " (\($0))" } ?? "") and its data.\n\nSent from the EdgeCoder iOS app."),
-        ]
-        return c.url
     }
 
     // MARK: - Chat Card

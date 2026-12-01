@@ -2224,6 +2224,19 @@ export const getUsage = (days: number) => fsCall<UsageSummary>("GET", `/v1/ide/u
 /** A page on the web portal (opens in the browser). */
 export const portalWebUrl = (path = "") => `${portalBase()}${path}`;
 
+/** Self-serve account deletion (portal routes/account-deletion.ts): 7-day grace, cancel any time before. */
+export interface AccountDeletionStatus {
+  scheduled: { executeAfterMs: number; requestedAtMs: number; started: boolean } | null;
+  allowed: boolean;
+  methods: { password: boolean; passkey: boolean; emailCode: boolean };
+}
+const deletionPath = (rest = "") => `${portalBase()}/portal/api/account/deletion${rest}`;
+export const getAccountDeletion = () => portalJson<AccountDeletionStatus>(deletionPath());
+export const sendAccountDeletionCode = () => portalJson<{ ok: true }>(deletionPath("/email-code"), { method: "POST", body: "{}" });
+export const requestAccountDeletion = (proof: { method: "password"; password: string } | { method: "email_code"; code: string }) =>
+  portalJson<{ ok: true; scheduled: AccountDeletionStatus["scheduled"] }>(deletionPath(), { method: "POST", body: JSON.stringify({ ...proof, confirm: true }) });
+export const cancelAccountDeletion = () => portalJson<{ ok: true; cancelled: boolean }>(deletionPath("/cancel"), { method: "POST", body: "{}" });
+
 /** Save your display name (portal account). */
 export async function updateProfile(displayName: string): Promise<void> {
   const res = await fetch(`${portalBase()}/me/profile`, {

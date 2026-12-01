@@ -37,6 +37,19 @@ final class PasskeyManager: NSObject {
         try await flow.run()
     }
 
+    /// A fresh passkey assertion for one signed-in action (account deletion): options from
+    /// `optionsPath`, the system sheet, and the body the portal verifies with that action.
+    func assertion(optionsPath: String) async throws -> PasskeyRequests.AssertionBody {
+        let (status, data) = try await APIClient.shared.requestRaw(baseURL: config.portalBaseURL, path: optionsPath, method: "POST", body: [String: String]())
+        guard (200...299).contains(status) else {
+            throw PasskeyError.server(code: PasskeyPortalClient.serverErrorCode(from: data), status: status)
+        }
+        guard let options = try? JSONDecoder().decode(PasskeyOptionsResponse.self, from: data) else { throw PasskeyError.invalidChallenge }
+        let inputs = try PasskeyRequests.assertionInputs(options)
+        let assertion = try await requestAssertion(challenge: inputs.challenge, allowedCredentialIDs: inputs.allowedCredentialIDs)
+        return PasskeyRequests.assertionBody(challengeId: options.challengeId, assertion: assertion)
+    }
+
     private func requestAssertion(challenge: Data, allowedCredentialIDs: [Data]) async throws -> PasskeyAssertion {
         guard pending == nil else { throw PasskeyError.alreadyInProgress }
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: config.relyingPartyId)
