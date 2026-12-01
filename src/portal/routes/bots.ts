@@ -8,16 +8,18 @@
  *   GET  /portal/api/bots/:agentId/:botId                     one bot, with its latest messages
  *   POST /portal/api/bots/:agentId/:botId/commands            { action, args } for one of the account's machines
  *   GET  /portal/api/bots/:agentId/commands/:commandId        that command's result (polled)
- *   POST /portal/api/bots/new                                 { requestId, agentId|null, bot } a new bot (#409)
+ *   POST /portal/api/bots/new                                 { requestId, agentId?, bot } a new bot (#409); no agentId: the cloud
  *   DELETE /portal/api/bots/pending/:requestId                drop a new bot that hasn't reached a machine
  *
  * Cloud bots (routes/cloud-bots.ts, docs/cloud-bots.md) share these routes with agentId "cloud":
  * they are listed with the machines' bots, made at once by /new, and have their own static
  * /portal/api/bots/cloud/... routes (registered first, so "cloud" is never taken for a machine).
  *
- * New bots from the web: the request is kept (pending) in the portal database until a machine made it.
- * It is sent as the relay's signed "create" command to the machine picked ("Runs on"), or to the
- * first of the account's machines that is online with an app that can take it. The machine makes it
+ * New bots: nobody picks a computer (owner, 2026-12-01). With no agentId a new bit is made in the cloud
+ * (run-routing.ts). Where the cloud isn't available, or for a spec only a desktop understands, the
+ * request is kept (pending) in the portal database until a machine made it: it is sent as the relay's
+ * signed "create" command to the most recently active of the account's desktops that can take it
+ * (older clients may still name one). The machine makes it
  * without a folder ("Needs folder") and someone there picks the folder. The request id makes it
  * idempotent end to end: the same entry here, the same command at the coordinator, one bot on the machine.
  * Pending requests are checked on each list poll and by a sweep every minute (any portal machine;
@@ -37,6 +39,7 @@ import { desktopBitsFor, registerDesktopBitsRoutes } from "./desktop-bits.js";
 import { desktopBitsView, type DesktopBits } from "../desktop-bits.js";
 import type { CloudFailover } from "../cloud-failover/service.js";
 import { leaseKey, runnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
+import { pickRunner } from "../run-routing.js";
 import { BOT_CONTROL_ACTIONS, botControlRequestSchema, botIdSchema, botRequestIdSchema, remoteBotCreateSchema, webBotId, type BotsSnapshot, type RemoteBotCreate, type RemoteBotSummary } from "../../common/bot-relay.js";
 
 /** A new bot from the web that no machine has made yet (stored per account: PendingBotStore). */
@@ -44,7 +47,7 @@ export interface PendingBot {
   requestId: string;
   /** The id it gets on the machine (webBotId). */
   botId: string;
-  /** The machine picked in "Runs on"; null: the first of the account's machines that can take it. */
+  /** A machine an older client named; null: the most recently active desktop that can take it (run-routing.ts). */
   target: string | null;
   spec: RemoteBotCreate;
   state: "waiting" | "sent" | "failed";
@@ -132,6 +135,15 @@ export function machineBotSpec(bot: Record<string, unknown>): Record<string, unk
     }
   }
   return out;
+}
+
+/**
+ * A new bit's spec that only a desktop app understands (the desktop form's fields: a permissions
+ * mode, check-ins, a folder, a repository cloned there, a text schedule). Specs from the cloud
+ * contract (the web and iPhone forms) have none of these.
+ */
+export function desktopOnlySpec(bot: Record<string, unknown>): boolean {
+  return ["mode", "heartbeatMinutes", "folder", "repository", "triggers"].some((k) => bot[k] !== undefined && bot[k] !== null) || typeof bot.schedule === "string";
 }
 
 interface CoordinatorBotMachine {
@@ -322,7 +334,12 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
         }
       }
       if (p.state === "waiting") {
-        const m = machines.find((x) => x.machine.canCreate && (p.target ? x.machine.agentId === p.target : true));
+        // A named machine (older clients picked one) waits for that machine; otherwise the routing
+        // rule picks a connected desktop that can make it (run-routing.ts: most recently active).
+        const pick = p.target
+          ? null
+          : pickRunner({ devices: machines.filter((x) => x.machine.canCreate).map((x) => ({ agentId: x.machine.agentId, connected: true, lastActiveMs: x.machine.reportedAtMs })), needsLocal: true, cloudAvailable: false });
+        const m = p.target ? machines.find((x) => x.machine.canCreate && x.machine.agentId === p.target) : pick?.where === "desktop" ? machines.find((x) => x.machine.agentId === pick.agentId) : undefined;
         if (m) {
           const r = await sendCommand(m.machine.agentId, { accountId, botId: p.botId, action: "create", args: p.spec });
           if (r.status === 200 && typeof r.body?.commandId === "string") p = { ...p, state: "sent", agentId: m.machine.agentId, commandId: r.body.commandId, sentAtMs: t };
@@ -391,7 +408,7 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     return reply.code(a.status).send(a.body);
   });
 
-  /** "Runs on": every enrolled machine, with whether it can take a new bot now. */
+  /** Every enrolled machine (Settings names them; no form picks one any more), with whether it can take a new bot now. */
   async function targetsFor(userId: string, machines: Array<{ machine: MachineInfo }>) {
     const seenIds = new Set(machines.map((m) => m.machine.agentId));
     const others = (await agentNodes(userId)).filter((id) => !seenIds.has(id)).map((id) => ({ agentId: id, machineName: id, online: false, canCreate: false }));
@@ -478,6 +495,13 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     if (!body.success) return reply.code(400).send({ error: "invalid_bot" });
     if (body.data.agentId === CLOUD_AGENT_ID) {
       if (!cloud) return reply.code(503).send({ error: "cloud_bots_unavailable", message: "Cloud bits aren't available here." });
+      const a = await cloud.create(user.userId, body.data.requestId, body.data.bot);
+      return reply.code(a.status).send(a.body);
+    }
+    // No machine named (owner, 2026-12-01: nobody picks a computer): a bit is an account item and
+    // runs in the cloud (run-routing.ts). A spec only a desktop understands (an older form's) falls
+    // through to the desktop path, where a connected desktop is picked automatically.
+    if (body.data.agentId === null && cloud && !desktopOnlySpec(body.data.bot)) {
       const a = await cloud.create(user.userId, body.data.requestId, body.data.bot);
       return reply.code(a.status).send(a.body);
     }

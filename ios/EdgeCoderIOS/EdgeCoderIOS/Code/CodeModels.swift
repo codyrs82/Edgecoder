@@ -959,3 +959,76 @@ enum CodeMachineCopy {
         }
     }
 }
+
+// MARK: - Where a new session runs
+
+/// Where a new Code session runs (owner, 2026-12-01; the portal's src/portal/run-routing.ts): nobody
+/// picks a computer. Without a project it runs in the cloud. A project lives on a desktop, so a
+/// session in one runs on a connected desktop app that has it (the most recently active one); the
+/// phone is never that device. Without the cloud on this portal, a session with no project starts in
+/// a new folder on the most recently active connected desktop.
+enum CodeRouting {
+    /// One project in New session: one row per project name, whichever connected desktops have it.
+    struct ProjectChoice: Identifiable, Hashable {
+        let key: String
+        let name: String
+        let parent: String
+        var id: String { key }
+        var label: String { parent.isEmpty ? name : "\(name) (\(parent))" }
+    }
+
+    enum Decision: Equatable {
+        case cloud
+        /// A connected desktop; `projectId` "" starts in a new folder there.
+        case desktop(agentId: String, projectId: String)
+        /// Nothing can run it now.
+        case none
+    }
+
+    static func key(_ p: CodeProject) -> String { "\(p.name)\u{0}\(p.parent)".lowercased() }
+
+    /// The connected desktops a session can start on (never the cloud machine), most recently active first.
+    static func desktops(_ machines: [CodeMachine]) -> [CodeMachine] {
+        machines.filter { $0.canDrive && !$0.isCloud }.sorted { ($0.updatedAtMs ?? 0) > ($1.updatedAtMs ?? 0) }
+    }
+
+    static func projectChoices(_ machines: [CodeMachine]) -> [ProjectChoice] {
+        var seen = Set<String>()
+        var out: [ProjectChoice] = []
+        for m in desktops(machines) {
+            for p in m.projects where seen.insert(key(p)).inserted {
+                out.append(ProjectChoice(key: key(p), name: p.name, parent: p.parent))
+            }
+        }
+        return out
+    }
+
+    /// The key of a machine's project (a project's own New session), if it has it.
+    static func choiceKey(machines: [CodeMachine], agentId: String?, projectId: String?) -> String? {
+        guard let projectId, !projectId.isEmpty else { return nil }
+        let m = machines.first { $0.agentId == agentId } ?? machines.first { $0.project(projectId) != nil }
+        return m?.project(projectId).map(key)
+    }
+
+    static func pick(machines: [CodeMachine], projectKey: String?, hasCloud: Bool) -> Decision {
+        let ds = desktops(machines)
+        if let projectKey, !projectKey.isEmpty {
+            for m in ds {
+                if let p = m.projects.first(where: { key($0) == projectKey }) { return .desktop(agentId: m.agentId, projectId: p.projectId) }
+            }
+            return .none
+        }
+        if hasCloud { return .cloud }
+        if let m = ds.first { return .desktop(agentId: m.agentId, projectId: "") }
+        return .none
+    }
+
+    /// The one neutral note about where it runs (never a machine's name).
+    static func note(_ d: Decision) -> String {
+        switch d {
+        case .cloud: return "Runs in the cloud. Uses a connected desktop app when it needs one."
+        case .desktop: return "Runs on a connected desktop app."
+        case .none: return "Open EdgeCoder on a desktop to start a session here."
+        }
+    }
+}

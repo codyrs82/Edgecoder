@@ -217,3 +217,22 @@ describe("the sidebar's Code mode list", () => {
     expect(vm.runInContext(sidebarModeJs(null) + ";sidebarMode", d.ctx)).toBe("chat");
   });
 });
+
+describe("New session on the web: no computer to pick (owner, 2026-12-01)", () => {
+  it("offers the cloud first and each project once; a project on two desktops runs on the most recent", async () => {
+    const { CODE_LIST_JS } = await import("../../src/portal/pages/code-list.js");
+    const ctx = helpers();
+    vm.runInContext(CODE_LIST_JS, ctx);
+    ctx.machines = [
+      { agentId: "mac-old", name: "Old Mac", online: true, controls: "on", updatedAtMs: 100, projects: [{ projectId: "p-old", name: "site", parent: "work" }] },
+      { agentId: "cloud-workspaces", name: "Cloud", hosting: "cloud", online: true, controls: "on", projects: [], sessions: [] },
+      { agentId: "mac-new", name: "New Mac", online: true, controls: "on", updatedAtMs: 900, projects: [{ projectId: "p-new", name: "site", parent: "work" }] },
+      { agentId: "mac-away", name: "Away Mac", online: false, controls: "on", updatedAtMs: 999, projects: [{ projectId: "p-away", name: "api", parent: "" }] },
+    ];
+    const choices = JSON.parse(JSON.stringify(vm.runInContext("codeNewChoices(machines)", ctx)));
+    expect(choices.map((c: { label: string }) => c.label)).toEqual(["The cloud: a GitHub repository, or none", "site (work)"]);
+    expect(choices[1]).toMatchObject({ agentId: "mac-new", projectId: "p-new" });
+    // No machine's name in what the form offers.
+    expect(JSON.stringify(choices.map((c: { label: string }) => c.label))).not.toMatch(/Mac/);
+  });
+});

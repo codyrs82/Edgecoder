@@ -21,15 +21,15 @@ import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript 
  *                                 composer, a details panel (routines, triggers, compute, budget,
  *                                 last run), Runs and Memory.
  *
- *   New bot (web create)             a dialog with the desktop form's fields plus "Runs on" (one of your
- *                                 machines, or the first that connects). It waits as "pending" until a
- *                                 machine made it, then shows as "Needs folder" until someone at that machine
- *                                 picks its folder (the web can only suggest one).
+ *   New bot (web create)             a dialog with no computer to pick (owner, 2026-12-01): a new bit runs
+ *                                 in the cloud (src/portal/run-routing.ts). Only where the cloud isn't
+ *                                 available does it get the desktop form's fields; it then waits as
+ *                                 "pending" until the most recently active desktop made it, and shows as
+ *                                 "Needs folder" until someone there picks its folder.
  *
- * Cloud bots (agentId "cloud", docs/cloud-bots.md) run on EdgeCoder's servers with no machine: "Runs on"
- * offers Cloud first (the default when no machine can take a new bot), with its own fields (compute,
- * web, a UTC schedule, a GitHub repository with a token and triggers), and the bot page drives them
- * through the same API (commands answer at once; Edit and Delete have cloud forms).
+ * Cloud bots (agentId "cloud", docs/cloud-bots.md) run on EdgeCoder's servers with no machine, with
+ * their own fields (compute, web, a UTC schedule, a GitHub repository with a token and triggers), and
+ * the bot page drives them through the same API (commands answer at once; Edit and Delete have cloud forms).
  *
  * The bots keep running on their machine; everything here goes through /portal/api/bots (the owner's
  * session; the coordinator checks the machine's verified owner). When the machine is offline the page
@@ -168,14 +168,14 @@ export function registerBotsPage(app: FastifyInstance): void {
       <dialog class="bot-edit" id="bnDialog" aria-labelledby="bnTitle">
         <form id="bnForm" method="dialog" novalidate>
           <h3 id="bnTitle" class="u-m-0">New bit</h3>
-          <p class="muted u-fs-12 u-m-0" id="bnIntro">Runs on one of your machines once you pick its folder there.</p>
+          <p class="muted u-fs-12 u-m-0" id="bnIntro">Runs in the cloud. Uses a connected desktop app when it needs one.</p>
           <label>Start from<select name="template" id="bnTemplate"></select></label>
           <div class="row2">
             <label>Name<input name="name" maxlength="60" required placeholder="Harry" /></label>
             <label>Role<input name="role" maxlength="80" placeholder="Engineer" /></label>
           </div>
           <label>Instructions<textarea name="instructions" maxlength="8000" placeholder="What it owns and how it should work"></textarea></label>
-          <label>Runs on<select name="agentId" id="bnTarget"></select><span class="hint" id="bnTargetHint"></span></label>
+          <input type="hidden" name="agentId" id="bnTarget" />
           <div id="bnCloudOnly" class="cloud-fields" hidden>${CLOUD_FIELDS("bn")}</div>
           <div class="row2">
             <label>Runs a day it starts on its own<input name="maxRunsPerDay" type="number" min="1" max="500" step="1" value="48" /></label>
@@ -424,14 +424,9 @@ const BOTS_PAGE_JS = String.raw`
       document.getElementById("bnCompute").innerHTML = opts(BOT_COMPUTE_OPTIONS.filter(function(o) { return o[0] !== "model"; }), "auto");
       document.getElementById("bnClass").innerHTML = '<option value="">Any class</option>' + Object.keys(BOT_CLASS_NAMES).map(function(k) { return '<option value="' + escapeHtml(k) + '">' + escapeHtml(BOT_CLASS_NAMES[k]) + "</option>"; }).join("");
       document.getElementById("bnMode").innerHTML = opts(BOT_MODES, "auto-edits");
-      var machines = listState.targets.filter(function(t) { return t.agentId !== "cloud"; });
+      // No computer to pick: the cloud when this server has it, else the server picks a connected desktop.
       var hasCloud = listState.targets.some(function(t) { return t.agentId === "cloud"; });
-      var ready = machines.filter(function(t) { return t.canCreate; });
-      // Cloud first; it's the default when none of your machines can take a new bot now.
-      var useCloud = hasCloud && !ready.length;
-      document.getElementById("bnTarget").innerHTML = (hasCloud ? '<option value="cloud"' + (useCloud ? " selected" : "") + ">Cloud (no machine needed)</option>" : "") +
-        '<option value=""' + (useCloud ? "" : " selected") + ">" + escapeHtml(ready.length ? "First available: " + ready[0].machineName : "The first of my machines that comes online") + "</option>" +
-        machines.map(function(t) { return '<option value="' + escapeHtml(t.agentId) + '">' + escapeHtml(t.machineName + (t.canCreate ? "" : t.online ? " (update the app to create bits)" : " (not connected: waits for it)")) + "</option>"; }).join("");
+      document.getElementById("bnTarget").value = hasCloud ? "cloud" : "";
       if (hasCloud) loadCloudCompute("bnCloudCompute", "auto");
       loadRepoList("bnm");
       if (hasCloud) loadRepoList("bn");
@@ -445,15 +440,13 @@ const BOTS_PAGE_JS = String.raw`
       var cloud = f.agentId.value === "cloud";
       document.getElementById("bnCloudOnly").hidden = !cloud;
       document.getElementById("bnMachineOnly").hidden = cloud;
-      setText("bnIntro", cloud ? "Runs on EdgeCoder's servers: no machine or folder needed." : "Runs on one of your machines once you pick its folder there.");
+      setText("bnIntro", cloud ? "Runs in the cloud. Uses a connected desktop app when it needs one." : "Runs on a connected desktop app, once its folder is picked there.");
       cloudFieldsChanged(f, "bn");
       document.getElementById("bnClassWrap").hidden = f.computePolicy.value !== "network_only";
       var hasRepo = !!f.repository.value.trim();
       document.getElementById("bnTriggers").disabled = !hasRepo;
       document.getElementById("bnTriggersHint").hidden = hasRepo;
       setText("bnModeHint", f.mode.value === "auto" ? "Auto runs commands without asking. It starts on Accept edits until you confirm Auto in the EdgeCoder app." : "");
-      var t = listState.targets.find(function(x) { return x.agentId === f.agentId.value; });
-      setText("bnTargetHint", cloud ? "Runs now, in the cloud. Its model calls use your machines when one is online, else the network." : !f.agentId.value ? "Sent to the first of your machines that can take it." : t && t.canCreate ? "Sent now." : "Saved here and sent when " + (t ? t.machineName : "it") + " comes online.");
     }
     function applyTemplate() {
       var f = document.getElementById("bnForm"), t = BOT_TEMPLATES.find(function(x) { return x[0] === f.template.value; });
@@ -506,7 +499,7 @@ const BOTS_PAGE_JS = String.raw`
         }
         document.getElementById("bnDialog").close();
         if (j.agentId === "cloud") { showToast("Created in the cloud"); location.href = botHref("cloud", j.botId); return; }
-        showToast(j.state === "created" ? "It's already on your machine" : j.state === "sent" ? "Sent to your machine: choose its folder there" : "Saved: it's created when your machine comes online");
+        showToast(j.state === "created" ? "It's already on your desktop" : j.state === "sent" ? "Sent to your desktop app: choose its folder there" : "Saved: it's created when a desktop app connects");
         await showList();
       } catch (e2) {
         err.hidden = false;

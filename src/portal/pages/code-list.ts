@@ -30,17 +30,22 @@ export const CODE_LIST_JS = String.raw`
       return rows.sort(function(a, b) { return (b.s.updatedAtMs || 0) - (a.s.updatedAtMs || 0); });
     }
 
-    /* Where a new session can start: a GitHub repository (the cloud), or a project an attached desktop app trusts. */
+    /*
+     * Where a new session can start: the cloud (a GitHub repository, or none), or a project an attached
+     * desktop app trusts. Nobody picks a computer (src/portal/run-routing.ts): a project on several
+     * connected desktops runs on the most recently active one that has it.
+     */
     function codeNewChoices(machines) {
       var out = [], seen = {};
       machines.forEach(function(m) {
-        if (isCloudSessions(m)) { out.unshift({ value: "cloud", agentId: m.agentId, label: "A GitHub repository" }); return; }
+        if (isCloudSessions(m)) { out.unshift({ value: "cloud", agentId: m.agentId, label: "The cloud: a GitHub repository, or none" }); return; }
         if (!m.online || m.controls !== "on") return;
         (m.projects || []).forEach(function(p) {
           var key = (p.name + "\u0000" + (p.parent || "")).toLowerCase();
-          if (seen[key]) return;
-          seen[key] = true;
-          out.push({ value: m.agentId + "|" + p.projectId, agentId: m.agentId, projectId: p.projectId, label: p.name + (p.parent ? " (" + p.parent + ")" : "") });
+          var c = { value: "p|" + key, agentId: m.agentId, projectId: p.projectId, at: m.updatedAtMs || 0, label: p.name + (p.parent ? " (" + p.parent + ")" : "") };
+          if (seen[key]) { if (c.at > seen[key].at) { seen[key].agentId = c.agentId; seen[key].projectId = c.projectId; seen[key].at = c.at; } return; }
+          seen[key] = c;
+          out.push(c);
         });
       });
       return out;
@@ -79,9 +84,9 @@ export const CODE_LIST_JS = String.raw`
     function syncNewForm() {
       var c = newChoice(), cloud = !!c && c.value === "cloud";
       document.getElementById("cnRepoRow").hidden = !cloud;
-      document.getElementById("cnRepo").required = cloud;
+      document.getElementById("cnRepo").required = false;
       document.getElementById("cnBranchRow").hidden = !cloud;
-      document.getElementById("cnWhere").textContent = cloud ? "Starts from a fresh checkout. Changes go to an edgecoder/cloud/… branch you can pull." : "Everything it changes stays in that project.";
+      document.getElementById("cnWhere").textContent = cloud ? "Runs in the cloud. With a repository, its changes go to an edgecoder/cloud/… branch you can pull." : "Runs on a connected desktop app that has this project. Everything it changes stays there.";
     }
     /* New session: a GitHub repository or a trusted project, and a mode (Auto and Full access are switched on in the session). */
     function openNew() {
@@ -100,8 +105,9 @@ export const CODE_LIST_JS = String.raw`
       var choice = newChoice();
       if (!choice) return;
       var cloudNew = choice.value === "cloud";
-      var args = cloudNew ? { repo: f.repo.value.trim(), mode: f.mode.value } : { projectId: choice.projectId, mode: f.mode.value };
-      if (cloudNew && f.branch.value.trim()) args.branch = f.branch.value.trim();
+      var args = cloudNew ? { mode: f.mode.value } : { projectId: choice.projectId, mode: f.mode.value };
+      if (cloudNew && f.repo.value.trim()) args.repo = f.repo.value.trim();
+      if (cloudNew && args.repo && f.branch.value.trim()) args.branch = f.branch.value.trim();
       var title = f.title.value.trim();
       if (title) args.title = title.slice(0, 120);
       btn.disabled = true;

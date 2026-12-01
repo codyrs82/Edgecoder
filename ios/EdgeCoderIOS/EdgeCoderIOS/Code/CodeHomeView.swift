@@ -372,8 +372,8 @@ struct NewCodeSessionSheet: View {
     let onCreated: (String, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var agentId = ""
-    @State private var projectId = ""
+    /// The project picked (CodeRouting.ProjectChoice.key); "" for none: the cloud.
+    @State private var projectKey = ""
     @State private var mode: CodeMode = .ask
     @State private var title = ""
     @State private var text = ""
@@ -382,7 +382,6 @@ struct NewCodeSessionSheet: View {
     /// Created but its first message didn't go through: Start again only resends the message.
     @State private var created: (agentId: String, sessionId: String)?
     // In the cloud: a GitHub repository and branch (CodeCloud.swift).
-    @State private var inCloud = false
     @State private var repos: [CodeCloud.Repo]?
     @State private var reposError: String?
     @State private var repo = ""
@@ -391,10 +390,12 @@ struct NewCodeSessionSheet: View {
     @State private var defaultBranch: String?
     @State private var branch = ""
 
-    /// Your computers that take a session from the phone (the Cloud machine is offered separately).
-    private var machines: [CodeMachine] { store.machines.filter { $0.canDrive && !$0.isCloud } }
+    /// Nobody picks a computer (owner, 2026-12-01): the project decides (CodeRouting). No project runs
+    /// in the cloud; a project runs on a connected desktop app that has it.
     private var cloud: CodeMachine? { store.machines.first(where: \.isCloud) }
-    private var machine: CodeMachine? { machines.first { $0.agentId == agentId } }
+    private var projects: [CodeRouting.ProjectChoice] { CodeRouting.projectChoices(store.machines) }
+    private var decision: CodeRouting.Decision { CodeRouting.pick(machines: store.machines, projectKey: projectKey, hasCloud: cloud != nil) }
+    private var inCloud: Bool { decision == .cloud }
     /// The repository the cloud session starts from: the one typed wins over the list.
     private var chosenRepo: String? { CodeCloud.normalizeRepo(typedRepo) ?? (repo.isEmpty ? nil : repo) }
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -402,53 +403,37 @@ struct NewCodeSessionSheet: View {
     /// an empty project in the cloud. Only a typed repository that isn't owner/repo holds it back.
     private var canStart: Bool {
         if working || !hasText { return false }
-        if inCloud { return typedRepo.trimmingCharacters(in: .whitespaces).isEmpty || chosenRepo != nil }
-        return machine != nil && (projectId.isEmpty || machine?.project(projectId) != nil)
+        switch decision {
+        case .cloud: return typedRepo.trimmingCharacters(in: .whitespaces).isEmpty || chosenRepo != nil
+        case .desktop: return true
+        case .none: return false
+        }
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if machines.isEmpty && cloud == nil {
+                if projects.isEmpty && decision == .none {
                     Section {
-                        Text("None of your computers can take a session from the phone right now. \(CodeMachineCopy.turnOnHint)")
+                        Text("Sessions can't start here right now. \(CodeMachineCopy.turnOnHint)")
                             .foregroundColor(Theme.textSecondary)
                     }
                 } else {
-                    if cloud != nil && !machines.isEmpty {
+                    if !projects.isEmpty || !inCloud {
                         Section {
-                            Picker("Runs on", selection: $inCloud) {
-                                Text("A computer").tag(false)
-                                Text("The cloud").tag(true)
+                            Picker("Project", selection: $projectKey) {
+                                Text(cloud != nil ? "None (in the cloud)" : "None (new folder)").tag("")
+                                ForEach(projects) { p in Text(p.label).tag(p.key) }
                             }
-                            .pickerStyle(.segmented)
-                            .accessibilityIdentifier("codeNewWhere")
+                            .accessibilityIdentifier("codeNewProject")
                         } header: {
-                            Text("Runs on")
+                            Text("Project (optional)")
+                        } footer: {
+                            Text(CodeRouting.note(decision))
                         }
                     }
                     if inCloud {
                         cloudSections
-                    } else {
-                        Section {
-                            if machines.count > 1 {
-                                Picker("Computer", selection: $agentId) {
-                                    ForEach(machines) { Text($0.name).tag($0.agentId) }
-                                }
-                            }
-                            Picker("Project", selection: $projectId) {
-                                Text("None (new scratch folder)").tag("")
-                                ForEach(machine?.projects ?? []) { p in
-                                    Text(p.parent.isEmpty ? p.name : "\(p.name) (\(p.parent))").tag(p.projectId)
-                                }
-                            }
-                        } header: {
-                            Text("Where")
-                        } footer: {
-                            if projectId.isEmpty {
-                                Text("Starts now in a new folder on this computer. You can move it to a project later on the Mac.")
-                            }
-                        }
                     }
                     Section {
                         Picker("Mode", selection: $mode) {
@@ -458,7 +443,7 @@ struct NewCodeSessionSheet: View {
                     } header: {
                         Text("Mode")
                     } footer: {
-                        Text(inCloud ? mode.explanation : mode.explanation + " Auto and Full access can be turned on from the session once it starts, on an up-to-date Mac.")
+                        Text(inCloud ? mode.explanation : mode.explanation + " Auto and Full access can be turned on from the session once it starts, on an up-to-date desktop app.")
                     }
                     Section("First message") {
                         TextField("What should it do?", text: $text, axis: .vertical)
@@ -486,9 +471,6 @@ struct NewCodeSessionSheet: View {
                 }
             }
             .onAppear(perform: pickDefaults)
-            .onChange(of: agentId) { _, _ in
-                if machine?.project(projectId) == nil { projectId = "" }
-            }
             .onChange(of: inCloud) { _, cloud in
                 error = nil
                 if cloud { Task { await loadRepos() } }
@@ -543,18 +525,15 @@ struct NewCodeSessionSheet: View {
             Text("Repository (optional)")
         } footer: {
             Text(chosenRepo == nil
-                ? "Runs on EdgeCoder's servers in an empty project, no Mac needed. Choose a repo to push from the session later."
-                : "Runs on EdgeCoder's servers on a fresh checkout, no Mac needed. Its changes go to an edgecoder/cloud/… branch you can pull.")
+                ? "Runs in the cloud in an empty project. Choose a repo to push from the session later."
+                : "Runs in the cloud on a fresh checkout. Its changes go to an edgecoder/cloud/… branch you can pull.")
         }
     }
 
     private func pickDefaults() {
-        guard agentId.isEmpty else { return }
-        agentId = machines.first { $0.agentId == preferredAgent }?.agentId ?? machines.first?.agentId ?? ""
-        // Start now, no project, unless the sheet was opened from a project's own New session.
-        projectId = machine?.project(preferredProject ?? "")?.projectId ?? ""
-        // The Cloud machine was on screen, or there's no computer to pick.
-        if cloud != nil && (preferredAgent == CodeCloud.agentId || machines.isEmpty) { inCloud = true }
+        // No project (the cloud), unless the sheet was opened from a project's own New session.
+        guard projectKey.isEmpty, preferredAgent != CodeCloud.agentId else { return }
+        projectKey = CodeRouting.choiceKey(machines: store.machines, agentId: preferredAgent, projectId: preferredProject) ?? ""
     }
 
     private func loadRepos() async {
@@ -580,7 +559,12 @@ struct NewCodeSessionSheet: View {
     }
 
     private func start() async {
-        if inCloud { return await startInCloud() }
+        let agentId: String, projectId: String
+        switch decision {
+        case .cloud: return await startInCloud()
+        case .none: return
+        case .desktop(let a, let p): (agentId, projectId) = (a, p)
+        }
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         working = true
         error = nil

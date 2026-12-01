@@ -22,6 +22,8 @@ const coord = {
   connected: new Set<string>(["mac-1", "mac-2"]),
   bots: new Map<string, any[]>(),
   results: new Map<string, any>(),
+  /** Each machine's last report (default: now). */
+  reported: new Map<string, number>(),
 };
 
 function bot(id: string, name: string, extra: Record<string, unknown> = {}) {
@@ -45,7 +47,7 @@ function fakeCoordinator(): Server {
           machines: ["mac-1", "mac-2"].map((agentId) => ({
             agentId,
             connected: coord.connected.has(agentId),
-            reportedAtMs: NOW,
+            reportedAtMs: coord.reported.get(agentId) ?? NOW,
             lastSeenMs: NOW,
             snapshot: { v: 1, machineName: agentId === "mac-1" ? "MAW-MB-02" : "MAW-MB-03", controls: "on", ...(coord.canCreate.has(agentId) ? { features: ["create"] } : {}), generatedAtMs: NOW, bots: coord.bots.get(agentId) ?? [] },
           })),
@@ -128,6 +130,7 @@ beforeEach(() => {
   coord.bots.clear();
   coord.canCreate = new Set(["mac-1"]);
   coord.connected = new Set(["mac-1", "mac-2"]);
+  coord.reported.clear();
 });
 
 describe("POST /portal/api/bots/new", () => {
@@ -215,6 +218,57 @@ describe("POST /portal/api/bots/new", () => {
   });
 });
 
+describe("no computer to pick (owner, 2026-12-01)", () => {
+  async function withCloud() {
+    const a = Fastify();
+    const made: Array<{ userId: string; requestId: string; bot: unknown }> = [];
+    const cloud = {
+      githubEnabled: true,
+      list: async () => [],
+      create: async (userId: string, requestId: string, bot: unknown) => {
+        made.push({ userId, requestId, bot });
+        return { status: 200, body: { ok: true, botId: "cbot_1", agentId: "cloud", state: "created" } };
+      },
+    };
+    registerBotRoutes(a, {
+      PORTAL_SERVICE_TOKEN: SERVICE,
+      EXTERNAL_HTTP_TIMEOUT_MS: 3000,
+      discoverCoordinatorUrlsForPortal: async () => [`http://127.0.0.1:${(server.address() as AddressInfo).port}`],
+      getCurrentUser: async () => ({ userId: "u1" }),
+      pendingSweepMs: 0,
+      cloud: cloud as never,
+      store: { ...memoryStore(), listNodesByOwner: async () => [{ nodeId: "mac-1", nodeKind: "agent" }, { nodeId: "mac-2", nodeKind: "agent" }] },
+    });
+    await a.ready();
+    return { a, made };
+  }
+
+  it("a new bit with no machine named is made in the cloud, even with desktops online", async () => {
+    coord.canCreate = new Set(["mac-1", "mac-2"]);
+    const { a, made } = await withCloud();
+    const cloudSpec = { name: "Ada", role: "", instructions: "Watch CI", web: true, compute: "auto" };
+    for (const payload of [{ requestId: "req-40000000", bot: cloudSpec }, { requestId: "req-40000001", agentId: null, bot: cloudSpec }]) {
+      const r = await a.inject({ method: "POST", url: "/portal/api/bots/new", payload });
+      expect(r.json()).toMatchObject({ agentId: "cloud", state: "created" });
+    }
+    expect(made.map((m) => m.requestId)).toEqual(["req-40000000", "req-40000001"]);
+    expect(sent).toEqual([]);
+    await a.close();
+  });
+
+  it("a spec only a desktop understands goes to the most recently active desktop that can make it", async () => {
+    coord.canCreate = new Set(["mac-1", "mac-2"]);
+    coord.reported.set("mac-1", NOW - 90_000);
+    coord.reported.set("mac-2", NOW - 1_000);
+    const { a, made } = await withCloud();
+    const r = await a.inject({ method: "POST", url: "/portal/api/bots/new", payload: { requestId: "req-40000002", bot: spec } });
+    expect(r.json()).toMatchObject({ state: "sent" });
+    expect(made).toEqual([]);
+    expect(sent.map((x) => x.agentId)).toEqual(["mac-2"]);
+    await a.close();
+  });
+});
+
 describe("the sweep sends pending bots with nobody on the page", () => {
   it("retries every pendingSweepMs", async () => {
     const a = Fastify();
@@ -240,7 +294,7 @@ describe("the sweep sends pending bots with nobody on the page", () => {
 });
 
 describe("the page", () => {
-  it("has New bot with the desktop form's fields, Runs on, and pending cards; its scripts parse", async () => {
+  it("has New bot with the desktop form's fields, no computer to pick, and pending cards; its scripts parse", async () => {
     const a = Fastify();
     registerPortalPages(a);
     const html = (await a.inject({ url: "/portal/bots" })).body;
@@ -259,8 +313,11 @@ describe("the page", () => {
     expect(html).toMatch(/<label class="trig"><input type="checkbox" name="trigIssue" \/>Issue labeled<input name="trigIssueLabel"/);
     expect(html).toContain(".bot-edit .trig { flex-direction:row;");
     expect(html).toContain("text-transform:none");
-    // Machines, not Macs or computers.
-    expect(html).toContain("The first of my machines that comes online");
+    // No computer to pick (owner, 2026-12-01): the cloud, using a connected desktop when needed.
+    expect(html).toContain('<input type="hidden" name="agentId" id="bnTarget" />');
+    expect(html).not.toContain("The first of my machines that comes online");
+    expect(html).not.toMatch(/>Runs on</);
+    expect(html).toContain("Runs in the cloud. Uses a connected desktop app when it needs one.");
     expect(html).toContain("Cloned on the machine that runs the bit, once its folder is set.");
     expect(html).toContain("Auto (confirm on the machine)");
     const dialog = html.slice(html.indexOf('id="bnDialog"'), html.indexOf("</dialog>", html.indexOf('id="bnDialog"')));
