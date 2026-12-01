@@ -29,7 +29,6 @@ import {
   acquireLease,
   emptyAccountState,
   failoverBlock,
-  failoverDue,
   githubRepoOf,
   leaseKey,
   leaseLive,
@@ -42,6 +41,7 @@ import {
   type Lease,
   type RunnerStatus,
 } from "./logic.js";
+import { boundTurn, type TurnDecision } from "../run-routing.js";
 
 export const FAILOVER_KEY_PREFIX = CLOUD_FAILOVER_KEY_PREFIX;
 /** The Mac app understands cloud_handback (its snapshot's features). */
@@ -259,12 +259,22 @@ export class CloudFailover {
   }
 
   /**
+   * A bit's next turn by the one routing rule (run-routing.ts boundTurn): its desktop while it's
+   * connected; else the cloud once the failover grace says so (a waiting message: the message grace;
+   * a scheduled run: the full grace); else wait. The bot relay asks this too (routes/bots.ts).
+   */
+  turnFor(m: Pick<FailoverMachine, "agentId" | "online" | "reportedAtMs">, o: { nowMs?: number; pendingMessage?: boolean; nextDueMs?: number | null } = {}): TurnDecision {
+    return boundTurn({ agentId: m.agentId, online: m.online, lastHeardMs: m.reportedAtMs, nowMs: o.nowMs ?? this.now(), graceMs: this.d.config.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: o.pendingMessage ?? true, nextDueMs: o.nextDueMs ?? null });
+  }
+
+  /**
    * A message from the web or the phone while the Mac is away: kept with the shadow and run in the
    * cloud now (past the grace period) or when the grace period ends. null: not for the cloud (the
    * Mac is online, or this bit can't fail over); the caller sends it to the Mac as before.
    */
   async message(userId: string, m: FailoverMachine, bot: RemoteBotSummary, content: string): Promise<Answer | null> {
-    if (!this.enabled || m.online) return null;
+    if (!this.enabled) return null;
+    if (this.turnFor(m).where === "desktop") return null;
     const view = await this.load(userId, { register: true });
     const runner = this.statusFor(view, m, bot);
     if (!runner.canMessage) return null;
@@ -275,7 +285,7 @@ export class CloudFailover {
     if (this.sent.size > 10_000) this.sent.delete(this.sent.keys().next().value!);
     const shadow = await this.ensureShadow(view, m, bot, null);
     const msg = await this.d.cloudStore.addMessage({ botId: shadow.id, userId, role: "user", content, runId: null, meta: { via: "web" }, createdAtMs: nowMs });
-    if (failoverDue({ nowMs, lastHeardMs: m.reportedAtMs, graceMs: this.d.config.graceMs, messageGraceMs: this.messageGraceMs, pendingMessage: true })) {
+    if (this.turnFor(m, { nowMs }).where === "cloud") {
       await this.takeOver(userId, m, bot, "message").catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_failover_takeover_failed"));
     }
     const data = { queued: true, messageId: msg.id, cloud: true };
@@ -457,7 +467,7 @@ export class CloudFailover {
         const key = leaseKey(m.agentId, bot.id);
         seen.add(key);
         const lease = view.state.leases[key];
-        if (m.online) {
+        if (this.turnFor(m, { nowMs, pendingMessage: false }).where === "desktop") {
           if (lease) await this.handBack(view, mb, bot, lease);
           continue;
         }
@@ -481,7 +491,7 @@ export class CloudFailover {
           continue;
         }
         const nextDueMs = lease ? lease.nextDueMs : (bot.nextRun?.atMs ?? null);
-        if (failoverDue({ nowMs, lastHeardMs: m.reportedAtMs, graceMs: this.d.config.graceMs, messageGraceMs: this.messageGraceMs, nextDueMs, pendingMessage: pending })) {
+        if (this.turnFor(m, { nowMs, pendingMessage: pending, nextDueMs }).where === "cloud") {
           await this.takeOver(userId, m, bot, pending ? "message" : "schedule", view).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_failover_takeover_failed"));
         }
       }

@@ -30,6 +30,7 @@ import { githubHttp, type GithubHttp } from "../cloud-bots/github.js";
 import { sessionRunnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import type { CodeFailover, CodeMachineLike } from "../cloud-workspaces/code-failover.js";
 import { CLOUD_SESSIONS_AGENT_ID } from "../cloud-workspaces/logic.js";
+import type { LocalSteps } from "../cloud-bots/local-steps.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -39,6 +40,8 @@ export interface CodeRoutesDeps {
   store: { listNodesByOwner(userId: string): Promise<Array<{ nodeId: string; nodeKind: string }>> } | null | undefined;
   /** Code sessions in a cloud workspace while their Mac is away (docs/cloud-workspaces.md, Phase 2). */
   codeFailover?: CodeFailover | null;
+  /** Cloud bits' steps on a connected desktop (cloud-bots/local-steps.ts): sent as run_step over this relay. */
+  localSteps?: LocalSteps | null;
   /** The account's GitHub access token (its GitHub connection), for the New session repository pickers. */
   githubToken?: (userId: string) => Promise<string | null>;
   /** Tests: GitHub's API without the network. */
@@ -245,6 +248,26 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // Offline wherever we could ask; unreachable only when no coordinator answered at all.
     return unreachable && !notConnected ? { status: 502, body: { error: "coordinator_unreachable" } } : { status: 409, body: { error: "agent_not_connected" } };
   }
+  /** A command's state from the coordinator that has it (each answers only the account that sent it); null: unknown. */
+  async function commandState(userId: string, commandId: string): Promise<{ status: "pending" | "done" | "failed" | "expired"; result?: unknown; error?: string; message?: string } | null> {
+    for (const base of await coordinators()) {
+      try {
+        const r = await postJson(`${base}/agent-control/code-commands/${encodeURIComponent(commandId)}`, { accountId: `acct-${userId}` });
+        if (r.status !== 200 || !r.body || typeof r.body.status !== "string") continue;
+        const status = COMMAND_STATUS[r.body.status] ?? "failed";
+        const result = r.body.result;
+        return {
+          status,
+          ...(result?.data !== undefined ? { result: result.data } : {}),
+          ...(status === "failed" ? { error: str(result?.error, 80) || "failed" } : {}),
+          ...(status === "failed" && typeof result?.message === "string" ? { message: result.message.slice(0, 300) } : {}),
+        };
+      } catch {
+        /* try the next coordinator */
+      }
+    }
+    return null;
+  }
   // The failover's view of the account's machines (its sweep).
   deps.codeFailover?.attach({
     machinesFor: async (userId) => {
@@ -252,6 +275,19 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       const known = await coordinatorView(`acct-${userId}`, agentIds);
       return agentIds.map((id) => codeMachineView(id, known.get(id)));
     },
+  });
+  // Cloud bits' steps that need a computer (local-steps.ts): the account's desktops, run_step, its result.
+  deps.localSteps?.attach({
+    devices: async (userId) => {
+      const agentIds = await agentNodes(userId);
+      const known = await coordinatorView(`acct-${userId}`, agentIds);
+      return agentIds.map((id) => codeMachineView(id, known.get(id)));
+    },
+    send: async (userId, agentId, args) => {
+      if (!(await agentNodes(userId)).includes(agentId)) return { status: 403, body: { error: "not_your_machine" } };
+      return sendCommand(agentId, { accountId: `acct-${userId}`, action: "run_step", args });
+    },
+    state: (userId, commandId) => commandState(userId, commandId),
   });
   const noStore = (reply: FastifyReply) => reply.header("cache-control", "no-store");
   async function signedIn(req: unknown, reply: FastifyReply): Promise<string | null> {
@@ -411,7 +447,8 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const { action, args: nested, ...flat } = raw;
     // { action, ...args } (the contract); { action, args: {...} } is taken too.
     const args = nested && typeof nested === "object" && !Array.isArray(nested) && !Object.keys(flat).length ? { ...(nested as Record<string, unknown>) } : nested === undefined ? flat : null;
-    if (!args || !z.enum(CODE_CONTROL_ACTIONS).safeParse(action).success) return reply.code(400).send({ error: "bad_request" });
+    // run_step comes only from the cloud runner (local-steps.ts), never from a client.
+    if (!args || action === "run_step" || !z.enum(CODE_CONTROL_ACTIONS).safeParse(action).success) return reply.code(400).send({ error: "bad_request" });
     for (const k of ACCOUNT_FIELDS) delete args[k];
     const parsed = codeControlRequestSchema.safeParse({ action, args });
     if (!parsed.success) return reply.code(400).send({ error: "bad_request", message: parsed.error.issues[0] ? `${parsed.error.issues[0].path.join(".")}: ${parsed.error.issues[0].message}`.slice(0, 300) : undefined });
@@ -489,23 +526,7 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
         .catch(() => null);
       if (r) return reply.code(r.status).send(r.body);
     }
-    for (const base of await coordinators()) {
-      try {
-        // The coordinator answers only the account that sent it; anyone else's id is unknown there.
-        const r = await postJson(`${base}/agent-control/code-commands/${encodeURIComponent(p.data.commandId)}`, { accountId: `acct-${userId}` });
-        if (r.status !== 200 || !r.body || typeof r.body.status !== "string") continue;
-        const status = COMMAND_STATUS[r.body.status] ?? "failed";
-        const result = r.body.result;
-        return reply.send({
-          status,
-          ...(result?.data !== undefined ? { result: result.data } : {}),
-          ...(status === "failed" ? { error: str(result?.error, 80) || "failed" } : {}),
-          ...(status === "failed" && typeof result?.message === "string" ? { message: result.message.slice(0, 300) } : {}),
-        });
-      } catch {
-        /* try the next coordinator */
-      }
-    }
-    return reply.code(404).send({ error: "unknown_command" });
+    const state = await commandState(userId, p.data.commandId);
+    return state ? reply.send(state) : reply.code(404).send({ error: "unknown_command" });
   });
 }

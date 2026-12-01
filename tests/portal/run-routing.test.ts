@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { pickRunner, ranNote, routeTurn, type RunDevice } from "../../src/portal/run-routing.js";
-import { DEFAULT_GRACE_MS, DEFAULT_MESSAGE_GRACE_MS } from "../../src/portal/cloud-failover/logic.js";
+import { boundTurn, pickRunner, ranNote, routeTurn, type RunDevice } from "../../src/portal/run-routing.js";
+import { DEFAULT_GRACE_MS, DEFAULT_MESSAGE_GRACE_MS, failoverDue } from "../../src/portal/cloud-failover/logic.js";
 
 /*
  * Where a bit's or session's work runs (owner, 2026-12-01): nobody picks a computer. The cloud by
@@ -69,5 +70,45 @@ describe("ranNote", () => {
     expect(ranNote({ where: "desktop" })).toBe("Ran on Desktop");
     expect(ranNote({ where: "cloud" })).toBe("Ran in the cloud");
     expect(ranNote({ where: "none" })).toBe("");
+  });
+});
+
+describe("boundTurn: the one rule the live services and relays use", () => {
+  const base = { agentId: "mac-a", nowMs: NOW, graceMs: DEFAULT_GRACE_MS, messageGraceMs: DEFAULT_MESSAGE_GRACE_MS };
+  it("the desktop while it's connected, whatever is waiting", () => {
+    expect(boundTurn({ ...base, online: true, lastHeardMs: NOW - 3_600_000, pendingMessage: true })).toEqual({ where: "desktop", agentId: "mac-a" });
+  });
+  it("away: a waiting message after the message grace, a due schedule after the full grace (failoverDue's timings)", () => {
+    const away = (ms: number) => ({ ...base, online: false, lastHeardMs: NOW - ms });
+    expect(boundTurn({ ...away(DEFAULT_MESSAGE_GRACE_MS - 1), pendingMessage: true }).where).toBe("wait");
+    expect(boundTurn({ ...away(DEFAULT_MESSAGE_GRACE_MS), pendingMessage: true }).where).toBe("cloud");
+    expect(boundTurn({ ...away(DEFAULT_GRACE_MS - 1), pendingMessage: false, nextDueMs: NOW - 1 }).where).toBe("wait");
+    expect(boundTurn({ ...away(DEFAULT_GRACE_MS), pendingMessage: false, nextDueMs: NOW - 1 }).where).toBe("cloud");
+    expect(boundTurn({ ...away(DEFAULT_GRACE_MS), pendingMessage: false, nextDueMs: NOW + 60_000 }).where).toBe("wait");
+    // A server without the cloud waits for the desktop.
+    expect(boundTurn({ ...away(DEFAULT_GRACE_MS), pendingMessage: true, cloudAvailable: false }).where).toBe("wait");
+  });
+  it("matches failoverDue for every case the services ask about", () => {
+    for (const ago of [0, 60_000, DEFAULT_MESSAGE_GRACE_MS, 5 * 60_000, DEFAULT_GRACE_MS, 3_600_000]) {
+      for (const pendingMessage of [true, false]) {
+        for (const nextDueMs of [null, NOW - 1, NOW + 1]) {
+          const i = { nowMs: NOW, lastHeardMs: NOW - ago, graceMs: DEFAULT_GRACE_MS, messageGraceMs: DEFAULT_MESSAGE_GRACE_MS, pendingMessage, nextDueMs };
+          expect(boundTurn({ ...i, agentId: "mac-a", online: false }).where).toBe(failoverDue(i) ? "cloud" : "wait");
+        }
+      }
+    }
+  });
+  it("is the only place the failover services, the relays and the cloud steps decide (no copies of the rule)", () => {
+    const files = ["src/portal/cloud-failover/service.ts", "src/portal/cloud-workspaces/code-failover.ts", "src/portal/routes/bots.ts", "src/portal/routes/code.ts", "src/portal/cloud-bots/local-steps.ts"];
+    const src = Object.fromEntries(files.map((f) => [f, readFileSync(f, "utf8")]));
+    for (const f of files) expect(src[f], f).not.toMatch(/\bfailoverDue\(/);
+    expect(src["src/portal/cloud-failover/service.ts"]).toMatch(/boundTurn\(/);
+    expect(src["src/portal/cloud-workspaces/code-failover.ts"]).toMatch(/boundTurn\(/);
+    expect(src["src/portal/routes/bots.ts"]).toMatch(/failover\.turnFor\(/);
+    expect(src["src/portal/cloud-bots/local-steps.ts"]).toMatch(/pickRunner\(/);
+    // No "is the Mac online" branch of their own in the failover services or the bot relay.
+    expect(src["src/portal/cloud-failover/service.ts"]).not.toMatch(/if \(m\.online\)|\|\| m\.online\)/);
+    expect(src["src/portal/cloud-workspaces/code-failover.ts"]).not.toMatch(/if \(m\.online\)|\|\| m\.online\b/);
+    expect(src["src/portal/routes/bots.ts"]).not.toMatch(/!m\.machine\.online/);
   });
 });

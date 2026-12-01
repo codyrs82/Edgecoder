@@ -8,6 +8,8 @@
   import { open as openUrl } from "@tauri-apps/plugin-shell";
   import { Cloud, GitBranch, Square } from "@lucide/svelte";
   import MarkdownRenderer from "./MarkdownRenderer.svelte";
+  import RanNote from "./RanNote.svelte";
+  import { codeReplyWhere } from "../lib/ran-note";
   import BackgroundTasks from "./BackgroundTasks.svelte";
   import { emptyTasks } from "../lib/background-tasks";
   import { chooseCloudSessionRepo, cloudSessionCommand, getCloudSnapshot, pullCodeCloudBranch } from "../lib/api";
@@ -232,6 +234,7 @@
             </ul>
           {/if}
           <MarkdownRenderer source={m.content} />
+          {#if m.role === "assistant"}<RanNote where={codeReplyWhere(m, true)} />{/if}
         </article>
       {/if}
     {/each}

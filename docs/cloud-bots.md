@@ -115,8 +115,21 @@ request #12 opened by …"), which the model sees as a turn marked `[Event]`.
   - `github_comment`;
   - `github_open_pull_request`: a new branch `edgecoder/<name>` from the default branch, at most 10
     files and 200 KB written through the contents API, then a pull request.
-- Nothing else. There is no shell, no file system, and no network access beyond the web tools and
-  api.github.com.
+- **A connected desktop** (`computer_read_file`, `computer_list_directory`, `computer_search_files`,
+  `computer_git_status`, `computer_git_diff`, `computer_git_log`, `computer_write_file`,
+  `computer_edit_file`, `computer_run_shell`; `src/portal/cloud-bots/local-steps.ts`): a step that
+  needs the user's files or local tools. It names a project (folder name or owner/repo; default: the
+  bit's repository). `pickRunner` (`src/portal/run-routing.ts`) picks a connected desktop app or
+  terminal with Code from your phone on (not View only) that has that project, the most recently
+  active first, and the step goes over the code relay as `run_step`. The desktop runs it only in that
+  trusted project, under its own mode for the project and the remote rules
+  (`src/apps/ide/code-remote-step.ts`): only read-only commands run, edits follow the mode, anything
+  outside the project is refused, and a step the mode would ask about is not run (the bit is told to
+  ask its owner). The desktop stops a step at 60 s; the run waits at most 90 s. After a web page was
+  read in the run, the writing steps are refused. No such desktop: the step fails with a short
+  message and the run goes on. Steps cost no cSats. Not offered to failover shadows.
+- Nothing else. There is no shell or file system of its own, and no network access beyond the web
+  tools and api.github.com.
 
 GitHub triggers poll every `CLOUD_BOTS_GITHUB_POLL_MS` (3 minutes):
 

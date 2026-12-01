@@ -383,8 +383,10 @@ struct CodeMessage: Decodable, Identifiable, Equatable {
     /// Where the final answer starts in `content` (UTF-16 offset, newer Macs); the text before it is
     /// the model's notes between tool calls.
     let answerAt: Int?
+    /// "cloud": the cloud ran this turn (the portal's cloud-served messages); nil: the desktop.
+    let ranIn: String?
 
-    enum CodingKeys: String, CodingKey { case id, role, content, at, by, turnId, changedFiles, undone, plan, steps, answerAt }
+    enum CodingKeys: String, CodingKey { case id, role, content, at, by, turnId, changedFiles, undone, plan, steps, answerAt, ranIn }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, UUID().uuidString)
@@ -398,6 +400,7 @@ struct CodeMessage: Decodable, Identifiable, Equatable {
         plan = c.lenient(.plan, false)
         steps = c.lenientList(.steps)
         answerAt = c.lenient(.answerAt)
+        ranIn = c.lenient(.ranIn)
     }
 
     /// The notes folded with the steps, and the final answer.
@@ -1030,5 +1033,23 @@ enum CodeRouting {
         case .desktop: return "Runs on a connected desktop app."
         case .none: return "Open EdgeCoder on a desktop to start a session here."
         }
+    }
+}
+
+/// The one neutral note under each reply about where it ran (the portal's run-routing.ts ranNote):
+/// "Ran on Desktop" or "Ran in the cloud", never a machine's name.
+enum RanNote {
+    static let desktop = "Ran on Desktop"
+    static let cloud = "Ran in the cloud"
+
+    /// A bit's reply: a cloud bit's, or a desktop bit's reply the cloud wrote while its desktop was away (`cloud-…` ids).
+    static func forBitReply(agentId: String, messageId: String) -> String {
+        agentId == BotTarget.cloudId || messageId.hasPrefix("cloud-") ? cloud : desktop
+    }
+
+    /// A Code session's reply: a session in the cloud, or a turn the cloud ran (`ranIn: "cloud"`, `cloud-…` ids).
+    static func forCodeReply(agentId: String, machineIsCloud: Bool, message: CodeMessage) -> String {
+        if agentId == CodeCloud.agentId || machineIsCloud { return cloud }
+        return message.ranIn == "cloud" || message.id.hasPrefix("cloud-") ? cloud : desktop
     }
 }

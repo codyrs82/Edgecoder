@@ -48,6 +48,12 @@ export const CODE_COMMON_JS = String.raw`
     /* Sessions started in the cloud are listed under this "machine" (they belong to no Mac). */
     var CLOUD_SESSIONS_AGENT = "cloud-workspaces";
     function isCloudSessions(m) { return !!m && m.agentId === CLOUD_SESSIONS_AGENT; }
+    /* Where a session's reply ran, as one neutral note (src/portal/run-routing.ts ranNote; never a machine's name). */
+    function codeRanNote(m, machine, session) {
+      if (!m || m.role !== "assistant") return "";
+      var cloud = isCloudSessions(machine) || (machine && machine.hosting === "cloud") || (session && session.cloud === true) || m.ranIn === "cloud";
+      return cloud ? "Ran in the cloud" : "Ran on Desktop";
+    }
     /* A new cloud session from a GitHub repository: { sessionId } (routes/code.ts). */
     function codeCloudCreate(args) { return codeFetch("/portal/api/code/cloud/sessions", args); }
 

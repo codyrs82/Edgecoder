@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bitReplyWhere } from "../lib/ran-note";
   import { untrack } from "svelte";
   import { Tabs } from "bits-ui";
   import ChatMessage from "../components/ChatMessage.svelte";
@@ -515,6 +516,7 @@
                 turnId={turn.turnId}
                 changedFiles={turn.changedFiles}
                 usage={run ? { cSats: run.cSats, where: run.where, ...(turn.usage?.calls ? { calls: turn.usage.calls } : {}) } : turn.usage}
+                ranWhere={bitReplyWhere(m)}
                 web={turn.web}
                 activity={turn.activity}
                 onToolApproval={approve}

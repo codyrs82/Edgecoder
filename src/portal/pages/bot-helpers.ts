@@ -130,6 +130,19 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
       var t = m && m.role === "assistant" ? botServedText(m.served, true) : "";
       return t ? '<div class="msg-served" title="Where this reply ran">' + (iconHtml || "") + escapeHtml(t) + "</div>" : "";
     }
+    /**
+     * Where a bit's reply ran, as one neutral note (src/portal/run-routing.ts ranNote; never a machine's
+     * name): a cloud bit's replies and a desktop bit's cloud failover replies ("cloud-" ids) ran in the
+     * cloud, the rest on its desktop.
+     */
+    function botRanNote(m, cloudBit) {
+      if (!m || m.role !== "assistant") return "";
+      return cloudBit || m.ranIn === "cloud" || String(m.id || "").indexOf("cloud-") === 0 ? "Ran in the cloud" : "Ran on Desktop";
+    }
+    function botRanHtml(m, cloudBit) {
+      var t = botRanNote(m, cloudBit);
+      return t ? '<div class="msg-served msg-ran">' + escapeHtml(t) + "</div>" : "";
+    }
     /** A run's "Ran on": the actual model and machine when the Mac sent them, else its route ("Network · best fit"). */
     function botRanOn(r) { return botServedText(r && r.served, false) || (r && r.where) || ""; }
     /** The avatar: initial, shape, status dot. The colour is painted by paintBotAvatars (CSSOM). */

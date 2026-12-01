@@ -575,7 +575,8 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
     if (failover?.enabled && parsed.data.action === "message") {
       const m = (await machinesFor(user.userId)).find((x) => x.machine.agentId === p.data.agentId);
       const bot = m?.bots.find((b) => b.id === p.data.botId);
-      if (m && bot && !m.machine.online) {
+      // The one routing rule (run-routing.ts): not to the desktop while it's away; the failover service decides wait or cloud.
+      if (m && bot && failover.turnFor(m.machine).where !== "desktop") {
         const a = await failover.message(user.userId, m.machine, bot, parsed.data.args.content).catch(() => null);
         if (a) return reply.code(a.status).send(a.body);
       }

@@ -35,6 +35,8 @@ export interface MachineRoutesDeps {
   failover?: import("../cloud-failover/service.js").CloudFailover | null;
   /** Code sessions in a cloud workspace while their Mac is away (cloud-workspaces/code-failover.ts). */
   codeFailover?: import("../cloud-workspaces/code-failover.js").CodeFailover | null;
+  /** Cloud bits' steps on a connected desktop (cloud-bots/local-steps.ts): the code relay is attached to it. */
+  localSteps?: import("../cloud-bots/local-steps.js").LocalSteps | null;
   /** The account's GitHub token, for the cloud New session pickers (routes/code.ts). */
   githubToken?: (userId: string) => Promise<string | null>;
   /** The newest agent release version (agent-release.ts), or null when unknown. */

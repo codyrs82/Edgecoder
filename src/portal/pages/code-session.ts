@@ -129,7 +129,11 @@ export const CODE_SESSION_JS = String.raw`
       var parts = m.role === "assistant" ? splitReply(m.content, m.answerAt, m.steps, false) : { notes: "", answer: m.content || "" };
       var who = m.role === "user" ? (m.by === "remote" ? "You (phone or web)" : m.by === "terminal" ? "You (terminal)" : "You") : "EdgeCoder";
       return '<article class="cmsg sleek-msg ' + (m.role === "user" ? "user" : "assistant") + '"><div class="cmsg-head msg-head"><span class="who">' + escapeHtml(who) + "</span>" + (m.plan ? '<span class="chip tone-accent">Plan</span>' : "") + "<time>" + escapeHtml(timeText(m.at)) + "</time></div>" +
-        (m.role === "assistant" ? workHtml(m.steps, parts.notes, "steps-" + m.id, false, list ? turnMs(list, i) : 0, "") : "") + (parts.answer.trim() ? '<div class="msg-body">' + renderMarkdown(parts.answer) + "</div>" : "") + (m.role === "user" && sentImages(m) ? '<div data-sent-imgs="' + escapeHtml(m.id) + '"></div>' : "") + (m.role === "assistant" ? changesHtml(m) : "") + "</article>";
+        (m.role === "assistant" ? workHtml(m.steps, parts.notes, "steps-" + m.id, false, list ? turnMs(list, i) : 0, "") : "") + (parts.answer.trim() ? '<div class="msg-body">' + renderMarkdown(parts.answer) + "</div>" : "") + (m.role === "user" && sentImages(m) ? '<div data-sent-imgs="' + escapeHtml(m.id) + '"></div>' : "") + (m.role === "assistant" ? changesHtml(m) : "") + ranHtml(m) + "</article>";
+    }
+    function ranHtml(m) {
+      var t = codeRanNote(m, cs.machine, cs.snap && cs.snap.session);
+      return t ? '<div class="cmsg-foot cmsg-ran">' + escapeHtml(t) + "</div>" : "";
     }
     function newerMac() { return !!(cs.snap && cs.snap.session.remoteModes === true); }
     function approvalHtml(p) {

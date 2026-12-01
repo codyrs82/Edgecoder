@@ -8,6 +8,8 @@
   import { onDestroy } from "svelte";
   import BotAvatar from "../components/BotAvatar.svelte";
   import MarkdownRenderer from "../components/MarkdownRenderer.svelte";
+  import RanNote from "../components/RanNote.svelte";
+  import { bitReplyWhere } from "../lib/ran-note";
   import { getRemoteBit, remoteBitCommand, type CloudBotMessage, type RemoteBitAnswer } from "../lib/api";
   import type { RemoteBit } from "../lib/account-bits";
   import type { BotStatus } from "../lib/bots";
@@ -147,6 +149,7 @@
         <article class="rb-msg" class:user={m.role === "user"}>
           <div class="rb-msg-head"><span class="rb-msg-who">{m.role === "user" ? "You" : bit.name}</span> <time>{when(m.atMs)}</time></div>
           <MarkdownRenderer source={m.content} />
+          {#if m.role === "assistant"}<RanNote where={bitReplyWhere(m)} />{/if}
         </article>
       {/if}
     {/each}

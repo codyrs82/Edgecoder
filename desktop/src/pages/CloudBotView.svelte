@@ -4,6 +4,8 @@
   import { onDestroy } from "svelte";
   import BotAvatar from "../components/BotAvatar.svelte";
   import MarkdownRenderer from "../components/MarkdownRenderer.svelte";
+  import RanNote from "../components/RanNote.svelte";
+  import { bitReplyWhere } from "../lib/ran-note";
   import { getCloudBot, messageCloudBot, type CloudBotSummary, type CloudBotMessage } from "../lib/api";
   import { refreshCloudBots } from "../lib/bots-store";
 
@@ -93,6 +95,7 @@
         <article class="cb-msg" class:user={m.role === "user"}>
           <div class="cb-msg-head"><span class="cb-msg-who">{m.role === "user" ? "You" : shown.name}</span> <time>{when(m.atMs)}</time></div>
           <MarkdownRenderer source={m.content} />
+          {#if m.role === "assistant"}<RanNote where={bitReplyWhere(m, "cloud")} />{/if}
         </article>
       {/if}
     {/each}

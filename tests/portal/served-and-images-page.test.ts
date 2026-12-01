@@ -38,6 +38,19 @@ describe("bot replies say where they ran", () => {
   });
 });
 
+describe("each bit reply notes where it ran, never a machine's name", () => {
+  it("a desktop bit's reply ran on Desktop; its cloud failover replies and a cloud bit's replies ran in the cloud", () => {
+    const c = ctx();
+    expect(vm.runInContext(`botRanNote({ role: "assistant", id: "m1" }, false)`, c)).toBe("Ran on Desktop");
+    expect(vm.runInContext(`botRanNote({ role: "assistant", id: "cloud-42" }, false)`, c)).toBe("Ran in the cloud");
+    expect(vm.runInContext(`botRanNote({ role: "assistant", id: "m1" }, true)`, c)).toBe("Ran in the cloud");
+    expect(vm.runInContext(`botRanNote({ role: "user", id: "m2" }, false)`, c)).toBe("");
+    const html = vm.runInContext(`botRanHtml({ role: "assistant", id: "m1", served: { machine: "MAW-MB-02" } }, false)`, c) as string;
+    expect(html).toBe('<div class="msg-served msg-ran">Ran on Desktop</div>');
+    expect(html).not.toContain("MAW-MB-02");
+  });
+});
+
 describe("image composer", () => {
   it("only PNG, JPEG and WebP data URLs pass the check that guards every <img>", () => {
     const c = ctx();

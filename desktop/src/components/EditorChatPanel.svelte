@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { codeReplyWhere } from "../lib/ran-note";
   import { chatSpend } from "../lib/chat-spend";
   import { NO_VISION, attachmentLabel, attachmentsText, visionFor, type AttachmentPayload } from "../lib/attachments";
   import { ChevronDown, Plus, PanelRight } from "@lucide/svelte";
@@ -950,6 +951,7 @@
             model={$computeChoice}
             onUseAuto={msg === conversation.messages.at(-1) && !isStreaming ? useAutoAndResend : undefined}
             workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined}
+            ranWhere={msg.role === "assistant" ? codeReplyWhere(msg) : undefined}
           />
           {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
         {/each}

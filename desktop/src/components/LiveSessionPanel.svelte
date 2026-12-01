@@ -171,7 +171,7 @@
       <div class="messages">
         {#each view.messages as m, i (m.id)}
           {#if m.role === "user" && m.by === "terminal"}<div class="from">from the terminal</div>{/if}
-          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} model={view.frontierModel ?? view.model} onUseAuto={m === view.messages.at(-1) && !view.streaming ? useAutoAndResend : undefined} workedMs={m.role === "assistant" ? turnMs(view.messages, i) : undefined} />
+          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} model={view.frontierModel ?? view.model} onUseAuto={m === view.messages.at(-1) && !view.streaming ? useAutoAndResend : undefined} workedMs={m.role === "assistant" ? turnMs(view.messages, i) : undefined} ranWhere={m.role === "assistant" ? "desktop" : undefined} />
           {#if view.summary?.throughId === m.id}<CompactionNote savedTokens={view.summary.savedTokens} />{/if}
         {/each}
         {#if view.streaming}

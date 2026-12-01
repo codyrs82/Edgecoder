@@ -262,6 +262,10 @@ struct CodeSessionView: View {
                         .foregroundColor(Theme.textMuted)
                         .padding(.horizontal, 16)
                 }
+                Text(RanNote.forCodeReply(agentId: agentId, machineIsCloud: machine?.isCloud ?? false, message: m))
+                    .font(.caption2)
+                    .foregroundColor(Theme.textMuted)
+                    .padding(.horizontal, 20)
             }
         default:
             Text(m.content)
