@@ -9,6 +9,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { coordinatorRequest } from "../coordinator-request.js";
+import { withPlanPriority } from "../plans/queue-priority.js";
 import { z } from "zod";
 import { RESERVATION_MAX_MINUTES, RESERVATION_MIN_MINUTES } from "../../economy/reservations.js";
 import {
@@ -45,7 +46,8 @@ export function portalCoordinatorTransport(deps: Pick<ComputeRoutesDeps, "PORTAL
   return async (method, path, body, signal) => {
     const [base] = await deps.discoverCoordinatorUrlsForPortal();
     if (!base) return { status: 503, json: { error: "no_coordinator" } };
-    const payload = body !== undefined && path.startsWith("/account/") ? { ...(body as object), accountId } : body;
+    // Plans step 3: a model call carries the buyer's queue priority (plans/queue-priority.ts), signed with the body.
+    const payload = body !== undefined && path.startsWith("/account/") ? { ...(body as object), accountId } : await withPlanPriority(path, body, accountId);
     const res = await coordinatorRequest(`${base.replace(/\/$/, "")}${path}`, {
       method,
       // x-edgecoder-account: whose view a read is (GET /inference/models lists restricted models only to entitled accounts).

@@ -104,6 +104,7 @@ The coordinator on port 4301 owns:
 - **Mesh endpoints** -- `/mesh/ingest` for gossip, `/mesh/peers` for peer discovery, capability broadcast ingestion.
 - **Ledger integration** -- records credit transactions for task execution, anchors to Bitcoin on interval.
 - **Prompt cache affinity** -- a conversation's next model call goes back to the host that served its last one when that host is ready, so the prompt prefix it already holds is not read again (an opaque per-conversation key, never the content; [docs/prompt-cache-affinity.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)).
+- **Plan priority** -- when hosts are busy, waiting model calls go by the buyer's plan (top, then priority, then standard), sent signed by the portal; a waiting call climbs one rank per `PLAN_PRIORITY_AGING_MS` (5 s), so no tier starves, and a call held for its previous host still goes there ([docs/plans-design.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/plans-design.md#built-step-3)).
 
 ## Inference Service
 

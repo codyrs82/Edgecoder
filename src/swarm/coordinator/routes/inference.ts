@@ -77,6 +77,7 @@ import { armAutoReplace, autoPlacementOf, cloudOverflowReserveMsat, peerFor, ove
 import { freeLocalHolders, LOCALITY_PREFER_MS, LOCALITY_PULL_HOLD_MS, nearestFreeHolder, peerWithFreeCapacity, type PeerFit } from "../locality.js";
 import { agentHeldBack, agentStolenRecently, agentWithholding, type ClassCompletion, completionByClass, completionLimitMs, hostServiceMs, hostSpeed, type HostSpeedSource, judgeCompletion, modelPickups, modelSlots, noteHeldCounts, parseCompletionPrior, promptTokenEstimate, serviceTimes, stalledClaimMs, startEtaLimitMs, startEtaMs, withholdingHolders } from "../start-eta.js";
 import { expectedOutputTokens, judgedOutputOf, noteJudgedOutput, pruneJudged } from "../expected-output.js";
+import { trustedPlanRank } from "../../../common/plan-priority.js";
 
 // ── Network inference (chat completions on agents' local models, streamed) ──────────────────
 export const inferenceStreams = new InferenceStreams();
@@ -884,6 +885,11 @@ const inferenceSubmitSchema = z.object({
   /** The portal's latency-aware coordinator choice (common/coordinator-choice.ts); kept only from the portal. */
   coordinatorChoice: z.record(z.string(), z.unknown()).optional(),
   /**
+   * Plans step 3: the buyer's queue priority (standard | priority | top, src/common/plan-priority.ts).
+   * Kept only from the portal (its signature covers the body); from anyone else, or unknown, standard.
+   */
+  planPriority: z.string().max(16).optional(),
+  /**
    * Prompt cache affinity (prompt-cache-affinity.ts): a stable, opaque key per conversation (an HMAC
    * of its id, src/common/prompt-cache-key.ts), so its next call can go to the host holding its prefix.
    */
@@ -1673,6 +1679,10 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       ...(routed ? { routing: routed.summary.line.slice(0, 300) } : {}),
     });
     const marketBid = billed ? orderBook.postBid(body.taskId, taskClass, resolved.msatPerCredit, MARKET_DEFAULT_BID_PREMIUM_BPS, Date.now(), {}) : undefined;
+    // Plans step 3: a network call's place among waiting calls follows the buyer's plan, believed
+    // only from the portal (its signature covers the body); never which hosts may take it.
+    const planRank = billed ? trustedPlanRank(body.planPriority, isPortalCaller((req as any).headers ?? {})) : 0;
+    const enqueueOpts = { ...(routed ? { excludeAccounts: [accountId] } : {}), ...(slowAgents.length ? { excludeAgents: slowAgents } : {}), ...(planRank > 0 ? { planRank } : {}) };
     const subtask = queue.enqueueSubtask({
       taskId: body.taskId,
       kind: "inference",
@@ -1687,7 +1697,7 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
         ...(onlyAccountId ? { onlyAccountId } : {}),
         ...(reservationId ? { reservationId } : {}),
       },
-    }, routed || slowAgents.length ? { ...(routed ? { excludeAccounts: [accountId] } : {}), ...(slowAgents.length ? { excludeAgents: slowAgents } : {}) } : undefined);
+    }, Object.keys(enqueueOpts).length ? enqueueOpts : undefined);
     // Prompt cache affinity (prompt-cache-affinity.ts): a named call is held for the host that served
     // its conversation's last call when that host could take it now; Auto's best fit decided above.
     let affinity: { agentId?: string; previous?: string; reason: AffinityReason } | undefined;
@@ -1751,7 +1761,7 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     const startupBound = holders.length === 0 && inStartupGrace();
     armClaimDeadline(body.taskId, subtask.id, startupBound ? startupClaimBoundMs() : INFERENCE_CLAIM_TIMEOUT_MS);
     armClaimDecision(body.taskId, subtask.id, false, !startupBound && !routed && billed ? INFERENCE_CLAIM_DECISION_MS : 0, { redirected: body.redirected, receivedAtMs });
-    app.log.info({ taskId: body.taskId, subtaskId: subtask.id, model: body.model, computeClass: taskClass, ...(affinity ? { promptCache: affinity.reason } : {}), reserveMsat: reserve, ...(sized ? { reserveTokenMsat: sized.tokenMsat, reserveFloorMsat: sized.floorMsat, reserveCappedByMaxCSats: sized.capped } : {}), ...(overflowMsat > (sized?.reserveMsat ?? 0) ? { reserveCloudOverflowMsat: overflowMsat } : {}), holders: holders.length, ...(body.redirected ? { redirected: true } : {}) }, "inference_submitted");
+    app.log.info({ taskId: body.taskId, subtaskId: subtask.id, model: body.model, computeClass: taskClass, ...(affinity ? { promptCache: affinity.reason } : {}), ...(planRank > 0 ? { planRank } : {}), reserveMsat: reserve, ...(sized ? { reserveTokenMsat: sized.tokenMsat, reserveFloorMsat: sized.floorMsat, reserveCappedByMaxCSats: sized.capped } : {}), ...(overflowMsat > (sized?.reserveMsat ?? 0) ? { reserveCloudOverflowMsat: overflowMsat } : {}), holders: holders.length, ...(body.redirected ? { redirected: true } : {}) }, "inference_submitted");
     return reply.send({ taskId: body.taskId, subtaskId: subtask.id, model: body.model, reservedCSats: msatToCSats(reserve), billing: reservationId ? "reservation" : onlyAccountId ? "own_machine" : "per_second", ...(routed ? { routing: routed.summary } : {}) });
   });
 

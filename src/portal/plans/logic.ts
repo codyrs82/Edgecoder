@@ -32,7 +32,7 @@ export interface TierSpec {
   dailyCloudCapCSats: number;
   /** Cloud bits the account may have (CLOUD_BOTS_MAX_PER_ACCOUNT for this tier). */
   bits: number;
-  /** Queue priority (plans step 3: stored now, used later). */
+  /** Queue priority among waiting calls (plans step 3, src/portal/plans/queue-priority.ts). */
   priority: PlanPriority;
 }
 

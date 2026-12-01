@@ -9,6 +9,7 @@ import type { PlanPerks } from "./logic.js";
 import { registerPlanRoutes } from "./routes.js";
 import { planCatalogFromEnv } from "./logic.js";
 import { PlanService } from "./service.js";
+import { cachedPlanPriorityLookup, setPlanPriorityLookup } from "./queue-priority.js";
 
 type Transport = (method: "GET" | "POST", path: string, body?: Record<string, unknown>) => Promise<{ status: number; json: unknown }>;
 
@@ -49,7 +50,9 @@ export function createPlanService(deps: {
 
 /**
  * The portal server's plans: the service, its routes and tick. Returns the perks lookup the cloud
- * workspaces and Bits use, or undefined when plans are off (their own settings apply).
+ * workspaces and Bits use, or undefined when plans are off (their own settings apply). With plans
+ * on, model calls the portal forwards to a coordinator carry the buyer's queue priority
+ * (queue-priority.ts).
  */
 export function setupPlans(
   app: FastifyInstance,
@@ -59,5 +62,6 @@ export function setupPlans(
   if (!plans) return undefined;
   registerPlanRoutes(app, { plans, getCurrentUser: deps.getCurrentUser });
   plans.start();
+  setPlanPriorityLookup(plans.enabled ? cachedPlanPriorityLookup((userId) => plans.perks(userId)) : null);
   return plans.enabled ? (userId) => plans.perks(userId) : undefined;
 }

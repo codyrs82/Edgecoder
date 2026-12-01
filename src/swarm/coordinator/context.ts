@@ -24,6 +24,7 @@ import {
 } from "../coordinator-utils.js";
 import { hasSelfAgentProof } from "../self-agent-secret.js";
 import { SwarmQueue, leaseConfigFromEnv } from "../queue.js";
+import { planAgingMsFromEnv } from "../../common/plan-priority.js";
 import { RemoteGrantBook } from "../remote-grants.js";
 import type { NetworkMode, Subtask, SubtaskResult } from "../../common/types.js";
 import { createPeerIdentity, createPeerKeys } from "../../mesh/peer.js";
@@ -63,7 +64,8 @@ import { app } from "./app.js";
 
 // #15: numeric, boolean, enum and URL settings validated once at startup (see coordinator-config.ts).
 export const CC = loadConfigOrExit("coordinator", coordinatorConfigSchema);
-export const queue = new SwarmQueue(pgStore, leaseConfigFromEnv());
+// Plans step 3: waiting calls are ordered by the buyer's plan, aged by PLAN_PRIORITY_AGING_MS (src/common/plan-priority.ts).
+export const queue = new SwarmQueue(pgStore, leaseConfigFromEnv(), { planAgingMs: planAgingMsFromEnv() });
 
 export const protocol = new MeshProtocol();
 export const mesh = new GossipMesh();

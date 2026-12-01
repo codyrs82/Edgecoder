@@ -3,7 +3,8 @@
 Status: design approved by the owner on 2026-11-30 (prices, prepaid model, Zcash in the first
 version). Built: step 1 (ledger buckets and expiry, admin plan grants; "Plan cSats and bought cSats"
 in docs/economy-math.md, `src/db/plan-ledger.ts`) and step 2 (Lightning plans on the web, renewal,
-auto-renew, the perks that already had settings; "Built: step 2" below), behind `PLANS_ENABLED`.
+auto-renew, the perks that already had settings; "Built: step 2" below) and step 3 (queue priority;
+"Built: step 3" below), behind `PLANS_ENABLED`.
 
 ## Summary
 
@@ -145,7 +146,8 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
 1. Ledger buckets and expiry, plan grants by admin only; owner test accounts. **Built** (#740).
 2. Lightning plans on the web; renewal reminders; auto-renew. **Built** (behind `PLANS_ENABLED`),
    with the perks that already had settings (workspace hours, sessions at once, daily cap, Bits).
-3. Perks: workspace hours, concurrency, caps, Bits; queue priority.
+3. Perks: workspace hours, concurrency, caps, Bits; queue priority. **Built** (the first four came
+   with step 2; queue priority: "Built: step 3" below).
 4. Zcash plans and top-ups.
 5. Desktop and iPhone plan views.
 
@@ -182,6 +184,33 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
   queue uses it in step 3.
 - **Late payment.** Open invoices are watched for 7 days; a late-paid plan invoice is applied then
   (an upgrade whose term changed meanwhile becomes one month's allowance of its sats).
+
+## Built: step 3
+
+- **Sent by the portal.** With `PLANS_ENABLED=on`, every model call the portal forwards
+  (`POST /inference/submit` through `portalCoordinatorTransport`: web chat, the hosted API, cloud
+  workspaces, Bits) carries `planPriority` (`priority` or `top`; standard is not sent) in its body,
+  from the account's effective tier, cached 30 s per account (`src/portal/plans/queue-priority.ts`).
+  The body is covered by the portal's existing request signature (Ed25519,
+  `PORTAL_ACTION_SIGNING_KEY`, src/security/service-request-signing.ts): no new key.
+- **Believed only from the portal.** The coordinator keeps it only when the request is the portal's
+  (a verified portal signature, or its service token while `PORTAL_SERVICE_TOKEN_INBOUND` is on) and
+  the call is billed network work; from an agent, the desktop app or the CLI calling directly, with a
+  bad signature or an unknown value, the call is standard (`src/common/plan-priority.ts`). Calls
+  from the desktop app and CLI that go straight to a coordinator are therefore standard for now.
+- **Order: priority with aging.** Among the calls a host may take when it pulls, only those with the
+  highest rank right now are considered (top 2, priority 1, standard 0), and the usual fair share
+  (fewest finished calls per account, then oldest) picks among them (`src/swarm/queue.ts`). A waiting
+  call climbs one rank per `PLAN_PRIORITY_AGING_MS` (default 5 s), so a standard call waits at most
+  10 s behind a stream of top calls before it competes with them on equal terms, and then, being
+  older and its account having finished fewer calls, usually goes first. Aging was chosen over
+  weighted fair queueing because it bounds every tier's extra wait with one number, needs no
+  per-account state and leaves today's fair share in place. With no ranked call waiting, or
+  `PLAN_PRIORITY_AGING_MS=0`, the order is exactly as before.
+- **Unchanged.** Priority never changes which hosts may take a call (every claim rule applies
+  first) and never pre-empts a running call. A call held for a host (prompt-cache affinity, 2.5 s;
+  locality; best fit) is still claimed by that host first, before any higher-ranked call. The rank
+  lives in the coordinator's memory only: a call re-queued after a restart is standard.
 
 ## Open questions
 
