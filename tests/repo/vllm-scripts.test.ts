@@ -37,7 +37,7 @@ describe("install-vllm.sh", () => {
   it("the a16x2 profile serves the AWQ build over both cards with the qwen3-coder tool parser", () => {
     const src = read(INSTALL);
     expect(src).toContain("QuantTrio/Qwen3-Coder-30B-A3B-Instruct-AWQ");
-    expect(src).toMatch(/--tensor-parallel-size 2 --max-model-len 65536 .*--enable-prefix-caching --enable-auto-tool-choice --tool-call-parser qwen3_xml/);
+    expect(src).toMatch(/--tensor-parallel-size 2 --max-model-len 65536 .*--enable-prefix-caching --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser qwen3_xml/);
   });
 });
 
