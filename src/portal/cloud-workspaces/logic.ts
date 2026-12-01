@@ -37,6 +37,8 @@ export interface WorkspaceConfig {
   minBalanceCSats: number;
   /** Phase 2b: workspaces get the sandboxed shell and package installs (CLOUD_WORKSPACES_SHELL). */
   shell: boolean;
+  /** After a fix, a failed command re-runs once in Auto (docs/failure-digest.md; CLOUD_WORKSPACES_FIX_RERUN, default on). */
+  fixRerun: boolean;
 }
 
 function int(value: string | undefined, d: number, min: number, max: number): number {
@@ -64,6 +66,7 @@ export function workspaceConfigFromEnv(env: Record<string, string | undefined> =
     cSatsPerVcpuMinute: env.CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE !== undefined && Number.isFinite(rate) && rate >= 0 && rate <= 1_000 ? rate : DEFAULT_CSATS_PER_VCPU_MINUTE,
     minBalanceCSats: int(env.CLOUD_WORKSPACES_MIN_BALANCE_CSATS, 100, 0, 10_000_000),
     shell: /^(on|true|1|yes)$/i.test(String(env.CLOUD_WORKSPACES_SHELL ?? "").trim()),
+    fixRerun: !/^(off|false|0|no)$/i.test(String(env.CLOUD_WORKSPACES_FIX_RERUN ?? "").trim()),
   };
 }
 

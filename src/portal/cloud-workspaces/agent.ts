@@ -19,6 +19,8 @@ import { toolSteps, type RemoteToolStep } from "../../common/bot-relay.js";
 import type { ChatBackend } from "../../inference-api/types.js";
 import { shellNetwork } from "../../workspace/packages.js";
 import { editPolicy, FULL_ACCESS_NOTE, type SessionMode } from "./logic.js";
+import { CONTEXT_LINES, failureToDigest, RAW_AFTER_DIGEST, renderDigest, smallFixNudge, truncateMiddle, type FailureDigest } from "../../common/failure-digest.js";
+import { isSecretPath } from "../../apps/ide/permission-policy.js";
 
 export const CLOUD_FILE_TOOLS = ["read_file", "list_files", "search_files", "write_file", "edit_file", "git_status", "git_diff"] as const;
 export type CloudFileTool = (typeof CLOUD_FILE_TOOLS)[number];
@@ -89,6 +91,8 @@ export interface TurnInput {
   shell?: boolean;
   /** A session started in the cloud (no Mac behind it). */
   cloudNative?: boolean;
+  /** After a fix, a failed command re-runs once on its own (docs/failure-digest.md); only in Auto, where commands run without asking. */
+  fixRerun?: boolean;
 }
 
 export interface TurnOutcome {
@@ -113,6 +117,9 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
   let changed = false;
   const policy = editPolicy(t.mode);
   const offered = new Set(cloudToolSchemas(t.mode, { shell: t.shell }).map((s) => s.function.name));
+  // Commands run without asking only in Auto (and Full access, which runs as Auto): only there may a
+  // failed command re-run on its own after the fix. Never escalates: elsewhere it isn't re-run.
+  const autoRerun = t.fixRerun === true && !!t.shell && t.mode === "auto";
   const runTool = async (tool: ToolName, args: Record<string, unknown>): Promise<string> => {
     const name = String(tool);
     const id = `tc_${randomUUID().slice(0, 8)}`;
@@ -123,7 +130,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
       if (!offered.has(name)) out = { error: `${name} isn't available here${t.mode === "plan" ? " in Plan mode" : ""}.` };
       // File changes ask in Manual; shell commands ask in Manual and Accept edits (as on the Mac), and run in Auto.
       else if (((WRITE_TOOLS.has(name) && policy === "ask") || (name === SHELL_TOOL && t.mode !== "auto")) && !(await t.approve({ callId: id, tool: name, detail: detailOf(name, args) }))) out = { error: "The owner denied this." };
-      else out = { result: await callTool(t.workspace, name as CloudFileTool | typeof SHELL_TOOL, args) };
+      else out = { result: await callTool(t.workspace, name as CloudFileTool | typeof SHELL_TOOL, args, { autoRerun }) };
       if (!out.error && (WRITE_TOOLS.has(name) || name === SHELL_TOOL)) changed = true;
     } catch (err) {
       if (t.signal.aborted) throw err;
@@ -152,6 +159,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
       tools: cloudToolSchemas(t.mode, { shell: t.shell }),
       maxIterations: t.maxIterations ?? 30,
       continueOnIntent: true,
+      ...(autoRerun ? { autoFix: { rerun: (args: Record<string, unknown>) => runTool(SHELL_TOOL as ToolName, args) } } : {}),
     });
   } catch (err) {
     failed ||= (err as Error).message || "The turn failed.";
@@ -161,7 +169,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
 
 const clip = (s: string, n = 60_000) => (s.length > n ? `${s.slice(0, n)}\n… (cut at ${n} characters)` : s);
 
-async function callTool(ws: WorkspaceCaller, tool: CloudFileTool | typeof SHELL_TOOL, a: Record<string, unknown>): Promise<string> {
+async function callTool(ws: WorkspaceCaller, tool: CloudFileTool | typeof SHELL_TOOL, a: Record<string, unknown>, opts: { autoRerun?: boolean } = {}): Promise<string> {
   switch (tool) {
     case "read_file": {
       const r = await ws.call<{ content?: string; binary?: boolean; totalLines?: number; truncated?: boolean }>("/v1/read", { path: a.path, offset: a.offset, limit: a.limit });
@@ -196,7 +204,38 @@ async function callTool(ws: WorkspaceCaller, tool: CloudFileTool | typeof SHELL_
     case SHELL_TOOL: {
       const command = typeof a.command === "string" ? a.command : "";
       const r = await ws.call<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }>("/v1/shell", { command, timeoutMs: a.timeoutMs, network: shellNetwork(command) });
+      const digest = await cloudFailureDigest(ws, command, r);
+      if (digest) {
+        // The digest and the small-fix nudge first, then the raw output cut to its head and tail.
+        const nudge = smallFixNudge(digest, { editTool: "edit_file", oldKey: "oldText", newKey: "newText", rerun: !!opts.autoRerun });
+        return `${renderDigest(digest)}\n${nudge}\n\nRaw output (cut to its head and tail):\nexit ${r.exitCode}\n${truncateMiddle(r.stdout, RAW_AFTER_DIGEST)}${r.stderr ? `\n[stderr]\n${truncateMiddle(r.stderr, RAW_AFTER_DIGEST)}` : ""}`;
+      }
       return `exit ${r.exitCode}${r.timedOut ? " (timed out)" : ""}\n${clip(r.stdout, 30_000)}${r.stderr ? `\n[stderr]\n${clip(r.stderr, 10_000)}` : ""}`;
     }
+  }
+}
+
+/** The workspace's checkout (src/workspace/main.ts WORKSPACE_ROOT default): absolute paths under it become relative. */
+export const CLOUD_CHECKOUT = "/workspace/repo";
+
+/**
+ * A failed command's failure digest (docs/failure-digest.md), with the source lines around the
+ * faulting line read through the workspace (/v1/read keeps to the checkout and off .git; credentials
+ * files aren't read).
+ */
+export async function cloudFailureDigest(ws: WorkspaceCaller, command: string, r: { exitCode: number; stdout: string; stderr: string; timedOut: boolean }): Promise<FailureDigest | null> {
+  const d = failureToDigest({ command, exitCode: r.exitCode, timedOut: r.timedOut, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}`, root: CLOUD_CHECKOUT });
+  if (!d) return null;
+  const p = d.locations[0];
+  if (p.file.startsWith("/") || isSecretPath(p.file)) return d;
+  try {
+    const offset = Math.max(0, p.line - 1 - CONTEXT_LINES);
+    const got = await ws.call<{ content?: string; binary?: boolean }>("/v1/read", { path: p.file, offset, limit: CONTEXT_LINES * 2 + 1 });
+    if (got.binary || typeof got.content !== "string" || p.line - 1 < offset) return d;
+    const lines = got.content.split("\n");
+    if (p.line - offset > lines.length) return d;
+    return { ...d, context: { start: offset + 1, lines: lines.map((l) => (l.length > 200 ? `${l.slice(0, 200)}…` : l)) } };
+  } catch {
+    return d;
   }
 }

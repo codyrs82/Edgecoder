@@ -339,6 +339,9 @@ suspended state, which is good enough for "Waiting for MAW-MB-02 — continues i
    - Shell commands ask in Manual and Accept edits (as on the Mac) and run in Auto (and Full access,
      which is Auto here); Plan has no shell. A turn whose commands changed files is committed and
      pushed like any other.
+   - A failed command shows the model a failure digest first (file:line, message, source lines read
+     through `/v1/read`), and in Auto the command re-runs once after the fix, at most 3 times per
+     turn (`CLOUD_WORKSPACES_FIX_RERUN`, on by default; [failure-digest.md](failure-digest.md)).
    - Workspace time charged to the wallet (built; see Costs). Deploy order: the coordinators (seeds)
      first, then the portal. An older seed answers `/ledger/v1/portal-charge` with 404 and an
      unsigned call with 401; the portal keeps the charge pending and sends it again with the same
