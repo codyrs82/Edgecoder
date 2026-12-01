@@ -283,6 +283,12 @@ export const promptCacheAffinityEnv = {
   PROMPT_CACHE_AFFINITY_MAX_ACTIVE: envInt(undefined, { min: 0, max: 16 }),
 };
 
+/** Coordinator: queue priority from the buyer's plan (src/common/plan-priority.ts, docs/plans-design.md). */
+export const planPriorityEnv = {
+  /** ms a waiting call takes to climb one plan rank (default 5000); 0 ignores plan priority. */
+  PLAN_PRIORITY_AGING_MS: envInt(undefined, { min: 0, max: 120_000 }),
+};
+
 /** Prompt cache keys, caller side (src/common/prompt-cache-key.ts): the HMAC secret; unset = random per process. */
 export const promptCacheKeyEnv = {
   PROMPT_CACHE_KEY_SECRET: str(),

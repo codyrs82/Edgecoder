@@ -47,6 +47,10 @@ model ≥ 14B with tools; online: …)`, or that your price limit is below every
 A conversation's later calls go back to the machine that ran its earlier ones when that machine is
 free, so it does not read the whole conversation again ([prompt cache affinity](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)).
 
+When machines are busy, calls waiting for one go by the buyer's plan: Ultra first, then Max, then
+everyone else (Free and Pro). A waiting call moves up as it waits, so nobody waits long behind them
+([plans](https://github.com/codyrs82/Edgecoder/blob/main/docs/plans-design.md#built-step-3)).
+
 ## Connections (desktop app)
 
 A connection is a local address on your computer that an OpenAI- or Anthropic-compatible tool can

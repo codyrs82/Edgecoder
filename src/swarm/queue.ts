@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { ExecutionPolicy, Subtask, SubtaskResult } from "../common/types.js";
 import { PostgresStore } from "../db/postgres.js";
+import { DEFAULT_PLAN_AGING_MS, MAX_PLAN_RANK, effectivePlanRank } from "../common/plan-priority.js";
 
 interface AgentState {
   agentId: string;
@@ -89,6 +90,13 @@ interface QueueItem {
   lapsed?: { agentId: string; claimedAt: number; atMs: number; handedBack?: boolean };
   /** A late result's claim given back (reclaimLapsed): its lease holds until then, whatever the deadline. */
   lateReturnUntilMs?: number;
+  /**
+   * Plans step 3: queue rank from the buyer's plan (0 standard, 1 priority, 2 top), set only from a
+   * portal-signed request (src/common/plan-priority.ts). Unset: standard.
+   */
+  planRank?: number;
+  /** When the item was enqueued here (plan priority ages from it). */
+  enqueuedAtMs?: number;
 }
 
 /**
@@ -100,9 +108,12 @@ export const LEASE_STATE_WAIT_MS = 2_000;
 export class SwarmQueue {
   private readonly lease: LeaseConfig;
   private readonly leaseStateWaitMs: number;
-  constructor(private readonly store?: PostgresStore | null, lease: Partial<LeaseConfig> = {}, opts: { leaseStateWaitMs?: number } = {}) {
+  /** Plans step 3: how long a waiting item takes to climb one plan rank (0: plan rank ignored). */
+  private readonly planAgingMs: number;
+  constructor(private readonly store?: PostgresStore | null, lease: Partial<LeaseConfig> = {}, opts: { leaseStateWaitMs?: number; planAgingMs?: number } = {}) {
     this.lease = { ...DEFAULT_LEASE, ...lease };
     this.leaseStateWaitMs = opts.leaseStateWaitMs ?? LEASE_STATE_WAIT_MS;
+    this.planAgingMs = Math.max(0, opts.planAgingMs ?? DEFAULT_PLAN_AGING_MS);
   }
 
   /**
@@ -222,6 +233,8 @@ export class SwarmQueue {
        * persisted under it: claimable at once, like a subtask enqueued without an id.
        */
       freshId?: boolean;
+      /** Plans step 3: the buyer's plan rank (0..2), only from a portal-signed request. */
+      planRank?: number;
     }
   ): Subtask {
     const materialized: Subtask = { ...subtask, id: subtask.id ?? randomUUID() };
@@ -232,7 +245,9 @@ export class SwarmQueue {
     const claimableAfterMs = opts?.claimDelayMs ? Date.now() + opts.claimDelayMs : undefined;
     const excludeAgents = opts?.excludeAgents?.length ? [...opts.excludeAgents] : undefined;
     const excludeAccounts = opts?.excludeAccounts?.length ? [...opts.excludeAccounts] : undefined;
-    const item: QueueItem = { subtask: materialized, claimableAfterMs, excludeAgents, excludeAccounts };
+    const item: QueueItem = { subtask: materialized, claimableAfterMs, excludeAgents, excludeAccounts, enqueuedAtMs: Date.now() };
+    const planRank = Math.min(MAX_PLAN_RANK, Math.max(0, Math.floor(opts?.planRank ?? 0)));
+    if (planRank > 0) item.planRank = planRank;
     // #99: a subtask enqueued under an id it already had (a peer's gossip, a re-enqueue after a
     // restart) may have attempts and expired holders in Postgres. It is not claimable until they
     // are merged: a claim in between counted as attempt 1 (the retry cap reset) and let an expired
@@ -372,7 +387,7 @@ export class SwarmQueue {
     const matching = agentActiveModel
       ? unclaimed.filter(t => t.subtask.requestedModel === agentActiveModel)
       : [];
-    const pool = matching.length > 0 ? matching : unclaimed;
+    const pool = this.planPriorityPool(matching.length > 0 ? matching : unclaimed, now);
 
     // Fair-share: prefer projects with fewer completed results.
     let item = pool[0];
@@ -410,6 +425,26 @@ export class SwarmQueue {
       }
     }
     return item.subtask;
+  }
+
+  /**
+   * Plans step 3 (docs/plans-design.md): of the items this agent may take, only those with the
+   * highest plan rank right now. An item's rank grows by one per `planAgingMs` waited (aging), so a
+   * standard item waits at most 2 × planAgingMs before it competes with top items on equal terms;
+   * the usual fair share then picks among them. With no plan-ranked item in the pool (plans off, or
+   * no paying buyer waiting) the pool is returned as it is: today's order.
+   */
+  private planPriorityPool(pool: QueueItem[], now: number): QueueItem[] {
+    if (this.planAgingMs <= 0 || !pool.some((t) => (t.planRank ?? 0) > 0)) return pool;
+    const rank = (t: QueueItem) => effectivePlanRank(t.planRank ?? 0, now - (t.enqueuedAtMs ?? now), this.planAgingMs);
+    let best = 0;
+    for (const t of pool) best = Math.max(best, rank(t));
+    return pool.filter((t) => rank(t) === best);
+  }
+
+  /** Plans step 3: a queued item's plan rank (0: standard, or not queued). */
+  planRankOf(subtaskId: string): number {
+    return this.tasks.find((t) => t.subtask.id === subtaskId)?.planRank ?? 0;
   }
 
   /** Subtasks of a task still queued or running (0 once every subtask has a result or was removed). */
