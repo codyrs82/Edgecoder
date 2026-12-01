@@ -185,7 +185,14 @@ How it runs, in short:
   reach never blocks the Mac. This closes the gap Phase 1 leaves.
 - **Sessions that start in the cloud (no Mac).** A Code session doesn't have to belong to a Mac
   (owner, 2026-11-30). On the web Code page, **New session** on the **Cloud** card takes a GitHub
-  repository (`owner/repo`) and an optional branch (`POST /portal/api/code/cloud/sessions`). The
+  repository (`owner/repo`) and an optional branch (`POST /portal/api/code/cloud/sessions`); the Mac
+  app (**New session → In the cloud**) and the iPhone app start one the same way, with repository and
+  branch pickers from the account's GitHub connection (`GET /portal/api/code/cloud/repos`, `…/branches`).
+  With no repository the session starts on an empty git repository (listed under "No repo yet"; no
+  GitHub needed to run), its commits stay in the workspace ("Committed in the cloud. Choose a repo to
+  push it."), and **Choose a repo to push** (`POST /portal/api/code/cloud/sessions/:id/repo`, the
+  account's GitHub account must be able to push there) attaches one; pushes still go only to
+  `edgecoder/cloud/*`. The
   session is a synced conversation (`source: "editor"`) plus an entry under `cloudSessions` in the
   account's failover row (no schema change; up to 100 per account). It is listed under the
   `cloud-workspaces` "machine" in `GET /portal/api/code/machines` (first, with `cloudSessions: true`
@@ -194,7 +201,8 @@ How it runs, in short:
   sweep never hands it back. Because the conversation syncs, it also shows in the desktop app; the
   desktop asks for the lease before a turn there, gets the hand-back, and can Pull the
   `edgecoder/cloud/*` branch into a folder. The same rules apply: verified email, funded wallet,
-  GitHub connected, no end-to-end encryption, 2 workspaces per account, the daily budgets and
+  GitHub connected (for a session with a repository), no end-to-end encryption, 2 workspaces per
+  account (or the plan's), the daily budgets and
   `CLOUD_WORKSPACES_MAX_TOTAL`. The workspace is made with the first turn, not with the session.
 - **The web Code page** lists sessions, the cloud's first, and never says "Offline". A Mac's card
   shows its `runner.text` ("Waiting for MAW-MB-02 — continues in the cloud in 2 min", "Running in the

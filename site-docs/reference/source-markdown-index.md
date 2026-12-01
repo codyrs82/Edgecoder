@@ -17,6 +17,18 @@ This index links the documents this wiki synthesizes.
 - [Cross-OS Validation](https://github.com/codyrs82/Edgecoder/blob/main/docs/cross-os-validation.md)
 - [iOS App Store Release](https://github.com/codyrs82/Edgecoder/blob/main/docs/ios-app-store-release.md)
 
+## Feature design and behaviour
+
+- [Cloud Workspaces](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md)
+- [Plans Design](https://github.com/codyrs82/Edgecoder/blob/main/docs/plans-design.md)
+- [Wallet Activity](https://github.com/codyrs82/Edgecoder/blob/main/docs/wallet-activity.md)
+- [Prompt Cache Affinity](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)
+- [Background Tasks](https://github.com/codyrs82/Edgecoder/blob/main/docs/background-tasks.md)
+- [Failure Digest](https://github.com/codyrs82/Edgecoder/blob/main/docs/failure-digest.md)
+- [Host Tax Info](https://github.com/codyrs82/Edgecoder/blob/main/docs/host-tax-info.md)
+- [Account Deletion](https://github.com/codyrs82/Edgecoder/blob/main/docs/account-deletion.md)
+- [Zcash Treasury Runbook](https://github.com/codyrs82/Edgecoder/blob/main/docs/zcash-treasury-runbook.md)
+
 ## Security and decisions
 
 - [Security Baseline](https://github.com/codyrs82/Edgecoder/blob/main/docs/security-baseline.md)

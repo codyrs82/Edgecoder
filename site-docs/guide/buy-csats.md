@@ -89,7 +89,9 @@ The **Getting started** guide updates by itself too: the checklist item **Your b
 zero** ticks within a few seconds.
 
 Every purchase is listed under **Activity → Top-ups** on the Wallet page, and every change to
-your balance under **Activity → Balance changes**.
+your balance under **Activity → Balance changes** (see [where your cSats went](#where-your-csats-went)).
+
+Want cSats every month instead? See [Plans and Pricing](/guide/plans).
 
 ## Paying from common wallets
 
@@ -113,7 +115,7 @@ Things to know:
   EdgeCoder, and your cSats are the amount on the code.
 - **A wallet that only does on-chain bitcoin** (a `bc1…` address, no Lightning) can't pay a
   Lightning code. Paying with on-chain bitcoin shows as **Fund with Bitcoin: Coming soon** until
-  it's turned on.
+  it's turned on. **Fund with Zcash** isn't available yet either.
 
 ### Real sats on Bitcoin mainnet {#on-the-test-network}
 
@@ -172,6 +174,21 @@ The rules are in the [Terms of Service](https://edgecoder.io/terms), section 4. 
 
 Earnings are different: if you host, what your machines **earn** can be withdrawn to your own
 Lightning wallet from the Wallet page. Purchased cSats can't.
+
+## Where your cSats went {#where-your-csats-went}
+
+The Wallet (web, Mac app and iPhone app) shows what spent your cSats:
+
+- **Activity → Balance changes** has one row per thing: a model call, a code job, **Cloud workspace
+  time**, a web search or page read, a purchase, an earning. Each says what spent it (the chat, Code
+  session, bit or helper), and a model call names the model, the kind of machine and where it ran.
+  A call still running shows what is set aside for it. **Group by chat** puts a chat's rows together.
+  End-to-end encrypted chats show as "Encrypted chat".
+- **Usage** splits your spending by kind of machine (CPU, Apple silicon, GPU, datacenter GPU,
+  cloud), cloud workspace time and web tools, for this month (or your plan's month), 7 days or 30
+  days.
+- **Plan budget** (with a [plan](/guide/plans)) shows the plan cSats left this month and about how
+  many hours of each kind of machine, or of cloud workspace, they cover.
 
 ## Reservations are paid from cSats too
 

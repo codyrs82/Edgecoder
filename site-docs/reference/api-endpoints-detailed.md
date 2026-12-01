@@ -108,6 +108,15 @@ order book and ledger plumbing); those are omitted here.
 | GET | `/portal/api/zcash` | Zcash (`ZCASH_PAYMENTS_ENABLED`): whether it is on, and the account's recent Zcash invoices |
 | POST | `/portal/api/zcash/topup` | `{ usd }` (1 to 1,000): a Zcash invoice for bought cSats: address, ZEC amount, payment URI, `qrSvg`, valid 30 minutes |
 | GET | `/portal/api/zcash/invoices/:invoiceId` | a Zcash invoice's state (`waiting`, `partial`, `confirming`, `settled`, `underpaid`, `late`, `expired`), checked with the seed now |
+| GET | `/portal/api/wallet/spend` | usage by class for `?sinceMs=` or `?days=7\|30`: `{ totalCSats, categories: [{ key, cSats, pct, count }] }`, `key` a compute class, `workspace`, `web` or `other` ([wallet activity](https://github.com/codyrs82/Edgecoder/blob/main/docs/wallet-activity.md)) |
+| GET | `/portal/api/tax/status` | host tax info ([docs/host-tax-info.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/host-tax-info.md)): whether it is needed, the form on file (TIN last 4 only), the notice or enforcement date |
+| PUT | `/portal/api/tax/profile` | submit a signed W-9, W-8BEN or W-8BEN-E (`TAX_INFO_KEY` must be set) |
+| GET | `/portal/api/tax/statement` | `?year=`: the year's payouts with their USD values (no TIN) |
+| GET | `/portal/api/account/deletion` | whether a deletion is scheduled, and which re-authentication methods the account has ([docs/account-deletion.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/account-deletion.md)) |
+| POST | `/portal/api/account/deletion/email-code`, `/portal/api/account/deletion/passkey-options` | start re-authentication by emailed code or passkey |
+| POST | `/portal/api/account/deletion` | re-authenticate and schedule the deletion for 7 days later (other sessions and API keys are revoked at once) |
+| POST | `/portal/api/account/deletion/cancel` | cancel a scheduled deletion (also `/auth/account-deletion/cancel` from the email link) |
+| GET / PUT | `/portal/api/cloud-failover` | the account's "Continue bits in the cloud" switch: `{ enabled }` (it covers Code sessions too) |
 | GET | `/portal/api/keys` | list API keys (`eck_…`, prefix only) |
 | POST | `/portal/api/keys` | create an API key (shown once; needs the second factor when 2FA is on) |
 | DELETE | `/portal/api/keys/:keyId` | revoke an API key |
@@ -168,6 +177,11 @@ Session cookie auth. The portal checks the machine is one of the user's enrolled
 | GET | `/portal/api/code/machines` | the account's machines with their trusted projects and sessions |
 | POST | `/portal/api/code/:agentId/commands` | `{ action, ...args }` for one machine → `202 { commandId }` |
 | GET | `/portal/api/code/commands/:commandId` | `{ status: pending \| done \| failed \| expired, result?, error? }` |
+| POST | `/portal/api/code/cloud/sessions` | start a Code session in the cloud ([Code in the Cloud](/guide/cloud-code)): `{ repo?, branch?, title?, mode?, text? }`; no `repo` starts an empty project |
+| POST | `/portal/api/code/cloud/sessions/:sessionId/repo` | `{ repo }`: choose a repository to push a no-repo cloud session to (your GitHub account must be able to push to it) |
+| GET | `/portal/api/code/cloud/repos` | `?q=`: the repositories the account's GitHub connection can read (the repository pickers for cloud sessions and bits) |
+| GET | `/portal/api/code/cloud/repos/:owner/:name/branches` | that repository's branches |
+| POST | `/portal/api/code/cloud/lease` | the desktop app, before a Code turn after being away: `{ conversationId }`; `409 cloud_running` while a cloud turn stops |
 
 The `message` command takes optional `attachments` (PNG, JPEG or WebP; at most 4, 5 MB each, 10 MB
 in all), checked by type, first bytes, size and count at the portal, the coordinator, the agent and

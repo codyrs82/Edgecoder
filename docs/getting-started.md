@@ -151,7 +151,7 @@ The step's buttons:
   when you cancel.
 - **Connect a wallet to pay hosts directly for reservations**: shown only while the coordinator
   has direct payments on (`PAYMENTS_DIRECT_RESERVATIONS`, read from `/portal/api/payments/paths`;
-  [design](../design/noncustodial-payments.md)). Reservations, blocks of time and whole-server
+  [design](design/noncustodial-payments.md)). Reservations, blocks of time and whole-server
   commitments are then paid from your own wallet straight to the host. Off at launch.
 - **Hosting? Set your payout addresses**: where your earnings are paid.
 - **Guide: buy cSats**: the [step-by-step guide](https://codyrs82.github.io/Edgecoder/guide/buy-csats).

@@ -20,6 +20,10 @@ this page and that one disagree, that one is right.
 - On every compute payment (model call, job, reservation) the host gets **95 %** and EdgeCoder keeps
   **5 %** as the network fee (`NETWORK_FEE_BPS`, default 500).
 - Work on your own machines is not charged.
+- **Plan cSats and bought cSats.** A [plan](/guide/plans) grants plan cSats each month (the price in
+  sats plus 5 %), spent before bought cSats and expiring after one more month; bought cSats never
+  expire. Hosts are paid the same for either. Cloud workspace time is 0.4 cSats per vCPU-minute
+  ([Code in the Cloud](/guide/cloud-code)).
 - Earning for other people's work needs an approved host: hosting is by request
   (`HOST_APPROVAL_REQUIRED`, on by default; apply at `/host` on the portal).
 - Earned sats are paid out over Lightning; on-chain funding and payouts are behind

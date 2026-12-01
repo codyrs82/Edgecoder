@@ -115,6 +115,29 @@ EdgeCoder never creates or holds your wallet's keys: you give it an address from
 Only earnings can be withdrawn. cSats you bought can be spent on compute but not withdrawn, and
 earnings you spend on compute are no longer withdrawable.
 
+## Tax info {#tax-info}
+
+Before EdgeCoder pays you, add your tax information once, on the web at **Settings → Tax info**
+([edgecoder.io/portal/settings/tax](https://edgecoder.io/portal/settings/tax)). The Mac and iPhone
+apps show **Tax info: added** or **needed** and open that page; they never ask for tax IDs
+themselves.
+
+- **US persons** (US citizens and residents, US companies) fill in a **W-9**, with an SSN, ITIN or
+  EIN. You may get a Form 1099 for each year you're paid enough to report.
+- **Everyone else** fills in a **W-8BEN** (individuals) or **W-8BEN-E** (companies and other
+  entities), with your country of tax residence and its tax ID.
+- You sign by typing your name. After you submit, only the last 4 characters of your tax ID are
+  shown. A W-8 runs out at the end of the third calendar year after you sign it; submit a new form
+  then, or when anything on it changes.
+- **From 31 December 2026, payouts pause without it.** Until then you see "Add your tax info to keep
+  getting paid" and are still paid. A paused payout isn't lost: your earnings stay in your balance
+  and are paid once the form is on file.
+- If you only buy compute and never earn, you're never asked.
+
+EdgeCoder doesn't withhold tax from payouts. **Earnings statement** on the Tax info page lists each
+payout of a year with its value in US dollars. Tax forms are kept for 7 years, also after the account
+is deleted. See the [Host Agreement, section 6](https://edgecoder.io/host-agreement).
+
 ## Payout safeguards
 
 - **Earnings hold.** On mainnet, earnings become withdrawable 24 hours after they are earned, so a bad

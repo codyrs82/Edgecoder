@@ -143,3 +143,18 @@ Before: 0 critical, 8 high, 5 moderate.
 | `underscore` | 1.13.7 | 1.13.8 | high | [GHSA-qpx9-hpmf-5gmw](https://github.com/advisories/GHSA-qpx9-hpmf-5gmw) Underscore has unlimited recursion in _.flatten and _.isEqual, potential for DoS attack |
 | `undici` | 7.22.0 | 7.30.1 | high | [GHSA-f269-vfmq-vjvj](https://github.com/advisories/GHSA-f269-vfmq-vjvj) Undici: Malicious WebSocket 64-bit length overflows parser and crashes the client; [GHSA-2mjp-6q6p-2qxm](https://github.com/advisories/GHSA-2mjp-6q6p-2qxm) Undici has an HTTP Request/Response Smuggling issue; [GHSA-vrm6-8vpv-qv8q](https://github.com/advisories/GHSA-vrm6-8vpv-qv8q) Undici has Unbounded Memory Consumption in WebSocket permessage-deflate Decompression |
 | `uuid` | 8.3.2 | 8.3.2 | moderate | [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq) uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided |
+
+## Open-source license notices in the apps
+
+The desktop app (Settings > About > Open-source licenses) and the iOS app (About > Open-source
+licenses) list the third-party packages they ship and their license texts. `npm run licenses:gen`
+(`scripts/gen-oss-licenses.mjs`) writes them from the lockfiles:
+
+- `desktop/src/lib/oss-licenses.json`: production npm packages from `desktop/package-lock.json` and
+  the Rust crates the app links (`cargo metadata`, normal dependencies, desktop targets);
+- `ios/EdgeCoderIOS/EdgeCoderIOS/Settings/OSSLicenses.json`: the Swift packages in `Package.resolved`
+  (and the llama.cpp/ggml framework they download).
+
+`tests/common/oss-licenses.test.ts` fails when a lockfile's dependency set no longer matches the
+notices, so a dependency change needs `npm run licenses:gen` (with `desktop/node_modules` installed
+and `cargo` available) in the same PR.

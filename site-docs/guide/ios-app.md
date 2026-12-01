@@ -6,8 +6,8 @@ description: Use EdgeCoder on iPhone and iPad - chat, code sessions on your comp
 # iOS App
 
 EdgeCoder for iPhone and iPad is a coding assistant in your pocket. You can chat with a model, drive a
-coding session that runs on one of your computers, message your bits, and check your machines and the
-network.
+coding session that runs on one of your computers or in the cloud, message your bits, and check your
+machines and the network.
 
 ## Install and sign in
 
@@ -53,8 +53,14 @@ text is read on your phone and waits on your account for up to 7 days until the 
 
 ### Code
 
-Code mode drives a coding session that runs **on one of your computers**, not on the phone. The phone
-sends messages and approvals; the computer does the reading, editing and running.
+Code mode drives a coding session that runs **on one of your computers** or **in the cloud**, never on
+the phone. The phone sends messages and approvals; the computer or the cloud does the reading, editing
+and running.
+
+**No computer on?** Tap **New session** and choose the cloud: pick a GitHub repository and branch (or
+none, for an empty project) and send your first message. It runs on EdgeCoder's servers and is paid
+from your cSats. A session from your computer also continues in the cloud when you message it while
+the computer is away. See [Code in the Cloud](/guide/cloud-code).
 
 1. On the computer, open the EdgeCoder desktop app, turn on **Code from your phone** in Settings, and
    open the project you want to work in, in the **Code** view (a project you have chatted in there,
@@ -100,9 +106,12 @@ The same sessions are on the website. Sign in at [edgecoder.io](https://edgecode
 the account that is signed in on the computer, and pick **Code** in the **Chat / Code** switch at
 the top of the sidebar. The sidebar then lists your sessions by project, with each computer's name.
 
-- **Code** lists each of your computers: online or offline, and whether **Code from your phone** is
-  **On**, **View only** or **Off**. Under each one are its trusted projects and their sessions,
-  newest first. **New session** starts one in a project, as on the phone.
+- **Code** lists your cloud sessions first (**New session** on the **Cloud** card starts one; see
+  [Code in the Cloud](/guide/cloud-code)), then each of your computers with its status (for example
+  **On MAW-MB-02**, **Waiting for MAW-MB-02 — continues in the cloud in 2 min** or **Running in the
+  cloud**; never "Offline") and whether **Code from your phone** is **On**, **View only** or **Off**.
+  Under each one are its trusted projects and their sessions, newest first. **New session** starts
+  one in a project, as on the phone.
 - Open a session to read the conversation: messages, each reply's tool steps (collapsed; a command
   the Mac ran in its Auto-mode sandbox is tagged **sandboxed**), the files a
   turn changed (open one to see its diff), and the session's model and cSats so far. It updates by
@@ -124,8 +133,16 @@ this session** covers that kind of call until the session ends (an "always allow
 project is set on the computer only), mode changes are noted in the session and audited, and very
 long commands must be approved on the computer. Nothing from a session runs in the browser; code and output are shown as text.
 
-If a computer is offline, or **Code from your phone** is **Off** or **View only**, the page says so:
-open the EdgeCoder desktop app on it, go to **Settings**, and set **Code from your phone** to **On**.
+If **Code from your phone** is **Off** or **View only** on a computer, the page says so: open the
+EdgeCoder desktop app on it, go to **Settings**, and set **Code from your phone** to **On**. If the
+computer is away, its sessions can [continue in the cloud](/guide/cloud-code#when-your-mac-is-away).
+
+### Running tasks
+
+Above the message box of a chat or a Code session (on the phone, on the web and in the desktop app),
+**N running tasks** shows what runs beside the reply: shell commands, helper agents, web searches,
+queued messages and cloud turns. Tap it to see each one, how long it has run and what it has cost,
+and to stop one.
 
 ## Bits
 
@@ -137,14 +154,15 @@ yours, and desktop bits, which run on one of your machines. You can:
 - tap **New bit** to create one in the **Cloud** or on one of your machines, with a schedule
   (**None**, **Every few hours** or **Daily**) and an optional GitHub repository.
 
-A GitHub token you enter for a cloud bit is sent once to create the bit and isn't saved on the
-device. See [Bits, cloud bits and web search](/guide/bots).
+Tap a bit to open its chat; its settings are behind its name. A cloud bit's GitHub repository is
+picked from your account's GitHub connection (no token to enter). See
+[Bits, cloud bits and web search](/guide/bots).
 
 ## Machines
 
-The **Machines** tab lists the machines signed in to your account: each one's name, whether it is
-online (or when it was last seen), the model it serves and how many bits run on it. Pull down to
-refresh.
+The **Machines** tab lists the machines signed in to your account: each one's name, **Online** or
+when it was last seen (**Last seen 5 min ago**), the model it serves and how many bits run on it.
+Pull down to refresh.
 
 No machines yet? Add one with the [desktop app](/guide/install-desktop) on a Mac or Windows PC, or
 on a [Linux or GPU server](/guide/cloud-gpu-server).
@@ -155,14 +173,24 @@ The **Wallet** tab shows your cSats balance (1 cSat = 1 sat), what you've spent 
 prices for model calls and machines. cSats pay for network models, code jobs and reserved machines;
 your own device and your own machines are free.
 
-The App Store app doesn't sell cSats. To add cSats, buy them on the website: see
+It also shows where your cSats went (one row per chat, session, bit or cloud workspace, with the
+model and where it ran) and your usage by kind of machine. With a [plan](/guide/plans), a **Plan**
+card shows the plan, its renewal date and the allowance left.
+
+The App Store app doesn't sell cSats or plans. To add cSats, buy them on the website: see
 [Buy cSats](/guide/buy-csats). They show up in the app as soon as the payment lands.
 
 ## Network
 
 The **Network** tab shows the EdgeCoder network as a live map: every coordinator and the machines
 connected to it. Your own machines are named and highlighted; other people's machines are unlabeled
-dots. While a reply is running it shows which coordinator and machine are handling your request.
+dots. While a reply is running it shows which coordinator and machine are handling your request. A
+coordinator that hasn't answered for 30 minutes is left off the map until it answers again.
+
+## Settings
+
+- **Delete account…**: see [Your Account](/guide/account#delete-your-account).
+- **About → Open-source licenses**: the open-source packages in the app and their licenses.
 
 ## Privacy
 

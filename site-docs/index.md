@@ -6,7 +6,7 @@ EdgeCoder is two things on one network: an AI coding assistant that runs on your
 
 EdgeCoder is an AI coding network built on local models. Your own machines run models locally; work you choose to share goes through a coordinator to agents on approved hosts. A coordinator, worker and inference service can run in one process (`all-in-one`), and coordinators gossip with each other to share tasks. On the public network the coordinators are EdgeCoder's seeds on Fly.io (see [Deployment Topology](/operations/deployment-topology)).
 
-Users interact through web chat on the portal, a chat-first desktop app (Tauri + Svelte with Monaco editor), the `edgecoder code` terminal, external IDEs via an OpenAI-compatible endpoint, or the iOS app (on the App Store). The iOS app has Chat and Code modes: Chat runs models on the phone (llama.cpp), on nearby devices over Bluetooth, on your own machines or on the EdgeCoder network; Code drives coding sessions on your own computers from the phone.
+Users interact through web chat on the portal, a chat-first desktop app (Tauri + Svelte with Monaco editor), the `edgecoder code` terminal, external IDEs via an OpenAI-compatible endpoint, or the iOS app (on the App Store). The iOS app has Chat and Code modes: Chat runs models on the phone (llama.cpp), on nearby devices over Bluetooth, on your own machines or on the EdgeCoder network; Code drives coding sessions on your own computers, or in a cloud workspace on EdgeCoder's servers ([Code in the Cloud](/guide/cloud-code)), from the phone.
 
 ### Why EdgeCoder
 
@@ -16,6 +16,16 @@ Users interact through web chat on the portal, a chat-first desktop app (Tauri +
 - **Encrypted task delivery** -- task payloads are encrypted from the coordinator to the agent that runs them (X25519 + AES-256-GCM), and results are encrypted on the way back. This is not end to end: the coordinator decrypts and sees the task, and iOS agents do not use it yet. See [Trust and Security](/security/trust-and-security#envelope-encryption).
 
 ## Start Here
+
+Using EdgeCoder:
+
+- [Getting Started](/guide/getting-started)
+- [Buy cSats](/guide/buy-csats) and [Plans and Pricing](/guide/plans)
+- [Code in the Cloud](/guide/cloud-code)
+- [Hosting](/guide/hosting) (including [tax info](/guide/hosting#tax-info))
+- [Your Account](/guide/account)
+
+How it works:
 
 - [System Overview and Benefits](/guide/system-overview-benefits)
 - [How EdgeCoder Works](/guide/how-edgecoder-works)
