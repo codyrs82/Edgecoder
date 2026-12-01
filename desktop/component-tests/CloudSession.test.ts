@@ -37,16 +37,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("New session: where it runs", () => {
+describe("New session: no computer to pick", () => {
   const props = (over = {}) => ({ onClose: vi.fn(), onStarted: vi.fn(), onThisMac: vi.fn(), onConnectGitHub: vi.fn(), ...over });
 
-  it("offers This Mac and In the cloud; This Mac starts the usual coding chat (a project is optional)", async () => {
+  it("asks for no computer: runs in the cloud, and Open a folder instead starts the usual coding chat here", async () => {
     const p = props();
     render(NewCloudSessionDialog, p);
     await screen.findByRole("dialog", { name: "New session" });
-    expect(screen.getByRole("radio", { name: /In the cloud/ })).toHaveProperty("checked", true);
-    await fireEvent.click(screen.getByRole("radio", { name: /This Mac/ }));
-    await fireEvent.click(screen.getByRole("button", { name: "Start on this Mac" }));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByText(/This Mac|Where it runs/)).toBeNull();
+    expect(screen.getByTestId("new-session-where").textContent).toBe("Runs in the cloud. Uses this computer when it needs a folder here.");
+    await fireEvent.click(screen.getByRole("button", { name: "Open a folder instead" }));
     expect(p.onThisMac).toHaveBeenCalled();
     expect(api.startCloudSession).not.toHaveBeenCalled();
   });
@@ -55,7 +56,7 @@ describe("New session: where it runs", () => {
     api.startCloudSession.mockResolvedValue({ sessionId: SID, agentId: "cloud-workspaces" });
     const p = props();
     render(NewCloudSessionDialog, p);
-    const start = screen.getByRole("button", { name: "Start in the cloud" });
+    const start = screen.getByRole("button", { name: "Start" });
     await fireEvent.click(await screen.findByRole("button", { name: /acme\/app/ }));
     expect(api.listCloudBranches).toHaveBeenCalledWith("acme/app");
     await fireEvent.input(screen.getByRole("textbox", { name: /First message/ }), { target: { value: "Fix the failing tests" } });
@@ -71,7 +72,7 @@ describe("New session: where it runs", () => {
     const p = props();
     render(NewCloudSessionDialog, p);
     expect((await screen.findByRole("button", { name: /No repo/ })).getAttribute("aria-pressed")).toBe("true");
-    const start = screen.getByRole("button", { name: "Start in the cloud" });
+    const start = screen.getByRole("button", { name: "Start" });
     expect(start).toHaveProperty("disabled", false);
     await fireEvent.input(screen.getByRole("textbox", { name: /First message/ }), { target: { value: "Make a landing page" } });
     await fireEvent.click(start);
@@ -88,7 +89,7 @@ describe("New session: where it runs", () => {
     await fireEvent.input(screen.getByRole("textbox", { name: "Search your repositories" }), { target: { value: "https://github.com/other/tool" } });
     await fireEvent.click(await screen.findByRole("button", { name: "other/tool" }));
     await fireEvent.input(screen.getByRole("textbox", { name: "Branch" }), { target: { value: "feature/x" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Start in the cloud" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() => expect(api.startCloudSession).toHaveBeenCalledWith({ repo: "other/tool", branch: "feature/x", mode: "ask" }));
   });
 
@@ -97,7 +98,7 @@ describe("New session: where it runs", () => {
     const p = props();
     render(NewCloudSessionDialog, p);
     await fireEvent.click(await screen.findByRole("button", { name: /acme\/site/ }));
-    await fireEvent.click(screen.getByRole("button", { name: "Start in the cloud" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Add cSats to your wallet to run sessions in the cloud.");
     expect(p.onStarted).not.toHaveBeenCalled();
   });

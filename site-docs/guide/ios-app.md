@@ -53,12 +53,12 @@ text is read on your phone and waits on your account for up to 7 days until the 
 
 ### Code
 
-Code mode drives a coding session that runs **on one of your computers** or **in the cloud**, never on
-the phone. The phone sends messages and approvals; the computer or the cloud does the reading, editing
-and running.
+Code mode drives a coding session that runs **in the cloud**, or on a connected desktop app or
+terminal when it needs one, never on the phone. You don't pick a computer. The phone sends messages
+and approvals; the cloud or the computer does the reading, editing and running.
 
-**No computer on?** Tap **New session** and choose the cloud: pick a GitHub repository and branch (or
-none, for an empty project) and send your first message. It runs on EdgeCoder's servers and is paid
+**New session** runs in the cloud by default: pick a GitHub repository and branch (or none, for an
+empty project) and send your first message. It runs on EdgeCoder's servers and is paid
 from your cSats. A session from your computer also continues in the cloud when you message it while
 the computer is away. See [Code in the Cloud](/guide/cloud-code).
 
@@ -67,7 +67,9 @@ the computer is away. See [Code in the Cloud](/guide/cloud-code).
    or a folder you trusted, shows on the phone; this doesn't trust the folder's own tooling).
 2. On the phone, switch to **Code**. **Your computers** lists each computer with its projects and
    sessions, including the chats from the desktop app's Code view.
-3. Open a session, or tap **New session**, pick the project and the mode, and send a message.
+3. Open a session, or tap **New session**, pick the project and the mode, and send a message. A
+   session in a project runs on a connected desktop that has the project (the most recently used
+   one, if several do).
 
 While a session runs you can send messages (they queue while a reply is running), **Stop** the reply,
 approve or deny tool calls, approve a plan, and **Undo last turn**. Sessions started on the phone
@@ -150,8 +152,9 @@ yours, and desktop bits, which run on one of your machines. You can:
 
 - read a bit's conversation and send it a message;
 - pause or resume it, and answer its approvals when its machine allows control from the web;
-- tap **New bit** to create one in the **Cloud** or on one of your machines, with a schedule
-  (**None**, **Every few hours** or **Daily**) and an optional GitHub repository.
+- tap **New bit** to create one, with a schedule (**None**, **Every few hours** or **Daily**) and an
+  optional GitHub repository. There's no computer to pick: it runs in the cloud and uses a
+  connected desktop app when it needs one.
 
 Tap a bit to open its chat; its settings are behind its name. A cloud bit's GitHub repository is
 picked from your account's GitHub connection (no token to enter). See

@@ -50,7 +50,7 @@ async function build(withKey = true, extra: { bitsLimitFor?: (userId: string) =>
     discoverCoordinatorUrlsForPortal: async () => [],
     getCurrentUser: async (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]) } : null),
     pendingSweepMs: 0,
-    store: { ...pendingStore, listNodesByOwner: async () => [] },
+    store: { ...pendingStore, listNodesByOwner: async () => [{ nodeId: "mac-1", nodeKind: "agent" }] },
     cloud: new CloudBotService({ store, secrets, runner: { kick: () => void kicks++, queueEvent: async () => "cr-x" }, rate: { createsPerHour: 100, messagesPerMinute: 100 }, ...extra }),
   });
   await app.ready();
@@ -185,10 +185,17 @@ describe("cloud bots API", () => {
     expect((await get("u1", "/portal/api/bots")).json().cloud).toEqual({ github: false });
   });
 
-  it("the machine path takes the cloud contract's fields (iOS sends them for every target)", async () => {
+  it("no machine named: the cloud, whatever desktops the account has (owner, 2026-12-01)", async () => {
+    const r = await post("u1", "/portal/api/bots/new", { requestId: "req-nomachine-0001", agentId: null, bot: { name: "Ada", compute: "auto", web: true } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ agentId: "cloud" });
+    expect(pending.get("u1")?.list ?? []).toEqual([]);
+  });
+
+  it("the machine path (an older client naming one) takes the cloud contract's fields", async () => {
     const r = await post("u1", "/portal/api/bots/new", {
       requestId: "req-machine-0001",
-      agentId: null,
+      agentId: "mac-1",
       bot: { name: "Harry", compute: "network:qwen3.5:9b", web: true, schedule: { everyMinutes: 30 }, github: { repo: "acme/site", token: TOKEN, triggers: ["pr_opened", "ci_failed", { kind: "issue_labeled", label: "fix" }] } },
     });
     expect(r.statusCode).toBe(200);
@@ -202,28 +209,29 @@ describe("cloud bots API", () => {
     });
     expect(JSON.stringify(pending.get("u1"))).not.toContain(TOKEN);
     // Daily (UTC) isn't carried to a machine's local schedule; compute auto maps to Auto.
-    const r2 = await post("u1", "/portal/api/bots/new", { requestId: "req-machine-0002", agentId: null, bot: { name: "Sam", compute: "auto", schedule: { dailyAtUtc: "09:00" }, web: false } });
+    const r2 = await post("u1", "/portal/api/bots/new", { requestId: "req-machine-0002", agentId: "mac-1", bot: { name: "Sam", compute: "auto", schedule: { dailyAtUtc: "09:00" }, web: false } });
     expect(r2.statusCode).toBe(200);
     expect(pending.get("u1")!.list[1].spec).toMatchObject({ name: "Sam", schedule: "", compute: { policy: "auto" } });
   });
 
   it("too many pending bots says machine, not Mac", async () => {
-    for (let i = 0; i < 10; i++) await post("u1", "/portal/api/bots/new", { requestId: `req-many-${String(i).padStart(4, "0")}`, agentId: null, bot: { name: `B${i}` } });
-    const r = await post("u1", "/portal/api/bots/new", { requestId: "req-many-9999", agentId: null, bot: { name: "One more" } });
+    for (let i = 0; i < 10; i++) await post("u1", "/portal/api/bots/new", { requestId: `req-many-${String(i).padStart(4, "0")}`, agentId: "mac-1", bot: { name: `B${i}` } });
+    const r = await post("u1", "/portal/api/bots/new", { requestId: "req-many-9999", agentId: "mac-1", bot: { name: "One more" } });
     expect(r.statusCode).toBe(429);
     expect(r.json().message).toBe("At most 10 new bits can wait for a machine.");
   });
 });
 
 describe("the bots page with cloud bots", () => {
-  it("offers Cloud in New bot with its own fields, and its scripts parse", async () => {
+  it("makes New bot in the cloud with its own fields (no computer to pick), and its scripts parse", async () => {
     const a = Fastify();
     registerPortalPages(a);
     const html = (await a.inject({ url: "/portal/bots" })).body;
     await a.close();
     for (const id of ["bnCloudOnly", "bnMachineOnly", "bnCloudCompute", "bnCloudSched", "bnCloudTriggers", "bpEditCloud", "bpeCloudCompute", "bpeCloudTriggers", "bpDelete"]) expect(html, id).toContain(`id="${id}"`);
     for (const name of ["cloudCompute", "cloudWeb", "cloudSchedKind", "cloudEvery", "cloudDaily", "cloudRepo", "cTrigPr", "cTrigCi", "cTrigIssue", "cTrigIssueLabel", "budgetCSatsPerRun"]) expect(html, name).toContain(`name="${name}"`);
-    expect(html).toContain("Cloud (no machine needed)");
+    expect(html).not.toContain("Cloud (no machine needed)");
+    expect(html).toContain('document.getElementById("bnTarget").value = hasCloud ? "cloud" : "";');
     // Repositories are picked from the account's GitHub connection: no token field, nothing a password manager fills.
     expect(html).not.toContain('type="password"');
     expect(html).not.toContain('name="cloudToken"');

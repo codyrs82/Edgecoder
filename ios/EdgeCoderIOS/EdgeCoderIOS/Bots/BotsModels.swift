@@ -664,3 +664,16 @@ enum BotsFormat {
         }
     }
 }
+
+/// Where a new bit runs (owner, 2026-12-01; the portal's src/portal/run-routing.ts): nobody picks a
+/// computer. It is made in the cloud; where the portal has no cloud bits, the portal hands it to the
+/// most recently active connected desktop app.
+enum BitRouting {
+    /// The `agentId` a new bit is sent with: the cloud, or nil (the portal picks a desktop).
+    static func newBitTarget(hasCloud: Bool) -> String? { hasCloud ? BotTarget.cloudId : nil }
+
+    /// The one neutral note under the form (never a machine's name).
+    static func newBitNote(hasCloud: Bool) -> String {
+        hasCloud ? "Runs in the cloud. Uses a connected desktop app when it needs one." : "Runs on a connected desktop app; pick its folder there."
+    }
+}

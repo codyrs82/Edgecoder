@@ -130,7 +130,7 @@ ${IMAGE_ATTACH_CSS}      @media (max-width:700px) {
           <h3 id="cnTitle" class="u-m-0">New session</h3>
           <p class="muted u-fs-12 u-m-0" id="cnWhere"></p>
           <label id="cnProjectRow">Start from<select name="projectId" id="cnProject" required></select></label>
-          <label id="cnRepoRow" hidden>GitHub repository<input name="repo" id="cnRepo" placeholder="owner/repo" maxlength="200" autocomplete="off" spellcheck="false" /></label>
+          <label id="cnRepoRow" hidden>GitHub repository (optional)<input name="repo" id="cnRepo" placeholder="owner/repo" maxlength="200" autocomplete="off" spellcheck="false" /></label>
           <label id="cnBranchRow" hidden>Branch (optional)<input name="branch" id="cnBranch" placeholder="the default branch" maxlength="255" autocomplete="off" spellcheck="false" /></label>
           <label>Title (optional)<input name="title" maxlength="120" autocomplete="off" /></label>
           <label>Mode<select name="mode" id="cnMode"></select></label>

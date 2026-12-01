@@ -445,3 +445,63 @@ private extension Result {
         return nil
     }
 }
+
+/// Nobody picks a computer (owner, 2026-12-01; src/portal/run-routing.ts): a new session runs in the
+/// cloud, a session in a project runs on a connected desktop that has it, the most recent first.
+@MainActor
+final class CodeRoutingTests: XCTestCase {
+    private func mac(_ id: String, online: Bool = true, at: Double, projects: [CodeProject] = []) -> CodeMachine {
+        CodeMachine(agentId: id, name: "Name of \(id)", online: online, controls: .on, projects: projects, updatedAtMs: at)
+    }
+    private let cloud = CodeMachine(agentId: "cloud-workspaces", name: "Cloud", online: true, controls: .on, isCloud: true)
+
+    func testNoDesktopAttachedRunsInTheCloud() {
+        XCTAssertEqual(CodeRouting.pick(machines: [cloud], projectKey: nil, hasCloud: true), .cloud)
+        XCTAssertEqual(CodeRouting.pick(machines: [cloud, mac("a", online: false, at: 1)], projectKey: "", hasCloud: true), .cloud)
+        XCTAssertEqual(CodeRouting.pick(machines: [], projectKey: nil, hasCloud: false), .none)
+    }
+
+    func testNoProjectStaysInTheCloudEvenWithDesktopsAttached() {
+        XCTAssertEqual(CodeRouting.pick(machines: [cloud, mac("a", at: 5)], projectKey: nil, hasCloud: true), .cloud)
+    }
+
+    func testOneAttachedDesktopWithTheProjectRunsIt() {
+        let ms = [cloud, mac("a", at: 5, projects: [CodeProject(projectId: "pa", name: "app")]), mac("b", online: false, at: 9, projects: [CodeProject(projectId: "pb", name: "app")])]
+        let key = CodeRouting.projectChoices(ms).first?.key
+        XCTAssertEqual(CodeRouting.pick(machines: ms, projectKey: key, hasCloud: true), .desktop(agentId: "a", projectId: "pa"))
+    }
+
+    func testTwoAttachedThePhoneIsNeverTheDeviceSoTheMostRecentWithTheProjectRunsIt() {
+        let ms = [mac("old", at: 1, projects: [CodeProject(projectId: "p1", name: "app")]), mac("new", at: 9, projects: [CodeProject(projectId: "p2", name: "app")])]
+        let choices = CodeRouting.projectChoices(ms)
+        XCTAssertEqual(choices.count, 1, "one row per project, whichever desktops have it")
+        XCTAssertEqual(choices[0].label, "app")
+        XCTAssertEqual(CodeRouting.pick(machines: ms, projectKey: choices[0].key, hasCloud: true), .desktop(agentId: "new", projectId: "p2"))
+        // Its desktop detached: nothing can run that project now.
+        let away = [mac("old", online: false, at: 1, projects: [CodeProject(projectId: "p1", name: "app")])]
+        XCTAssertEqual(CodeRouting.pick(machines: away, projectKey: choices[0].key, hasCloud: true), .none)
+    }
+
+    func testWithoutTheCloudANewFolderOnTheMostRecentDesktop() {
+        XCTAssertEqual(CodeRouting.pick(machines: [mac("a", at: 1), mac("b", at: 2)], projectKey: nil, hasCloud: false), .desktop(agentId: "b", projectId: ""))
+    }
+
+    func testNotesNeverNameAMachine() {
+        for d in [CodeRouting.Decision.cloud, .desktop(agentId: "a", projectId: ""), .none] {
+            XCTAssertFalse(CodeRouting.note(d).contains("Name of"))
+        }
+        XCTAssertEqual(CodeRouting.note(.cloud), "Runs in the cloud. Uses a connected desktop app when it needs one.")
+    }
+
+    func testAProjectsOwnNewSessionPreselectsIt() {
+        let ms = [mac("a", at: 1, projects: [CodeProject(projectId: "pa", name: "site", parent: "work")])]
+        XCTAssertEqual(CodeRouting.choiceKey(machines: ms, agentId: "a", projectId: "pa"), CodeRouting.projectChoices(ms).first?.key)
+        XCTAssertNil(CodeRouting.choiceKey(machines: ms, agentId: "a", projectId: nil))
+    }
+
+    func testANewBitIsSentToTheCloudOrLeftToThePortal() {
+        XCTAssertEqual(BitRouting.newBitTarget(hasCloud: true), BotTarget.cloudId)
+        XCTAssertNil(BitRouting.newBitTarget(hasCloud: false))
+        XCTAssertEqual(BitRouting.newBitNote(hasCloud: true), "Runs in the cloud. Uses a connected desktop app when it needs one.")
+    }
+}

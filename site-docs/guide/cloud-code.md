@@ -9,18 +9,24 @@ A Code session doesn't need your Mac. It can run in a **cloud workspace**: a pri
 EdgeCoder's servers, one per session, with your GitHub repository checked out. You follow it and
 answer its approvals from the web, the Mac app or the iPhone app.
 
+You never pick a computer for a session. It runs in the cloud, and uses a connected desktop app or
+terminal when it needs one: a session in a project folder runs on a desktop that has that folder.
+If more than one can, EdgeCoder picks the one you're using, else the one used most recently.
+
 There are two ways a session ends up in the cloud:
 
-- **You start it there.** No computer needs to be on.
+- **You start it there.** This is the default for a new session. No computer needs to be on.
 - **It continues there** when you message a Mac session from the web or your phone and the Mac
   is away.
 
 ## Start a session in the cloud
 
-- **Web:** open **Code** at [edgecoder.io](https://edgecoder.io/portal) and press **New session**
-  on the **Cloud** card.
-- **Mac app:** **New session**, then **In the cloud** (instead of **This Mac**).
-- **iPhone/iPad:** **New session**, then the cloud.
+- **Web:** open **Code** at [edgecoder.io](https://edgecoder.io/portal), press **New session** and
+  start from **The cloud**.
+- **Mac app:** **New session**. To work in a folder on this computer instead, press **Open a folder
+  instead**.
+- **iPhone/iPad:** **New session** with **Project: None**. Picking a project runs the session on a
+  connected desktop app that has it.
 
 Pick a GitHub repository and, if you like, a branch, then send your first message. You can also
 start with **no repository**: the session works in a new, empty project, and **Choose a repo to

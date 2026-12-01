@@ -10,11 +10,17 @@ can react to GitHub events. There are two kinds, and both appear in one list on 
 ([edgecoder.io/portal/bots](https://edgecoder.io/portal/bots)), in the desktop app and in the iOS
 app's **Bits** tab.
 
+You never pick a computer for a bit. A bit is an item on your account: it runs in the cloud, and uses
+a connected desktop app or terminal when it needs one (for example a bit that works in a project
+folder). If more than one is connected, EdgeCoder picks: the one you're using, else the one with the
+folder, else the one used most recently. Where something ran shows at most as a short note, such as
+"Ran in the cloud"; machine names appear only in Settings.
+
 | | Desktop bit | Cloud bit |
 | --- | --- | --- |
 | Runs on | One of your machines, in a project folder there | EdgeCoder's servers, no machine or folder needed |
 | Tools | Read the project; optionally edit files, run commands, commit and push | Web search and page reading; GitHub through its API on one repository |
-| Created from | The desktop app (or the web and iOS app, targeting a machine) | The web or the iOS app (**Runs on: Cloud**) |
+| Created from | The desktop app (its project folder is on that computer) | **New bit** on the web or in the iOS app |
 
 ## Desktop bits
 
@@ -107,8 +113,9 @@ in a cloud workspace: see [Code in the Cloud](/guide/cloud-code). Details:
 
 ## Cloud bits
 
-A cloud bit runs on EdgeCoder's servers. Create one from the web or the iOS app with **Runs on:
-Cloud**.
+A cloud bit runs on EdgeCoder's servers. Create one with **New bit** on the web or in the iOS app;
+there's no computer to choose. (On a server without cloud bits, a new bit goes to your most recently
+active connected desktop app, where you pick its folder.)
 
 - **Compute:** **Auto** (default) uses your own online machines first, with a model that can call
   tools (free), and otherwise the network's best fit, billed to your account. You can also pick a

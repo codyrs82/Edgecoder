@@ -1005,8 +1005,10 @@ private struct GitHubRepoPicker: View {
     }
 }
 
-/// Create a bot from the phone. In the cloud it is made at once and needs no machine; on one of your
-/// machines it waits on the portal until that machine takes it (#414), and its folder is picked there.
+/// Create a bot from the phone. Nobody picks a computer (owner, 2026-12-01): a new bit is an account
+/// item made in the cloud at once (src/portal/run-routing.ts). Only where the portal has no cloud bits
+/// does it wait on the portal until a connected desktop app takes it (#414; the portal picks the most
+/// recently active one), and its folder is picked there.
 private struct NewBotSheet: View {
     let cloudTarget: BotTarget?
     let machineTargets: [BotTarget]
@@ -1020,8 +1022,6 @@ private struct NewBotSheet: View {
     @State private var name = ""
     @State private var role = ""
     @State private var instructions = ""
-    /// "cloud", a machine's agent id, or nil: the first of your machines available.
-    @State private var target: String?
     @State private var model: BotModelChoice = .auto
     @State private var modelChoices: [BotModelChoice] = [.auto]
     @State private var web = true
@@ -1041,6 +1041,8 @@ private struct NewBotSheet: View {
     @State private var error = ""
 
     private var hasTargets: Bool { cloudTarget != nil || !machineTargets.isEmpty }
+    /// No computer to pick: the cloud when the portal has it, else nil (the portal picks a connected desktop).
+    private var target: String? { BitRouting.newBitTarget(hasCloud: cloudTarget != nil) }
     private var isCloud: Bool { target == BotTarget.cloudId }
     private var repoTrimmed: String { repo.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var normalizedRepo: String? { BotSchedule.normalizeRepo(repo) }
@@ -1082,29 +1084,11 @@ private struct NewBotSheet: View {
                 Section("Instructions") {
                     TextField("What should this bit do?", text: $instructions, axis: .vertical).lineLimit(4...10)
                 }
-                Section {
-                    if hasTargets {
-                        Picker("Runs on", selection: $target) {
-                            if cloudTarget != nil {
-                                Text("Cloud").tag(Optional(BotTarget.cloudId))
-                            }
-                            if !machineTargets.isEmpty {
-                                Text("First machine available").tag(String?.none)
-                                ForEach(machineTargets) { t in
-                                    Text(t.machineName + (t.online ? "" : " (not connected)")).tag(Optional(t.agentId))
-                                }
-                            }
-                        }
-                    } else {
+                if !hasTargets {
+                    Section {
                         Text("Nowhere to run a bit yet.")
                             .font(.footnote).foregroundColor(Theme.textSecondary)
-                        Link("Run bits on your machines", destination: DocsLink.bits).font(.footnote)
-                    }
-                } footer: {
-                    if hasTargets {
-                        Text(isCloud
-                             ? "No machine needed. It runs in the cloud."
-                             : "Created there next time EdgeCoder runs; pick its folder there.")
+                        Link("How bits run", destination: DocsLink.bits).font(.footnote)
                     }
                 }
                 Section {
@@ -1150,13 +1134,21 @@ private struct NewBotSheet: View {
                     } else if isCloud {
                         Text("Uses your GitHub connection.")
                     } else {
-                        Text("The machine uses the GitHub account signed in there.")
+                        Text("The desktop app uses the GitHub account signed in there.")
                     }
                 }
                 if let reason = invalidReason, !reason.isEmpty {
                     Text(reason).font(.footnote).foregroundColor(Theme.textSecondary)
                 }
                 if !error.isEmpty { Text(error).foregroundColor(Theme.red) }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if hasTargets {
+                    Text(BitRouting.newBitNote(hasCloud: isCloud))
+                        .font(.caption).foregroundColor(Theme.textMuted)
+                        .frame(maxWidth: .infinity).padding(.bottom, 6)
+                        .accessibilityIdentifier("newBitWhere")
+                }
             }
             .navigationTitle("New bit")
             .navigationBarTitleDisplayMode(.inline)
@@ -1166,9 +1158,6 @@ private struct NewBotSheet: View {
                     Button(saving ? "Creating…" : "Create") { Task { await create() } }
                         .disabled(invalidReason != nil || saving)
                 }
-            }
-            .onAppear {
-                if target == nil && cloudTarget != nil { target = BotTarget.cloudId }
             }
             .task { await loadModels() }
         }
