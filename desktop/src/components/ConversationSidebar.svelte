@@ -10,9 +10,15 @@
   } from "../lib/api";
   import type { Conversation } from "../lib/types";
   import type { AuthUser } from "../lib/api";
-  import { SquarePen, Search, Cpu, Plug, Laptop, Server, Cloud, Plus, X, EllipsisVertical, Pencil, Trash2 } from "@lucide/svelte";
-  import { bots, cloudBots } from "../lib/bots-store";
-  import { botStatusLine } from "../lib/bots";
+  import { SquarePen, Search, Cpu, Plug, LayoutDashboard, Laptop, Server, Cloud, Plus, X, EllipsisVertical, Pencil, Trash2, Archive, ArchiveRestore } from "@lucide/svelte";
+  import { bots, cloudBots, remoteBits } from "../lib/bots-store";
+  import { botStatusLine, type Bot, type BotStatus } from "../lib/bots";
+  import { botRowTime, cloudLine, cloudRowTime, type RemoteBit } from "../lib/account-bits";
+  import { colorFromName } from "../lib/bot-avatar";
+  import type { CloudBotSummary } from "../lib/api";
+  import { open as openUrl } from "@tauri-apps/plugin-shell";
+  // The account sync (chat-cloud-app.ts) loads on first use: the sidebar renders without it.
+  const chatCloudApp = () => import("../lib/chat-cloud-app");
   import BotAvatar from "./BotAvatar.svelte";
   import InboxRow from "./sleek/InboxRow.svelte";
   import IconButton from "./sleek/IconButton.svelte";
@@ -73,6 +79,7 @@
   });
 
   function ranOnText(c: Conversation): string {
+    if (c.origin === "web" && !c.selectedModel) return "From your account (made on the web or your phone)";
     const w = parseChoice(c.selectedModel).where;
     return w === "mine" ? "Ran on your machines" : w === "anywhere" ? "Auto: cheapest place for each request" : w === "network" || w === "reserved" ? "Ran on network compute" : "Ran on this computer";
   }
@@ -94,10 +101,15 @@
   let menuTrigger: HTMLElement | null = $state.raw(null);
   let listEl: HTMLDivElement | undefined = $state();
 
+  /** "Archived chats": the list shows archived chats instead (the web's same toggle). */
+  let showArchived = $state(false);
+  let archivedCount = $derived(conversations.filter((c) => c.archived).length);
+
   let filtered = $derived.by(() => {
-    if (!searchQuery.trim()) return conversations;
+    const shown = conversations.filter((c) => !!c.archived === showArchived);
+    if (!searchQuery.trim()) return shown;
     const q = searchQuery.toLowerCase();
-    return conversations.filter(
+    return shown.filter(
       (c) =>
         c.title.toLowerCase().includes(q) ||
         c.messages.some((m) => m.content.toLowerCase().includes(q)),
@@ -107,6 +119,12 @@
   $effect(() => {
     if (open) {
       loadConversations();
+      // Your account's chats (made on the web or the phone, renamed, archived or deleted elsewhere):
+      // pulled now and every minute while the list shows; the list reloads on chatListVersion.
+      const pull = () => void chatCloudApp().then((m) => m.refreshChatList()).catch(() => {});
+      pull();
+      const t = setInterval(pull, 60_000);
+      return () => clearInterval(t);
     } else {
       // Reset state when closing
       searchQuery = "";
@@ -186,6 +204,34 @@
     // The open chat: start a new one (the deleted chat can't save itself back).
     if (id === activeConversationId) onNewChat();
   }
+
+  /** Archive (or restore) here and on your account; the row moves to the other list. */
+  async function handleArchive(convo: Conversation) {
+    const archived = !convo.archived;
+    closeMenu(false);
+    conversations = conversations.map((c) => (c.id === convo.id ? { ...c, archived } : c));
+    try {
+      await (await chatCloudApp()).archiveChat(convo.id, archived);
+    } catch (err) {
+      notify(`Couldn't ${archived ? "archive" : "restore"} "${convo.title}": ${(err as Error).message}`, "error");
+    }
+  }
+
+  /** Bits in one list, newest first (the web's sidebar sorts the same way): this Mac's, cloud, and other machines'. */
+  type BitRow =
+    | { kind: "local"; at?: number; bot: Bot }
+    | { kind: "cloud"; at?: number; bot: CloudBotSummary }
+    | { kind: "remote"; at?: number; bot: RemoteBit };
+  let bitRows = $derived.by((): BitRow[] => {
+    const rows: BitRow[] = [
+      ...$bots.map((bot): BitRow => ({ kind: "local", at: botRowTime(bot), bot })),
+      ...(onSelectCloudBot ? $cloudBots.map((bot): BitRow => ({ kind: "cloud", at: cloudRowTime(bot), bot })) : []),
+      ...$remoteBits.map((bot): BitRow => ({ kind: "remote", at: bot.atMs, bot })),
+    ];
+    return rows.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  });
+  const KNOWN_STATUS = new Set(["idle", "running", "needs_approval", "paused", "over_budget", "out_of_csats", "waiting_network", "error", "needs_folder"]);
+  const asStatus = (s: string): BotStatus => (KNOWN_STATUS.has(s) ? (s as BotStatus) : "idle");
 
   /** Focus the row's "open conversation" button once it is rendered again. */
   async function focusRow(id: string) {
@@ -304,8 +350,10 @@
     <button class="nav-row primary" onclick={handleNewChat}><SquarePen size={16} /> New chat</button>
     <button class="nav-row" onclick={toggleSearch} aria-expanded={searchOpen}><Search size={16} /> Search</button>
     {#if onOpenSettings}
+      <!-- The web's sidebar has the same three, in this order (src/portal/pages/layout.ts); its Reviews has no page here. -->
       <button class="nav-row" onclick={() => onOpenSettings?.("compute")}><Cpu size={16} /> Compute</button>
       <button class="nav-row" onclick={() => onOpenSettings?.("connect")}><Plug size={16} /> Connect your tools</button>
+      <button class="nav-row" onclick={() => onOpenSettings?.("dashboard")}><LayoutDashboard size={16} /> Overview</button>
     {/if}
   </nav>
 
@@ -315,41 +363,61 @@
         <span class="bits-title"><BitsMark size={14} /> Bits</span>
         {#if onNewBot}<IconButton class="bots-add" size="sm" variant="raised" label="New bit" onclick={onNewBot}><Plus size={14} /></IconButton>{/if}
       </div>
-      {#if $bots.length === 0 && (!onSelectCloudBot || $cloudBots.length === 0)}
+      {#if bitRows.length === 0}
         {#if onNewBot}<button class="bot-row empty-bot" type="button" onclick={onNewBot}>Create a bit that owns a job</button>{/if}
       {:else}
-        {#each $bots as bot (bot.id)}
-          {@const at = bot.lastRun ? (bot.lastRun.endedAtMs ?? bot.lastRun.startedAtMs) : undefined}
-          <InboxRow
-            name={bot.name}
-            role={bot.role}
-            preview={botStatusLine(bot)}
-            previewClass="bot-status"
-            warn={bot.status === "needs_approval" || bot.status === "over_budget" || bot.status === "out_of_csats" || bot.status === "needs_folder" || !!bot.stuck}
-            time={at ? inboxTime(at) : undefined}
-            timeTitle={at ? new Date(at).toLocaleString() : undefined}
-            active={bot.id === activeBotId}
-            tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {botStatusLine(bot)}"
-            onclick={() => { onSelectBot?.(bot.id); if (!inline) onClose(); }}
-          >
-            {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status} size={40} decorative />{/snippet}
-          </InboxRow>
-        {/each}
-      {/if}
-      {#if onSelectCloudBot}
-        {#each $cloudBots as bot (bot.id)}
-          <InboxRow
-            name={bot.name}
-            role={bot.role}
-            preview={bot.status === "running" ? (bot.activity ?? "Working…") : bot.enabled ? "Idle" : "Paused"}
-            previewClass="bot-status"
-            active={bot.id === activeCloudBotId}
-            tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: runs in the cloud"
-            onclick={() => { onSelectCloudBot?.(bot.id); if (!inline) onClose(); }}
-          >
-            {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status === "running" ? "running" : bot.status === "error" ? "error" : "idle"} size={40} decorative />{/snippet}
-            {#snippet tag()}<span class="cloud-chip">Cloud</span>{/snippet}
-          </InboxRow>
+        <!-- One row style for every bit, the same as the web's sidebar: name · role, time, one line, a Cloud pill for cloud bits. -->
+        {#each bitRows as row (`${row.kind}:${row.bot.id}`)}
+          {@const at = row.at}
+          {#if row.kind === "local"}
+            {@const bot = row.bot}
+            <InboxRow
+              name={bot.name}
+              role={bot.role}
+              preview={botStatusLine(bot)}
+              previewClass="bot-status"
+              warn={bot.status === "needs_approval" || bot.status === "over_budget" || bot.status === "out_of_csats" || bot.status === "needs_folder" || !!bot.stuck}
+              time={at ? inboxTime(at) : undefined}
+              timeTitle={at ? new Date(at).toLocaleString() : undefined}
+              active={bot.id === activeBotId}
+              tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {botStatusLine(bot)}"
+              onclick={() => { onSelectBot?.(bot.id); if (!inline) onClose(); }}
+            >
+              {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status} size={40} decorative />{/snippet}
+            </InboxRow>
+          {:else if row.kind === "cloud"}
+            {@const bot = row.bot}
+            <InboxRow
+              name={bot.name}
+              role={bot.role}
+              preview={cloudLine(bot)}
+              previewClass="bot-status"
+              time={at ? inboxTime(at) : undefined}
+              timeTitle={at ? new Date(at).toLocaleString() : undefined}
+              active={bot.id === activeCloudBotId}
+              tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: runs in the cloud · {cloudLine(bot)}"
+              onclick={() => { onSelectCloudBot?.(bot.id); if (!inline) onClose(); }}
+            >
+              {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color} shape={bot.avatarShape} status={bot.status === "running" ? "running" : bot.status === "error" ? "error" : "idle"} size={40} decorative />{/snippet}
+              {#snippet tag()}<span class="cloud-chip">Cloud</span>{/snippet}
+            </InboxRow>
+          {:else}
+            {@const bot = row.bot}
+            {@const line = `On ${bot.machineName} · ${bot.statusLine || "Idle"}`}
+            <InboxRow
+              name={bot.name}
+              role={bot.role}
+              preview={line}
+              previewClass="bot-status"
+              warn={bot.status === "needs_approval" || bot.status === "over_budget" || bot.status === "out_of_csats" || bot.status === "needs_folder"}
+              time={at ? inboxTime(at) : undefined}
+              timeTitle={at ? new Date(at).toLocaleString() : undefined}
+              tip="{bot.name}{bot.role ? ` · ${bot.role}` : ''}: {line} (opens on the web)"
+              onclick={() => void openUrl(bot.href).catch(() => {})}
+            >
+              {#snippet avatar()}<BotAvatar name={bot.name} color={bot.color ?? colorFromName(bot.name)} shape={bot.avatarShape} status={asStatus(bot.status)} size={40} decorative />{/snippet}
+            </InboxRow>
+          {/if}
         {/each}
       {/if}
     </div>
@@ -371,12 +439,17 @@
   {/if}
 
   <div class="conversation-list" bind:this={listEl}>
+    {#if showArchived}
+      <button class="archive-toggle" type="button" onclick={() => (showArchived = false)}>← Back to chats</button>
+    {/if}
     {#if loading}
       <div class="empty-state">Loading...</div>
     {:else if filtered.length === 0}
       <div class="empty-state">
         {#if searchQuery}
           No conversations match "{searchQuery}"
+        {:else if showArchived}
+          No archived chats
         {:else}
           No conversations yet. Start a new chat!
         {/if}
@@ -385,7 +458,7 @@
       {#each groups as group (group.label)}
       <div class="group-label">{group.label}</div>
       {#each group.items as convo (convo.id)}
-        {@const where = parseChoice(convo.selectedModel).where}
+        {@const where = convo.origin === "web" && !convo.selectedModel ? "network" : parseChoice(convo.selectedModel).where}
         <!-- #161: the row is a plain container; "open" and "more options" are sibling buttons. -->
         <div class="conversation-item" class:active={convo.id === activeConversationId}>
           {#if renamingId === convo.id}
@@ -443,6 +516,9 @@
                   <Pencil size={14} />
                   Rename
                 </button>
+                <button class="context-menu-item" type="button" role="menuitem" tabindex="-1" onclick={() => handleArchive(convo)}>
+                  {#if convo.archived}<ArchiveRestore size={14} /> Restore{:else}<Archive size={14} /> Archive{/if}
+                </button>
                 <button class="context-menu-item delete" type="button" role="menuitem" tabindex="-1" onclick={() => handleDelete(convo.id)}>
                   <Trash2 size={14} />
                   {confirmDeleteId === convo.id ? "Confirm delete?" : "Delete"}
@@ -454,6 +530,10 @@
       {/each}
       {/each}
     {/if}
+    {#if !showArchived && !loading}
+      <!-- The web's "Archived chats" (always there, as on the web). -->
+      <button class="archive-toggle" type="button" onclick={() => (showArchived = true)} title={archivedCount ? `${archivedCount} archived` : undefined}>Archived chats</button>
+    {/if}
   </div>
 
   {#if user && onOpenSettings && onLogout}
@@ -462,10 +542,30 @@
 </div>
 
 <style>
+  .archive-toggle {
+    display: block;
+    width: calc(100% - 16px);
+    margin: 6px 8px 0;
+    padding: 6px 12px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--fs-xs);
+    text-align: left;
+    cursor: pointer;
+  }
+  .archive-toggle:hover,
+  .archive-toggle:focus-visible {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+  }
   .cloud-chip {
     font-size: 10px;
     font-weight: 600;
     padding: 0 5px;
+    margin-right: 4px;
     border-radius: 999px;
     border: 1px solid var(--border-strong);
   }

@@ -19,6 +19,8 @@ export interface ServerHead {
   source: SyncSource | null;
   createdAtMs: number;
   updatedAtMs: number;
+  /** Archived on the portal (any app); absent while in the main list. */
+  archivedAtMs?: number;
 }
 
 /** A failed call's HTTP status (api.ts portalSyncCall; 0: no answer). */
@@ -274,22 +276,31 @@ export class ChatCloud {
     }
   }
 
-  /** Pull everything newer on the portal; chats deleted elsewhere go here too. */
+  /**
+   * Pull everything newer on the portal; chats deleted elsewhere go here too. Chats made on the web
+   * or the phone (no source) come too, so the sidebar lists what the web's does; a chat this app
+   * already runs through the portal (portalConversationId) isn't pulled a second time. Archived
+   * (from any app) follows the portal.
+   */
   async pullAll(): Promise<void> {
     const user = this.userId;
     if (!user) return;
     this.pushedSince.clear();
     const idx = await this.deps.api.index();
     if (this.userId !== user) return;
+    const portalRun = new Set((await this.deps.local.list()).map((c) => c.portalConversationId).filter((x): x is string => !!x));
+    // E2E on: a web chat stays plain on the portal (the web runs it), so it isn't brought here to be sealed.
+    const takesWebChats = (await this.mode()) === "plain";
     const seen = new Set<string>();
     for (const h of idx.conversations) {
       seen.add(h.conversationId);
-      if (!h.source) continue; // made in the web app: not one of this app's chats
+      if (portalRun.has(h.conversationId)) continue;
+      if (!h.source && !takesWebChats) continue;
       const rec = await this.deps.local.getRecord(h.conversationId);
       if (rec && rec.userId !== user) continue;
       const local = await this.deps.local.load(h.conversationId);
-      if (local && rec?.serverUpdatedAt !== undefined && h.updatedAtMs <= rec.serverUpdatedAt) continue;
-      await this.pullOne(h.conversationId).catch(() => {});
+      if (!(local && rec?.serverUpdatedAt !== undefined && h.updatedAtMs <= rec.serverUpdatedAt)) await this.pullOne(h.conversationId).catch(() => {});
+      await this.applyArchived(h.conversationId, typeof h.archivedAtMs === "number").catch(() => {});
     }
     if (!idx.complete) return;
     for (const c of await this.deps.local.list()) {
@@ -301,6 +312,17 @@ export class ChatCloud {
         await this.deps.local.removeRecord(c.id);
       }
     }
+  }
+
+  /** The portal's archived state on this copy (written without a push: archiving isn't a message change). */
+  private async applyArchived(id: string, archived: boolean): Promise<void> {
+    const local = await this.deps.local.load(id);
+    if (!local || !!local.archived === archived) return;
+    const c: Conversation = { ...local };
+    if (archived) c.archived = true;
+    else delete c.archived;
+    await this.deps.local.write(c);
+    this.deps.onPulled?.(c);
   }
 
   /** Open what the portal sent: encrypted messages and title decrypted, the rest as it came. */
@@ -375,8 +397,9 @@ export class ChatCloud {
     if (this.userId !== user) return null;
     const local = await this.deps.local.load(id);
     if (!local) {
-      if (!head.source) return null;
-      const c = conversationFromServer({ ...head, source: head.source, title: opened.title ?? "Encrypted chat", meta: opened.meta }, opened.messages);
+      // Made on the web or the phone (no source): a Chat chat here; continuing it here syncs it back.
+      const c = conversationFromServer({ ...head, source: head.source ?? "chat", title: opened.title ?? "Encrypted chat", meta: opened.meta }, opened.messages);
+      if (!head.source) c.origin = "web";
       // Still plain on the portal while E2E is on: left out of `pushed`, so they go up encrypted.
       const pushed = Object.fromEntries(c.messages.filter((m) => !opened.reseal.has(m.id)).map((m) => [m.id, fingerprint(toSyncMessage(m, 0))]));
       await this.deps.local.write(c);

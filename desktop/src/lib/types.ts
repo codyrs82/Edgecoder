@@ -193,6 +193,10 @@ export interface Conversation {
   selectedModel?: string;
   /** When synced with the portal server, stores the server-side conversation ID */
   portalConversationId?: string;
+  /** Archived (here or in another app, chat-cloud.ts): listed under "Archived chats" in the sidebar. */
+  archived?: boolean;
+  /** "web": made on the web or the phone and pulled from your account (chat-cloud.ts). */
+  origin?: "web";
   /** The project folder the chat works in (a connected repo or an opened folder). */
   projectRoot?: string;
   /** Its permission mode (ask, auto-edits, auto, plan; permission-modes.ts), kept with the chat. */

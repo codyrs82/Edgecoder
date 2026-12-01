@@ -113,6 +113,8 @@ export type PortalConversation = {
   updatedAtMs: number;
   /** When the user archived it; null while it is in the main list. */
   archivedAtMs: number | null;
+  /** Synced from the desktop app's Chat ("chat") or Code view ("editor"); null: made on the web or phone (conversation-sync.ts). */
+  source?: "chat" | "editor" | null;
 };
 
 export type PortalMessage = {
@@ -2421,7 +2423,7 @@ export class PortalStore {
   /** A user's chats, newest first. Archived chats are left out unless `archived` is true (then only they are listed). */
   async listConversations(userId: string, limit = 50, opts: { archived?: boolean } = {}): Promise<PortalConversation[]> {
     const result = await this.pool.query(
-      `SELECT conversation_id, user_id, title, created_at_ms, updated_at_ms, e2e_title, archived_at_ms
+      `SELECT conversation_id, user_id, title, created_at_ms, updated_at_ms, e2e_title, archived_at_ms, source
        FROM portal_conversations WHERE user_id = $1 AND (archived_at_ms IS NOT NULL) = $3
        ORDER BY updated_at_ms DESC LIMIT $2`,
       [userId, limit, opts.archived === true]
@@ -2433,7 +2435,8 @@ export class PortalStore {
       title: r.e2e_title ? CHAT_E2E_TITLE : this.chatCipher.openOrPlaceholder(r.title, titleAad(r.conversation_id)),
       createdAtMs: Number(r.created_at_ms),
       updatedAtMs: Number(r.updated_at_ms),
-      archivedAtMs: r.archived_at_ms == null ? null : Number(r.archived_at_ms)
+      archivedAtMs: r.archived_at_ms == null ? null : Number(r.archived_at_ms),
+      source: r.source === "chat" || r.source === "editor" ? r.source : null
     }));
   }
 

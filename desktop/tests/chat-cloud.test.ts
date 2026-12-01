@@ -5,7 +5,7 @@ import { ChatCloud, PUSH_DEBOUNCE_MS, type ChatCloudDeps, type PulledPage } from
 import type { SyncMessage, SyncRecord } from "../src/lib/chat-sync";
 import type { ChatMessage, Conversation } from "../src/lib/types";
 
-type ServerChat = { userId: string; title: string; source: "chat" | "editor" | null; createdAtMs: number; updatedAtMs: number; meta: Record<string, unknown> | null; messages: Map<string, SyncMessage> };
+type ServerChat = { userId: string; title: string; source: "chat" | "editor" | null; createdAtMs: number; updatedAtMs: number; meta: Record<string, unknown> | null; messages: Map<string, SyncMessage>; archivedAtMs?: number };
 
 function fakePortal() {
   const chats = new Map<string, ServerChat>();
@@ -35,7 +35,7 @@ function fakePortal() {
     }),
     index: vi.fn(async () => {
       if (state.offline) throw fail(0);
-      return { complete: true, conversations: [...chats].filter(([, c]) => c.userId === state.user).map(([id, c]) => ({ conversationId: id, title: c.title, source: c.source, createdAtMs: c.createdAtMs, updatedAtMs: c.updatedAtMs })) };
+      return { complete: true, conversations: [...chats].filter(([, c]) => c.userId === state.user).map(([id, c]) => ({ conversationId: id, title: c.title, source: c.source, createdAtMs: c.createdAtMs, updatedAtMs: c.updatedAtMs, ...(c.archivedAtMs ? { archivedAtMs: c.archivedAtMs } : {}) })) };
     }),
     pull: vi.fn(async (id): Promise<PulledPage> => {
       if (state.offline) throw fail(0);
@@ -181,12 +181,43 @@ describe("write-through", () => {
 describe("pull (launch and open)", () => {
   it("a new Mac restores the account's chats, Code chats with their project", async () => {
     portal.chats.set("c7", { userId: "u1", title: "Refactor", source: "editor", createdAtMs: 1, updatedAtMs: 5, meta: { projectRoot: "/p/api" }, messages: new Map([["m1", { messageId: "m1", role: "user", content: "split it", createdAtMs: 1, updatedAtMs: 1 }]]) });
-    portal.chats.set("w1", { userId: "u1", title: "Web only", source: null, createdAtMs: 1, updatedAtMs: 5, meta: null, messages: new Map() });
+    portal.chats.set("w1", { userId: "u1", title: "Web only", source: null, createdAtMs: 1, updatedAtMs: 5, meta: null, messages: new Map([["x1", { messageId: "x1", role: "user", content: "On this BTIG proposal", createdAtMs: 1, updatedAtMs: 1 }]]) });
     await cloud.start("u1");
     expect(db.convs.get("c7")).toMatchObject({ title: "Refactor", source: "editor", projectRoot: "/p/api", messages: [{ id: "m1", content: "split it" }] });
-    expect(db.convs.has("w1")).toBe(false);
-    expect(pulled.map((c) => c.id)).toEqual(["c7"]);
+    // A chat made on the web (no source) is listed in Chat here, marked as from the account.
+    expect(db.convs.get("w1")).toMatchObject({ title: "Web only", source: "chat", origin: "web", messages: [{ id: "x1" }] });
+    expect(pulled.map((c) => c.id)).toEqual(["c7", "w1"]);
     // Pulled copies aren't pushed back.
+    await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS * 2);
+    expect(portal.api.push).not.toHaveBeenCalled();
+  });
+
+  it("a web chat continued here goes back to the same chat on the account (no copy)", async () => {
+    portal.chats.set("w1", { userId: "u1", title: "Web chat", source: null, createdAtMs: 1, updatedAtMs: 5, meta: null, messages: new Map([["x1", { messageId: "x1", role: "user", content: "hi", createdAtMs: 1, updatedAtMs: 1 }]]) });
+    await cloud.start("u1");
+    const c = db.convs.get("w1")!;
+    await save({ ...c, messages: [...c.messages, msg("m2", "answered on the Mac", { role: "assistant", timestamp: 2 })] });
+    await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS);
+    expect(portal.chats.size).toBe(1);
+    expect([...portal.chats.get("w1")!.messages.keys()]).toEqual(["x1", "m2"]);
+  });
+
+  it("a chat this app runs through the portal isn't pulled a second time", async () => {
+    portal.chats.set("p1", { userId: "u1", title: "Remote", source: null, createdAtMs: 1, updatedAtMs: 5, meta: null, messages: new Map([["x1", { messageId: "x1", role: "user", content: "hi", createdAtMs: 1, updatedAtMs: 1 }]]) });
+    db.convs.set("local-1", chat("local-1", [msg("m1", "hi")], { portalConversationId: "p1" }));
+    await cloud.start("u1");
+    expect(db.convs.has("p1")).toBe(false);
+    expect([...db.convs.keys()]).toEqual(["local-1"]);
+  });
+
+  it("archived on the web shows archived here, and restored comes back", async () => {
+    portal.chats.set("w1", { userId: "u1", title: "Old plan", source: null, createdAtMs: 1, updatedAtMs: 5, meta: null, messages: new Map([["x1", { messageId: "x1", role: "user", content: "hi", createdAtMs: 1, updatedAtMs: 1 }]]), archivedAtMs: 9 });
+    await cloud.start("u1");
+    expect(db.convs.get("w1")?.archived).toBe(true);
+    delete portal.chats.get("w1")!.archivedAtMs;
+    await cloud.pullAll();
+    expect(db.convs.get("w1")?.archived).toBeUndefined();
+    // Archiving isn't a message change: nothing is pushed.
     await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS * 2);
     expect(portal.api.push).not.toHaveBeenCalled();
   });

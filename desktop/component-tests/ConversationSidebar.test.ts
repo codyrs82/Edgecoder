@@ -9,6 +9,11 @@ const store = vi.hoisted(() => ({
   renameConversation: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../src/lib/chat-store", () => store);
+const cloudApp = vi.hoisted(() => ({
+  archiveChat: vi.fn().mockResolvedValue(undefined),
+  refreshChatList: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../src/lib/chat-cloud-app", () => cloudApp);
 vi.mock("../src/lib/api", () => ({
   portalDeleteConversation: vi.fn().mockResolvedValue(undefined),
   portalRenameConversation: vi.fn().mockResolvedValue(undefined),
@@ -70,20 +75,23 @@ describe("ConversationSidebar (#161)", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menuEl.id);
     const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent?.trim())).toEqual(["Rename", "Archive", "Delete"]);
     await waitFor(() => expect(document.activeElement).toBe(items[0]));
 
     await fireEvent.keyDown(items[0], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
     await fireEvent.keyDown(items[1], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[2]);
+    await fireEvent.keyDown(items[2], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     await fireEvent.keyDown(items[0], { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[1]);
-    await fireEvent.keyDown(items[1], { key: "Home" });
+    expect(document.activeElement).toBe(items[2]);
+    await fireEvent.keyDown(items[2], { key: "Home" });
     expect(document.activeElement).toBe(items[0]);
     await fireEvent.keyDown(items[0], { key: "End" });
-    expect(document.activeElement).toBe(items[1]);
+    expect(document.activeElement).toBe(items[2]);
 
-    await fireEvent.keyDown(items[1], { key: "Escape" });
+    await fireEvent.keyDown(items[2], { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
@@ -132,5 +140,64 @@ describe("ConversationSidebar: bot status lines", () => {
     expect(document.body.textContent).not.toMatch(/Not enough cSats|No model on the network/);
     expect(document.querySelector(".bot-status.err")).toBeNull();
     bots.set([]);
+  });
+});
+
+// The same account shows the same things on the Mac and on the web (src/portal/pages/layout.ts).
+describe("ConversationSidebar: parity with the web's sidebar", () => {
+  it("lists Compute, Connect your tools and Overview, in the web's order", async () => {
+    store.listConversationsBySource.mockResolvedValue([]);
+    const onOpenSettings = vi.fn();
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null, onOpenSettings } });
+    const nav = screen.getByRole("navigation", { name: "Chat" });
+    expect([...nav.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["New chat", "Search", "Compute", "Connect your tools", "Overview"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("dashboard");
+  });
+
+  it("pulls the account's chats when it opens, and keeps archived chats under Archived chats", async () => {
+    cloudApp.refreshChatList.mockClear();
+    store.listConversationsBySource.mockResolvedValue([convo("c1", "Mac chat"), { ...convo("w1", "On this BTIG proposal"), origin: "web" as const }, { ...convo("a1", "Old plan"), archived: true }]);
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null } });
+    await screen.findByRole("button", { name: /^Mac chat/ });
+    await waitFor(() => expect(cloudApp.refreshChatList).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: /^On this BTIG proposal/ }).textContent).toContain("From your account");
+    expect(screen.queryByRole("button", { name: /^Old plan/ })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Archived chats" }));
+    expect(await screen.findByRole("button", { name: /^Old plan/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Mac chat/ })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: /Back to chats/ }));
+    expect(await screen.findByRole("button", { name: /^Mac chat/ })).toBeTruthy();
+  });
+
+  it("Archive moves the chat to Archived chats, on the account too", async () => {
+    cloudApp.archiveChat.mockClear();
+    store.listConversationsBySource.mockResolvedValue([convo("c1", "First chat"), convo("c2", "Second chat")]);
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null } });
+    await fireEvent.click(await screen.findByRole("button", { name: "More options for Second chat" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: /Archive/ }));
+    await waitFor(() => expect(cloudApp.archiveChat).toHaveBeenCalledWith("c2", true));
+    expect(screen.queryByRole("button", { name: /^Second chat/ })).toBeNull();
+  });
+
+  it("shows every bit in one row style, newest first: this Mac's, cloud (with the pill) and other machines' (On <Mac>)", async () => {
+    const { bots, cloudBots, remoteBits } = await import("../src/lib/bots-store");
+    const now = Date.now();
+    bots.set([{ id: "b1", name: "Cyber SIMP", role: "Coder", status: "paused", enabled: true, color: "#0090ff", pending: [], queuedMessages: 0, lastRun: { id: "r", trigger: "heartbeat", startedAtMs: now - 5000, endedAtMs: now - 4000, status: "cancelled", summary: "Stopped after 40 steps", cSats: 0 } } as never]);
+    cloudBots.set([{ id: "c1", runtime: "cloud", name: "Rick James", role: "", color: "#e5484d", status: "idle", enabled: true, lastRun: { status: "done", summary: "", startedAtMs: now - 86_400_000 * 3 } }]);
+    remoteBits.set([{ id: "h1", name: "Harry", role: "Developer", status: "paused", statusLine: "Stopped after 40 steps", atMs: now - 2000, machineName: "Mac Studio", href: "https://example.invalid/portal/bots" }]);
+    store.listConversationsBySource.mockResolvedValue([]);
+    render(ConversationSidebar, { props: { open: true, inline: true, onClose: vi.fn(), onSelectConversation: vi.fn(), onNewChat: vi.fn(), activeConversationId: null, onSelectBot: vi.fn(), onSelectCloudBot: vi.fn(), onNewBot: vi.fn() } });
+    const names = [...document.querySelectorAll(".bot-name")].map((e) => e.firstChild?.textContent);
+    expect(names).toEqual(["Harry", "Cyber SIMP", "Rick James"]);
+    const lines = [...document.querySelectorAll(".bot-status")].map((e) => e.textContent?.trim());
+    expect(lines[0]).toBe("On Mac Studio · Stopped after 40 steps");
+    expect(lines[2]?.replace(/\s+/g, "")).toBe("CloudIdle");
+    expect(document.querySelectorAll(".bot-status .cloud-chip")).toHaveLength(1);
+    expect(document.querySelectorAll(".inbox-row .time")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "New bit" })).toBeTruthy();
+    bots.set([]);
+    cloudBots.set([]);
+    remoteBits.set([]);
   });
 });

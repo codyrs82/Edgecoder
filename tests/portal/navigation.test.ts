@@ -24,20 +24,38 @@ function accountMenu(html: string): string {
 }
 
 describe("portal navigation like the desktop app", () => {
-  it("keeps the sidebar to the Chat / Code switch, New chat, Search, Overview, Reviews and recent chats", async () => {
+  it("keeps the sidebar to the Chat / Code switch, New chat, Search, Compute, Connect your tools, Overview, Reviews and recent chats", async () => {
     for (const url of ["/portal/dashboard", "/portal/reviews"]) {
       const nav = sidebar(await page(url));
       expect(nav, url).toContain('id="newChatBtn" href="/portal/chat?new=1"');
       expect(nav, url).toContain('id="sidebarSearchBtn"');
       expect(nav, url).toContain('id="convSearch"');
       expect(nav, url).toContain('id="convList"');
-      for (const href of ["/portal/chat", "/portal/dashboard", "/portal/reviews"]) expect(nav, `${url} ${href}`).toContain(`href="${href}"`);
-      expect(nav, url).toContain("<span class=\"nav-label\">Overview</span>");
+      for (const href of ["/portal/chat", "/portal/settings/compute", "/portal/settings#tools", "/portal/dashboard", "/portal/reviews"]) expect(nav, `${url} ${href}`).toContain(`href="${href}"`);
+      // The desktop's Chat sidebar order (ConversationSidebar.svelte); Reviews is web-only, last.
+      const order = ["Compute", "Connect your tools", "Overview", "Reviews"].map((l) => nav.indexOf(`<span class="nav-label">${l}</span>`));
+      expect(order.every((i) => i >= 0), url).toBe(true);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
       // Moved out of the sidebar into Settings.
-      for (const gone of ["/portal/market", "/portal/wallet", "/portal/download", "/portal/settings", "Documentation", "nav-group-label\">Economy"]) {
+      for (const gone of ["/portal/market", "/portal/wallet", "/portal/download", 'href="/portal/settings"', "Documentation", "nav-group-label\">Economy"]) {
         expect(nav, `${url} ${gone}`).not.toContain(gone);
       }
     }
+  });
+
+  it("lists archived chats from every page and hides Code chats from the Chat list, like the desktop", async () => {
+    const html = await page("/portal/dashboard");
+    expect(html).toContain('href="/portal/chat?archived=1"');
+    expect(html).toContain('c.source !== "editor"');
+    const chat = await page("/portal/chat");
+    expect(chat).toContain('showArchived = params.has("archived")');
+    expect(chat).toContain('c.source !== "editor"');
+  });
+
+  it("gives the Bits section a New bit button that opens the Bits page's form", async () => {
+    const nav = sidebar(await page("/portal/dashboard"));
+    expect(nav).toContain('id="bitsAddBtn" href="/portal/bots?new=1"');
+    expect(await page("/portal/bots")).toContain('params.get("new") === "1"');
   });
 
   it("on the chat page New chat is a button the chat drives, and the old inner conversation sidebar is gone", async () => {

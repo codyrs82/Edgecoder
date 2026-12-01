@@ -38,6 +38,16 @@ delete fails, the chat stays and an error says so.
   when you open a chat, the app pulls anything newer, so edgecoder.io, a reinstall or another Mac
   sees the same history. Each message is matched by its id; when two copies differ, the one
   written last wins.
+- **Chats made on edgecoder.io or the iPhone** are listed in the app's Chat sidebar too (pulled on
+  launch and about once a minute while the sidebar shows), under the same Today / Yesterday /
+  Previous 7 days dates. Continue one in the app and the new messages go back to the same chat on
+  your account. Rename, **Archive** and **Delete** act on that one chat everywhere; **Archived
+  chats** at the bottom of the list shows what was archived in either place. Code view chats stay in
+  the Code view (the web's Chat list leaves them out too). With end-to-end encryption on, chats
+  made on the web stay on the web.
+- **Bits:** the app reports its bits (name, role, status line and time; never instructions or
+  folders) to your account, so edgecoder.io's sidebar lists them as **On &lt;this Mac&gt;**, and the app
+  lists your other machines' bits the same way (they open on the web).
 - What is synced: the messages, their tool calls and results (each tool event is cut to 16 KB, so
   long command output is shortened), the chat's title, project folder, permission mode and
   handoff note (below). File
