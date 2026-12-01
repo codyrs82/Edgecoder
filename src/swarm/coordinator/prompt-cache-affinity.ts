@@ -141,8 +141,9 @@ export class PromptCacheAffinity {
    * `check` describes that host now; it is asked only when there is a fresh memo for this model.
    */
   decide(key: string, model: string, check: (agentId: string) => HostCheck, nowMs = Date.now()): { agentId?: string; previous?: string; reason: AffinityReason } {
-    if (!this.config.enabled) return { reason: "disabled" };
     const m = this.memo(key, nowMs);
+    // Off: still measured against the key's last host (the baseline hit rate), never preferred.
+    if (!this.config.enabled) return { ...(m ? { previous: m.agentId } : {}), reason: "disabled" };
     if (!m) return { reason: "first_call" };
     if (m.model !== model) return { previous: m.agentId, reason: "model_changed" };
     const c = check(m.agentId);

@@ -44,6 +44,9 @@ coordinator says why, for example `No machine on the network can run this job ri
 model ≥ 14B with tools; online: …)`, or that your price limit is below every fitting model. See
 [the cloud host doc](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-host.md#auto-routing).
 
+A conversation's later calls go back to the machine that ran its earlier ones when that machine is
+free, so it does not read the whole conversation again ([prompt cache affinity](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)).
+
 ## Connections (desktop app)
 
 A connection is a local address on your computer that an OpenAI- or Anthropic-compatible tool can

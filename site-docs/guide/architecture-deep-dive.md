@@ -103,6 +103,7 @@ The coordinator on port 4301 owns:
 - **Agent registration** -- workers register on startup and send periodic heartbeats; stale agents are reaped.
 - **Mesh endpoints** -- `/mesh/ingest` for gossip, `/mesh/peers` for peer discovery, capability broadcast ingestion.
 - **Ledger integration** -- records credit transactions for task execution, anchors to Bitcoin on interval.
+- **Prompt cache affinity** -- a conversation's next model call goes back to the host that served its last one when that host is ready, so the prompt prefix it already holds is not read again (an opaque per-conversation key, never the content; [docs/prompt-cache-affinity.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)).
 
 ## Inference Service
 
