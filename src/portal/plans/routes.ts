@@ -5,14 +5,17 @@
  * Plans API for the signed-in user (docs/plans-design.md; the page is pages/plans.ts):
  * - GET /portal/api/plans: tiers with today's prices in sats, the current plan, allowance left,
  *   renewal, notice, open invoices.
- * - POST /portal/api/plans/buy { tier, cycle }: a Lightning invoice (with `qrSvg`), or a change
- *   scheduled for the renewal (a lower tier, another cycle, or Free while a term runs).
+ * - POST /portal/api/plans/buy { tier, cycle, consentImmediateSupply }: a Lightning invoice (with
+ *   `qrSvg`), or a change scheduled for the renewal (a lower tier, another cycle, or Free while a
+ *   term runs). An invoice needs `consentImmediateSupply: true` (the checkout checkbox, Terms
+ *   section 4A), else 400 `consent_required`; the time and TERMS_VERSION are kept with the purchase.
  * - GET /portal/api/plans/purchase/:intentId: an invoice's state; once paid, the plan is applied.
  * - POST /portal/api/plans/settings { autoRenew?, change?, cancel? }.
  */
 
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { TERMS_VERSION } from "../../common/legal-notices.js";
 import { withInvoiceQr } from "../invoice-qr.js";
 import { PLAN_CYCLES, PLAN_TIERS } from "./logic.js";
 import type { PlanService } from "./service.js";
@@ -38,9 +41,11 @@ export function registerPlanRoutes(app: FastifyInstance, deps: PlanRoutesDeps): 
   app.post("/portal/api/plans/buy", async (req, reply) => {
     const user = await userOf(req, reply);
     if (!user) return reply;
-    const parsed = z.object({ tier: z.enum(PLAN_TIERS), cycle: z.enum(PLAN_CYCLES).default("monthly") }).safeParse(req.body ?? {});
+    const parsed = z.object({ tier: z.enum(PLAN_TIERS), cycle: z.enum(PLAN_CYCLES).default("monthly"), consentImmediateSupply: z.boolean().optional() }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_plan" });
-    const r = await deps.plans.buy(user.userId, parsed.data.tier, parsed.data.cycle);
+    // Only an explicit true counts as consent; the service refuses an invoice without it.
+    const consent = parsed.data.consentImmediateSupply === true ? { atMs: Date.now(), termsVersion: TERMS_VERSION } : null;
+    const r = await deps.plans.buy(user.userId, parsed.data.tier, parsed.data.cycle, consent);
     if (!r.ok) return reply.code(r.status).send({ error: r.error, message: r.message });
     if (r.kind === "scheduled") return reply.send({ scheduled: r.change });
     const p = r.purchase;
