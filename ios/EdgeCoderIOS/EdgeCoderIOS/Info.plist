@@ -59,6 +59,8 @@
 	<string>EdgeCoder uses Bluetooth to share your device's AI compute with nearby machines when internet is unavailable, enabling local AI task execution without a coordinator.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>EdgeCoder advertises as a Bluetooth peripheral to allow nearby devices to discover and route tasks.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>EdgeCoder uses the camera when you choose Take photo to attach a picture to a chat message.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>EdgeCoder runs a local HTTP server and connects to mesh peers on your network for P2P task routing and execution.</string>
 	<key>UIApplicationSceneManifest</key>

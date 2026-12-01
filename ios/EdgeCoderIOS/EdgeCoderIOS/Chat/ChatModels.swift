@@ -147,8 +147,11 @@ struct Conversation: Codable, Identifiable, Equatable {
         updatedAt = Date()
         // Auto-title from first user message
         if title == "New Chat", role == .user {
-            let trimmed = content.prefix(60)
-            title = trimmed.count < content.count ? "\(trimmed)..." : String(trimmed)
+            // What you typed (else the first attached file's name), not the files' text.
+            let shown = ChatAttachmentFormat.split(content)
+            let text = shown.text.isEmpty ? (shown.files.first ?? content) : shown.text
+            let trimmed = text.prefix(60)
+            title = trimmed.count < text.count ? "\(trimmed)..." : String(trimmed)
         }
     }
 }
