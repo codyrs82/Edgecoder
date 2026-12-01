@@ -75,12 +75,12 @@ final class MachinesTests: XCTestCase {
         func row(_ seen: Double?) -> MachineRow {
             MachineRow(agentId: "a", name: "box", online: false, lastSeenMs: seen, model: nil, botCount: nil)
         }
-        XCTAssertEqual(MachinesDirectory.status(row(nil), now: now), "Offline · never seen")
-        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 30_000), now: now), "Offline · last seen just now")
-        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 5 * 60_000), now: now), "Offline · last seen 5 min ago")
-        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 3 * 3_600_000), now: now), "Offline · last seen 3 h ago")
-        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 86_400_000), now: now), "Offline · last seen 1 day ago")
-        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 3 * 86_400_000), now: now), "Offline · last seen 3 days ago")
+        XCTAssertEqual(MachinesDirectory.status(row(nil), now: now), "Not connected yet")
+        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 30_000), now: now), "Last seen just now")
+        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 5 * 60_000), now: now), "Last seen 5 min ago")
+        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 3 * 3_600_000), now: now), "Last seen 3 h ago")
+        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 86_400_000), now: now), "Last seen 1 day ago")
+        XCTAssertEqual(MachinesDirectory.status(row(1_700_000_000_000 - 3 * 86_400_000), now: now), "Last seen 3 days ago")
         XCTAssertEqual(MachinesDirectory.botsLabel(1), "1 bit")
         XCTAssertEqual(MachinesDirectory.botsLabel(4), "4 bits")
     }

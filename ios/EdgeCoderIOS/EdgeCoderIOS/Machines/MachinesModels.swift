@@ -69,11 +69,11 @@ enum MachinesDirectory {
 
     static let emptyMessage = "No machines yet. Add one from the EdgeCoder desktop app or a Linux/GPU server — see edgecoder.io/docs"
 
-    /// "Online", or "Offline · last seen 5 min ago" / "Offline · never seen".
+    /// "Online", or "Last seen 5 min ago" / "Not connected yet" (never "Offline").
     static func status(_ row: MachineRow, now: Date = Date()) -> String {
         if row.online { return "Online" }
-        guard let ms = row.lastSeenMs, ms > 0 else { return "Offline · never seen" }
-        return "Offline · last seen \(ago(ms: ms, now: now))"
+        guard let ms = row.lastSeenMs, ms > 0 else { return "Not connected yet" }
+        return "Last seen \(ago(ms: ms, now: now))"
     }
 
     /// "just now", "5 min ago", "3 h ago", "2 days ago".
