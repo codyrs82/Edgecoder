@@ -54,6 +54,16 @@ export interface BillingState {
   workspaces: Record<string, WorkspaceCharge>;
   /** The last charge found the wallet empty (cleared when the balance is back). */
   walletSpentAtMs: number | null;
+  /**
+   * Plans (src/portal/plans/): running time this UTC month ("YYYY-MM") taken from the plan's
+   * included workspace hours instead of the wallet. Counted when a window is claimed.
+   */
+  included?: { month: string; usedMs: number };
+}
+
+/** The UTC month of a moment, "YYYY-MM" (included workspace hours reset with it). */
+export function utcMonth(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 7);
 }
 
 /** POST to a seed as the portal, signed for the account (routes/compute.ts portalCoordinatorTransport). */
@@ -90,7 +100,8 @@ function parseState(raw: unknown): BillingState {
       updatedAtMs: Number((w as WorkspaceCharge).updatedAtMs) || 0,
     };
   }
-  return { v: 1, workspaces, walletSpentAtMs: typeof s.walletSpentAtMs === "number" ? s.walletSpentAtMs : null };
+  const inc = s.included && typeof s.included.month === "string" ? { month: s.included.month, usedMs: Math.max(0, Number(s.included.usedMs) || 0) } : undefined;
+  return { v: 1, workspaces, walletSpentAtMs: typeof s.walletSpentAtMs === "number" ? s.walletSpentAtMs : null, ...(inc ? { included: inc } : {}) };
 }
 
 export interface SettleResult {
@@ -110,6 +121,8 @@ export interface WorkspaceBillingDeps {
   batchMs?: number;
   now?: () => number;
   log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
+  /** Plans: running time a month the account's plan includes (not charged); absent or 0: none. */
+  includedMsFor?: (userId: string) => Promise<number>;
 }
 
 export class WorkspaceBilling {
@@ -173,15 +186,24 @@ export class WorkspaceBilling {
           if (opts.ended && !cur?.endedAtMs) await this.markEnded(ws.userId, ws.id);
           return out;
         }
-        const amount = timeChargeCSats(from, to, this.d.rate);
-        const next: PendingCharge = { fromMs: from, toMs: to, amountCSats: amount, key: chargeKey(ws.id, from, to) };
+        // Plans: what is left of this month's included hours covers the window first (not charged).
+        const includedMs = (await this.d.includedMsFor?.(ws.userId).catch(() => 0)) ?? 0;
+        const month = utcMonth(this.now());
+        let next: PendingCharge | null = null;
         // Claim the window: only one portal machine writes it; the others leave it to that one.
         const claimed = await this.mutate(ws.userId, (s) => {
           const w = s.workspaces[ws.id];
           if ((w?.pending ?? null) !== null || (w?.billedMs ?? 0) !== from) return null;
-          return { ...s, workspaces: { ...s.workspaces, [ws.id]: { billedMs: from, chargedCSats: w?.chargedCSats ?? 0, shortCSats: w?.shortCSats ?? 0, pending: next, updatedAtMs: this.now() } } };
+          const used = s.included?.month === month ? s.included.usedMs : 0;
+          const free = Math.min(due, Math.max(0, includedMs - used));
+          next = { fromMs: from, toMs: to, amountCSats: timeChargeCSats(from, to - free, this.d.rate), key: chargeKey(ws.id, from, to) };
+          return {
+            ...s,
+            ...(free > 0 || s.included?.month === month ? { included: { month, usedMs: used + free } } : {}),
+            workspaces: { ...s.workspaces, [ws.id]: { billedMs: from, chargedCSats: w?.chargedCSats ?? 0, shortCSats: w?.shortCSats ?? 0, pending: next, updatedAtMs: this.now() } },
+          };
         });
-        if (!claimed) continue; // someone else moved it: look again
+        if (!claimed || !next) continue; // someone else moved it: look again
         pending = next;
       }
       const sent = await this.send(ws.userId, ws.id, pending);

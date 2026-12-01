@@ -23,6 +23,8 @@ export function createCloudBots(deps: {
   /** Keyed rows (PortalStore) for the failover leases, and the account's GitHub connection. */
   rows?: KeyedRows | null;
   githubToken?: (userId: string) => Promise<string | null>;
+  /** Plans: the account's Bits limit by its plan (null: CLOUD_BOTS_MAX_PER_ACCOUNT). */
+  bitsLimitFor?: (userId: string) => Promise<number | null>;
 }): { service: CloudBotService | null; runner: CloudBotRunner | null; failover: CloudFailover | null } {
   if (!deps.pool) return { service: null, runner: null, failover: null };
   const env = deps.env ?? process.env;
@@ -37,7 +39,7 @@ export function createCloudBots(deps: {
     log: { info: (o, m) => deps.log.info(o, m), warn: (o, m) => deps.log.warn(o, m) },
   });
   const max = Number(env.CLOUD_BOTS_MAX_PER_ACCOUNT);
-  const service = new CloudBotService({ store, secrets, runner, maxBotsPerAccount: max > 0 ? max : 20 });
+  const service = new CloudBotService({ store, secrets, runner, maxBotsPerAccount: max > 0 ? max : 20, ...(deps.bitsLimitFor ? { bitsLimitFor: deps.bitsLimitFor } : {}) });
   // Desktop bits continue here while their Mac is away (docs/cloud-workspaces.md; CLOUD_FAILOVER_ENABLED).
   const failover = deps.rows
     ? new CloudFailover({ config: failoverConfigFromEnv(env), rows: deps.rows, githubToken: deps.githubToken ?? (async () => null), cloudStore: store, secrets, runner, log: { info: (o, m) => deps.log.info(o, m), warn: (o, m) => deps.log.warn(o, m) } })

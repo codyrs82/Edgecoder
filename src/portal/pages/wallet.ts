@@ -492,7 +492,8 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
       task_submit_refund: "Unused set-aside returned", compute_reservation: "Reserved a machine", cloud_workspace: "Cloud workspace time", reservation_refund: "Reservation time returned",
       compute_contribution: "Earned running jobs", reservation_earning: "Earned from a reservation", payout: "Withdrawal",
       payout_refund: "Withdrawal returned", payout_fee_excess: "Withdrawal routing fee", fee_pool_distribution: "Infrastructure host share", faucet: "Test sats grant",
-      routing_fee: "Routing fee"
+      routing_fee: "Routing fee",
+      plan_grant: "Plan allowance", plan_bonus: "Plan bonus", plan_expiry: "Plan cSats expired", plan_renewal: "Plan renewed from cSats"
     };
     function reasonText(r) { if (/^credit_purchase:onchain:/.test(String(r || ""))) return "Bitcoin deposit"; const base = String(r || "").replace(/:.*/, ""); return REASONS[base] || base.replace(/_/g, " ") || "–"; }
     /** A ledger row in words; a routing fee names the coordinator that routed the call. */

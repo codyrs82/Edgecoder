@@ -71,6 +71,9 @@ Most coordinator endpoints require the `x-mesh-token` header matching `MESH_AUTH
 | `POST` | `/economy/payments/intents/:intentId/confirm` | Confirm payment settlement and mint credits | mesh token + admin token |
 | `POST` | `/economy/payments/webhook` | Webhook for external payment notifications | webhook secret |
 | `POST` | `/economy/payments/reconcile` | Poll pending intents for settlement/expiry | mesh token + admin token |
+| `POST` | `/account/plan/invoice` | Plans: a Lightning invoice for a plan price `{ accountId, amountSats ≤ 20,000,000 }`; no fee, no cSats quoted (state: `/account/intent`) | portal only |
+| `POST` | `/account/plan/grant` | Plans: grant the monthly allowances a payment funds `{ accountId, funding: { kind: invoice \| balance, id }, grants: [{ m, paidCredits, bonusCredits, expiresAtMs }] }`; once per month; refused `funding_not_paid` (409), `over_funding`, `unknown_funding`, `not_a_plan_invoice` (422) | portal only |
+| `POST` | `/account/plan/renew` | Plans: auto-renew from bought cSats `{ accountId, key, amountCSats }` → `{ status: renewed \| duplicate \| insufficient, boughtCSats, paidCSats }`; once per key | portal only |
 
 ### Treasury and Issuance
 

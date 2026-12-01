@@ -56,6 +56,8 @@ export interface CloudBotServiceDeps {
   now?: () => number;
   /** Bots per account (CLOUD_BOTS_MAX_PER_ACCOUNT, default 20). */
   maxBotsPerAccount?: number;
+  /** Plans (src/portal/plans/): the account's Bits by its plan; null: maxBotsPerAccount. */
+  bitsLimitFor?: (userId: string) => Promise<number | null>;
   /** GitHub poll interval, for the first poll after a change. */
   pollIntervalMs?: number;
   /** Per-account rate limits (per portal machine): new bots an hour, messages a minute. */
@@ -225,7 +227,7 @@ export class CloudBotService {
     if (existing) return { status: 200, body: { ok: true, botId, agentId: CLOUD_AGENT_ID, state: "created", runtime: "cloud" } };
     const nowMs = this.now();
     if (!this.creates.take(userId, nowMs)) return { status: 429, body: { error: "rate_limited", message: "Too many new bits; try again later." } };
-    const max = this.d.maxBotsPerAccount ?? 20;
+    const max = (await this.d.bitsLimitFor?.(userId).catch(() => null)) ?? this.d.maxBotsPerAccount ?? 20;
     if ((await this.d.store.listBots(userId)).filter((x) => !x.config.failover).length >= max) return { status: 429, body: { error: "too_many_bots", message: `An account can have at most ${max} cloud bits.` } };
     const token = this.sealToken(botId, b.github?.token);
     if (token.error) return token.error;

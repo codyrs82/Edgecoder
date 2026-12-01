@@ -294,6 +294,19 @@ An account's cSats come in two kinds, kept apart in the ledger (`credit_transact
   plan incentives never pause payouts. The ledger check flags any account whose plan part is below 0
   or above its balance (`plan_bucket_out_of_range`).
 
+### Buying a plan (`PLANS_ENABLED`, docs/plans-design.md)
+
+```
+priceSats        = round(priceUsd / btcUsd × 1e8)                 # monthly price, or 10 × it for a year
+monthlyAllowance = floor(monthlyPriceSats × 1.05)                 # plan cSats a month
+annual           = 12 monthlyAllowances for 10 monthly prices      # ≤ 1.26 cSats per sat paid
+```
+
+A plan invoice has no purchase fee and credits nothing when settled; the allowances are written as
+plan grants (`plan_grant:` the paid part, `plan_bonus:` the rest) month by month, never more than
+the invoice's sats (paid parts) and 1.26 × them (all). Auto-renew takes the price from bought cSats
+(`plan_renewal:` spend; plan cSats never pay for a plan).
+
 ### Funding with Bitcoin on-chain (`ONCHAIN_ENABLED`)
 
 Same price, a different way to pay: 1 sat = 1 cSat, after the same `COORDINATOR_FEE_BPS` (0 by default).
@@ -673,6 +686,7 @@ Each ledger checkpoint is an OP_RETURN transaction. Guards (`src/economy/anchori
 | Pay for compute | Working; worst case set aside at submit, settled to the actual cost, unused part refunded |
 | Reservations | Working; prepaid, unused time refunded |
 | Plan cSats (plans step 1) | Ledger buckets, plan-first spends, refunds to the plan, expiry to `network:plan_breakage`; grants by admin only (`POST /credits/:accountId/plan-grant`) |
+| Plans with Lightning (step 2) | Built, behind `PLANS_ENABLED` (off): monthly and annual invoices, month-by-month grants, reminders, auto-renew from bought cSats, upgrade/downgrade, perks for cloud workspaces and Bits |
 | Buy cSats with Lightning (LND) | Working against a node; fail-closed settlement (`ECONOMY_PAYMENTS_ENABLED=false` disables it) |
 | Buy cSats with Lightning (CLN) | Hardened; needs a regtest run before trusting it with money |
 | Fund with Bitcoin on-chain (LND) | Built, behind `ONCHAIN_ENABLED` (off by default); unit and route tests with a fake LND; needs a regtest run with real deposits before enabling |
