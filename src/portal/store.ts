@@ -26,7 +26,9 @@ import {
   type AdminAuditEntry,
   type AdminUserSummary,
   type DeleteAccountInput,
-  type DeleteAccountResult
+  type DeleteAccountResult,
+  SELF_DELETE_ACTOR,
+  userIdHash
 } from "./account-admin.js";
 
 export type PortalUser = {
@@ -541,6 +543,10 @@ export class PortalStore {
     return r.rows[0] ? Number(r.rows[0].updated_at_ms) : null;
   }
 
+  async deleteKeyedRow(key: string): Promise<void> {
+    await this.pool.query(`DELETE FROM portal_onboarding WHERE user_id = $1`, [key]);
+  }
+
   /** Keyed rows whose key starts with `prefix` (the sweeps that activate payout destinations and list locked accounts). */
   async listKeyedRows(prefix: string, limit = 5000): Promise<Array<{ key: string; state: unknown; version: number }>> {
     const r = await this.pool.query(
@@ -773,25 +779,38 @@ export class PortalStore {
       };
       if (!row) return await refuse("user_not_found", "The account no longer exists.");
       if (row.role === "admin") return await refuse("cannot_delete_admin", "The account is an admin.");
-      const machines = await client.query(`SELECT COUNT(*) AS n FROM portal_node_enrollments WHERE owner_user_id = $1`, [input.userId]);
-      if (Number(machines.rows[0]?.n ?? 0) > 0) return await refuse("has_machines", "A machine was enrolled meanwhile. Remove it first.");
+      // The holder's own deletion unenrolls its machines (USER_DELETE_PLAN has the table); an admin's refuses.
+      if (!input.self) {
+        const machines = await client.query(`SELECT COUNT(*) AS n FROM portal_node_enrollments WHERE owner_user_id = $1`, [input.userId]);
+        if (Number(machines.rows[0]?.n ?? 0) > 0) return await refuse("has_machines", "A machine was enrolled meanwhile. Remove it first.");
+      }
       const email: string = row.email;
       for (const step of USER_DELETE_PLAN) {
         const { sql, params } = deleteStatement(step, input.userId, email);
         add(step.table, (await client.query(sql, params)).rowCount);
       }
+      // A self-serve deletion keeps no hash of the address (nothing to match a later sign-up against).
       await client.query(
         `INSERT INTO portal_deleted_accounts (user_id, email_hash, account_kind, deleted_at_ms, deleted_by, reason) VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (user_id) DO NOTHING`,
-        [input.userId, emailHash(email), input.accountKind, nowMs, input.actorUserId, input.reason || null]
+        [input.userId, input.self ? "" : emailHash(email), input.accountKind, nowMs, input.self ? "self" : input.actorUserId, input.self ? "self-serve" : input.reason || null]
       );
       const auditId = randomUUID();
-      const detail = { counts, apiKeysRevoked: Number(revoked.rowCount ?? 0), force: input.force, reason: input.reason, balances: input.balances ?? null, bulk: Boolean(input.bulk), accountKind: input.accountKind };
-      await client.query(
-        `INSERT INTO portal_admin_audit (audit_id, at_ms, actor_user_id, actor_email, action, target_user_id, target_email_hash, target_email_hint, detail)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [auditId, nowMs, input.actorUserId, input.actorEmail, "account.delete", input.userId, emailHash(email), maskEmail(email), JSON.stringify(detail)]
-      );
+      if (input.self) {
+        const detail = { counts, apiKeysRevoked: Number(revoked.rowCount ?? 0), requestedVia: input.self.requestedVia, requestedAtMs: input.self.requestedAtMs, balances: input.balances ?? null };
+        await client.query(
+          `INSERT INTO portal_admin_audit (audit_id, at_ms, actor_user_id, actor_email, action, target_user_id, target_email_hash, target_email_hint, detail)
+           VALUES ($1,$2,$3,$4,$5,$6,NULL,NULL,$7)`,
+          [auditId, nowMs, SELF_DELETE_ACTOR, SELF_DELETE_ACTOR, "account.self_delete", userIdHash(input.userId), JSON.stringify(detail)]
+        );
+      } else {
+        const detail = { counts, apiKeysRevoked: Number(revoked.rowCount ?? 0), force: input.force, reason: input.reason, balances: input.balances ?? null, bulk: Boolean(input.bulk), accountKind: input.accountKind };
+        await client.query(
+          `INSERT INTO portal_admin_audit (audit_id, at_ms, actor_user_id, actor_email, action, target_user_id, target_email_hash, target_email_hint, detail)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [auditId, nowMs, input.actorUserId, input.actorEmail, "account.delete", input.userId, emailHash(email), maskEmail(email), JSON.stringify(detail)]
+        );
+      }
       await client.query("COMMIT");
       return { deleted: true, counts, auditId };
     } catch (err) {
@@ -1569,6 +1588,19 @@ export class PortalStore {
        VALUES ($1,$2,$3,$4,$5)`,
       [input.sessionId, input.userId, input.tokenHash, input.expiresAtMs, Date.now()]
     );
+  }
+
+  /** Signs the account out everywhere but the one session (a deletion request keeps the requester's own). */
+  async deleteSessionsForUserExcept(userId: string, keepTokenHash: string | null): Promise<number> {
+    const r = await this.pool.query(`DELETE FROM portal_sessions WHERE user_id = $1 AND token_hash IS DISTINCT FROM $2`, [userId, keepTokenHash]);
+    await this.pool.query(`DELETE FROM portal_mobile_oauth_tokens WHERE user_id = $1`, [userId]);
+    return r.rowCount ?? 0;
+  }
+
+  /** Whether a deleted account's tombstone exists (a self-serve deletion that already ran). */
+  async isAccountDeleted(userId: string): Promise<boolean> {
+    const r = await this.pool.query(`SELECT 1 FROM portal_deleted_accounts WHERE user_id = $1`, [userId]);
+    return r.rows.length > 0;
   }
 
   async deleteSessionByTokenHash(tokenHash: string): Promise<void> {

@@ -179,6 +179,39 @@ export function createPortalMailer(cfg: PortalMailerConfig, log: { warn: (msg: s
     await sendResendEmail(input.email, "Confirm your new EdgeCoder payout destination", html, "payout_destination_email");
   }
 
+  /** One-time code that confirms it is you asking to delete the account (account-deletion.ts). */
+  async function sendAccountDeletionCodeEmail(input: { email: string; code: string; ttlMinutes: number }): Promise<void> {
+    if (!cfg.resendApiKey || !cfg.resendFromEmail) throw new Error("email_mfa_not_configured");
+    const html = `
+      <p>Someone asked to delete your EdgeCoder account.</p>
+      <p>Your one-time code is:</p>
+      <p><strong style="font-size:22px;letter-spacing:0.18em;">${input.code}</strong></p>
+      <p>The code expires in ${input.ttlMinutes} minutes. If you did not ask for this, do not share the code and change your password now.</p>
+    `;
+    await sendResendEmail(input.email, "Confirm deleting your EdgeCoder account", html, "account_deletion_code_email");
+  }
+
+  /** Deletion scheduled: the date, and a link that cancels it. */
+  async function sendAccountDeletionScheduledEmail(input: { email: string; executeAfterMs: number; cancelToken: string }): Promise<boolean> {
+    const link = `${cfg.portalPublicUrl}/auth/account-deletion/cancel?token=${encodeURIComponent(input.cancelToken)}`;
+    const html = `
+      <p>Your EdgeCoder account will be deleted on <strong>${escapeHtml(new Date(input.executeAfterMs).toUTCString())}</strong>.</p>
+      <p>Until then you can cancel: <a href="${link}">${link}</a> (or sign in and choose Cancel deletion).</p>
+      <p>Your other sessions and API keys were signed out. After deletion, unspent cSats are gone and cannot be refunded.</p>
+      <p>If you did not ask for this, cancel now and change your password.</p>
+    `;
+    return sendResendEmail(input.email, "Your EdgeCoder account is scheduled for deletion", html, "account_deletion_scheduled_email");
+  }
+
+  /** The deletion ran. Sent to the address the account had, which we no longer keep. */
+  async function sendAccountDeletedEmail(input: { email: string }): Promise<boolean> {
+    const html = `
+      <p>Your EdgeCoder account has been deleted, as you asked.</p>
+      <p>Records the law requires us to keep (such as payments) no longer carry your name or email. Details: <a href="${cfg.portalPublicUrl}/privacy">${cfg.portalPublicUrl}/privacy</a>.</p>
+    `;
+    return sendResendEmail(input.email, "Your EdgeCoder account was deleted", html, "account_deleted_email");
+  }
+
   /** One-time code to confirm one withdrawal to a Lightning invoice (routes/payouts.ts). */
   async function sendWithdrawCodeEmail(input: { email: string; code: string; amountSats: number }): Promise<void> {
     if (!cfg.resendApiKey || !cfg.resendFromEmail) throw new Error("email_mfa_not_configured");
@@ -332,5 +365,5 @@ export function createPortalMailer(cfg: PortalMailerConfig, log: { warn: (msg: s
     return sendResendEmail(input.email, input.subject, html, "plan_reminder_email");
   }
 
-  return { sendPlanReminderEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sendHostRequestAdminEmail, sendHostApprovedEmail, sendVerificationEmail, sendWalletSendMfaCodeEmail, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendPayoutDestinationCodeEmail, sendWithdrawCodeEmail, sendPayoutCallbackChangedEmail, sendPayoutCallbackCodeEmail, sendPayoutDestinationConfirmEmail, sendPayoutDestinationAddedEmail, sendWithdrawalReceiptEmail, sendAccountLockedEmail, sendTwoFactorChangedEmail };
+  return { sendPlanReminderEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sendHostRequestAdminEmail, sendHostApprovedEmail, sendVerificationEmail, sendWalletSendMfaCodeEmail, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendPayoutDestinationCodeEmail, sendWithdrawCodeEmail, sendPayoutCallbackChangedEmail, sendPayoutCallbackCodeEmail, sendPayoutDestinationConfirmEmail, sendPayoutDestinationAddedEmail, sendWithdrawalReceiptEmail, sendAccountLockedEmail, sendTwoFactorChangedEmail, sendAccountDeletionCodeEmail, sendAccountDeletionScheduledEmail, sendAccountDeletedEmail };
 }

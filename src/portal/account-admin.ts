@@ -36,6 +36,17 @@ export const CLOUD_FAILOVER_KEY_PREFIX = "cloudfailover:";
 export const CLOUD_WORKSPACE_BILLING_KEY_PREFIX = "cloudwsbill:";
 /** portal_onboarding rows keyed by this prefix + user id hold the account's iOS share inbox (share-inbox.ts). */
 export const SHARE_INBOX_KEY_PREFIX = "shareinbox:";
+/** portal_onboarding rows keyed by this prefix + user id hold the account's plan (plans/service.ts, PR #745). */
+export const PLAN_KEY_PREFIX = "plan:";
+/** portal_onboarding rows keyed by this prefix + user id hold a self-serve deletion: the emailed code, the schedule, the run (account-deletion.ts). */
+export const ACCOUNT_DELETION_KEY_PREFIX = "acctdel:";
+
+/**
+ * Every keyed-row prefix in portal_onboarding that holds one account's data. A new keyed row must
+ * be added here and to USER_DELETE_PLAN (tests/portal/account-deletion-coverage.test.ts finds
+ * every `*KEY_PREFIX = "..."` constant in src/ and fails until it is).
+ */
+export const USER_KEYED_ROW_PREFIXES: readonly string[] = ["acctsec:", PENDING_BOTS_KEY_PREFIX, CLOUD_FAILOVER_KEY_PREFIX, SHARE_INBOX_KEY_PREFIX, CLOUD_WORKSPACE_BILLING_KEY_PREFIX, PLAN_KEY_PREFIX, ACCOUNT_DELETION_KEY_PREFIX];
 
 export type DeleteStep =
   | { table: string; column: string; by: "userId" | "email"; /** Keyed rows: the column holds `<keyPrefix><userId>`. */ keyPrefix?: string }
@@ -75,6 +86,9 @@ export const USER_DELETE_PLAN: readonly DeleteStep[] = [
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: CLOUD_FAILOVER_KEY_PREFIX },
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: SHARE_INBOX_KEY_PREFIX },
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: CLOUD_WORKSPACE_BILLING_KEY_PREFIX },
+  { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: PLAN_KEY_PREFIX },
+  // Last of the keyed rows: while it exists, a self-serve deletion is still running (account-deletion.ts).
+  { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: ACCOUNT_DELETION_KEY_PREFIX },
   { table: "portal_withdraw_challenges", column: "user_id", by: "userId" },
   { table: "portal_payout_destination_challenges", column: "user_id", by: "userId" },
   { table: "portal_payout_destinations", column: "user_id", by: "userId" },
@@ -136,6 +150,12 @@ export function deleteStatement(step: DeleteStep, userId: string, email: string)
 }
 
 export const emailHash = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+
+/** What a self-serve deletion's audit entry names the account by: never the id itself. */
+export const userIdHash = (userId: string) => `sha256:${createHash("sha256").update(`edgecoder-account:${userId}`).digest("hex")}`;
+
+/** The actor of self-serve deletions in the audit log. */
+export const SELF_DELETE_ACTOR = "system:account-deletion";
 
 /** "co…@gmail.com": enough for an admin to recognise an audit entry, not the address itself. */
 export function maskEmail(email: string): string {
@@ -354,6 +374,12 @@ export interface DeleteAccountInput {
   /** What the coordinators said, recorded in the audit entry. */
   balances?: Pick<AccountBalances, "cSats" | "pendingMsat" | "complete"> & { coordinators: number };
   bulk?: boolean;
+  /**
+   * The account holder's own deletion, after its grace period (account-deletion.ts). Enrolled
+   * machines are unenrolled instead of refusing, the tombstone keeps no email hash, and the audit
+   * entry names the account only by a hash of its id.
+   */
+  self?: { requestedVia: string; requestedAtMs: number };
 }
 
 export type DeleteAccountResult = { deleted: true; counts: Record<string, number>; auditId: string } | { deleted: false; error: string; detail: string };

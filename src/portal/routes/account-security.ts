@@ -150,7 +150,7 @@ export function registerAdminTwoFactorHook(app: FastifyInstance, d: Pick<Account
 const codeBody = z.object({ code: z.string().trim().min(6).max(32) });
 const tokenBody = z.object({ token: z.string().min(20).max(400) });
 
-function linkPage(input: { title: string; heading: string; sub: string; button: string; action: string; danger?: boolean }): string {
+export function linkPage(input: { title: string; heading: string; sub: string; button: string; action: string; danger?: boolean }): string {
   return portalCardPageHtml({
     title: `EdgeCoder Portal | ${input.title}`,
     message: "",
