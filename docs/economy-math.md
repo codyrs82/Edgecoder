@@ -262,6 +262,38 @@ cSats are granted only when the Lightning node reports the invoice settled
 CLN by `payment_hash` with the same checks. The grant row is `credit_purchase:<intentId>`, unique
 per intent.
 
+### Plan cSats and bought cSats (plans, docs/plans-design.md)
+
+An account's cSats come in two kinds, kept apart in the ledger (`credit_transactions.bucket`,
+`src/db/plan-ledger.ts`):
+
+| Kind | Comes from | Expires | Spent |
+|---|---|---|---|
+| **plan** | a plan period's allowance (`plan_grant:<key>`, plus `plan_bonus:<key>` for the bonus or an admin grant) | at its grant's `expires_at_ms`: the end of the following period (one rollover) | first |
+| **bought** | top-ups, earnings, refunds: every row written before plans | never | when plan cSats run out |
+
+- **Plan first, on every spend.** Model-call and job reserves, overflow at settle, reservations,
+  web tools, BLE transfers and portal charges (cloud workspace time) take plan cSats first, then
+  bought, in the spend's own transaction under the account's credit lock. The spend row is unchanged;
+  the plan part moves to bought just before it as a pair of rows (`plan_draw:<task>`) that leaves the
+  total unchanged. Balance checks still use the total.
+- **Refunds go back where they came from.** The unused part of a reserve is the bought part first
+  (plan cSats are spent first), so a refund returns `clamp(refund − (spent − drawn from plan), 0,
+  drawn)` to the plan (`plan_return:<task>`) and the rest to bought. A reserve and its refund never
+  turn plan cSats into bought ones.
+- **Expiry.** The oldest grant lapses first, so what is left of lapsed grants is
+  `max(0, plan − unexpired grants)`. It moves to `network:plan_breakage` (EdgeCoder's revenue, never
+  paid to hosts): when the account next spends (before its balance check) and in a sweep every 10
+  minutes on every coordinator. Both run under the account's credit lock and recompute from committed
+  rows, so seeds sharing the database never expire the same cSats twice.
+- **Hosts are paid as before**: 95% / 5% (`NETWORK_FEE_BPS`) of every cSat spent, plan or bought.
+- **Payouts** are capped at bought cSats (`withdrawableMsat` with the bought balance): plan cSats are
+  spent on the network, never withdrawn.
+- **Solvency.** Plan bonuses and admin plan grants have no sats behind them; the payout
+  reconciliation counts them (`planGrantedMsat`, the `plan_bonus:` rows) as backing, so EdgeCoder's
+  plan incentives never pause payouts. The ledger check flags any account whose plan part is below 0
+  or above its balance (`plan_bucket_out_of_range`).
+
 ### Funding with Bitcoin on-chain (`ONCHAIN_ENABLED`)
 
 Same price, a different way to pay: 1 sat = 1 cSat, after the same `COORDINATOR_FEE_BPS` (0 by default).
@@ -640,6 +672,7 @@ Each ledger checkpoint is an OP_RETURN transaction. Guards (`src/economy/anchori
 | Earn for compute | Working; per token for model calls (with power floor), per second for code jobs and reservations; server-measured; failed work earns 0 |
 | Pay for compute | Working; worst case set aside at submit, settled to the actual cost, unused part refunded |
 | Reservations | Working; prepaid, unused time refunded |
+| Plan cSats (plans step 1) | Ledger buckets, plan-first spends, refunds to the plan, expiry to `network:plan_breakage`; grants by admin only (`POST /credits/:accountId/plan-grant`) |
 | Buy cSats with Lightning (LND) | Working against a node; fail-closed settlement (`ECONOMY_PAYMENTS_ENABLED=false` disables it) |
 | Buy cSats with Lightning (CLN) | Hardened; needs a regtest run before trusting it with money |
 | Fund with Bitcoin on-chain (LND) | Built, behind `ONCHAIN_ENABLED` (off by default); unit and route tests with a fake LND; needs a regtest run with real deposits before enabling |

@@ -55,6 +55,8 @@ export const TOPUP_MAX_SATS = 1_000_000;
 
 type Json = Record<string, unknown>;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const isExpiry = (v: unknown): v is { atMs: number; credits: number } =>
+  typeof v === "object" && v !== null && num((v as Json).atMs) !== null && num((v as Json).credits) !== null;
 
 /** The response of GET /portal/api/wallet/overview (pure, so the shape is tested without a coordinator). */
 export function walletOverviewView(input: {
@@ -74,6 +76,10 @@ export function walletOverviewView(input: {
     networkSource: coordinatorNetwork ? ("coordinator" as const) : ("portal" as const),
     accountId: typeof acct?.accountId === "string" ? acct.accountId : null,
     cSats: num(acct?.cSats),
+    /** Plans: plan cSats (spent first, lapse at nextPlanExpiry) and bought cSats (never lapse). Null from older coordinators. */
+    planCSats: num(acct?.planCSats),
+    boughtCSats: num(acct?.boughtCSats),
+    nextPlanExpiry: isExpiry(acct?.nextPlanExpiry) ? acct!.nextPlanExpiry : null,
     earnedSats: num(acct?.earnedSats),
     /** Of what was earned, the routing fees of calls the account's coordinators routed (ledger service). */
     routingFeeSats: num(acct?.routingFeeSats),

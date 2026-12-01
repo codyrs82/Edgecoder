@@ -88,6 +88,8 @@ export interface PayoutStore extends ReconcileLedger, PayoutPauseStore {
   /** Fee-pool distribution rows: a spend on the pool and an earn (with msat) on each host account. */
   recordCreditTransactions(rows: CreditTransaction[]): Promise<void>;
   creditBalance(accountId: string): Promise<number>;
+  /** Bought cSats only (plans: plan cSats are never withdrawn). Absent: creditBalance (no plan rows). */
+  boughtCreditBalance?(accountId: string): Promise<number>;
   /** msat already moved out of an account by spend rows (the pool's past distributions). */
   distributedMsat(accountId: string): Promise<number>;
   /**
@@ -348,7 +350,7 @@ export class PayoutService {
       this.d.store.payoutsTotalMsat({ accountId, statuses: ["pending"] }),
       this.d.store.receivedPurchaseMsat(),
       this.d.store.payoutsTotalMsat({ statuses: ["paid", "pending"] }),
-      this.d.store.creditBalance(accountId)
+      this.d.store.boughtCreditBalance ? this.d.store.boughtCreditBalance(accountId) : this.d.store.creditBalance(accountId)
     ]);
     return {
       earnedMsat: earnings.totalMsat,

@@ -25,7 +25,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { creditEngine, grantCreditsIdempotent, spendCredits } from "../../../credits/store.js";
+import { creditEngine, grantRefundIdempotent, spendCredits } from "../../../credits/store.js";
 import { pgStore } from "../../../db/store.js";
 import { WebToolService, webToolConfigFromEnv } from "../../../web-tool/service.js";
 import type { CoordinatorApp } from "../app.js";
@@ -46,10 +46,11 @@ export const localWebRelay = new LocalWebRelay(
 
 export const webToolService = new WebToolService(webToolConfigFromEnv(CC), {
   debit: async (accountId, cSats, reason, key) => {
-    await spendCredits(accountId, cSats, reason, undefined, { idempotencyKey: key });
+    // The key is the related id too, so the refund below finds this debit (plan cSats go back to the plan).
+    await spendCredits(accountId, cSats, reason, key, { idempotencyKey: key });
   },
   refund: async (accountId, cSats, reason, key) => {
-    await grantCreditsIdempotent(accountId, cSats, reason, key);
+    await grantRefundIdempotent(accountId, cSats, reason, key, key.startsWith("refund:") ? key.slice("refund:".length) : key);
   },
   balance: async (accountId) => (pgStore ? await pgStore.creditBalance(accountId) : creditEngine.balance(accountId)),
   recordFree: (accountId, count) => saveUsage(freeWebUsageRecord(accountId, count, identity.peerId)),

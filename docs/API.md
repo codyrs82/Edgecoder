@@ -302,9 +302,10 @@ Protected by `ADMIN_API_TOKEN` (via `x-admin-token` header or `Authorization: Be
 
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
-| `GET` | `/credits/:accountId/balance` | Get account credit balance | admin |
+| `GET` | `/credits/:accountId/balance` | Account credit balance: `balance` (total), `planCSats`, `boughtCSats`, `nextPlanExpiry` (`{ atMs, credits }` or null) | admin |
 | `GET` | `/credits/:accountId/history` | Get account transaction history | admin |
 | `POST` | `/credits/:accountId/faucet` | Grant faucet credits (development) | admin |
+| `POST` | `/credits/:accountId/plan-grant` | Plans rollout: grant plan cSats by hand. Body `{ credits, expiresInDays? (default 60), key? }`; idempotent on `key`. Spent before bought cSats; what is left lapses to `network:plan_breakage`. Postgres only (503 `postgres_required`) | admin |
 | `POST` | `/credits/accounts` | Create a credit account | admin |
 | `POST` | `/credits/accounts/:accountId/members` | Add members to a credit account | admin |
 | `POST` | `/credits/accounts/:accountId/agents/link` | Link agents to a credit account | admin |
