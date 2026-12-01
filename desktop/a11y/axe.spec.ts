@@ -168,7 +168,7 @@ for (const vp of VIEWPORTS) {
     test("code view: projects", async ({ page }) => {
       await openApp(page);
       await page.getByRole("tab", { name: "Code" }).click();
-      await expect(page.getByRole("heading", { name: "Pick a project to start" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Type to start, or pick a project" })).toBeVisible();
       await audit(page, "no project");
       await noHorizontalOverflow(page);
       await page.getByRole("navigation", { name: "Code" }).getByRole("button", { name: "New project" }).click();

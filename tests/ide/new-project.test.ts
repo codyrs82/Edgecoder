@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NewProjectError, createNewProject, createScratchProject, isScratchProject, moveScratchProject, projectSlug, templateFiles } from "../../src/apps/ide/new-project.js";
 
@@ -113,7 +113,7 @@ describe("scratch projects (a Code session with no project)", () => {
     const ra = a.json().projectRoot as string;
     const rb = b.json().projectRoot as string;
     expect(ra).not.toBe(rb);
-    expect(ra.startsWith(join(home, "Scratch") + "/")).toBe(true);
+    expect(ra.startsWith(join(home, "Scratch") + sep)).toBe(true);
     expect(isScratchProject(ra)).toBe(true);
     expect(existsSync(join(ra, ".git"))).toBe(true);
     expect(isScratchProject(join(home, "webpage"))).toBe(false);

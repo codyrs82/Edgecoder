@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MAX_APPROVABLE_COMMAND_BYTES, phoneClient, registerCodeRemoteRoutes, type RemoteSessionSnapshot } from "../../src/apps/ide/code-remote.js";
@@ -124,7 +124,7 @@ describe("create", () => {
       expect(r.body.status).toBe("done");
       expect(r.body.data.scratch).toBe(true);
       const s = hub.peek(r.body.data.sessionId)!;
-      expect(s.projectRoot.startsWith(join(tmp, "projects", "Scratch") + "/")).toBe(true);
+      expect(s.projectRoot.startsWith(join(tmp, "projects", "Scratch") + sep)).toBe(true);
       expect(existsSync(join(s.projectRoot, ".git"))).toBe(true);
       expect(s).toMatchObject({ ownerAccount: ACCOUNT, published: true, title: "Try something" });
       expect(r.body.data.projectId).toBe(projectIdOf(s.projectRoot, SALT));

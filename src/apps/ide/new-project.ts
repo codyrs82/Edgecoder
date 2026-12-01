@@ -10,7 +10,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gitExecEnv, hardenedGitArgs } from "./git-safe.js";
 import { validFolderName } from "./git-setup.js";
 import { getProjectsFolder } from "./repo-connect.js";
@@ -113,8 +113,8 @@ export function scratchHome(): string {
 
 /** True for a folder made by createScratchProject (directly under scratchHome()). */
 export function isScratchProject(root: string): boolean {
-  const home = scratchHome();
-  return root.startsWith(`${home}/`) && /^[a-z0-9]{6,12}$/.test(root.slice(home.length + 1));
+  // Exactly one level under scratchHome(), on any platform's separators.
+  return dirname(resolve(root)) === resolve(scratchHome()) && /^[a-z0-9]{6,12}$/.test(basename(root));
 }
 
 /**
@@ -147,7 +147,7 @@ export function moveScratchProject(from: string, parentDir: string, folder: stri
   if (!validFolderName(folder)) throw new NewProjectError("invalid", `"${folder}" isn't a usable folder name. Use letters, numbers, dots, dashes and underscores.`);
   const to = join(parentDir, folder);
   if (existsSync(to)) throw new NewProjectError("exists", `${to} already exists. Pick another name.`);
-  if (to.startsWith(`${from}/`)) throw new NewProjectError("invalid", "Pick a folder outside the scratch folder.");
+  if (resolve(to).startsWith(resolve(from) + sep)) throw new NewProjectError("invalid", "Pick a folder outside the scratch folder.");
   try {
     renameSync(from, to);
   } catch (err) {
