@@ -34,6 +34,8 @@ export interface WorkspaceManagerDeps {
   secrets: BotSecrets;
   /** Charges running time to the wallet; null: metered only (no portal signing / tests). */
   billing?: WorkspaceBilling | null;
+  /** Plans (src/portal/plans/): the account's workspaces at once, by its plan; null: config.maxPerAccount. */
+  maxPerAccountFor?: (userId: string) => Promise<number | null>;
   /** Calls to the executor (tests: a fake). */
   fetch?: FetchLike;
   /** Where the executor is reached (default https://<app>.fly.dev). */
@@ -99,7 +101,8 @@ export class WorkspaceManager {
       return { ok: true, workspace: { ...existing, leaseEpoch: input.leaseEpoch }, created: false };
     }
     const { account, total } = await this.counts(input.userId);
-    if (account >= this.d.config.maxPerAccount) return { ok: false, reason: "account_full", message: "Your other sessions are using the cloud." };
+    const maxPerAccount = (await this.d.maxPerAccountFor?.(input.userId).catch(() => null)) ?? this.d.config.maxPerAccount;
+    if (account >= maxPerAccount) return { ok: false, reason: "account_full", message: "Your other sessions are using the cloud." };
     if (total >= this.d.config.maxTotal) return { ok: false, reason: "service_full", message: "The cloud is full right now." };
 
     const id = `ws_${randomUUID().replace(/-/g, "").slice(0, 20)}`;

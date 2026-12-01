@@ -101,6 +101,10 @@ order book and ledger plumbing); those are omitted here.
 | GET | `/portal/api/wallet/overview` | balance (`cSats` total; `planCSats`, `boughtCSats`, `nextPlanExpiry` with plans), prices and the wallet page's data |
 | POST | `/portal/api/wallet/topup` | create a Lightning invoice to buy cSats |
 | GET | `/portal/api/wallet/topup/:intentId` | an invoice's state |
+| GET | `/portal/api/plans` | plans (`PLANS_ENABLED`): tiers with today's prices, the current plan, allowance left, renewal, notice, open invoices |
+| POST | `/portal/api/plans/buy` | `{ tier, cycle }`: a Lightning invoice (`qrSvg` too), or `{ scheduled }` for a change at the renewal |
+| GET | `/portal/api/plans/purchase/:intentId` | a plan invoice's state; paid: the plan is applied |
+| POST | `/portal/api/plans/settings` | `{ autoRenew?, change?, cancel? }` |
 | GET | `/portal/api/keys` | list API keys (`eck_…`, prefix only) |
 | POST | `/portal/api/keys` | create an API key (shown once; needs the second factor when 2FA is on) |
 | DELETE | `/portal/api/keys/:keyId` | revoke an API key |

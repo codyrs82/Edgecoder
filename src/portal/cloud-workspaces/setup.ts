@@ -81,6 +81,8 @@ export function createCloudWorkspaces(deps: {
   charge?: ChargeTransport | null;
   log: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
   env?: Record<string, string | undefined>;
+  /** Plans (src/portal/plans/): the account's perks (null: plans off, the CLOUD_WORKSPACES_* settings apply). */
+  perks?: (userId: string) => Promise<{ cloudSessionsAtOnce: number; dailyCloudCapCSats: number; workspaceMsPerMonth: number } | null>;
 }): { manager: WorkspaceManager; codeFailover: CodeFailover } | null {
   if (!deps.store || !deps.rows) return null;
   const env = deps.env ?? process.env;
@@ -89,8 +91,14 @@ export function createCloudWorkspaces(deps: {
   const token = env.FLY_WORKSPACES_TOKEN?.trim();
   const fly = config.enabled && token ? new FlyMachines({ app: config.app, token }) : null;
   const log = { info: (o: object, m: string) => deps.log.info(o, m), warn: (o: object, m: string) => deps.log.warn(o, m) };
-  const billing = deps.charge ? new WorkspaceBilling({ rows: deps.rows, charge: deps.charge, rate: config.cSatsPerVcpuMinute, log }) : null;
-  const manager = new WorkspaceManager({ config, store: new PgWorkspaceStore(deps.store.pool), fly, secrets, billing, log });
+  const perks = deps.perks;
+  const billing = deps.charge
+    ? new WorkspaceBilling({ rows: deps.rows, charge: deps.charge, rate: config.cSatsPerVcpuMinute, log, ...(perks ? { includedMsFor: async (userId: string) => (await perks(userId))?.workspaceMsPerMonth ?? 0 } : {}) })
+    : null;
+  const manager = new WorkspaceManager({
+    config, store: new PgWorkspaceStore(deps.store.pool), fly, secrets, billing, log,
+    ...(perks ? { maxPerAccountFor: async (userId: string) => (await perks(userId))?.cloudSessionsAtOnce ?? null } : {}),
+  });
   // A moving tag means new workspaces run whatever was pushed last (docs/cloud-workspaces.md, "The image").
   if (fly && !config.imagePinned) log.warn({ image: config.image }, "cloud_workspaces_image_unpinned: set CLOUD_WORKSPACES_IMAGE to a digest or git-<sha> tag");
   const store = deps.store;
@@ -108,6 +116,9 @@ export function createCloudWorkspaces(deps: {
     },
     inference: deps.inference,
     caps: { sessionCSatsPerDay: config.sessionCSatsPerDay, accountCSatsPerDay: config.accountCSatsPerDay, maxPerAccount: config.maxPerAccount, maxTotal: config.maxTotal },
+    ...(perks
+      ? { capsFor: async (userId: string) => { const p = await perks(userId); return p ? { accountCSatsPerDay: p.dailyCloudCapCSats, maxPerAccount: p.cloudSessionsAtOnce } : null; } }
+      : {}),
     shell: config.shell,
     fixRerun: config.fixRerun,
     log,

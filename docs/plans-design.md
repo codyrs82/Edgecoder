@@ -1,8 +1,9 @@
 # Plans: monthly and annual cSat tiers (design)
 
 Status: design approved by the owner on 2026-11-30 (prices, prepaid model, Zcash in the first
-version). Step 1 (ledger buckets and expiry, admin plan grants) is built: see "Plan cSats and bought
-cSats" in docs/economy-math.md and `src/db/plan-ledger.ts`.
+version). Built: step 1 (ledger buckets and expiry, admin plan grants; "Plan cSats and bought cSats"
+in docs/economy-math.md, `src/db/plan-ledger.ts`) and step 2 (Lightning plans on the web, renewal,
+auto-renew, the perks that already had settings; "Built: step 2" below), behind `PLANS_ENABLED`.
 
 ## Summary
 
@@ -142,10 +143,45 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
 ## Rollout
 
 1. Ledger buckets and expiry, plan grants by admin only; owner test accounts. **Built** (#740).
-2. Lightning plans on the web; renewal reminders; auto-renew.
+2. Lightning plans on the web; renewal reminders; auto-renew. **Built** (behind `PLANS_ENABLED`),
+   with the perks that already had settings (workspace hours, sessions at once, daily cap, Bits).
 3. Perks: workspace hours, concurrency, caps, Bits; queue priority.
 4. Zcash plans and top-ups.
 5. Desktop and iPhone plan views.
+
+## Built: step 2
+
+- **Where things live.** Each account's plan is a keyed row on the portal (`plan:<userId>` in
+  `portal_onboarding`, compare-and-set; no schema change): the term (tier, cycle, start, end), what
+  paid for it ("fundings") and which months were granted, a queued next term, auto-renew, a change
+  scheduled for the renewal, open invoices. Money stays on the seeds: a plan invoice
+  (`POST /account/plan/invoice`: no fee, no cSats quoted, so its settlement credits nothing by
+  itself), the allowance grants it funds (`POST /account/plan/grant`, checked against what was paid:
+  paid parts at most the sats, the total at most 1.26 × them), and auto-renew
+  (`POST /account/plan/renew`: bought cSats only). Every call has a fixed key, so retries and several
+  portal machines never charge or grant twice. Catalog: `src/portal/plans/logic.ts`
+  (`PLANS_CATALOG_JSON` replaces it).
+- **Buying.** The USD price at the oracle's BTC price (refused while the price is stale), one
+  invoice locked for its 15 minutes. Paid: the term starts (a renewal starts where the current term
+  ends), and month 0 is granted at once; an annual term's months 1 to 11 are granted when each
+  month starts. A month whose grant would already have lapsed is not granted late.
+- **Allowance** per month: the monthly price in sats at purchase × 1.05. An annual plan's 12
+  allowances come from one payment of 10 months; its paid parts sum to the price and the rest is
+  bonus.
+- **Renewal.** Reminder once, 3 days before the end (email, and the notice on the Plans page).
+  Auto-renew (opt-in) at the end, from bought cSats at that day's price, retried hourly while the
+  balance is short. A renewal invoice can be paid from 3 days before the end and in the grace days.
+  Grace: 3 days with the plan's perks, then Free.
+- **Upgrade** mid-term: the price difference for the time left; the allowance difference for the
+  rest of the current month prorated, and whole for the later months of an annual term. **Downgrade**,
+  a change of cycle, or Free: at the renewal. Cancel: no renewal.
+- **Perks** (while `PLANS_ENABLED=on`, Free included): cloud workspaces at once and the daily cloud
+  cap (replacing `CLOUD_WORKSPACES_MAX_PER_ACCOUNT` and `CLOUD_WORKSPACES_ACCOUNT_CSATS_PER_DAY` per
+  account), included workspace hours (counted per UTC month; time beyond them is billed per minute
+  as before), Bits (replacing `CLOUD_BOTS_MAX_PER_ACCOUNT`). Priority is stored with the tier; the
+  queue uses it in step 3.
+- **Late payment.** Open invoices are watched for 7 days; a late-paid plan invoice is applied then
+  (an upgrade whose term changed meanwhile becomes one month's allowance of its sats).
 
 ## Open questions
 

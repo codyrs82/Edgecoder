@@ -25,7 +25,7 @@ const get = (user: string | null, url: string) => app.inject({ url, headers: as(
 const post = (user: string | null, url: string, payload: unknown) => app.inject({ method: "POST", url, headers: as(user), payload: payload as any });
 const newCloud = (user: string, requestId: string, bot: Record<string, unknown>) => post(user, "/portal/api/bots/new", { requestId, agentId: "cloud", bot });
 
-async function build(withKey = true) {
+async function build(withKey = true, extra: { bitsLimitFor?: (userId: string) => Promise<number | null> } = {}) {
   store = new MemoryCloudBotStore();
   pending = new Map();
   secrets = new BotSecrets(withKey ? KEY : null);
@@ -51,7 +51,7 @@ async function build(withKey = true) {
     getCurrentUser: async (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]) } : null),
     pendingSweepMs: 0,
     store: { ...pendingStore, listNodesByOwner: async () => [] },
-    cloud: new CloudBotService({ store, secrets, runner: { kick: () => void kicks++, queueEvent: async () => "cr-x" }, rate: { createsPerHour: 100, messagesPerMinute: 100 } }),
+    cloud: new CloudBotService({ store, secrets, runner: { kick: () => void kicks++, queueEvent: async () => "cr-x" }, rate: { createsPerHour: 100, messagesPerMinute: 100 }, ...extra }),
   });
   await app.ready();
 }
@@ -65,6 +65,18 @@ beforeEach(async () => {
 });
 
 describe("cloud bots API", () => {
+  it("plans: the account's Bits limit comes from its plan (src/portal/plans/)", async () => {
+    await app.close();
+    await build(true, { bitsLimitFor: async (userId) => (userId === "u1" ? 1 : null) });
+    expect((await newCloud("u1", "req-plan-0001", { name: "One" })).statusCode).toBe(200);
+    const second = await newCloud("u1", "req-plan-0002", { name: "Two" });
+    expect(second.statusCode).toBe(429);
+    expect(second.json()).toMatchObject({ error: "too_many_bots", message: "An account can have at most 1 cloud bits." });
+    // No plan answer: the service's own limit.
+    expect((await newCloud("u2", "req-plan-0003", { name: "A" })).statusCode).toBe(200);
+    expect((await newCloud("u2", "req-plan-0004", { name: "B" })).statusCode).toBe(200);
+  });
+
   it("always offers the Cloud target, with no machine at all", async () => {
     expect((await get(null, "/portal/api/bots")).statusCode).toBe(401);
     const j = (await get("u1", "/portal/api/bots")).json();

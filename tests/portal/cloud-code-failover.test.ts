@@ -122,7 +122,7 @@ function machine(over: Partial<CodeMachineLike> = {}, mode = "auto-edits"): Code
   };
 }
 
-function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean } = {}) {
+function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean; capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null> } = {}) {
   let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
   const now = () => clock;
   const log: string[] = [];
@@ -144,6 +144,7 @@ function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean;
     account: async () => ({ verified: opts.verified ?? true, funded: opts.isFunded ? opts.isFunded() : (opts.funded ?? true) }),
     inference: inference([...(opts.turns ?? [])]),
     caps: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
+    ...(opts.capsFor ? { capsFor: opts.capsFor } : {}),
     now,
   });
   let mac = machine({ updatedAtMs: clock - MIN }, opts.mode);
@@ -163,6 +164,19 @@ const writeTurn: ChatPiece[][] = [
   [{ toolCalls: [{ function: { name: "write_file", arguments: { path: "src/header.css", content: "h1 { color: blue }" } } }] } as ChatPiece, { done: true, cSatsSpent: 1 }],
   [{ delta: "Made the header blue in src/header.css." }, { done: true, cSatsSpent: 1 }],
 ];
+
+describe("Code sessions in the cloud: plan caps (src/portal/plans/)", () => {
+  it("the account's daily cloud cap comes from its plan", async () => {
+    const t = setup({ turns: writeTurn, capsFor: async () => ({ accountCSatsPerDay: 0, maxPerAccount: 2 }) });
+    await t.send("Now make it bold");
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    // Blocked before a workspace is made: the plan's cap (0) is spent.
+    expect(t.log).not.toContain("fly:create");
+    expect((await t.failover.statuses("u1", [t.mac()])).get(SESSION)!.text).toMatch(/budget/);
+  });
+});
 
 describe("Code sessions in the cloud: the lease", () => {
   it("a message while the Mac is away waits for the grace period, then the cloud takes the lease and runs the turn", async () => {

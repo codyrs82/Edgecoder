@@ -1924,6 +1924,129 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
   }
 
   /**
+   * Plans step 2 (src/portal/plans/): grant the monthly allowances a payment funds. The funding is a
+   * settled plan invoice of the account (`invoice`: a payment intent with no cSats quoted, so its
+   * settlement credited nothing) or a plan renewal paid from its bought cSats (`balance`: the
+   * `plan_renewal:<account>:<id>` spend). Under the account's lock, across every grant ever made
+   * for the funding: paid parts at most the sats it brought, everything at most `maxRatio` times
+   * that (the bonus). Grant keys are `plan:<account>:<kind>:<id>:<month>`, so a repeat is a no-op.
+   */
+  async grantFundedPlanCredits(input: {
+    accountId: string;
+    funding: { kind: "invoice" | "balance"; id: string };
+    grants: Array<{ m: number; paidCredits: number; bonusCredits: number; expiresAtMs: number }>;
+    maxRatio: number;
+    nowMs?: number;
+  }): Promise<{ status: "granted"; granted: number[]; duplicate: number[] } | { status: "refused"; error: string; detail?: Record<string, unknown> }> {
+    const now = input.nowMs ?? Date.now();
+    const prefix = `plan:${input.accountId}:${input.funding.kind}:${input.funding.id}:`;
+    const like = (p: string) => p.replace(/[\\%_]/g, (c) => `\\${c}`) + "%";
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(lockAndExpirePlanSql(input.accountId, now));
+      let funded = 0;
+      if (input.funding.kind === "invoice") {
+        const r = await client.query(`SELECT account_id, status, quoted_credits::text AS q, net_sats FROM payment_intents WHERE intent_id = $1`, [input.funding.id]);
+        const row = r.rows[0];
+        if (!row || row.account_id !== input.accountId) return await this.refuse(client, "unknown_funding");
+        if (row.status !== "settled") return await this.refuse(client, "funding_not_paid");
+        if (Number(row.q) !== 0) return await this.refuse(client, "not_a_plan_invoice");
+        funded = Number(row.net_sats);
+      } else {
+        const r = await client.query(`SELECT credits::text AS c FROM credit_transactions WHERE tx_id = $1 AND account_id = $2 AND tx_type = 'spend'`, [`plan_renewal:${input.accountId}:${input.funding.id}`, input.accountId]);
+        if (!r.rows[0]) return await this.refuse(client, "unknown_funding");
+        funded = Number(r.rows[0].c);
+      }
+      const prior = await client.query(
+        `SELECT tx_id, credits::text AS c FROM credit_transactions WHERE account_id = $1 AND bucket = 'plan' AND tx_type = 'earn' AND (tx_id LIKE $2 OR tx_id LIKE $3)`,
+        [input.accountId, like(PLAN_GRANT_PREFIX + prefix), like(PLAN_BONUS_PREFIX + prefix)]
+      );
+      const have = new Set(prior.rows.map((r) => String(r.tx_id)));
+      let paidSum = prior.rows.filter((r) => String(r.tx_id).startsWith(PLAN_GRANT_PREFIX)).reduce((s, r) => s + Number(r.c), 0);
+      let allSum = prior.rows.reduce((s, r) => s + Number(r.c), 0);
+      const fresh = input.grants.filter((g) => !have.has(PLAN_GRANT_PREFIX + prefix + g.m) && !have.has(PLAN_BONUS_PREFIX + prefix + g.m));
+      const duplicate = input.grants.filter((g) => !fresh.includes(g)).map((g) => g.m);
+      for (const g of fresh) {
+        if (!Number.isInteger(g.m) || g.m < 0 || g.m > 11 || !(g.paidCredits >= 0) || !(g.bonusCredits >= 0) || !(g.paidCredits + g.bonusCredits > 0) || !(g.expiresAtMs > now)) {
+          return await this.refuse(client, "invalid_grant", { m: g.m });
+        }
+        paidSum += g.paidCredits;
+        allSum += g.paidCredits + g.bonusCredits;
+      }
+      // 1 cSat of slack for rounding.
+      if (paidSum > funded + 1e-6 || allSum > funded * Math.max(1, input.maxRatio) + 1) {
+        return await this.refuse(client, "over_funding", { fundedSats: funded, paid: paidSum, total: allSum });
+      }
+      for (const g of fresh) {
+        for (const [p, credits] of [[PLAN_GRANT_PREFIX, g.paidCredits], [PLAN_BONUS_PREFIX, g.bonusCredits]] as const) {
+          if (!(credits > 0)) continue;
+          await client.query(
+            `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms, bucket, expires_at_ms)
+             VALUES ($1, $2, 'earn', round($3::numeric, 6), $1, NULL, $4, 'plan', $5)`,
+            [p + prefix + g.m, input.accountId, String(credits), now, Math.round(g.expiresAtMs)]
+          );
+        }
+      }
+      await client.query("COMMIT");
+      return { status: "granted", granted: fresh.map((g) => g.m), duplicate };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async refuse(client: PoolClient, error: string, detail?: Record<string, unknown>): Promise<{ status: "refused"; error: string; detail?: Record<string, unknown> }> {
+    await client.query("ROLLBACK");
+    return { status: "refused", error, ...(detail ? { detail } : {}) };
+  }
+
+  /**
+   * Plans step 2: auto-renew pays a plan term from the account's bought cSats (never its plan
+   * cSats): under the account's lock, a `plan_renewal:<account>:<key>` spend of `amountCSats` if the
+   * bought balance covers it. Idempotent on `key`. The term's allowances are then granted with
+   * grantFundedPlanCredits (funding kind `balance`, id `key`).
+   */
+  async renewPlanFromBought(input: { accountId: string; key: string; amountCSats: number; nowMs?: number }): Promise<{ status: "renewed" | "duplicate" | "insufficient"; boughtCSats: number; paidCSats: number }> {
+    const amount = Math.round(input.amountCSats * 1e6) / 1e6;
+    if (!(amount > 0) || !Number.isFinite(amount)) throw new Error("invalid_credit_amount");
+    if (!input.key.trim() || input.key.length > 200) throw new Error("invalid_renewal_key");
+    const now = input.nowMs ?? Date.now();
+    const txId = `plan_renewal:${input.accountId}:${input.key}`;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(lockAndExpirePlanSql(input.accountId, now));
+      const bought = Number((await client.query(BOUGHT_BALANCE_SQL, [input.accountId])).rows[0]?.bought ?? 0);
+      const seen = await client.query(`SELECT credits::text AS c FROM credit_transactions WHERE tx_id = $1 AND account_id = $2`, [txId, input.accountId]);
+      if (seen.rows[0]) {
+        await client.query("ROLLBACK");
+        // What the first call took (the price may have moved since): the grants are funded by that.
+        return { status: "duplicate", boughtCSats: bought, paidCSats: Number(seen.rows[0].c) };
+      }
+      if (bought + 1e-9 < amount) {
+        await client.query("ROLLBACK");
+        return { status: "insufficient", boughtCSats: bought, paidCSats: 0 };
+      }
+      // A bought-only spend: no plan draw (a plan is never paid with plan cSats).
+      await client.query(
+        `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms)
+         VALUES ($1, $2, 'spend', $3, $4, NULL, $5)`,
+        [txId, input.accountId, amount, `plan_renewal:${input.key}`, now]
+      );
+      await client.query("COMMIT");
+      return { status: "renewed", boughtCSats: Math.round((bought - amount) * 1e6) / 1e6, paidCSats: amount };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * A refund (earn row with a fixed tx id) and, when it is new, the part of it that came from the
    * account's plan goes back to the plan (planReturnSql): `link` is what the refunded spends were
    * written under (their task, else their tx id). Idempotent on tx.txId; false: already written.
