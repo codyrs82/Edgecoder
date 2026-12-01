@@ -80,6 +80,11 @@ struct CodeAPI {
         _ = try await backend.run(agentId: agentId, action: "unqueue", args: ["sessionId": .string(sessionId), "queuedId": .string(queuedId)])
     }
 
+    /// Stop one background task: a command, a helper, a queued message, or the turn (the same right as Stop).
+    func stopTask(agentId: String, sessionId: String, taskId: String) async throws {
+        _ = try await backend.run(agentId: agentId, action: "stop_task", args: ["sessionId": .string(sessionId), "taskId": .string(taskId)])
+    }
+
     private func run<T: Decodable>(_ agentId: String, _ action: String, _ args: [String: CodeJSON], as: T.Type) async throws -> T {
         let data = try await backend.run(agentId: agentId, action: action, args: args)
         do {

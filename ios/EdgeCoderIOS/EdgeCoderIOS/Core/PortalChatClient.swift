@@ -114,6 +114,8 @@ enum PortalChatEvent: Equatable {
     case webOff(reason: String, message: String)
     /// The end of the reply; `web` (sources and footer) when the web was used.
     case done(cSatsSpent: Double?, compute: String?, calls: [CallUsage]?, web: PortalWebUsage?)
+    /// The reply's background tasks (its web calls), the whole list each time.
+    case tasks(BackgroundTasks)
     case end
 }
 
@@ -134,6 +136,9 @@ enum PortalChatParser {
             out.append(.webOff(reason: reason, message: (off["message"] as? String) ?? ""))
         }
         if obj["done"] as? Bool != true, let w = PortalWebUsage.parse(obj["web"]) { out.append(.web(w)) }
+        if let list = obj["tasks"] as? [Any], let d = try? JSONSerialization.data(withJSONObject: list) {
+            out.append(.tasks(BackgroundTasks.decode(d, serverNow: (obj["now"] as? NSNumber)?.doubleValue)))
+        }
         if let e = obj["error"] as? String, !e.isEmpty {
             out.append(.error(message: e, code: obj["code"] as? String, httpStatus: (obj["httpStatus"] as? NSNumber)?.intValue))
         }

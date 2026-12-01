@@ -1444,7 +1444,6 @@ app.post("/v1/ide/tool-approval", async (req, reply) => {
   return reply.send({ ok: true, ...(rules.length ? { rule: rules[0], rules } : {}), ...(offer ? { session: offer.label } : {}) });
 });
 
-/** Chat turns running now (by turn id): the picker's mode change reaches them (POST /v1/ide/chat/mode). */
 /**
  * Background tasks of the desktop's chats (POST /v1/ide/chat; src/common/background-tasks.ts), by
  * the chat's id (a Code view chat), else the turn's: fed the turn's events, streamed as `tasks`
@@ -1469,6 +1468,7 @@ function chatBoardFor(key: string): { board: TaskBoard; abort: AbortController |
   return b;
 }
 
+/** Chat turns running now (by turn id): the picker's mode change reaches them (POST /v1/ide/chat/mode). */
 const runningChatTurns = new Map<string, { setMode: (m: PermissionMode) => void; decide: (tool: ToolName, args: Record<string, unknown>) => Decision }>();
 
 const chatModeSchema = z.object({

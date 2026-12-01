@@ -32,6 +32,8 @@ struct CodeSessionView: View {
     @State private var scrollToEndTick = 0
     /// The first snapshot has been shown (scrolled to its end).
     @State private var initialScrollDone = false
+    /// The "Background tasks" sheet is up.
+    @State private var showTasks = false
 
     static let pollInterval: UInt64 = 2_500_000_000
 
@@ -346,6 +348,9 @@ struct CodeSessionView: View {
                     .padding(.horizontal, 8)
             }
             if canDrive {
+                if let s = snapshot {
+                    BackgroundTasksLink(tasks: s.tasks) { showTasks = true }
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if status.isActive {
@@ -411,6 +416,12 @@ struct CodeSessionView: View {
         .padding(.top, 10)
         .padding(.bottom, 8)
         .background(ComposerBackdrop())
+        .sheet(isPresented: $showTasks) {
+            BackgroundTasksSheet(tasks: snapshot?.tasks ?? .empty, onStop: snapshot?.session.stopsTasks == true && canDrive ? { t in
+                _ = await act { try await store.api.stopTask(agentId: agentId, sessionId: sessionId, taskId: t.id) }
+            } : nil)
+            .presentationDetents([.medium, .large])
+        }
     }
 
     private var sendDisabled: Bool {

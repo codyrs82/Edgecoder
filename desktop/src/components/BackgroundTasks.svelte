@@ -171,7 +171,7 @@
     padding: 0;
     background: none;
     border: none;
-    color: var(--accent, var(--link));
+    color: var(--accent);
     font-size: var(--fs-xs);
     cursor: pointer;
   }
@@ -184,7 +184,7 @@
   }
   .head h2 {
     margin: 0;
-    font-size: var(--fs-md, 15px);
+    font-size: var(--fs-md);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -199,7 +199,7 @@
     padding: 3px 6px;
     background: var(--bg-base);
     color: var(--text-primary);
-    border: 0.5px solid var(--border-control, var(--border));
+    border: 0.5px solid var(--border-control);
     border-radius: var(--radius-sm);
     font: inherit;
     font-size: 12px;
@@ -219,7 +219,7 @@
     padding: 10px 12px;
     border: 0.5px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-elevated, var(--bg-base));
+    background: var(--bg-elevated);
   }
   .icon {
     flex: none;
@@ -242,14 +242,14 @@
     font-size: var(--fs-xs);
     color: var(--text-muted);
   }
-  .card[data-state="failed"] .meta { color: var(--danger, var(--text-muted)); }
+  .card[data-state="failed"] .meta { color: var(--danger); }
   .link,
   .back {
     margin-top: 4px;
     padding: 0;
     background: none;
     border: none;
-    color: var(--accent, var(--link));
+    color: var(--accent);
     font-size: var(--fs-xs);
     cursor: pointer;
   }
@@ -274,7 +274,7 @@
     color: var(--text-secondary);
     cursor: pointer;
   }
-  .icon-btn:hover { background: var(--bg-hover, rgba(127, 127, 127, 0.12)); }
+  .icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
   .icon-btn:disabled { opacity: 0.5; cursor: default; }
   .stop { flex: none; }
   .muted {
