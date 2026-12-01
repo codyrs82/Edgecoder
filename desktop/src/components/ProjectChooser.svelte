@@ -32,7 +32,7 @@
   <Popover.Trigger>
     {#snippet child({ props })}
       <button {...props} class="chooser" class:unset={!root} type="button" aria-label={root ? `Project ${projectName(root)}: change` : "Choose a project"} title={root ? tildePath(root) : "Choose the project this chat works in"}>
-        <Folder size={14} aria-hidden="true" /><span class="name">{root ? projectName(root) : "Choose a project"}</span><ChevronDown size={12} aria-hidden="true" />
+        <Folder size={14} aria-hidden="true" /><span class="name">{root ? projectName(root) : "No project"}</span><ChevronDown size={12} aria-hidden="true" />
       </button>
     {/snippet}
   </Popover.Trigger>

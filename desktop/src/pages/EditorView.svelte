@@ -33,13 +33,17 @@
     onCloud?: () => void;
     /** No project: a fresh scratch folder. */
     onScratch?: () => void;
+    /** The first message of a chat with no project: make its scratch folder now (its path, or null). */
+    onStartScratch?: () => Promise<string | null>;
+    /** Choose project on a chat working in a scratch folder: move the folder somewhere real. */
+    onMoveScratch?: (root: string) => void;
     onConnectGitHub?: () => void;
     /** The coding chat showing changed. */
     onConversationChange?: (id: string) => void;
     /** Told when the view has nothing to edit (no files and editor showing): the chat then takes the room. */
     onBareChange?: (bare: boolean) => void;
   }
-  let { projectRoot = null, onOpenProject, onProjectOpened, onPickProject, onNewProject, onClone, onCloud, onScratch, onConnectGitHub, onConversationChange, onBareChange }: Props = $props();
+  let { projectRoot = null, onOpenProject, onProjectOpened, onPickProject, onNewProject, onClone, onCloud, onScratch, onStartScratch, onMoveScratch, onConnectGitHub, onConversationChange, onBareChange }: Props = $props();
 
   /** Prefix for buffers that are not (yet) a project file, e.g. code opened from chat. */
   const UNTITLED = "untitled:";
@@ -928,6 +932,8 @@
         {onClone}
         {onCloud}
         {onScratch}
+        {onStartScratch}
+        {onMoveScratch}
         {onConnectGitHub}
         onReviewChanges={reviewChanges}
         {workspaceOpen}

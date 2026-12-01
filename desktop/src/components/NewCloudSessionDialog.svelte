@@ -1,6 +1,7 @@
 <script lang="ts">
-  // New session: where it runs. "This Mac" is the usual coding chat (pick a folder); "In the cloud"
-  // runs on EdgeCoder's servers from a GitHub repository and branch, no Mac needed
+  // New session: where it runs. "This Mac" is the usual coding chat (a project is optional); "In the
+  // cloud" runs on EdgeCoder's servers, from a GitHub repository and branch or from an empty project
+  // (no repository: choose one to push later), no Mac needed
   // (docs/cloud-workspaces.md). The portal checks the account (verified, funded, GitHub connected,
   // no end-to-end encryption, budgets) and its refusal is shown as one line (cloudErrorText).
   import { onMount } from "svelte";
@@ -13,8 +14,8 @@
   interface Props {
     onClose: () => void;
     /** Started: open it in the Code view. */
-    onStarted: (s: { sessionId: string; repo: string; branch: string | null; title: string }) => void;
-    /** "This Mac": the usual new coding chat (choose a folder). */
+    onStarted: (s: { sessionId: string; repo: string | null; branch: string | null; title: string }) => void;
+    /** "This Mac": the usual new coding chat (a project is optional). */
     onThisMac?: () => void;
     /** Settings › Integrations (connect GitHub). */
     onConnectGitHub?: () => void;
@@ -49,7 +50,8 @@
     const list = repos ?? [];
     return q ? list.filter((r) => r.fullName.toLowerCase().includes(q)) : list;
   });
-  const canStart = $derived(!busy && !!normalizeRepo(repo));
+  // No repository is a valid choice (an empty project); a typed one must be owner/repo.
+  const canStart = $derived(!busy && (repo === "" || !!normalizeRepo(repo)));
 
   onMount(() => {
     listCloudRepos()
@@ -94,7 +96,7 @@
     try {
       const body = cloudStartBody({ repo, branch, defaultBranch, text, mode });
       const r = await startCloudSession(body);
-      onStarted({ sessionId: r.sessionId, repo: body.repo, branch: body.branch ?? null, title: text.trim().replace(/\s+/g, " ").slice(0, 80) || body.repo });
+      onStarted({ sessionId: r.sessionId, repo: body.repo ?? null, branch: body.branch ?? null, title: text.trim().replace(/\s+/g, " ").slice(0, 80) || body.repo || "New session" });
     } catch (err) {
       error = { text: cloudErrorText(err), code: (err as { code?: string }).code };
     } finally {
@@ -115,12 +117,12 @@
         <label class="source" class:checked={where === "mac"}>
           <input type="radio" name="{uid}-where" value="mac" bind:group={where} disabled={busy} />
           <span class="source-label">This Mac</span>
-          <span class="source-desc">Pick a folder on this Mac</span>
+          <span class="source-desc">A folder on this Mac, or none yet</span>
         </label>
         <label class="source" class:checked={where === "cloud"}>
           <input type="radio" name="{uid}-where" value="cloud" bind:group={where} disabled={busy} />
           <span class="source-label">In the cloud</span>
-          <span class="source-desc">A GitHub repository, no Mac needed</span>
+          <span class="source-desc">A GitHub repository or none, no Mac needed</span>
         </label>
       </div>
     </div>
@@ -138,6 +140,7 @@
               <p class="sp-muted status" aria-live="polite"><LoaderCircle size={13} class="spin" /> Loading your repositories…</p>
             {:else}
               <ul class="repo-list" aria-labelledby="{uid}-repos">
+                <li><button type="button" class="repo" class:picked={repo === ""} aria-pressed={repo === ""} disabled={busy} onclick={() => { repo = ""; branchesFor = null; branches = []; defaultBranch = null; branch = ""; error = null; }}><span class="repo-name">No repo</span><span class="repo-tag">Empty project · choose a repo to push later</span></button></li>
                 {#if typed && !(repos ?? []).some((r) => r.fullName.toLowerCase() === typed.toLowerCase())}
                   <li><button type="button" class="repo" class:picked={repo === typed} aria-pressed={repo === typed} disabled={busy} onclick={() => void pick(typed)}>{typed}</button></li>
                 {/if}
@@ -191,7 +194,7 @@
     <div class="actions">
       <button type="button" class="ghost" onclick={onClose} disabled={busy}>Cancel</button>
       {#if where === "mac"}
-        <button type="submit" class="primary">Choose a folder</button>
+        <button type="submit" class="primary">Start on this Mac</button>
       {:else}
         <button type="submit" class="primary" disabled={!canStart}>Start in the cloud</button>
       {/if}

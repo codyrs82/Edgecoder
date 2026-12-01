@@ -22,8 +22,10 @@
     onConnectGitHub?: () => void;
     /** An empty chat: the project shows as a chip that changes it (ProjectChooser). */
     chooser?: Snippet;
+    /** The chat works in its own scratch folder: Choose project moves it somewhere real. */
+    onMoveScratch?: () => void;
   }
-  let { projectRoot, refreshKey = 0, onChanged, onReviewChanges, onConnectGitHub, chooser }: Props = $props();
+  let { projectRoot, refreshKey = 0, onChanged, onReviewChanges, onConnectGitHub, chooser, onMoveScratch }: Props = $props();
   const uid = $props.id();
 
   let st = $state<GitState | null>(null);
@@ -160,7 +162,10 @@
     {#if chooser}
       <span class="project">{@render chooser()}</span>
     {:else}
-      <span class="project" title={tildePath(projectRoot)}><Folder size={14} aria-hidden="true" /><span class="project-name">{name}</span></span>
+      <span class="project" title={tildePath(projectRoot)}><Folder size={14} aria-hidden="true" /><span class="project-name">{onMoveScratch ? "Scratch" : name}</span></span>
+      {#if onMoveScratch}
+        <button class="chip" type="button" onclick={onMoveScratch} title="Move this scratch folder to a folder of your own">Choose project…</button>
+      {/if}
     {/if}
 
     {#if st}

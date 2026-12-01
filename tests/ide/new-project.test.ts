@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { NewProjectError, createNewProject, projectSlug, templateFiles } from "../../src/apps/ide/new-project.js";
+import { NewProjectError, createNewProject, createScratchProject, isScratchProject, moveScratchProject, projectSlug, templateFiles } from "../../src/apps/ide/new-project.js";
 
 const TOKEN = "new-project-test-token";
 process.env.IDE_PROVIDER_TOKEN = TOKEN;
@@ -102,5 +102,38 @@ describe("missing project folders", () => {
     const r = await app.inject({ method: "POST", url: "/v1/ide/projects/exists", headers, payload: { roots: [join(home, "here"), join(home, "gone")] } });
     expect(r.statusCode).toBe(200);
     expect(r.json().exists).toEqual({ [join(home, "here")]: true, [join(home, "gone")]: false });
+  });
+});
+
+describe("scratch projects (a Code session with no project)", () => {
+  it("POST /v1/ide/projects/new with scratch: <projects>/Scratch/<id>, a git repo, one per call", async () => {
+    const a = await app.inject({ method: "POST", url: "/v1/ide/projects/new", headers, payload: { scratch: true } });
+    const b = await app.inject({ method: "POST", url: "/v1/ide/projects/new", headers, payload: { scratch: true } });
+    expect(a.statusCode).toBe(200);
+    const ra = a.json().projectRoot as string;
+    const rb = b.json().projectRoot as string;
+    expect(ra).not.toBe(rb);
+    expect(ra.startsWith(join(home, "Scratch") + "/")).toBe(true);
+    expect(isScratchProject(ra)).toBe(true);
+    expect(existsSync(join(ra, ".git"))).toBe(true);
+    expect(isScratchProject(join(home, "webpage"))).toBe(false);
+  });
+
+  it("Choose project: moves only a scratch folder, to a new folder name", async () => {
+    const from = createScratchProject();
+    writeFileSync(join(from, "index.html"), "<h1>hi</h1>");
+    const dest = join(home, "dest");
+    mkdirSync(dest);
+    mkdirSync(join(dest, "taken"));
+    const bad = await app.inject({ method: "POST", url: "/v1/ide/projects/move-scratch", headers, payload: { from: join(home, "webpage"), parentDir: dest, folder: "x" } });
+    expect(bad.statusCode).toBe(400);
+    expect(() => moveScratchProject(from, dest, "taken")).toThrow(NewProjectError);
+    expect(() => moveScratchProject(from, dest, "../up")).toThrow(NewProjectError);
+    const r = await app.inject({ method: "POST", url: "/v1/ide/projects/move-scratch", headers, payload: { from, parentDir: dest, folder: "landing" } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().projectRoot).toBe(join(dest, "landing"));
+    expect(readFileSync(join(dest, "landing", "index.html"), "utf8")).toBe("<h1>hi</h1>");
+    expect(existsSync(join(dest, "landing", ".git"))).toBe(true);
+    expect(existsSync(from)).toBe(false);
   });
 });

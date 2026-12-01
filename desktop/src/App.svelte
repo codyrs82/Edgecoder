@@ -23,7 +23,7 @@
   import StarterModel from "./components/StarterModel.svelte";
   import { getLocalComputeStatus, needsSetupScreen, ollamaBaseFor, startLocalComputeSetup, type ComputeStatus } from "./lib/local-compute";
   import type { AuthUser } from "./lib/api";
-  import { getMe, setOllamaBase, clearSessionToken, ideSetProject, ideGetProject, isMissingFolder, backendReady, completeOAuthWithToken, pendingOAuthVerifier, fsFind, ideNewProject, isRemoteMode } from "./lib/api";
+  import { getMe, setOllamaBase, clearSessionToken, ideSetProject, ideGetProject, isMissingFolder, backendReady, completeOAuthWithToken, pendingOAuthVerifier, fsFind, ideNewProject, ideNewScratchProject, ideMoveScratchProject, isRemoteMode } from "./lib/api";
   import UpdateBanner from "./components/UpdateBanner.svelte";
   import EndpointBanner from "./components/EndpointBanner.svelte";
   import { startPeriodicCheck, stopPeriodicCheck } from "./lib/updater";
@@ -593,7 +593,7 @@
     cloudSheet = true;
   }
 
-  function cloudSessionStarted(s: { sessionId: string; repo: string; branch: string | null; title: string }) {
+  function cloudSessionStarted(s: { sessionId: string; repo: string | null; branch: string | null; title: string }) {
     cloudSheet = false;
     cloudStarted = { sessionId: s.sessionId, title: s.title, status: "idle", updatedAtMs: Date.now(), pendingApprovals: 0, repo: s.repo, branch: s.branch, runner: { state: "cloud", text: "Starting in the cloud…" } };
     openCloudSession(cloudStarted);
@@ -688,15 +688,43 @@
     editorView?.projectChosen(root);
   }
 
-  /** A new coding chat's "No project": a fresh scratch folder in the projects folder. */
-  async function scratchProject() {
+  /**
+   * A new coding chat's "No project": a fresh scratch folder of its own (<projects folder>/Scratch/<id>,
+   * git-initialized). Made on demand: when picked, or when the first message is sent with no project.
+   */
+  async function scratchProject(): Promise<string | null> {
     try {
-      const root = await ideNewProject("scratch");
+      const root = await ideNewScratchProject();
       // A fresh folder: apply the agent's edits as it goes (each reply stays undoable).
       setAutoApplyEdits(root, true);
       adoptProject(root);
+      return root;
     } catch (err) {
       notify(`Couldn't create a scratch folder: ${(err as Error).message}`, "error");
+      return null;
+    }
+  }
+
+  /** Choose project on a scratch chat: its folder (files and history) moves where the user says; chats and sessions follow. */
+  async function moveScratchProject(from: string) {
+    let picked: string | null = null;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const r = await save({ title: "Move this project to", defaultPath: from.replace(/[\\/]Scratch[\\/][^\\/]+$/, "/my-project") });
+      picked = typeof r === "string" ? r : null;
+    } catch (err) {
+      notify(`Couldn't open the folder picker: ${(err as Error).message}`, "error", "move-scratch");
+      return;
+    }
+    if (!picked) return;
+    const cut = Math.max(picked.lastIndexOf("/"), picked.lastIndexOf("\\"));
+    try {
+      const to = await ideMoveScratchProject(from, picked.slice(0, cut) || "/", picked.slice(cut + 1));
+      await relocateProject(from, to);
+      adoptProject(to);
+      notify(`Moved to ${tildePath(to)}.`, "success", "move-scratch");
+    } catch (err) {
+      notify(`Couldn't move it: ${(err as Error).message}`, "error", "move-scratch");
     }
   }
 
@@ -783,7 +811,7 @@
             <!-- The same keyboard menu as the conversation list (#161): arrows, Home/End, Escape, click away. -->
             <div class="new-menu" role="menu" aria-label="New" tabindex="-1"
               use:menu={{ trigger: newMenuTrigger, onClose: (returnFocus) => { newMenuOpen = false; if (returnFocus) newMenuTrigger?.focus(); } }}>
-              <button role="menuitem" onclick={newChatHere} title={activeTab === "editor" ? "A new coding chat: choose its project" : "A new chat"}><SquarePen size={15} /> New chat</button>
+              <button role="menuitem" onclick={newChatHere} title={activeTab === "editor" ? "A new coding chat (a project is optional)" : "A new chat"}><SquarePen size={15} /> New chat</button>
               <button role="menuitem" onclick={() => startNewProject("new")}><FolderPlus size={15} /> New project…</button>
               <button role="menuitem" onclick={() => startNewProject("clone")} title="Clone a repository into your projects folder, or update the copy there"><FolderGit2 size={15} /> Clone from GitHub…</button>
               <button role="menuitem" onclick={() => { newMenuOpen = false; void openProject(); }}><FolderOpen size={15} /> Open folder…</button>
@@ -911,6 +939,8 @@
             onClone={() => startNewProject("clone")}
             onCloud={newCloudSession}
             onScratch={() => void scratchProject()}
+            onStartScratch={scratchProject}
+            onMoveScratch={(root) => void moveScratchProject(root)}
             onConnectGitHub={() => openSettings("integrations")}
             onConversationChange={(id) => (editorChatId = id)}
           />

@@ -8,7 +8,8 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { gitExecEnv, hardenedGitArgs } from "./git-safe.js";
 import { validFolderName } from "./git-setup.js";
@@ -103,4 +104,57 @@ export function createNewProject(name: string, opts: NewProjectOptions = {}): st
     }
   }
   return dir;
+}
+
+/** The folder scratch sessions live in: <projects folder>/Scratch. */
+export function scratchHome(): string {
+  return join(projectsHome(), "Scratch");
+}
+
+/** True for a folder made by createScratchProject (directly under scratchHome()). */
+export function isScratchProject(root: string): boolean {
+  const home = scratchHome();
+  return root.startsWith(`${home}/`) && /^[a-z0-9]{6,12}$/.test(root.slice(home.length + 1));
+}
+
+/**
+ * A Code session started with no project: a fresh, git-initialized folder of its own,
+ * <projects folder>/Scratch/<short id>. It can be moved to a real folder later (the session follows).
+ */
+export function createScratchProject(): string {
+  const home = scratchHome();
+  mkdirSync(home, { recursive: true });
+  let dir = "";
+  for (let i = 0; i < 20; i++) {
+    const id = randomBytes(6).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8);
+    if (id.length < 6) continue;
+    dir = join(home, id);
+    if (!existsSync(dir)) break;
+    dir = "";
+  }
+  if (!dir) throw new NewProjectError("exists", "Couldn't pick a name for the scratch folder.");
+  return createNewProject("", { parentDir: home, folder: dir.slice(home.length + 1), template: "empty", git: true });
+}
+
+/**
+ * "Choose project" for a session that started in a scratch folder: move the folder (its files and
+ * git history) to <parentDir>/<folder>. Only scratch folders move this way; the caller moves the
+ * chats and sessions with it (sessions/reroot). Returns the new folder.
+ */
+export function moveScratchProject(from: string, parentDir: string, folder: string): string {
+  if (!isScratchProject(from) || !existsSync(from) || !statSync(from).isDirectory()) throw new NewProjectError("invalid", "Only a scratch folder can be moved this way.");
+  if (!isAbsolute(parentDir) || !existsSync(parentDir) || !statSync(parentDir).isDirectory()) throw new NewProjectError("invalid", "Pick a folder to move it to.");
+  if (!validFolderName(folder)) throw new NewProjectError("invalid", `"${folder}" isn't a usable folder name. Use letters, numbers, dots, dashes and underscores.`);
+  const to = join(parentDir, folder);
+  if (existsSync(to)) throw new NewProjectError("exists", `${to} already exists. Pick another name.`);
+  if (to.startsWith(`${from}/`)) throw new NewProjectError("invalid", "Pick a folder outside the scratch folder.");
+  try {
+    renameSync(from, to);
+  } catch (err) {
+    // Another disk: copy, then remove the scratch folder.
+    if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+    cpSync(from, to, { recursive: true, preserveTimestamps: true });
+    rmSync(from, { recursive: true, force: true });
+  }
+  return to;
 }

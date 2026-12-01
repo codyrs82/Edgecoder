@@ -9,7 +9,7 @@
   import ChatProjectHeader from "./ChatProjectHeader.svelte";
   import ProjectChooser from "./ProjectChooser.svelte";
   import NoProjectPrompt from "./NoProjectPrompt.svelte";
-  import { chatsChanged, lastChatFor, projectName, setLastChatFor } from "../lib/projects";
+  import { chatsChanged, isScratchRoot, lastChatFor, projectName, setLastChatFor } from "../lib/projects";
   import ChatMessage from "./ChatMessage.svelte";
   import ChatInput from "./ChatInput.svelte";
   import QuoteSelection from "./QuoteSelection.svelte";
@@ -82,6 +82,10 @@
     onCloud?: () => void;
     /** No project: create a fresh scratch folder and open it (the chat moves to it). */
     onScratch?: () => void;
+    /** Start now, no project: the first message makes the chat's scratch folder (its path, or null). */
+    onStartScratch?: () => Promise<string | null>;
+    /** Choose project on a chat in a scratch folder (moves the folder). */
+    onMoveScratch?: (root: string) => void;
     /** Settings → Integrations (GitHub). */
     onConnectGitHub?: () => void;
     /** Show uncommitted changes (Source Control). */
@@ -94,7 +98,7 @@
   }
   let {
     projectRoot = null, onApplyCode, getFileContext, onFilesChanged, onOpenPath, onPreview, wide = false, gitRefreshKey = 0,
-    onPickProject, onNewProject, onOpenFolder, onClone, onCloud, onScratch, onConnectGitHub, onReviewChanges, workspaceOpen = false, onToggleWorkspace, onConversationChange,
+    onPickProject, onNewProject, onOpenFolder, onClone, onCloud, onScratch, onStartScratch, onMoveScratch, onConnectGitHub, onReviewChanges, workspaceOpen = false, onToggleWorkspace, onConversationChange,
   }: Props = $props();
 
   let streamingToolEvents: ToolEvent[] = $state([]);
@@ -120,6 +124,8 @@
    * whatever is open in the workspace, and can't send or run tools.
    */
   let choosing = $state(false);
+  /** The first message of a chat with no project is making its scratch folder. */
+  let startingScratch = $state(false);
   /** The project this chat works in: the open one, unless the chat is still choosing. */
   const chatRoot = $derived(choosing ? null : projectRoot);
   /** Each load that replaces the conversation takes a number; a slower, older one is dropped. */
@@ -253,6 +259,8 @@
   }
   let streamingContent = $state("");
   let isStreaming = $state(false);
+  /** A new chat with no project can be typed into at once (its scratch folder is made on send). */
+  const startsNow = $derived(!chatRoot && conversation.messages.length === 0 && !isStreaming && !!onStartScratch);
   /** The empty chat's folder chip can change its project; after the first message it's fixed. */
   const canChoose = $derived(conversation.messages.length === 0 && !isStreaming);
   /** The reply that was cut off mid-turn when this chat was last open (none while one streams). */
@@ -486,8 +494,20 @@
     // Without the agent (portal / plain chat) text files go inline and images/PDFs as a note.
     const inlineText = attachments.length ? [text, attachmentsText(attachments, NO_VISION)].filter(Boolean).join("\n\n") : text;
     if (isStreaming) return;
-    // Coding chats belong to a project; with none chosen the prompt to pick one shows instead.
-    const root = chatRoot;
+    // Coding chats belong to a project. A new chat with none chosen starts now in a scratch folder of
+    // its own (it can move to a real folder later: Choose project).
+    let root = chatRoot;
+    if (!root && conversation.messages.length === 0 && onStartScratch) {
+      if (startingScratch) return;
+      startingScratch = true;
+      try {
+        root = await onStartScratch();
+      } finally {
+        startingScratch = false;
+      }
+      if (!root) return;
+      choosing = false;
+    }
     if (!root) return;
     if (!conversation.projectRoot) conversation.projectRoot = root;
     // Back after being away: this chat may have continued in the cloud. Take its lease first, so the
@@ -819,7 +839,7 @@
         {#snippet chooser()}{@render projectChip()}{/snippet}
       </ChatProjectHeader>
     {:else}
-      <ChatProjectHeader projectRoot={chatRoot} refreshKey={gitRefreshKey} onChanged={onFilesChanged} {onReviewChanges} {onConnectGitHub} />
+      <ChatProjectHeader projectRoot={chatRoot} refreshKey={gitRefreshKey} onChanged={onFilesChanged} {onReviewChanges} {onConnectGitHub} onMoveScratch={onMoveScratch && isScratchRoot(chatRoot) ? () => onMoveScratch?.(chatRoot!) : undefined} />
     {/if}
   {:else if choosing}
     <div class="choose-row" role="group" aria-label="Project">{@render projectChip()}</div>
@@ -870,7 +890,7 @@
     {#if conversation.messages.length === 0 && !isStreaming}
       <div class="empty-state">
         {#if !chatRoot}
-          <NoProjectPrompt onPick={pickProject} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} onScratch={onScratch && (() => onScratch?.())} onCloud={onCloud && (() => onCloud?.())} />
+          <NoProjectPrompt startsNow={startsNow} onPick={pickProject} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} onScratch={onScratch && (() => onScratch?.())} onCloud={onCloud && (() => onCloud?.())} />
         {:else}
           <p>Ask for a change in {projectName(chatRoot)}. Mode: <strong>{modeOption(mode).title}</strong>.</p>
           <p class="hint">Type @ to add a file · <DocLink path="guide/ide-integration">How coding chats work</DocLink></p>
@@ -944,7 +964,7 @@
       <CodeCloudAsk handback={cloudHandback} projectRoot={chatRoot} onDone={() => { dismissHandback(conversation.id, cloudHandback?.epoch); cloudDismissed = cloudHandback?.epoch ?? null; gateHandback = null; }} />
     {/if}
     {#if cloudProblem}<div class="cloud-problem" role="alert">{cloudProblem}</div>{/if}
-    {#if !chatRoot}
+    {#if !chatRoot && !startsNow}
       {#if conversation.messages.length > 0}
         <NoProjectPrompt compact onPick={(r) => onPickProject?.(r)} onNewProject={() => onNewProject?.()} onOpenFolder={() => onOpenFolder?.()} onClone={() => onClone?.()} />
       {/if}
@@ -952,7 +972,7 @@
       <ChatInput
         bind:this={chatInput}
         onSend={handleSend}
-        placeholder="Ask about {projectName(chatRoot)}… (@ to add a file)"
+        placeholder={chatRoot ? `Ask about ${projectName(chatRoot)}… (@ to add a file)` : startingScratch ? "Making a scratch folder…" : "What should it build or change?"}
         streaming={isStreaming}
         onStop={stop}
         attach={{ vision: usePortalChat ? NO_VISION : visionFor($computeChoice), who: "This model" }}

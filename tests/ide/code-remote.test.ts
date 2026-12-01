@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -114,6 +114,30 @@ describe("create", () => {
     expect((await command({ action: "create", projectId: projectIdOf(root, SALT), mode: "full" })).body).toMatchObject({ status: "refused", error: "full_after_create" });
     expect(hub.peek(s.id)!.mode).toBe("plan");
     expect(hub.list()).toHaveLength(1);
+  });
+
+  it("with no projectId: starts now in a new git scratch folder of its own, listed for the phone", async () => {
+    process.env.EDGECODER_PROJECTS_DIR = join(tmp, "projects");
+    try {
+      const { command, hub } = await server();
+      const r = await command({ action: "create", title: "Try something" });
+      expect(r.body.status).toBe("done");
+      expect(r.body.data.scratch).toBe(true);
+      const s = hub.peek(r.body.data.sessionId)!;
+      expect(s.projectRoot.startsWith(join(tmp, "projects", "Scratch") + "/")).toBe(true);
+      expect(existsSync(join(s.projectRoot, ".git"))).toBe(true);
+      expect(s).toMatchObject({ ownerAccount: ACCOUNT, published: true, title: "Try something" });
+      expect(r.body.data.projectId).toBe(projectIdOf(s.projectRoot, SALT));
+      // A second one gets its own folder; Full access still waits for the session.
+      const r2 = await command({ action: "create" });
+      expect(hub.peek(r2.body.data.sessionId)!.projectRoot).not.toBe(s.projectRoot);
+      expect((await command({ action: "create", mode: "full" })).body).toMatchObject({ status: "refused", error: "full_after_create" });
+      const projects = (await command({ action: "projects" })).body.data.projects as Array<{ projectId: string; parent: string }>;
+      expect(projects.map((p) => p.projectId)).toContain(r.body.data.projectId);
+      expect(JSON.stringify(projects)).not.toContain(tmp);
+    } finally {
+      delete process.env.EDGECODER_PROJECTS_DIR;
+    }
   });
 });
 

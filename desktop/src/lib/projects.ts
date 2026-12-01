@@ -217,3 +217,8 @@ export interface CreatedProject {
   /** Set when the project was made but publishing to GitHub failed. */
   warning?: string;
 }
+
+/** A coding chat's own scratch folder (<projects folder>/Scratch/<id>, new-project.ts createScratchProject). */
+export function isScratchRoot(root: string | null | undefined): boolean {
+  return !!root && /[\\/]Scratch[\\/][a-z0-9]{6,12}$/.test(root);
+}

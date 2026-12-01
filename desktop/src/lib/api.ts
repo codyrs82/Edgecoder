@@ -2020,6 +2020,10 @@ export const ideSetProjectTrust = (trusted: boolean) => fsCall<ProjectTrust>("PO
 
 /** Create <projects folder>/<name> (a git repo) and make it the open project. */
 export const ideNewProject = (name: string) => fsCall<{ projectRoot: string }>("POST", "/v1/ide/projects/new", { name }).then((r) => r.projectRoot);
+/** A coding chat started with no project: a fresh git folder of its own, <projects folder>/Scratch/<id>. */
+/** "Choose project" for a scratch chat: its folder moves to <parentDir>/<folder>; returns the new path. */
+export const ideMoveScratchProject = (from: string, parentDir: string, folder: string) => fsCall<{ projectRoot: string }>("POST", "/v1/ide/projects/move-scratch", { from, parentDir, folder }).then((r) => r.projectRoot);
+export const ideNewScratchProject = () => fsCall<{ projectRoot: string }>("POST", "/v1/ide/projects/new", { scratch: true }).then((r) => r.projectRoot);
 export type ProjectTemplate = "empty" | "web" | "node";
 export interface NewProjectRequest {
   /** The exact folder name. */
@@ -2323,6 +2327,9 @@ export const listCloudBranches = (repo: string) => {
 };
 /** Start a Code session in the cloud: 201 { sessionId, agentId }. */
 export const startCloudSession = (args: CloudStartArgs) => portalCode<{ sessionId: string; agentId: string }>("POST", `${CLOUD_CODE}/sessions`, args);
+/** "Choose a repo to push" for a cloud session started with none (pushes stay on edgecoder/cloud/*). */
+export const chooseCloudSessionRepo = (sessionId: string, repo: string) =>
+  portalCode<{ repo: string; workBranch: string; pushed: boolean }>("POST", `${CLOUD_CODE}/sessions/${encodeURIComponent(sessionId)}/repo`, { repo });
 /** A command for a cloud session (snapshot, message, approve, cancel): { commandId }. */
 export const cloudSessionCommand = (action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
   portalCode<{ commandId: string }>("POST", "/portal/api/code/cloud-workspaces/commands", { action, ...args });
