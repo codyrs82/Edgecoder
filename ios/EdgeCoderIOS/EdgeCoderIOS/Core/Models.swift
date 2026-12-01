@@ -280,6 +280,24 @@ struct PayoutDestinationView: Decodable {
     let destination: Destination?
 }
 
+/// Host tax info (portal GET /portal/api/tax/status, docs/host-tax-info.md). The app only shows it
+/// and opens the web form; it never collects tax IDs. `show` is false for accounts that never earned.
+struct TaxStatusView: Decodable {
+    struct Profile: Decodable { let form: String; let tinLast4: String? }
+    let state: String
+    let needed: Bool
+    let show: Bool
+    let enforceFromMs: Double?
+    let profile: Profile?
+
+    /// "Tax info: added (W-9, ending 1234)" or "Tax info: needed".
+    var line: String {
+        if needed { return "Tax info: needed" }
+        guard let p = profile else { return "Tax info: added" }
+        return "Tax info: added (\(p.form)\(p.tinLast4.map { ", ending \($0)" } ?? ""))"
+    }
+}
+
 /// What a withdrawal answer asks for next (src/portal/routes/payouts.ts, account-security.ts #420).
 enum WithdrawStep: Equatable {
     /// 2FA is on with an authenticator: ask for the code and send it with both withdraw steps.

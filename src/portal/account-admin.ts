@@ -138,7 +138,9 @@ export const RETAINED_USER_COLUMNS: Readonly<Record<string, string>> = {
   "portal_admin_audit.target_email_hint": "audit history (a masked hint, not the address)",
   "portal_registry_members.operator_user_id": "a coordinator in the signed registry: the owner suspends it (coordinator-registry.ts), deleting the account does not",
   "portal_service_credentials.operator_user_id": "a coordinator's portal credential (coordinator-credentials.ts): revoked by an admin or a registry suspension, deleting the account does not",
-  "portal_registry_audit.actor_user_id": "registry audit chain, append-only by design"
+  "portal_registry_audit.actor_user_id": "registry audit chain, append-only by design",
+  "portal_tax_profiles.user_id":
+    "host tax forms (W-9/W-8), kept 7 years for the IRS: deletion marks them (account_deleted_at_ms, retain_until_ms) instead, the email goes with portal_users, and sweepExpired removes them after 7 years (src/portal/tax/store.ts)"
 };
 
 export function deleteStatement(step: DeleteStep, userId: string, email: string): { sql: string; params: unknown[] } {

@@ -316,6 +316,7 @@ ${WALLET_DIRECT_CONTENT}
       <div><div class="k">Paid out</div><div class="v" id="payoutPaid">–</div><div class="d" id="payoutPendingNote">&nbsp;</div></div>
     </div>
 
+    <div id="taxInfoBanner" class="hidden payout-warning" role="status"><span id="taxInfoBannerText">Add your tax info to keep getting paid.</span> <a href="/portal/settings/tax">Add tax info</a></div>
     <div class="wl-sub">Payout method</div>
     <div class="wl-methods" role="list">
       <div class="wl-method active" role="listitem"><div class="t"><span class="wl-asset">${icon("zap", 15)} Lightning</span> <span class="wl-pill ok">Active</span></div><div class="d">BTC. Withdraw now from any Lightning wallet, or get paid automatically to a Lightning address.</div></div>
@@ -918,6 +919,17 @@ ${WALLET_ACTIVITY_RENDER}
     }
     $("payoutCallbackSendBtn").addEventListener("click", () => confirmPayoutCallback(false).catch((e) => payoutCallbackMsg(String(e.message || e), true)));
     $("payoutCallbackConfirmBtn").addEventListener("click", () => confirmPayoutCallback(true).catch((e) => payoutCallbackMsg(String(e.message || e), true)));
+    // Host tax info (src/portal/tax/): the banner shows only for an account with earnings and no valid form.
+    async function loadTaxBanner() {
+      const res = await fetch("/portal/api/tax/status", { credentials: "include" });
+      if (!res.ok) return;
+      const s = await res.json();
+      if (!s.needed) return;
+      $("taxInfoBannerText").textContent = s.state === "notice" && s.enforceFromMs
+        ? "Add your tax info to keep getting paid (payouts pause from " + new Date(s.enforceFromMs).toLocaleDateString() + " without it)."
+        : "Add your tax info to keep getting paid. Payouts are paused until you do; your earnings are kept.";
+      $("taxInfoBanner").classList.remove("hidden");
+    }
     async function loadPayoutDestination() {
       const r = await payoutDestRequest("GET");
       if (r.status !== 200) { $("payoutDestCurrent").textContent = "Unavailable"; payoutDestMessage("error", "Could not load your payout destination (" + (r.payload.error || r.status) + ")."); return; }
@@ -961,6 +973,7 @@ ${WALLET_DIRECT_SCRIPT}
       revealSettingsAdminTab(me);
       loadOverview().then(loadIntents).catch(() => undefined);
       loadPayoutDestination().catch(() => undefined);
+      loadTaxBanner().catch(() => undefined);
       loadSendRequests().catch(() => undefined);
       loadDirect().catch(() => undefined);
       loadPlan().catch(() => undefined).then(() => loadSpend("current")).catch(() => undefined);

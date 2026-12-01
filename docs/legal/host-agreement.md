@@ -56,6 +56,11 @@ Code jobs run inside a sandbox (currently a Docker container with no network acc
 
 You are an independent provider, not an employee, and you are responsible for all taxes on your earnings, including income and self-employment taxes and any sales, VAT or similar taxes. We may be required to ask you for tax information (for example IRS Form W-9 or W-8BEN, or an equivalent in your country), to issue tax forms such as Form 1099, to report your earnings to tax authorities, or to withhold tax. We may hold payouts until you provide what is required.
 
+- **Tax information before payouts.** Before we pay you, you must give us accurate tax information in the Service (Settings > Tax info): a Form W-9 if you are a US person, or a Form W-8BEN (individuals) or W-8BEN-E (entities) certifying that you are not a US person. You sign it electronically and certify it under penalties of perjury. If you have earnings and no valid form on file, we pause your payouts and keep your earnings until you add it. A W-8 form expires at the end of the third calendar year after you sign it, and you must give us a new form within 30 days if anything on it becomes incorrect.
+- **Reporting.** If you are a US person, we may report your payouts to the IRS and send you a Form 1099. We value payouts in US dollars at the bitcoin price the network used when each payout was made.
+- **Withholding.** We do not currently withhold tax from payouts. If the IRS tells us backup withholding applies to you, or the law otherwise requires it, we may withhold or hold payouts as required.
+- **Keeping it.** We keep your tax information for 7 years, including after your account is deleted, as described in the [Privacy Policy](/privacy).
+
 ## 7. Suspension, blacklisting and removal
 
 We may, at any time and without prior notice where reasonable:

@@ -53,6 +53,7 @@ struct WalletView: View {
     // Host earnings and payouts exist only in Debug builds (EDGECODER_HOST_EARNINGS_IN_APP is NO in
     // Release, see project.yml), so Release binaries carry no withdraw or payout code.
     @State private var destination: PayoutDestinationView?
+    @State private var taxStatus: TaxStatusView?
     #endif
     @State private var loading = true
     @State private var loadError = ""
@@ -574,6 +575,21 @@ struct WalletView: View {
             if destination?.destination?.kind == "onchain", let oc = onchainPolicy {
                 Text(onchainPayoutText(oc)).font(.caption).foregroundColor(Theme.textMuted)
             }
+            // Host tax info: shown when a form is on file or one is needed; added on the web only.
+            if let tax = taxStatus, tax.show {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(tax.line).font(.footnote.weight(tax.needed ? .semibold : .regular))
+                        .foregroundColor(tax.needed ? Theme.yellow : Theme.textSecondary)
+                    Spacer()
+                    Button(tax.needed ? "Add on the web" : "Update on the web") {
+                        openURL(portal.appendingPathComponent("portal/settings/tax"))
+                    }
+                    .font(.footnote)
+                }
+                if tax.needed {
+                    Text("Add your tax info to keep getting paid.").font(.caption).foregroundColor(Theme.textMuted)
+                }
+            }
         }
         card {
             Text("Payout history").font(.headline).foregroundColor(Theme.textPrimary)
@@ -961,6 +977,7 @@ struct WalletView: View {
         // Only a build that shows host earnings asks for the payout destination.
         if HostEarningsPolicy.inApp {
             destination = try? await APIClient.shared.request(baseURL: portal, path: "/wallet/payout-destination")
+            taxStatus = try? await APIClient.shared.request(baseURL: portal, path: "/portal/api/tax/status")
         }
         #endif
     }

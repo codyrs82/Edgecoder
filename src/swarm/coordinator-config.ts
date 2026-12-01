@@ -195,6 +195,12 @@ export const coordinatorConfigSchema = z.object({
   PRICE_CONSENSUS_QUORUM: envNumber(undefined, { min: 0 }),
   /** 0 turns the periodic ledger reconciliation off. */
   LEDGER_VERIFY_INTERVAL_MS: envNumber(6 * 3_600_000, { min: 0 }),
+  /**
+   * Host tax info (docs/host-tax-info.md): on, every payout of a portal account (acct-*) first asks
+   * the portal (POST /internal/payouts/tax-status) and is held while the portal says no or can't be
+   * reached. Turn on together with the portal's HOST_TAX_INFO_REQUIRED. Default off.
+   */
+  HOST_TAX_INFO_REQUIRED: envFlag({ on: ["1", "true", "on"] }),
   INFRA_HOST_ENABLED: envFlag({ off: ["0"] }),
   INFRA_HOST_SERVICES: str(),
   INFRA_HOST_ELECTRS_ENDPOINT: z.string().default("electrs:50001"),

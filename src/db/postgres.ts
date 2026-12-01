@@ -21,6 +21,7 @@ import type { PayoutPauseState } from "../economy/payout-safeguards.js";
 import type { ReconcileInput } from "../ledger/reconcile.js";
 import type { CallbackPin, CallbackPinStore } from "../economy/lnurl-callback-pin.js";
 import { PostgresRestrictedCallStore } from "./restricted-call-store.js";
+import type { AnnualPayoutRow } from "../economy/payout-annual.js";
 import { normalizeLegacyOrder, normalizeLegacyTicks, normalizeLegacyTrades, type MarketOrder, type MarketTick, type MarketTrade } from "../economy/market-history.js";
 
 export function rowToPayout(row: Record<string, unknown>): PayoutRecord {
@@ -3672,6 +3673,32 @@ SELECT seen.dup, bal.balance, bal.enough, st.fresh, st.same, st.go,
   async listPayouts(accountId: string, limit = 50): Promise<PayoutRecord[]> {
     const r = await this.pool.query(`SELECT * FROM payouts WHERE account_id = $1 ORDER BY created_at_ms DESC LIMIT $2`, [accountId, limit]);
     return r.rows.map(rowToPayout);
+  }
+
+  /**
+   * Paid payouts settled in [fromMs, toMs), each with the BTC/USD of the latest rate epoch at or
+   * before it settled (src/economy/payout-annual.ts). Read-only; for host tax reporting.
+   */
+  async annualPayoutRows(fromMs: number, toMs: number, accountId?: string): Promise<AnnualPayoutRow[]> {
+    const r = await this.pool.query(
+      `SELECT p.payout_id, p.account_id, p.kind, p.amount_msat, COALESCE(p.settled_at_ms, p.created_at_ms) AS at_ms, e.btc_usd
+       FROM payouts p
+       LEFT JOIN LATERAL (
+         SELECT re.btc_usd FROM rate_epochs re WHERE re.created_at_ms <= COALESCE(p.settled_at_ms, p.created_at_ms) ORDER BY re.created_at_ms DESC LIMIT 1
+       ) e ON true
+       WHERE p.status = 'paid' AND COALESCE(p.settled_at_ms, p.created_at_ms) >= $1 AND COALESCE(p.settled_at_ms, p.created_at_ms) < $2
+         AND ($3::text IS NULL OR p.account_id = $3)
+       ORDER BY at_ms`,
+      [fromMs, toMs, accountId ?? null]
+    );
+    return r.rows.map((row) => ({
+      payoutId: String(row.payout_id),
+      accountId: String(row.account_id),
+      kind: String(row.kind),
+      amountMsat: Number(row.amount_msat),
+      settledAtMs: Number(row.at_ms),
+      btcUsd: row.btc_usd === null || row.btc_usd === undefined ? null : Number(row.btc_usd)
+    }));
   }
 
   // ── Payout safeguards: kill switch, fee-pool lock, reconciliation reads ──

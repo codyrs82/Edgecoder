@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { registerSettingsComputePage } from "./settings-compute.js";
 import { registerSettingsOpsPages } from "./settings-ops.js";
 import { registerSettingsRevenuePage } from "./settings-revenue.js";
+import { registerSettingsTaxPage } from "./settings-tax.js";
 import { registerSettingsSocialPage } from "./settings-social.js";
 import { registerSettingsNetworkPage } from "./settings-network.js";
 import { registerSettingsWorldPage } from "./settings-world.js";
@@ -667,6 +668,7 @@ export function registerSettingsPages(app: FastifyInstance): void {
   registerSettingsComputePage(app);
   registerSettingsOpsPages(app);
   registerSettingsRevenuePage(app);
+  registerSettingsTaxPage(app);
   registerSettingsSocialPage(app);
   registerSettingsNetworkPage(app);
   registerSettingsWorldPage(app);

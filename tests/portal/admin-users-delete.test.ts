@@ -50,6 +50,15 @@ function memoryPool(tables: Map<string, Row[]>) {
       for (const r of hit) r.revoked_at_ms = params[1];
       return { rows: [], rowCount: hit.length };
     }
+    if (sql.startsWith("UPDATE portal_tax_profiles SET account_deleted_at_ms = $2")) {
+      // TAX_PROFILES_DETACH_SQL (src/portal/tax/store.ts): kept, marked, retained 7 years.
+      const hit = rows("portal_tax_profiles").filter((r) => r.user_id === params[0] && r.account_deleted_at_ms == null);
+      for (const r of hit) {
+        r.account_deleted_at_ms = params[1];
+        r.retain_until_ms = Math.max(Number(r.retain_until_ms ?? 0), Number(params[2]));
+      }
+      return { rows: [], rowCount: hit.length };
+    }
     if (sql.startsWith("SELECT email, role FROM portal_users WHERE user_id = $1")) {
       return { rows: rows("portal_users").filter((r) => r.user_id === params[0]), rowCount: 0 };
     }
@@ -112,6 +121,12 @@ describe("PortalStore.deleteUserAccount", () => {
       // The real case: 3 sessions, 2 API keys.
       t.get("portal_sessions")!.push({ user_id: "u-gone" }, { user_id: "u-gone" });
       t.get("portal_api_keys")!.push({ user_id: "u-gone", revoked_at_ms: null });
+      // Host tax forms: one current, one superseded (already retained to a date).
+      t.set("portal_tax_profiles", [
+        { profile_id: "tp1", user_id: "u-gone", sealed_details: "tax1.x.y.z", account_deleted_at_ms: null, retain_until_ms: null },
+        { profile_id: "tp0", user_id: "u-gone", sealed_details: "tax1.x.y.z", account_deleted_at_ms: null, retain_until_ms: 1 },
+        { profile_id: "tp2", user_id: "u-keep", sealed_details: "tax1.x.y.z", account_deleted_at_ms: null, retain_until_ms: null }
+      ]);
     });
     const { pool, log } = memoryPool(tables);
     const store = new PortalStore(pool as never);
@@ -120,7 +135,7 @@ describe("PortalStore.deleteUserAccount", () => {
     if (!r.deleted) return;
 
     for (const [table, rows] of tables) {
-      if (table === "portal_deleted_accounts" || table === "portal_admin_audit") continue;
+      if (table === "portal_deleted_accounts" || table === "portal_admin_audit" || table === "portal_tax_profiles") continue;
       expect(rows.filter((row) => mentions(row, "u-gone", "codyrs82+ecagent3@gmail.com")), table).toEqual([]);
     }
     // The other account keeps a row in every table.
@@ -141,6 +156,18 @@ describe("PortalStore.deleteUserAccount", () => {
     expect(log.findIndex((s) => s.startsWith("DELETE FROM portal_sessions"))).toBeLessThan(begin);
     expect(log.findIndex((s) => s.startsWith("UPDATE portal_api_keys"))).toBeLessThan(begin);
     expect(log.at(-1)).toBe("COMMIT");
+
+    // Tax forms are the retention exception: kept (no email in them), marked deleted, retained 7 years.
+    const tax = tables.get("portal_tax_profiles")!;
+    expect(tax).toHaveLength(3);
+    const sevenYears = Date.now() + 7 * 365 * 24 * 3600 * 1000;
+    for (const row of tax.filter((x) => x.user_id === "u-gone")) {
+      expect(row.account_deleted_at_ms).toEqual(expect.any(Number));
+      expect(Number(row.retain_until_ms)).toBeGreaterThan(sevenYears - 2 * 24 * 3600 * 1000);
+      expect(JSON.stringify(row)).not.toContain("ecagent3@");
+    }
+    expect(tax.find((x) => x.user_id === "u-keep")).toMatchObject({ account_deleted_at_ms: null, retain_until_ms: null });
+    expect(r.counts.portal_tax_profiles_retained).toBe(2);
 
     const [tomb] = tables.get("portal_deleted_accounts")!;
     expect(tomb).toMatchObject({ user_id: "u-gone", email_hash: emailHash("CodyRS82+ecagent3@gmail.com"), deleted_by: "u-admin" });

@@ -74,3 +74,16 @@ NUMERIC(30, 6) USING round(total_credits::numeric, 6)`, run only while the colum
 - **Dependent views:** none ship with EdgeCoder. To check for your own, run the query above with
   `'coordinator_earnings_projection'::regclass`.
 - **Rollback:** `... TYPE DOUBLE PRECISION`.
+
+## Host tax info: `portal_tax_profiles` (portal Postgres)
+
+Not part of the coordinator's `SCHEMA_SQL`: the portal runs it from `PortalStore.migrate()`
+(`migrateTaxProfiles`, `src/portal/tax/store.ts`). **Needs the owner's approval before merge.**
+
+| | |
+|---|---|
+| Statements | `CREATE TABLE IF NOT EXISTS portal_tax_profiles (profile_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, form_type TEXT NOT NULL, form_version TEXT NOT NULL, us_person BOOLEAN NOT NULL, entity_type TEXT NOT NULL, tax_country TEXT NOT NULL, tin_kind TEXT NOT NULL, tin_last4 TEXT, sealed_details TEXT NOT NULL, signed_at_ms BIGINT NOT NULL, signature_ip_hash TEXT NOT NULL, expires_at_ms BIGINT, superseded_at_ms BIGINT, account_deleted_at_ms BIGINT, retain_until_ms BIGINT, created_at_ms BIGINT NOT NULL)`; `CREATE INDEX IF NOT EXISTS portal_tax_profiles_user_idx ON portal_tax_profiles (user_id, created_at_ms DESC)` |
+| Table lock | A new, empty table and its index: no lock on any existing table. |
+| Data change | none to existing data. Rows are written only when a host submits tax info (`PUT /portal/api/tax/profile`), and need `TAX_INFO_KEY`. |
+| Deletion | Account deletion marks the account's rows (`account_deleted_at_ms`, `retain_until_ms` = deletion + 7 years) instead of deleting them; a daily sweep deletes rows past `retain_until_ms` ([host-tax-info.md](host-tax-info.md#retention-7-years)). |
+| Rollback | `DROP TABLE portal_tax_profiles;` (drops its index). Only while it holds no forms you must keep: the rows are tax records with 7-year retention. |

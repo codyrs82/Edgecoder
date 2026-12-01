@@ -283,6 +283,12 @@ export interface PayoutServiceDeps {
    * atomic across seeds); return false (or throw) when delivery failed so the next cycle retries.
    */
   onCallbackChanged?: (info: { accountId: string; destination: string; previousOrigin: string; newOrigin: string }) => Promise<boolean>;
+  /**
+   * An account-level hold checked before any payout of the account (withdraw, auto, on-chain):
+   * host tax info (docs/host-tax-info.md). Returns the refusal, or null to go ahead. A throw holds
+   * the payout too (fail closed). Omitted = no such hold.
+   */
+  payoutHold?: (accountId: string) => Promise<{ code: string; detail?: string } | null>;
 }
 
 export type CallbackChangedResult = { ok: false; code: "callback_changed"; detail: string; previousOrigin: string; newOrigin: string };
@@ -365,9 +371,22 @@ export class PayoutService {
     };
   }
 
+  /** The account-level hold in force (payoutHold), or null. A failing check holds (fail closed). */
+  async holdFor(accountId: string): Promise<{ code: string; detail?: string } | null> {
+    if (!this.d.payoutHold) return null;
+    try {
+      return await this.d.payoutHold(accountId);
+    } catch (error) {
+      this.d.log?.warn({ accountId, error: error instanceof Error ? error.message : String(error) }, "payout_hold_check_failed");
+      return { code: "payout_hold_unavailable", detail: "Could not confirm the account may be paid; try again later." };
+    }
+  }
+
   /** Pay `bolt11` from the account's payable balance. Idempotent per invoice (payment hash). */
   async withdraw(accountId: string, bolt11: string, kind: PayoutRecord["kind"] = "withdraw", destination?: string): Promise<PayoutResult> {
     const now = this.d.now ?? Date.now;
+    const held = await this.holdFor(accountId);
+    if (held) return { ok: false, code: held.code, detail: held.detail };
     const bal = await this.balance(accountId);
     const v = validatePayoutRequest({ bolt11, payableMsat: bal.payableMsat, capacityMsat: bal.capacityMsat, nowMs: now() }, this.d.policy);
     if (!v.ok) return { ok: false, code: v.code, detail: v.detail, payableMsat: bal.payableMsat };
@@ -517,6 +536,11 @@ export class PayoutService {
     if (!fetcher) return [];
     const out: Array<{ accountId: string; result: PayoutResult | { ok: false; code: string; detail?: string } }> = [];
     for (const { accountId, lightningAddress } of await this.d.store.listAutoPayoutAccounts()) {
+      const held = await this.holdFor(accountId);
+      if (held) {
+        out.push({ accountId, result: { ok: false, code: held.code, detail: held.detail } });
+        continue;
+      }
       const bal = await this.balance(accountId);
       const min = this.d.policy.autoMinPayoutSats * 1000;
       if (bal.payableMsat < min) continue;

@@ -172,7 +172,7 @@ export interface OnchainPayoutDeps {
   store: OnchainPayoutStore;
   payouts: PayoutStore;
   /** Balance as the account sees it (hold, credit cap): what a batch may pay. */
-  payoutService: Pick<PayoutService, "balance" | "earningsHoldMs">;
+  payoutService: Pick<PayoutService, "balance" | "earningsHoldMs"> & Partial<Pick<PayoutService, "holdFor">>;
   wallet: OnchainWallet;
   config: OnchainConfig;
   policy: PayoutPolicy;
@@ -360,6 +360,12 @@ export class OnchainPayoutService {
     for (const dest of await this.d.store.listOnchainDestinations()) {
       if (addresses.has(dest.address)) continue; // one output per address per batch; the other account goes next time
       if (!validateOnchainPayoutAddress(dest.address, cfg.network).ok) continue;
+      // Account-level holds (host tax info): the earnings stay; the account is paid in a later batch.
+      const held = this.d.payoutService.holdFor ? await this.d.payoutService.holdFor(dest.accountId) : null;
+      if (held) {
+        this.d.log?.info({ accountId: dest.accountId, code: held.code }, "onchain_payout_held");
+        continue;
+      }
       const bal = await this.d.payoutService.balance(dest.accountId);
       let amountSats = Math.floor(bal.payableMsat / 1000) - feeCapSats;
       if (limits?.maxSingleSats) amountSats = Math.min(amountSats, limits.maxSingleSats - feeCapSats);

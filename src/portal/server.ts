@@ -31,7 +31,7 @@ import { registerNetworkWorldRoutes } from "./routes/network-world.js";
 import { registerPayoutRoutes } from "./routes/payouts.js";
 import { registerRevenueRoutes } from "./routes/revenue.js";
 import { registerNetworkAdminRoutes } from "./routes/network-admin.js"; import { setupPortalAlerting } from "./alerts.js"; import { setupPortalSocial } from "./social.js"; import { setupPortalGrowth } from "./growth.js";
-import { registerAdminUserRoutes } from "./routes/admin-users.js";
+import { registerAdminUserRoutes } from "./routes/admin-users.js"; import { setupTaxInfo, taxCoordinatorClient } from "./tax/setup.js";
 import { fetchAccountBalances, startUnverifiedPurge } from "./account-admin.js";
 import { registerWalletApiRoutes } from "./routes/wallet-api.js"; import { setupPlans } from "./plans/setup.js";
 import { registerConversationRoutes } from "./routes/conversations.js"; import { registerShareInboxRoutes } from "./routes/share-inbox.js";
@@ -888,10 +888,10 @@ const cloudWorkspaces = createCloudWorkspaces({ store: store ?? null, rows: stor
 registerNetworkWorldRoutes(app, { PORTAL_SERVICE_TOKEN, EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrlsForPortal: everyCoordinatorUrl, getCurrentUser }); // every coordinator, the healthy pick first
 // The Wallet screens (web, desktop, iOS): one read-only overview, and a session-bound Lightning top-up.
 registerWalletApiRoutes(app, { ...marketRouteDeps, fallbackNetwork: WALLET_DEFAULT_NETWORK, ...(store ? { activity: workspaceActivityLookups(store.pool) } : {}) });
-registerPayoutRoutes(app, marketRouteDeps, {
+const taxInfo = setupTaxInfo({ app, pool: store?.pool ?? null, config: C, getCurrentUser, buildAccessContext, secondFactor, appendAdminAudit: store ? (e) => store.appendAdminAudit(e) : null, clientIp: (req) => clientIp(req, { ...process.env, edge: C.PORTAL_EDGE, originLockToken: C.PORTAL_ORIGIN_LOCK_TOKEN }), coordinator: taxCoordinatorClient({ serviceToken: PORTAL_SERVICE_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS, coordinatorUrls: discoverCoordinatorUrlsForPortal }) }); // Host tax info (src/portal/tax/, docs/host-tax-info.md): W-9 / W-8 sealed with TAX_INFO_KEY, the payout gate, statements, admin 1099 export
+registerPayoutRoutes(app, marketRouteDeps, { taxHold: taxInfo.payoutTaxHold,
   store, emailConfigured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), codeTtlMs: WALLET_SEND_MFA_TTL_MS, dailyCapSats: C.PORTAL_WITHDRAW_DAILY_CAP_SATS,
-  sendCode: sendWithdrawCodeEmail, generateSixDigitCode, sha256Hex, secureCompare, security: accountSecurity, secondFactor, sendReceipt: sendWithdrawalReceiptEmail
-});
+  sendCode: sendWithdrawCodeEmail, generateSixDigitCode, sha256Hex, secureCompare, security: accountSecurity, secondFactor, sendReceipt: sendWithdrawalReceiptEmail });
 // EdgeCoder's revenue (the network fee pool) for system admins: report and withdraw, through the coordinator's admin routes.
 registerRevenueRoutes(
   app,
@@ -961,7 +961,7 @@ export type InternalRoutesDeps = typeof internalRouteDeps;
 await app.register(async (internal) => {
   registerInternalRoutes(internal, internalRouteDeps);
   registerPayoutCallbackNotifyRoute(internal, { store, client: payoutCallbackClient, sendNotice: sendPayoutCallbackChangedEmail });
-  registerSecurityResearchInternalRoute(internal, { store }); portalAlerting.registerInternal(internal); // + POST /internal/alerts/backup-report
+  registerSecurityResearchInternalRoute(internal, { store }); portalAlerting.registerInternal(internal); taxInfo.registerInternal(internal); // + POST /internal/alerts/backup-report, /internal/payouts/tax-status (yes/no only)
 }); // end /internal plugin (#40)
 
 registerEscalationRoutes(app, { getCurrentUser, buildAccessContext }); portalRegistry = registerPortalRegistry(app, {
@@ -988,7 +988,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       await store.migrate();
     })
     .then(() => app.listen({ port: 4310, host: LISTEN_HOST }).then(async () => (await import("./shutdown.js")).installGracefulShutdown(app))) // a deploy drains streamed calls
-    .then(() => { if (process.env.CLOUD_BOTS_WORKER !== "off") cloudBotRunner?.start(); if (cloudWorkspaces?.codeFailover.enabled) cloudWorkspaces.codeFailover.start(); portalSocial.start(); portalGrowth.start(); return portalAlerting.start(); }) // alerting checks and the cloud bots' worker, scheduler and GitHub poller start once the portal listens
+    .then(() => { if (process.env.CLOUD_BOTS_WORKER !== "off") cloudBotRunner?.start(); if (cloudWorkspaces?.codeFailover.enabled) cloudWorkspaces.codeFailover.start(); portalSocial.start(); portalGrowth.start(); taxInfo.startRetentionSweep(); return portalAlerting.start(); }) // alerting checks and the cloud bots' worker, scheduler and GitHub poller start once the portal listens
     .catch((error) => {
       app.log.error(error);
       process.exit(1);
