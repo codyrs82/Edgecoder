@@ -227,6 +227,6 @@ describe("cloud workspaces: rules", () => {
     expect(idleAction({ state: "suspended", lastUsedAtMs: 0, nowMs: 10 * MIN })).toBeNull();
     expect(idleAction({ state: "suspended", lastUsedAtMs: 0, nowMs: 24 * 60 * MIN })).toBe("destroy");
     const c = workspaceConfigFromEnv({});
-    expect(c).toMatchObject({ enabled: false, maxTotal: 20, maxPerAccount: 2, sessionCSatsPerDay: 100, accountCSatsPerDay: 500, cSatsPerVcpuMinute: 0.2 });
+    expect(c).toMatchObject({ enabled: false, maxTotal: 20, maxPerAccount: 2, sessionCSatsPerDay: 100, accountCSatsPerDay: 500, cSatsPerVcpuMinute: 0.4 });
   });
 });

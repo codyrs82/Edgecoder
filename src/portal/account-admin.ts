@@ -32,6 +32,8 @@ const logger = moduleLogger("portal-account-admin");
 export const PENDING_BOTS_KEY_PREFIX = "bots-pending:";
 /** portal_onboarding rows keyed by this prefix + user id hold the account's cloud failover switch and leases (cloud-failover/service.ts). */
 export const CLOUD_FAILOVER_KEY_PREFIX = "cloudfailover:";
+/** portal_onboarding rows keyed by this prefix + user id hold what the account's cloud workspaces were charged (cloud-workspaces/billing.ts). */
+export const CLOUD_WORKSPACE_BILLING_KEY_PREFIX = "cloudwsbill:";
 /** portal_onboarding rows keyed by this prefix + user id hold the account's iOS share inbox (share-inbox.ts). */
 export const SHARE_INBOX_KEY_PREFIX = "shareinbox:";
 
@@ -72,6 +74,7 @@ export const USER_DELETE_PLAN: readonly DeleteStep[] = [
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: PENDING_BOTS_KEY_PREFIX },
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: CLOUD_FAILOVER_KEY_PREFIX },
   { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: SHARE_INBOX_KEY_PREFIX },
+  { table: "portal_onboarding", column: "user_id", by: "userId", keyPrefix: CLOUD_WORKSPACE_BILLING_KEY_PREFIX },
   { table: "portal_withdraw_challenges", column: "user_id", by: "userId" },
   { table: "portal_payout_destination_challenges", column: "user_id", by: "userId" },
   { table: "portal_payout_destinations", column: "user_id", by: "userId" },

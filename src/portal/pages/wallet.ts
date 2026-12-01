@@ -489,7 +489,7 @@ export const WALLET_SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + W
     const KINDS = { withdraw: "Withdrawal", auto: "Automatic", fee_pool: "Host share", onchain: "On-chain batch" };
     const REASONS = {
       credit_purchase: "Bought cSats", inference_reserve: "Model call (set aside)", inference: "Model call", task_submit: "Code job (set aside)",
-      task_submit_refund: "Unused set-aside returned", compute_reservation: "Reserved a machine", reservation_refund: "Reservation time returned",
+      task_submit_refund: "Unused set-aside returned", compute_reservation: "Reserved a machine", cloud_workspace: "Cloud workspace time", reservation_refund: "Reservation time returned",
       compute_contribution: "Earned running jobs", reservation_earning: "Earned from a reservation", payout: "Withdrawal",
       payout_refund: "Withdrawal returned", payout_fee_excess: "Withdrawal routing fee", fee_pool_distribution: "Infrastructure host share", faucet: "Test sats grant",
       routing_fee: "Routing fee"

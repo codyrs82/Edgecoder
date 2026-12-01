@@ -1616,6 +1616,61 @@ export class PostgresStore {
   }
 
   /**
+   * A metered charge (the portal's cloud workspace time, POST /ledger/v1/portal-charge): like
+   * debitCredits, under the same per-account advisory lock, but a short balance is charged down to
+   * 0 instead of refused (the time was already used), the way a job's overflow is taken up to what
+   * the buyer holds. Outcomes:
+   * - "duplicate": the deterministic tx id is already written; `charged` is what that row took;
+   * - "unknown": the account has no ledger rows at all (never funded); nothing written;
+   * - "empty": the balance is 0; nothing written;
+   * - "partial" / "charged": a spend row of `charged` (≤ tx.credits) was written.
+   */
+  async chargeCreditsUpTo(tx: CreditTransaction): Promise<{ status: "charged" | "partial" | "empty" | "unknown" | "duplicate"; charged: number; balance: number }> {
+    if (tx.type !== "spend") throw new Error("chargeCreditsUpTo requires a spend transaction");
+    if (!Number.isFinite(tx.credits) || tx.credits <= 0) throw new Error("invalid_credit_amount");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [CREDIT_LOCK_NAMESPACE, tx.accountId]);
+      const bal = await client.query(
+        `SELECT COALESCE(SUM(CASE WHEN tx_type = 'spend' THEN -credits ELSE credits END), 0)::text AS balance, COUNT(*)::int AS rows
+           FROM credit_transactions WHERE account_id = $1`,
+        [tx.accountId]
+      );
+      const balance = Number(bal.rows[0]?.balance ?? 0);
+      const seen = await client.query("SELECT credits::text AS credits, account_id FROM credit_transactions WHERE tx_id = $1", [tx.txId]);
+      if ((seen.rowCount ?? 0) > 0) {
+        await client.query("ROLLBACK");
+        // A key reused for another account takes nothing here and reports nothing of the other's.
+        const same = seen.rows[0].account_id === tx.accountId;
+        return { status: "duplicate", charged: same ? Number(seen.rows[0].credits) : 0, balance: same ? balance : 0 };
+      }
+      if (Number(bal.rows[0]?.rows ?? 0) === 0) {
+        await client.query("ROLLBACK");
+        return { status: "unknown", charged: 0, balance: 0 };
+      }
+      // Whole micro-cSats (NUMERIC(30,6)), never more than the account holds.
+      const charged = Math.min(tx.credits, Math.floor(Math.max(0, balance) * 1_000_000 + 1e-6) / 1_000_000);
+      if (!(charged > 0)) {
+        await client.query("ROLLBACK");
+        return { status: "empty", charged: 0, balance };
+      }
+      await client.query(
+        `INSERT INTO credit_transactions (tx_id, account_id, tx_type, credits, reason, related_task_id, timestamp_ms)
+         VALUES ($1,$2,'spend',$3,$4,$5,$6)`,
+        [tx.txId, tx.accountId, charged, tx.reason, tx.relatedTaskId ?? null, tx.timestampMs]
+      );
+      await client.query("COMMIT");
+      return { status: charged < tx.credits ? "partial" : "charged", charged, balance: Math.max(0, Math.round((balance - charged) * 1_000_000) / 1_000_000) };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * A task's billing row and its reserve debit in one round trip (B2: the EU seed is ~90 ms from the
    * database, and insertTaskBilling + debitCredits took ~7). Same rules as the two calls in order:
    * - billing "conflict" (the id is billed by another coordinator, account or kind): nothing written;

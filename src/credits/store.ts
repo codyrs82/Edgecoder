@@ -454,6 +454,41 @@ export async function refundTaskReserve(accountId: string, taskId: string, unuse
   if (unusedMsat > 0) await grantCreditsIdempotent(accountId, Math.round(unusedMsat) / 1000, `task_submit_refund:${taskId}`, refundTxId(taskId));
 }
 
+export type MeteredChargeStatus = "charged" | "partial" | "empty" | "unknown" | "duplicate";
+
+/**
+ * A metered charge the portal sends for an account (POST /ledger/v1/portal-charge: cloud workspace
+ * time). Idempotent on `idempotencyKey` (per account): the same key is written once, and a repeat
+ * reports what the first one took. A short balance is charged down to 0 (the time was already used);
+ * an account with no ledger rows at all is "unknown" and nothing is written. Seeds only: an outside
+ * coordinator (remote ledger) has no balances to charge.
+ */
+export async function chargeCreditsUpTo(
+  accountId: string,
+  rawCredits: number,
+  reason: string,
+  relatedTaskId: string,
+  idempotencyKey: string
+): Promise<{ status: MeteredChargeStatus; charged: number; balance: number; txId: string }> {
+  if (remote) throw new Error("ledger_not_local");
+  assertAmount(rawCredits);
+  const credits = roundCredits(rawCredits);
+  assertAmount(credits);
+  if (!idempotencyKey.trim()) throw new Error("invalid_idempotency_key");
+  const txId = debitTxId(`portal_charge:${accountId}:${idempotencyKey}`);
+  const tx: CreditTransaction = { txId, accountId, type: "spend", credits, reason, relatedTaskId, timestampMs: Date.now() };
+  if (pgStore) return { ...(await pgStore.chargeCreditsUpTo(tx)), txId };
+  const history = creditEngine.history(accountId);
+  const seen = history.find((t) => t.txId === txId);
+  const balance = creditEngine.balance(accountId);
+  if (seen) return { status: "duplicate", charged: seen.credits, balance, txId };
+  if (history.length === 0) return { status: "unknown", charged: 0, balance: 0, txId };
+  const charged = Math.min(credits, Math.floor(Math.max(0, balance) * 1_000_000 + 1e-6) / 1_000_000);
+  if (!(charged > 0)) return { status: "empty", charged: 0, balance, txId };
+  creditEngine.addIfAbsent({ ...tx, credits: charged });
+  return { status: charged < credits ? "partial" : "charged", charged, balance: creditEngine.balance(accountId), txId };
+}
+
 /** Deterministic tx id for an idempotent debit (same shape as refundTxId). */
 export function debitTxId(idempotencyKey: string): string {
   return `debit:${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 32)}`;

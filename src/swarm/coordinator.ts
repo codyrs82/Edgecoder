@@ -53,6 +53,7 @@ import { registerAccountRoutes } from "./coordinator/routes/account.js";
 import { registerWebToolRoutes } from "./coordinator/routes/web-tools.js";
 import "./coordinator/ledger-verify.js";
 import { registerLedgerService } from "./coordinator/ledger-service.js";
+import { registerPortalChargeRoute } from "./coordinator/routes/portal-charge.js";
 import { meshDrainSockets, registerMeshRoutes } from "./coordinator/routes/mesh.js";
 import { coordinatorDrain, installDrainHooks, installDrainSignals, RECONNECT_DELAY_MS, RECONNECT_JITTER_MS } from "./coordinator/drain.js";
 import { createCoordinatorDrainNoticeFrame, createCoordinatorReconnectFrame } from "../mesh/coordinator-reconnect.js";
@@ -208,6 +209,7 @@ app.addHook("onRequest", async (req, reply) => {
   if (reqPath === "/discovery/announcement" || reqPath === "/discovery/peers") return;
   // Ledger service (phase 4): outside coordinators sign each call with their own key; the route
   // checks the signature, the registry (active, billing approved) and the local suspension itself.
+  // /ledger/v1/portal-charge takes only a portal signature verified in full (routes/portal-charge.ts).
   if (reqPath?.startsWith("/ledger/v1/") && (req as any).method === "POST") return;
   // Mirror of the signed coordinator registry (clients verify the signature; no auth needed).
   if (reqPath === "/network/registry") return;
@@ -278,6 +280,8 @@ registerStatusRoutes(app);
 registerEconomyRoutes(app);
 // POST /ledger/v1/* (seeds, LEDGER_SERVICE_ENABLED) and billing through LEDGER_SERVICE_URL (outside coordinators).
 registerLedgerService(app);
+// POST /ledger/v1/portal-charge: the portal charges a wallet for what it runs itself (cloud workspace time); portal-signed only.
+registerPortalChargeRoute(app);
 registerMarketRoutes(app);
 registerPricingRoutes(app);
 registerDirectPaymentRoutes(app);

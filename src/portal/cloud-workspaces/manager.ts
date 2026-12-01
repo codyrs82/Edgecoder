@@ -14,11 +14,14 @@
  *
  * Caps: CLOUD_WORKSPACES_MAX_PER_ACCOUNT live workspaces per account (2), CLOUD_WORKSPACES_MAX_TOTAL
  * across the service. Running time is metered and priced at CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE;
- * with the session's model spend it counts towards the daily caps (logic.ts codeBlock).
+ * with the session's model spend it counts towards the daily caps (logic.ts codeBlock), and it is
+ * charged to the owner's wallet in batches (billing.ts): from the sweep, and on suspend and destroy.
+ * A charge the wallet can't cover suspends the workspace.
  */
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { BotSecrets } from "../cloud-bots/secrets.js";
+import type { SettleResult, WorkspaceBilling } from "./billing.js";
 import type { FetchLike, FlyMachines } from "./fly.js";
 import { idleAction, utcDay, workspaceCostCSats, type WorkspaceConfig } from "./logic.js";
 import type { WorkspaceRow, WorkspaceStore } from "./store.js";
@@ -29,6 +32,8 @@ export interface WorkspaceManagerDeps {
   /** null when FLY_WORKSPACES_TOKEN is unset: nothing is created. */
   fly: Pick<FlyMachines, "create" | "waitFor" | "start" | "suspend" | "destroy" | "get"> | null;
   secrets: BotSecrets;
+  /** Charges running time to the wallet; null: metered only (no portal signing / tests). */
+  billing?: WorkspaceBilling | null;
   /** Calls to the executor (tests: a fake). */
   fetch?: FetchLike;
   /** Where the executor is reached (default https://<app>.fly.dev). */
@@ -190,14 +195,29 @@ export class WorkspaceManager {
     if (ws && cSats > 0) await this.meter(ws, this.now(), cSats);
   }
 
-  async suspend(id: string): Promise<void> {
+  get billing(): WorkspaceBilling | null {
+    return this.d.billing ?? null;
+  }
+
+  /** Charge what is metered (never throws: a failed charge stays pending for the next sweep). */
+  private async charge(ws: WorkspaceRow, opts: { final?: boolean; ended?: boolean }): Promise<SettleResult | null> {
+    if (!this.d.billing) return null;
+    try {
+      return await this.d.billing.settle(ws, opts);
+    } catch (err) {
+      this.d.log?.warn({ workspace: ws.id, err: (err as Error).message.slice(0, 200) }, "cloud_workspace_charge_failed");
+      return null;
+    }
+  }
+
+  async suspend(id: string, why: "idle" | "wallet" = "idle"): Promise<void> {
     const ws = await this.d.store.get(id);
     if (!ws || ws.state !== "running") return;
     const nowMs = this.now();
-    await this.meter(ws, nowMs);
+    await this.charge(await this.meter(ws, nowMs), { final: true });
     if (ws.machineId) await this.d.fly?.suspend(ws.machineId);
     await this.d.store.update(id, { state: "suspended", runningSinceMs: null });
-    this.d.log?.info({ workspace: id }, "cloud_workspace_suspended");
+    this.d.log?.info({ workspace: id, why }, "cloud_workspace_suspended");
   }
 
   /** Destroy the machine (the row stays for its cost). Safe to repeat. */
@@ -205,7 +225,7 @@ export class WorkspaceManager {
     const ws = await this.d.store.get(id);
     if (!ws || ws.state === "destroyed") return;
     const nowMs = this.now();
-    await this.meter(ws, nowMs);
+    await this.charge(await this.meter(ws, nowMs), { final: true, ended: true });
     if (ws.machineId) await this.d.fly?.destroy(ws.machineId);
     await this.d.store.update(id, { state: "destroyed", runningSinceMs: null, endedAtMs: nowMs, secretSealed: null });
     this.d.log?.info({ workspace: id }, "cloud_workspace_destroyed");
@@ -228,12 +248,17 @@ export class WorkspaceManager {
         try {
           if (action === "destroy") await this.destroy(ws.id);
           else if (action === "suspend") await this.suspend(ws.id);
-          else if (ws.state === "running") await this.meter(ws, nowMs);
-          else if (ws.state === "creating" && nowMs - ws.createdAtMs > 10 * 60_000) await this.destroy(ws.id);
+          else if (ws.state === "running") {
+            const charged = await this.charge(await this.meter(ws, nowMs), {});
+            // The wallet couldn't cover the time: stop the machine (the session says the balance is spent).
+            if (charged?.walletSpent) await this.suspend(ws.id, "wallet");
+          } else if (ws.state === "creating" && nowMs - ws.createdAtMs > 10 * 60_000) await this.destroy(ws.id);
         } catch (err) {
           this.d.log?.warn({ workspace: ws.id, err: (err as Error).message.slice(0, 200) }, "cloud_workspace_sweep_failed");
         }
       }
+      // Charges whose answer was lost (also of workspaces destroyed since) go again with their key.
+      await this.d.billing?.retryPending().catch((err) => this.d.log?.warn({ err: (err as Error).message.slice(0, 200) }, "cloud_workspace_charge_retry_failed"));
     } finally {
       this.sweeping = false;
     }

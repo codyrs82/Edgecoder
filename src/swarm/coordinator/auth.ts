@@ -80,6 +80,15 @@ export function hasLegacyPortalToken(headers: Record<string, unknown>, acceptTok
   return legacyPortalTokenAccepted(PORTAL_SERVICE_TOKENS, PORTAL_COORDINATOR_TOKEN, headers["x-portal-service-token"], IS_PROD, acceptToken);
 }
 
+/**
+ * Only a portal signature verified in full (preValidation: checkPortalRequest), never the legacy
+ * service token: for money routes that take cSats from an account on the portal's word
+ * (POST /ledger/v1/portal-charge).
+ */
+export function isPortalSignedRequest(headers: Record<string, unknown>): boolean {
+  return portalSignedRequests.has(headers);
+}
+
 /** Whether this request is the portal's: a verified portal signature, or (migration flag) its token. */
 export function hasPortalServiceToken(headers: Record<string, unknown>): boolean {
   if (portalSignedRequests.has(headers)) return true;

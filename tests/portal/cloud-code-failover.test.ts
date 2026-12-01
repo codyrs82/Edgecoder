@@ -9,6 +9,7 @@ import { CodeFailover, type CodeMachineLike, type ConversationAccess } from "../
 import { FlyMachines, type FetchLike } from "../../src/portal/cloud-workspaces/fly.js";
 import { workspaceConfigFromEnv } from "../../src/portal/cloud-workspaces/logic.js";
 import { WorkspaceManager } from "../../src/portal/cloud-workspaces/manager.js";
+import { WorkspaceBilling } from "../../src/portal/cloud-workspaces/billing.js";
 import { MemoryWorkspaceStore } from "../../src/portal/cloud-workspaces/store.js";
 
 const MIN = 60_000;
@@ -121,7 +122,7 @@ function machine(over: Partial<CodeMachineLike> = {}, mode = "auto-edits"): Code
   };
 }
 
-function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string } = {}) {
+function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean } = {}) {
   let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
   const now = () => clock;
   const log: string[] = [];
@@ -131,7 +132,7 @@ function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean;
   conversations.convs.set(CHAT, { owner: "u1", e2e: !!opts.e2e, messages: [{ messageId: "m1", role: "user", content: "Make the header blue", createdAtMs: clock - 60 * MIN, extra: null }, { messageId: "m2", role: "assistant", content: "Done on the Mac.", createdAtMs: clock - 59 * MIN, extra: null }] });
   const config = workspaceConfigFromEnv({ CLOUD_WORKSPACES_ENABLED: "on", FLY_WORKSPACES_TOKEN: "fly-token" });
   const store = new MemoryWorkspaceStore();
-  const manager = new WorkspaceManager({ config, store, fly: new FlyMachines({ app: config.app, token: "fly-token", fetch: fly.fetch }), secrets: new BotSecrets(Buffer.alloc(32, 3)), fetch: fly.fetch, now });
+  const manager = new WorkspaceManager({ config, store, fly: new FlyMachines({ app: config.app, token: "fly-token", fetch: fly.fetch }), secrets: new BotSecrets(Buffer.alloc(32, 3)), fetch: fly.fetch, now, billing: opts.billing?.(rows) ?? null });
   const failover = new CodeFailover({
     failover: { enabled: true, graceMs: 10 * MIN, messageGraceMs: 2 * MIN },
     workspacesEnabled: true,
@@ -140,7 +141,7 @@ function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean;
     conversations,
     githubToken: async () => "gho_token",
     secretsEnabled: true,
-    account: async () => ({ verified: opts.verified ?? true, funded: opts.funded ?? true }),
+    account: async () => ({ verified: opts.verified ?? true, funded: opts.isFunded ? opts.isFunded() : (opts.funded ?? true) }),
     inference: inference([...(opts.turns ?? [])]),
     caps: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
     now,
@@ -149,7 +150,7 @@ function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean;
   failover.attach({ machinesFor: async () => [mac] });
   const state = async () => parseAccountState((await rows.getKeyedRow("cloudfailover:u1"))?.state);
   return {
-    failover, rows, conversations, store, log, state, now,
+    failover, rows, conversations, store, log, state, now, manager,
     tick: (ms: number) => (clock += ms),
     mac: () => mac,
     setMac: (m: Partial<CodeMachineLike>) => (mac = { ...mac, ...m }),
@@ -282,6 +283,40 @@ describe("Code sessions in the cloud: who can", () => {
   it("verified and funded accounts only", async () => {
     expect((await setup({ verified: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: verify your email to continue in the cloud");
     expect((await setup({ funded: false }).failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: add cSats to continue in the cloud");
+  });
+
+  it("a charge for workspace time found the wallet empty: the session says so until the balance is back", async () => {
+    let funded = false;
+    const t = setup({ isFunded: () => funded, billing: (rows) => new WorkspaceBilling({ rows, charge: async () => ({ status: 200, json: { status: "empty", chargedCSats: 0, balanceCSats: 0 } }), rate: 0.4 }) });
+    const billing = t.manager.billing!;
+    await billing.settle({ id: "ws_x", userId: "u1", runningMs: 5 * MIN });
+    expect(await billing.walletSpent("u1")).toBe(true);
+    expect((await t.failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).toBe("Waiting for MAW-MB-02: your cSats balance is spent; add cSats to continue");
+    expect((await t.failover.createCloudSession("u1", { repo: "acme/site" })).body.error).toBe("wallet_spent");
+    funded = true; // topped up
+    expect((await t.failover.statuses("u1", [machine({ updatedAtMs: 0 })])).get(SESSION)!.text).not.toMatch(/balance is spent/);
+    expect(await billing.walletSpent("u1")).toBe(false);
+  });
+
+  it("a session the cloud holds: the next turn doesn't start once the wallet is spent", async () => {
+    let funded = true;
+    let answer: { status: string; chargedCSats: number; balanceCSats: number } = { status: "charged", chargedCSats: 4, balanceCSats: 50 };
+    const t = setup({ turns: writeTurn, isFunded: () => funded, billing: (rows) => new WorkspaceBilling({ rows, charge: async () => ({ status: 200, json: answer }), rate: 0.4 }) });
+    await t.send("Now make it bold");
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    expect((await t.state()).code?.[CHAT]).toMatchObject({ turns: 1 });
+    // The sweep's charge finds the wallet empty.
+    funded = false;
+    answer = { status: "empty", chargedCSats: 0, balanceCSats: 0 };
+    await t.manager.billing!.settle({ id: "ws_any", userId: "u1", runningMs: 6 * MIN });
+    const before = t.log.length;
+    await t.send("And italic");
+    await t.failover.sweep();
+    await t.failover.idle();
+    expect(t.messages().at(-1)).toMatchObject({ role: "assistant", content: "I couldn't continue in the cloud: Your cSats balance is spent. Add cSats to continue in the cloud." });
+    expect(t.log.slice(before).filter((l) => l.startsWith("exec:"))).toEqual([]);
   });
 
   it("a folder that isn't on GitHub can't fail over", async () => {
