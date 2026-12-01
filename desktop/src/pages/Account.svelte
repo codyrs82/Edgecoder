@@ -2,6 +2,7 @@
   import { open as openUrl } from "@tauri-apps/plugin-shell";
   import { logout, getMe, updateProfile, getAccountDeletion, sendAccountDeletionCode, requestAccountDeletion, cancelAccountDeletion, portalWebUrl } from "../lib/api";
   import type { AuthUser, AccountDeletionStatus } from "../lib/api";
+  import SyncCheck from "../components/SyncCheck.svelte";
 
   interface Props {
     user: AuthUser;
@@ -146,6 +147,7 @@
           <div class="sp-text"><span class="sp-title">Sign out</span><span class="sp-desc">This computer keeps running its agent; you can sign back in any time.</span></div>
           <button class="danger" onclick={handleLogout} disabled={loggingOut}>{loggingOut ? "Signing out…" : "Sign out"}</button>
         </div>
+        <SyncCheck />
       </div>
     </div>
 
