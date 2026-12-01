@@ -25,7 +25,8 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import { CODE_COMMAND_BODY_LIMIT, CODE_CONTROL_ACTIONS, codeControlRequestSchema, type CodeSnapshot } from "../../common/code-relay.js";
-import { CLOUD_AGENT_ID } from "../cloud-bots/types.js";
+import { CLOUD_AGENT_ID, GITHUB_REPO_RE } from "../cloud-bots/types.js";
+import { githubHttp, type GithubHttp } from "../cloud-bots/github.js";
 import { sessionRunnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import type { CodeFailover, CodeMachineLike } from "../cloud-workspaces/code-failover.js";
 import { CLOUD_SESSIONS_AGENT_ID } from "../cloud-workspaces/logic.js";
@@ -38,6 +39,34 @@ export interface CodeRoutesDeps {
   store: { listNodesByOwner(userId: string): Promise<Array<{ nodeId: string; nodeKind: string }>> } | null | undefined;
   /** Code sessions in a cloud workspace while their Mac is away (docs/cloud-workspaces.md, Phase 2). */
   codeFailover?: CodeFailover | null;
+  /** The account's GitHub access token (its GitHub connection), for the New session repository pickers. */
+  githubToken?: (userId: string) => Promise<string | null>;
+  /** Tests: GitHub's API without the network. */
+  githubFetch?: typeof fetch;
+}
+
+/** A repository the New session picker offers (the account's GitHub connection can read it). */
+export interface CloudRepoView {
+  fullName: string;
+  defaultBranch: string | null;
+  private: boolean;
+  pushedAtMs: number | null;
+}
+
+/** GitHub's /user/repos answer, checked and trimmed (newest push first, at most 100). */
+export function cloudRepoList(raw: unknown, q = ""): CloudRepoView[] {
+  const needle = q.trim().toLowerCase();
+  return (Array.isArray(raw) ? raw : [])
+    .filter((r): r is { full_name: string } => typeof r?.full_name === "string" && GITHUB_REPO_RE.test(r.full_name) && r.archived !== true)
+    .map((r: any) => ({
+      fullName: r.full_name as string,
+      defaultBranch: typeof r.default_branch === "string" ? r.default_branch.slice(0, 255) : null,
+      private: r.private === true,
+      pushedAtMs: typeof r.pushed_at === "string" && Number.isFinite(Date.parse(r.pushed_at)) ? Date.parse(r.pushed_at) : null,
+    }))
+    .filter((r) => !needle || r.fullName.toLowerCase().includes(needle))
+    .sort((a, b) => (b.pushedAtMs ?? 0) - (a.pushedAtMs ?? 0))
+    .slice(0, 100);
 }
 
 interface CoordinatorCodeMachine {
@@ -272,6 +301,64 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     if (!deps.codeFailover) return reply.code(404).send({ error: "cloud_sessions_off" });
     const r = await deps.codeFailover.createCloudSession(userId, { ...b.data, via: codeClientOf(req.headers as Record<string, unknown>) });
     return reply.code(r.status).send(r.body);
+  });
+
+  // The New session pickers (the Mac and iPhone apps): the repositories and branches the account's
+  // GitHub connection can read. Only GitHub is asked, with the account's own token; nothing is kept.
+  async function githubFor(userId: string, reply: FastifyReply): Promise<GithubHttp | null> {
+    if (!deps.codeFailover) {
+      void reply.code(404).send({ error: "cloud_sessions_off", message: "Code in the cloud isn't on for this server." });
+      return null;
+    }
+    const token = deps.githubToken ? await deps.githubToken(userId).catch(() => null) : null;
+    if (!token) {
+      void reply.code(409).send({ error: "no_token", message: "Connect GitHub to start a session in the cloud." });
+      return null;
+    }
+    return githubHttp(token, { timeoutMs: 10_000, ...(deps.githubFetch ? { fetchImpl: deps.githubFetch } : {}) });
+  }
+  function githubFailed(reply: FastifyReply, status: number): FastifyReply {
+    if (status === 401) return reply.code(409).send({ error: "no_token", message: "Your GitHub connection has expired. Connect GitHub again." });
+    if (status === 404) return reply.code(404).send({ error: "unknown_repo", message: "GitHub doesn't show that repository to your account." });
+    return reply.code(502).send({ error: "github_unavailable", message: "GitHub didn't answer. Try again in a moment." });
+  }
+
+  app.get("/portal/api/code/cloud/repos", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const userId = await signedIn(req, reply);
+    if (!userId) return reply;
+    const q = z.object({ q: z.string().max(100).optional() }).safeParse(req.query ?? {});
+    if (!q.success) return reply.code(400).send({ error: "bad_request" });
+    const gh = await githubFor(userId, reply);
+    if (!gh) return reply;
+    try {
+      const r = await gh("GET", "/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member");
+      if (r.status !== 200) return githubFailed(reply, r.status);
+      return reply.send({ repos: cloudRepoList(r.json, q.data.q) });
+    } catch {
+      return githubFailed(reply, 0);
+    }
+  });
+
+  app.get("/portal/api/code/cloud/repos/:owner/:name/branches", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const userId = await signedIn(req, reply);
+    if (!userId) return reply;
+    const p = z.object({ owner: z.string(), name: z.string() }).safeParse(req.params);
+    if (!p.success || !GITHUB_REPO_RE.test(`${p.data.owner}/${p.data.name}`)) return reply.code(400).send({ error: "bad_repo", message: "Use a GitHub repository as owner/repo." });
+    const gh = await githubFor(userId, reply);
+    if (!gh) return reply;
+    const path = `/repos/${encodeURIComponent(p.data.owner)}/${encodeURIComponent(p.data.name)}`;
+    try {
+      const [repo, branches] = await Promise.all([gh("GET", path), gh("GET", `${path}/branches?per_page=100`)]);
+      if (repo.status !== 200) return githubFailed(reply, repo.status);
+      if (branches.status !== 200) return githubFailed(reply, branches.status);
+      const defaultBranch = typeof repo.json?.default_branch === "string" ? repo.json.default_branch.slice(0, 255) : null;
+      const names = (Array.isArray(branches.json) ? branches.json : []).map((b: any) => b?.name).filter((n: unknown): n is string => typeof n === "string" && n.length <= 255);
+      // The default branch first; the cloud's own work branches last.
+      const ordered = [...new Set([...(defaultBranch ? [defaultBranch] : []), ...names.filter((n: string) => !n.startsWith("edgecoder/cloud/")), ...names.filter((n: string) => n.startsWith("edgecoder/cloud/"))])].slice(0, 100);
+      return reply.send({ defaultBranch, branches: ordered });
+    } catch {
+      return githubFailed(reply, 0);
+    }
   });
 
   // The desktop asks before it runs a Code turn after being away (docs/cloud-workspaces.md, Phase 2):
