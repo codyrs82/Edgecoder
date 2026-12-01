@@ -7,6 +7,11 @@
  * copy only (owner rule): one line per section at most; the details are in the docs. Everything
  * comes from /portal/api/plans*; the page prices nothing itself.
  *
+ * Checkout consent (Terms section 4A, docs/legal/ai-notices.md "Plan checkout"): a paid plan's button
+ * stays disabled until the box is ticked, and the buy request carries `consentImmediateSupply`
+ * (routes.ts refuses an invoice without it). The line is NOTICES.planCheckout once the 2026-11-30
+ * legal notices are on main; it is spelled out here until then.
+ *
  * Under the CSP: styles in one nonce'd block, no style attributes, no inline handlers.
  */
 import type { FastifyInstance } from "fastify";
@@ -37,7 +42,13 @@ const CSS = `
     .pl-invoice img { width: 220px; height: 220px; border-radius: 12px; border: 1px solid var(--card-border); }
     .pl-invoice code { display: block; word-break: break-all; font-size: 11px; margin: 10px 0; max-height: 80px; overflow: auto; }
     .pl-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    .pl-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin: 0 0 12px; cursor: pointer; }
+    .pl-consent input { width: auto; min-height: 0; margin: 2px 0 0; flex: none; }
+    .pl-consent a { color: var(--brand-2); text-decoration: underline; }
   </style>`;
+
+/** The checkout checkbox (NOTICES.planCheckout in the 2026-11-30 legal notices): (1) start now, (2) the 14-day right lost once it starts. */
+export const PLAN_CHECKOUT_CONSENT = "Start my plan now. I understand that once it starts I lose my right to cancel within 14 days.";
 
 const CONTENT = `${CSS}
 <div id="plNotice" class="pl-notice" role="status" hidden></div>
@@ -63,6 +74,7 @@ const CONTENT = `${CSS}
       <button type="button" class="btn" id="plMonthly" aria-pressed="true">Monthly</button>
       <button type="button" class="btn" id="plAnnual" aria-pressed="false">Annual</button>
     </div>
+    <label class="pl-consent" for="plConsent"><input id="plConsent" type="checkbox" /><span>${PLAN_CHECKOUT_CONSENT} <a href="/terms#4a-plans" target="_blank" rel="noopener">Terms</a></span></label>
     <div class="pl-tiers" id="plTiers"></div>
   </div>
   <div class="pl-card pl-invoice" id="plInvoice" hidden>
@@ -124,6 +136,8 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
         const same = t.id === c.tier && (!c.cycle || c.cycle === st.cycle);
         const b = el("button", { type: "button", class: "btn" + (t.id !== "free" && !same ? " primary" : "") }, same ? (t.id === "free" ? "Current" : "Renew") : t.id === "free" ? "Switch to Free" : "Choose " + t.label);
         if (same && t.id === "free") b.disabled = true;
+        // A paid plan needs the checkout box (Free, a scheduled change, needs nothing to be paid).
+        if (t.id !== "free") { b.classList.add("pl-needs-consent"); b.disabled = !$("plConsent").checked; }
         b.addEventListener("click", () => buy(t.id));
         card.appendChild(b);
         box.appendChild(card);
@@ -134,7 +148,7 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
       if (r.ok) { st.view = r.json; render(); }
     }
     async function buy(tier) {
-      const r = await call("/portal/api/plans/buy", { method: "POST", body: JSON.stringify({ tier, cycle: st.cycle }) });
+      const r = await call("/portal/api/plans/buy", { method: "POST", body: JSON.stringify({ tier, cycle: st.cycle, consentImmediateSupply: $("plConsent").checked }) });
       if (!r.ok) { $("plChange").textContent = r.json.message || "Couldn't start the purchase."; return; }
       if (r.json.scheduled) { $("plChange").textContent = "Scheduled for your renewal."; return load(); }
       showInvoice(r.json);
@@ -171,6 +185,7 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
       const r = await call("/portal/api/plans/settings", { method: "POST", body: JSON.stringify(body) });
       if (r.ok) { st.view = r.json; render(); }
     }
+    $("plConsent").addEventListener("change", () => { for (const b of document.querySelectorAll(".pl-needs-consent")) b.disabled = !$("plConsent").checked; });
     $("plMonthly").addEventListener("click", () => { st.cycle = "monthly"; render(); });
     $("plAnnual").addEventListener("click", () => { st.cycle = "annual"; render(); });
     $("plAutoRenew").addEventListener("change", (e) => settings({ autoRenew: e.target.checked }));

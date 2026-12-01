@@ -86,13 +86,15 @@ function service(nowRef: { t: number }) {
 }
 
 const T0 = Date.UTC(2026, 2, 1, 12);
+/** The checkout box (Terms section 4A), as routes.ts records it. */
+const CONSENT = { atMs: T0 - 1000, termsVersion: "2026-11-30" };
 
 describe("PlanService", () => {
   it("buy monthly → invoice at today's price; paid → Pro, month 0 granted once; perks follow", async () => {
     const now = { t: T0 };
     const { svc, seed } = service(now);
     expect(await svc.perks("u1")).toMatchObject({ tier: "free", cloudSessionsAtOnce: 1, bits: 20 });
-    const r = await svc.buy("u1", "pro", "monthly");
+    const r = await svc.buy("u1", "pro", "monthly", CONSENT);
     expect(r).toMatchObject({ ok: true, kind: "invoice", purchase: { kind: "new", usd: 20, sats: usdToSats(20, BTC) } });
     const id = (r as { purchase: { intentId: string } }).purchase.intentId;
     expect(await svc.purchaseStatus("u1", id)).toEqual({ status: "created" });
@@ -109,7 +111,7 @@ describe("PlanService", () => {
   it("annual: one invoice for 10 months; allowances granted month by month", async () => {
     const now = { t: T0 };
     const { svc, seed } = service(now);
-    const r = (await svc.buy("u2", "max", "annual")) as { purchase: { intentId: string; usd: number } };
+    const r = (await svc.buy("u2", "max", "annual", CONSENT)) as { purchase: { intentId: string; usd: number } };
     expect(r.purchase.usd).toBe(1_000);
     seed.intents.get(r.purchase.intentId)!.status = "settled";
     await svc.tick();
@@ -126,7 +128,7 @@ describe("PlanService", () => {
   it("reminder once 3 days before the end; auto-renew from bought cSats; short → grace → Free", async () => {
     const now = { t: T0 };
     const { svc, seed, reminders } = service(now);
-    const r = (await svc.buy("u3", "pro", "monthly")) as { purchase: { intentId: string } };
+    const r = (await svc.buy("u3", "pro", "monthly", CONSENT)) as { purchase: { intentId: string } };
     seed.intents.get(r.purchase.intentId)!.status = "settled";
     await svc.tick();
     await svc.settings("u3", { autoRenew: true });
@@ -158,7 +160,7 @@ describe("PlanService", () => {
   it("downgrade waits for the renewal; upgrade is paid prorated now", async () => {
     const now = { t: T0 };
     const { svc, seed } = service(now);
-    const r = (await svc.buy("u4", "max", "monthly")) as { purchase: { intentId: string } };
+    const r = (await svc.buy("u4", "max", "monthly", CONSENT)) as { purchase: { intentId: string } };
     seed.intents.get(r.purchase.intentId)!.status = "settled";
     await svc.tick();
     expect(await svc.buy("u4", "pro", "monthly")).toEqual({ ok: true, kind: "scheduled", change: { tier: "pro", cycle: "monthly" } });
@@ -166,7 +168,7 @@ describe("PlanService", () => {
 
     const half = T0 + (addMonths(T0, 1) - T0) / 2;
     now.t = half;
-    const up = (await svc.buy("u4", "ultra", "monthly")) as { ok: boolean; purchase: { kind: string; usd: number; intentId: string } };
+    const up = (await svc.buy("u4", "ultra", "monthly", CONSENT)) as { ok: boolean; purchase: { kind: string; usd: number; intentId: string } };
     expect(up.purchase).toMatchObject({ kind: "upgrade", usd: 50 });
     seed.intents.get(up.purchase.intentId)!.status = "settled";
     await svc.tick();
@@ -185,13 +187,28 @@ describe("PlanService", () => {
   it("renewing early is refused; cancel turns auto-renew off", async () => {
     const now = { t: T0 };
     const { svc, seed } = service(now);
-    const r = (await svc.buy("u5", "pro", "monthly")) as { purchase: { intentId: string } };
+    const r = (await svc.buy("u5", "pro", "monthly", CONSENT)) as { purchase: { intentId: string } };
     seed.intents.get(r.purchase.intentId)!.status = "settled";
     await svc.tick();
-    expect(await svc.buy("u5", "pro", "monthly")).toMatchObject({ ok: false, error: "already_on_plan" });
+    expect(await svc.buy("u5", "pro", "monthly", CONSENT)).toMatchObject({ ok: false, error: "already_on_plan" });
     await svc.settings("u5", { autoRenew: true });
     await svc.settings("u5", { cancel: true });
     expect((await svc.view("u5")).current).toMatchObject({ autoRenew: false, pendingChange: null });
+  });
+
+  it("an invoice needs the checkout consent; it is kept on the purchase and then on the payment", async () => {
+    const now = { t: T0 };
+    const { svc, seed } = service(now);
+    for (const c of [undefined, null]) expect(await svc.buy("u6", "pro", "monthly", c)).toMatchObject({ ok: false, status: 400, error: "consent_required" });
+    expect(seed.intents.size).toBe(0);
+    const r = (await svc.buy("u6", "pro", "monthly", CONSENT)) as { purchase: { intentId: string; consent: unknown } };
+    expect(r.purchase.consent).toEqual(CONSENT);
+    expect((await svc.state("u6")).state.purchases[0].consent).toEqual(CONSENT);
+    seed.intents.get(r.purchase.intentId)!.status = "settled";
+    await svc.tick();
+    expect((await svc.state("u6")).state.term!.fundings[0]).toMatchObject({ id: r.purchase.intentId, consent: CONSENT });
+    // A scheduled change (nothing to pay) doesn't need it.
+    expect(await svc.buy("u6", "free", "monthly")).toMatchObject({ ok: true, kind: "scheduled" });
   });
 
   it("off: no perks (the services' settings apply), no purchases", async () => {

@@ -102,7 +102,7 @@ order book and ledger plumbing); those are omitted here.
 | POST | `/portal/api/wallet/topup` | create a Lightning invoice to buy cSats |
 | GET | `/portal/api/wallet/topup/:intentId` | an invoice's state |
 | GET | `/portal/api/plans` | plans (`PLANS_ENABLED`): tiers with today's prices, the current plan, allowance left, renewal, notice, open invoices |
-| POST | `/portal/api/plans/buy` | `{ tier, cycle }`: a Lightning invoice (`qrSvg` too), or `{ scheduled }` for a change at the renewal |
+| POST | `/portal/api/plans/buy` | `{ tier, cycle, consentImmediateSupply }`: a Lightning invoice (`qrSvg` too), or `{ scheduled }` for a change at the renewal. An invoice needs `consentImmediateSupply: true` (the checkout box, Terms section 4A), else 400 `consent_required` |
 | GET | `/portal/api/plans/purchase/:intentId` | a plan invoice's state; paid: the plan is applied |
 | POST | `/portal/api/plans/settings` | `{ autoRenew?, change?, cancel? }` |
 | GET | `/portal/api/keys` | list API keys (`eck_…`, prefix only) |

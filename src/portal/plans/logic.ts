@@ -149,7 +149,24 @@ export interface PlanFunding {
   grants: PlanGrant[];
   /** Months of `grants` already granted on the ledger. */
   granted: number[];
+  /** The checkout consent the invoice was made with (kept with the payment it covers). */
+  consent?: PlanConsent;
 }
+
+/**
+ * The checkbox at plan checkout (Terms section 4A): the buyer asked for the plan to start at once
+ * and acknowledged losing the 14-day right of withdrawal once it starts. When, and under which
+ * Terms version (TERMS_VERSION at the time).
+ */
+export interface PlanConsent {
+  atMs: number;
+  termsVersion: string;
+}
+
+const parseConsent = (v: unknown): PlanConsent | undefined => {
+  const c = v as Partial<PlanConsent> | null | undefined;
+  return c && typeof c.atMs === "number" && Number.isFinite(c.atMs) && typeof c.termsVersion === "string" ? { atMs: c.atMs, termsVersion: c.termsVersion.slice(0, 64) } : undefined;
+};
 
 export interface PlanTerm {
   tier: PlanTier;
@@ -176,6 +193,8 @@ export interface PlanPurchase {
   invoice: string;
   createdAtMs: number;
   expiresAtMs: number;
+  /** The checkout consent (required for every plan invoice: service.ts buy). */
+  consent?: PlanConsent;
 }
 
 export interface PlanState {
@@ -216,6 +235,7 @@ function parseTerm(raw: unknown): PlanTerm | null {
       paidSats: n(f.paidSats),
       grants: (Array.isArray(f.grants) ? f.grants : []).map((g) => ({ m: n(g.m), paid: n(g.paid), bonus: n(g.bonus) })),
       granted: (Array.isArray(f.granted) ? f.granted : []).map((x) => n(x)),
+      ...(parseConsent(f.consent) ? { consent: parseConsent(f.consent) } : {}),
     })),
   };
 }
@@ -257,7 +277,7 @@ export function fundGrants(paidSats: number, allowances: Array<{ m: number; cSat
 }
 
 /** A new term starting at `startMs`, funded by one payment, and its monthly grants. */
-export function newTerm(catalog: PlanCatalog, input: { tier: PlanTier; cycle: PlanCycle; startMs: number; funding: { id: string; kind: "invoice" | "balance"; paidSats: number }; allowances: number[] }): PlanTerm {
+export function newTerm(catalog: PlanCatalog, input: { tier: PlanTier; cycle: PlanCycle; startMs: number; funding: { id: string; kind: "invoice" | "balance"; paidSats: number; consent?: PlanConsent }; allowances: number[] }): PlanTerm {
   const months = monthsOf(input.cycle);
   const allowances = Array.from({ length: months }, (_, m) => ({ m, cSats: input.allowances[m] ?? input.allowances[input.allowances.length - 1] ?? 0 }));
   return {
@@ -392,7 +412,7 @@ export function termAllowances(catalog: PlanCatalog, tier: PlanTier, cycle: Plan
  */
 export function applyPurchase(catalog: PlanCatalog, state: PlanState, p: PlanPurchase, nowMs: number): PlanState {
   const purchases = state.purchases.filter((x) => x.intentId !== p.intentId);
-  const funding = { id: p.intentId, kind: "invoice" as const, paidSats: p.sats };
+  const funding = { id: p.intentId, kind: "invoice" as const, paidSats: p.sats, ...(p.consent ? { consent: p.consent } : {}) };
   const graceMs = catalog.graceDays * 86_400_000;
   const term = state.term && nowMs < state.term.endMs + graceMs ? state.term : null;
   if (p.kind === "upgrade") {

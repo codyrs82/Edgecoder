@@ -29,6 +29,7 @@ import {
   usdToSats,
   PLAN_TIERS,
   type PlanCatalog,
+  type PlanConsent,
   type PlanCycle,
   type PlanPerks,
   type PlanPurchase,
@@ -149,9 +150,11 @@ export class PlanService {
   /**
    * Buy (or renew, or upgrade to) a tier: a Lightning invoice for its USD price in sats at today's
    * BTC price, locked for the invoice's life. A lower tier, a change of cycle or Free while a term
-   * runs is scheduled for the next renewal instead (no invoice).
+   * runs is scheduled for the next renewal instead (no invoice). Every invoice needs the checkout
+   * consent (Terms section 4A: start now, the 14-day withdrawal right lost once it starts); it is
+   * kept on the purchase and then on the payment it funds.
    */
-  async buy(userId: string, tier: PlanTier, cycle: PlanCycle): Promise<BuyResult> {
+  async buy(userId: string, tier: PlanTier, cycle: PlanCycle, consent?: PlanConsent | null): Promise<BuyResult> {
     if (!this.d.enabled) return { ok: false, status: 404, error: "plans_off", message: "Plans aren't available yet." };
     const nowMs = this.now();
     const { state } = await this.state(userId);
@@ -167,6 +170,7 @@ export class PlanService {
     }
     if (tier === "free") return { ok: false, status: 400, error: "already_free", message: "You're on Free." };
     if (state.next) return { ok: false, status: 409, error: "already_renewed", message: "Your next term is already paid." };
+    if (!consent) return { ok: false, status: 400, error: "consent_required", message: "Tick the box to start your plan now." };
     const btcUsd = await this.d.btcUsd().catch(() => null);
     if (!btcUsd) return { ok: false, status: 503, error: "price_unavailable", message: "The BTC price isn't available right now; try again soon." };
     let purchase: Omit<PlanPurchase, "intentId" | "invoice" | "createdAtMs" | "expiresAtMs">;
@@ -187,7 +191,7 @@ export class PlanService {
     if (r.status !== 200 || typeof j.intentId !== "string" || typeof j.invoice !== "string") {
       return { ok: false, status: r.status === 429 ? 429 : 502, error: String(j.error ?? "invoice_failed"), message: r.status === 429 ? "Too many open invoices; pay or wait for one to expire." : "Couldn't create the invoice; try again." };
     }
-    const full: PlanPurchase = { ...purchase, intentId: j.intentId, invoice: j.invoice, createdAtMs: nowMs, expiresAtMs: nowMs + Number(j.expiresInSeconds ?? 900) * 1000 };
+    const full: PlanPurchase = { ...purchase, intentId: j.intentId, invoice: j.invoice, createdAtMs: nowMs, expiresAtMs: nowMs + Number(j.expiresInSeconds ?? 900) * 1000, consent };
     await this.mutate(userId, (s) => ({ ...s, purchases: [...s.purchases.filter((p) => nowMs - p.createdAtMs < PURCHASE_WATCH_MS), full].slice(-20) }));
     this.d.log?.info({ userId, intentId: full.intentId, kind: full.kind, tier, cycle, sats: full.sats }, "plan_invoice_created");
     return { ok: true, kind: "invoice", purchase: full };
