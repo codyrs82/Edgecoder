@@ -108,6 +108,10 @@
   let label = $derived(stepLabel(tool, args, status !== "executing" && !(status === "pending" && requiresApproval), status === "failed" && !shell));
   /** A command that ran but exited non-zero: "exit 1" in its header. */
   let exitNote = $derived(shell && shell.exitCode !== undefined && shell.exitCode !== 0 ? `exit ${shell.exitCode}` : "");
+  /** A failed command's digest (src/common/failure-digest.ts): its lines after the header, shown first when the row is opened. */
+  let digestBody = $derived(shell?.digest ? shell.digest.split("\n").slice(1).join("\n") : "");
+  /** "src/a.ts:12:5": where it failed, for the header. */
+  let digestWhere = $derived(/^(\S+?:\d+(?::\d+)?):/.exec(digestBody)?.[1] ?? "");
   /** The lines an edit changes, shown instead of its raw arguments. */
   let diff = $derived(editDiff(tool, args));
 
@@ -172,7 +176,7 @@
       {#if status === "failed" && error}
         <span class="fail-reason" title={error}>{failureReason(error)}</span>
       {:else if exitNote}
-        <span class="fail-reason">{exitNote}</span>
+        <span class="fail-reason" title={digestWhere ? `Failed at ${digestWhere}` : undefined}>{exitNote}{digestWhere ? ` · ${digestWhere}` : ""}</span>
       {/if}
       {#if shell?.sandboxed}
         <span class="session-allowed" title="Ran in the sandbox: it could write only inside the project and had no network">sandboxed</span>
@@ -240,6 +244,10 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <pre class="output error-output" tabindex="0" aria-label="Tool error">{error}</pre>
       {:else if shell && (shell.stdout || shell.stderr)}
+        {#if digestBody}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <pre class="output digest-output" tabindex="0" aria-label="Where it failed" data-testid="failure-digest">{digestBody}</pre>
+        {/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="output shell-output" tabindex="0" role="group" aria-label="Command output">{#if shell.stdout}<pre class="stdout">{shell.stdout}</pre>{/if}{#if shell.stderr}<pre class="stderr">{shell.stderr}</pre>{/if}</div>
       {:else if truncatedResult}
@@ -505,6 +513,12 @@
   }
   .shell-output .stderr {
     color: var(--yellow);
+  }
+  .digest-output {
+    color: var(--text-primary);
+    border-left: 2px solid var(--red);
+    padding-left: 8px;
+    margin-bottom: 6px;
   }
   .sandbox-denied {
     padding: 0 6px 4px 26px;

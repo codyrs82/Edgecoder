@@ -76,6 +76,8 @@ export interface CodeFailoverDeps {
   caps: { sessionCSatsPerDay: number; accountCSatsPerDay: number; maxPerAccount: number; maxTotal: number };
   /** Phase 2b: turns get run_shell (the workspace runs it sandboxed). */
   shell?: boolean;
+  /** After a fix, a failed command re-runs once in Auto (docs/failure-digest.md). */
+  fixRerun?: boolean;
   now?: () => number;
   log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
 }
@@ -534,6 +536,7 @@ export class CodeFailover {
         check,
         signal: ac.signal,
         shell: !!this.d.shell,
+        fixRerun: this.d.fixRerun !== false,
         cloudNative: lease.agentId === CLOUD_SESSIONS_AGENT_ID,
       });
       // Commit and push what the turn changed (the push helper takes only edgecoder/cloud/*).

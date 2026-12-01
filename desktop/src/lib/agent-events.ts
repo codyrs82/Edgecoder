@@ -102,6 +102,7 @@ export function applyAgentEvent(turn: AgentTurn, event: IdeStreamEvent): { turn:
               type: "shell_output", id: event.id as string, stdout: event.stdout as string, stderr: event.stderr as string, exit_code: event.exit_code as number,
               ...(event.sandboxed === true ? { sandboxed: true } : {}),
               ...(typeof event.sandbox_denied === "string" ? { sandbox_denied: event.sandbox_denied } : {}),
+              ...(typeof event.digest === "string" ? { digest: event.digest } : {}),
             },
           ],
         },

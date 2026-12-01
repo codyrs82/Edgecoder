@@ -90,6 +90,7 @@ import { request as undiciRequest } from "undici";
 import { FREE_USED_NOTE, webSystemNote, webGrounding, WebToolSession, forgetWebAvailability, isWebTool, webAvailability, webReplyLimitsFromEnv, webStatusReason, webToolSchemas, type WebToolCall } from "../../web-tool/tools.js";
 import { modelCallsTools } from "../../web-tool/model-support.js";
 import { toolchainFailureHint, toolchainNote } from "./toolchain.js";
+import { fixRerunEnabled, fixSmallModelEnabled, projectFailureDigest } from "./failure-feedback.js";
 
 // Forked by the agent: exit with it, so a restarted agent's provider can take the port.
 if (process.send) process.on("disconnect", () => process.exit(0));
@@ -1776,6 +1777,28 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
           ),
       })
     : undefined;
+  const fixRerun = fixRerunEnabled();
+  const chatRunner = makeToolRunner({
+    prepare: (tool, args) => preparePullRequestArgs(executor, tool, args),
+    execute: helpersOn ? tentacleExecutor(tentacles, helperId!, executeTool) : executeTool,
+    sendEvent,
+    // The first answer wins: the app (/v1/ide/tool-approval), the phone (the mirror) or 5 minutes (rejected).
+    waitForApproval: (callId, tool, args, ask) =>
+      firstAnswer(
+        { id: callId, tool, args, ask },
+        mirror,
+        (answer) => pendingApprovals.set(callId, { resolve: answer, tool, args, owner: turnId, projectRoot, allowanceKey, ...(ask?.webGuard ? { webGuard: true } : {}) }),
+        () => pendingApprovals.delete(callId),
+        5 * 60 * 1000,
+      ),
+    captureBeforeWrite: (path) => checkpoints.capture(turnId, path),
+    turnId,
+    decide: (tool, args) => decideFor(chatMode, projectRoot, tool, args, allowanceKey),
+    shellHint: (command, output) => toolchainFailureHint(projectRoot, command, output),
+    // A failed test, build or crash: the faulting line first (docs/failure-digest.md).
+    failureDigest: projectFailureDigest(projectRoot),
+    autoRerun: fixRerun && chatMode !== "plan",
+  });
   try {
     await runAgentLoop({
       chat: isFrontierModelId(chatModel)
@@ -1795,25 +1818,18 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
       // Stopped here (the app closed the stream) or from the phone (the mirror aborts the turn).
       isCancelled: () => clientDisconnected || abort.signal.aborted,
       tools,
-      runTool: makeToolRunner({
-        prepare: (tool, args) => preparePullRequestArgs(executor, tool, args),
-        execute: helpersOn ? tentacleExecutor(tentacles, helperId!, executeTool) : executeTool,
-        sendEvent,
-        // The first answer wins: the app (/v1/ide/tool-approval), the phone (the mirror) or 5 minutes (rejected).
-        waitForApproval: (callId, tool, args, ask) =>
-          firstAnswer(
-            { id: callId, tool, args, ask },
-            mirror,
-            (answer) => pendingApprovals.set(callId, { resolve: answer, tool, args, owner: turnId, projectRoot, allowanceKey, ...(ask?.webGuard ? { webGuard: true } : {}) }),
-            () => pendingApprovals.delete(callId),
-            5 * 60 * 1000,
-          ),
-        captureBeforeWrite: (path) => checkpoints.capture(turnId, path),
-        turnId,
-        decide: (tool, args) => decideFor(chatMode, projectRoot, tool, args, allowanceKey),
-        shellHint: (command, output) => toolchainFailureHint(projectRoot, command, output),
-      }),
+      runTool: chatRunner,
       plan: chatMode === "plan",
+      // After a fix, the failed command re-runs once if the mode runs it without asking (docs/failure-digest.md).
+      ...(fixRerun
+        ? {
+            autoFix: {
+              rerun: (args: Record<string, unknown>) => chatRunner.unattended("run_shell", args),
+              // EDGECODER_FIX_SMALL_MODEL=1 and Auto model selection: the fix step tries the worker model (auto, sized for a short job) first.
+              ...(fixSmallModelEnabled() && body.compute?.target === "auto" && !isFrontierModelId(chatModel) ? { fixChat: sessionChat(lead, workerModelOf(lead), sendEvent, abort.signal, null, "worker") } : {}),
+            },
+          }
+        : {}),
     });
   } finally {
     runningChatTurns.delete(turnId);
