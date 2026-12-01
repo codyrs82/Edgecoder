@@ -116,7 +116,7 @@ order book and ledger plumbing); those are omitted here.
 | POST | `/portal/api/account/deletion/email-code`, `/portal/api/account/deletion/passkey-options` | start re-authentication by emailed code or passkey |
 | POST | `/portal/api/account/deletion` | re-authenticate and schedule the deletion for 7 days later (other sessions and API keys are revoked at once) |
 | POST | `/portal/api/account/deletion/cancel` | cancel a scheduled deletion (also `/auth/account-deletion/cancel` from the email link) |
-| GET / PUT | `/portal/api/cloud-failover` | the account's "Continue bits in the cloud" switch: `{ enabled }` (it covers Code sessions too) |
+| GET / PUT | `/portal/api/cloud-failover` | the account's "Continue in the cloud" switch: `{ enabled }` (it covers Code sessions too) |
 | GET | `/portal/api/keys` | list API keys (`eck_…`, prefix only) |
 | POST | `/portal/api/keys` | create an API key (shown once; needs the second factor when 2FA is on) |
 | DELETE | `/portal/api/keys/:keyId` | revoke an API key |

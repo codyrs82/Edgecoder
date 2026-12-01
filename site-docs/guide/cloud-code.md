@@ -41,7 +41,7 @@ N turns, M commits on edgecoder/cloud/…". The Mac app offers **Pull** to bring
 your folder (only when the folder has no uncommitted changes) or **Not now**. It never pulls on its
 own.
 
-To keep sessions and bits waiting for your Mac instead, turn off **Continue bits in the cloud** in
+To keep sessions and bits waiting for your Mac instead, turn off **Continue in the cloud** in
 Settings (web or Mac app).
 
 ## What you need
