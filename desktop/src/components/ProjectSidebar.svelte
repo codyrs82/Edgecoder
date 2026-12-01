@@ -14,6 +14,8 @@
   import { sessionDelete, sessionRename, type AuthUser, type SessionSummary } from "../lib/api";
   import ProfileMenu from "./ProfileMenu.svelte";
   import { cloudStatusText, type CloudSessionSummary } from "../lib/cloud-sessions";
+  import { machineLine, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
+  import { Laptop } from "@lucide/svelte";
 
   interface Props {
     /** The open project folder. */
@@ -51,8 +53,15 @@
     onSelectCloudSession?: (s: CloudSessionSummary) => void;
     /** The New session sheet, set to In the cloud. */
     onNewCloudSession?: () => void;
+    /** The account's sessions on its other machines (account-code.ts), listed under "On <Mac>". */
+    otherMachines?: RemoteCodeMachine[];
+    /** The open one: "<agentId>/<sessionId>". */
+    activeRemoteKey?: string | null;
+    onSelectRemoteSession?: (m: RemoteCodeMachine, s: RemoteCodeSession) => void;
+    /** One line when this Mac's sessions don't reach the signed-in account (its agent is on another account), with the fix. */
+    linkNote?: { text: string; action?: string; busy?: boolean; onAction?: () => void } | null;
   }
-  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject, cloudSessions = [], activeCloudSessionId = null, onSelectCloudSession, onNewCloudSession }: Props = $props();
+  let { currentProject, activeChatId, onOpenProject, onSelectChat, onNewChat, onNewProject, onOpenFolder, onClone, user, onOpenSettings, onLogout, liveSessions = [], activeSessionId = null, onSelectSession, onSessionDeleted, top, onLocateProject, onRemoveProject, onCloneProject, cloudSessions = [], activeCloudSessionId = null, onSelectCloudSession, onNewCloudSession, otherMachines = [], activeRemoteKey = null, onSelectRemoteSession, linkNote = null }: Props = $props();
 
   /** Deleted or renamed here, until the next poll of the IDE server agrees. */
   let deletedSessions = $state<Record<string, true>>({});
@@ -289,6 +298,12 @@
   </nav>
 
   <div class="list" bind:this={listEl}>
+    {#if linkNote}
+      <p class="link-note" role="status" data-testid="code-link-note">
+        {linkNote.text}
+        {#if linkNote.action && linkNote.onAction}<button type="button" class="link-note-action" disabled={linkNote.busy} onclick={linkNote.onAction}>{linkNote.busy ? "Linking…" : linkNote.action}</button>{/if}
+      </p>
+    {/if}
     <div class="group-label">Projects</div>
     {#if loaded && grouped.projects.length === 0}
       <p class="empty">No projects yet. Create one, clone a repository from GitHub, or open a folder.</p>
@@ -436,6 +451,28 @@
         </ul>
       {/if}
     {/if}
+
+    <!-- The account's sessions on its other Macs (the web's Code page and the iPhone list the same): open here through the portal. -->
+    {#each otherMachines as m (m.agentId)}
+      <div class="group-label machine-label" title="{m.name}: {machineLine(m)}">
+        <span class="machine-name">On {m.name}</span>
+        <span class="machine-state" class:live={m.online}>{machineLine(m)}</span>
+      </div>
+      <ul class="chats remote" aria-label="Sessions on {m.name}">
+        {#each m.sessions as s (s.sessionId)}
+          {@const key = `${m.agentId}/${s.sessionId}`}
+          <li class="chat-row" class:active={key === activeRemoteKey}>
+            <button class="chat-open cloud-open" type="button" data-remote-session-id={s.sessionId} aria-current={key === activeRemoteKey ? "true" : undefined} title="{s.title} on {m.name}" onclick={() => onSelectRemoteSession?.(m, s)}>
+              <Laptop size={13} aria-hidden="true" />
+              <span class="cloud-lines">
+                <span class="chat-title">{s.title}</span>
+                <span class="cloud-status">{s.projectName ? `${s.projectName} · ` : ""}{sessionLine(s)}</span>
+              </span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/each}
   </div>
 
   {#if user && onOpenSettings && onLogout}
@@ -444,6 +481,46 @@
 </div>
 
 <style>
+  .link-note {
+    margin: 6px 10px 8px;
+    padding: 8px 10px;
+    border: 0.5px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    line-height: 1.4;
+  }
+  .link-note-action {
+    display: block;
+    margin-top: 6px;
+    padding: 3px 10px;
+    border: 0.5px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+  .link-note-action:disabled { opacity: 0.6; cursor: default; }
+  .machine-label {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .machine-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .machine-state {
+    flex-shrink: 0;
+    font-weight: 400;
+  }
+  .machine-state.live {
+    color: var(--green);
+  }
   .sessions .chat-open {
     gap: 6px;
   }
