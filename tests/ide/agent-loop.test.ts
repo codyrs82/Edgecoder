@@ -32,7 +32,7 @@ describe("runAgentLoop", () => {
       maxIterations: 3,
     });
     const text = events.filter((e) => e.type === "text").map((e) => (e as { content: string }).content).join("");
-    expect(text).toMatch(/Stopped after 3 steps without finishing\. Reply "continue"/);
+    expect(text).toMatch(/Stopped after 3 steps without finishing: that's the safety limit for one reply\. Reply "continue"/);
   });
 
   it("ends quietly when it finishes in time", async () => {

@@ -28,7 +28,8 @@ import { reportToolResult } from "./tool-report.js";
 import { extractTextToolCalls, TextToolCallFilter } from "./text-tool-calls.js";
 import { COMPACT_AT, compactMessages, compactThreshold, DEFAULT_CONTEXT_WINDOW, estimateTokens, isContextTooLong, isTransient, pathsLine, REPLY_RESERVE_TOKENS } from "./context-budget.js";
 import type { CostCheckContext, CostVerdict } from "./cost-guard.js";
-import { TurnWaste } from "./turn-waste.js";
+import { readSummary, TurnWaste } from "./turn-waste.js";
+import { agentStepCeiling, ceilingNote, ProgressGuard } from "./progress-guard.js";
 import { FAILURE_DIGEST_HEADER, FixLoop, hasFailureDigest, type FailureDigest } from "../../common/failure-digest.js";
 
 export interface ChatMessage {
@@ -260,7 +261,13 @@ export interface AgentLoopDeps {
   runTool: (tool: ToolName, args: Record<string, unknown>) => Promise<string>;
   /** Start in native mode (default true; IDE_NATIVE_TOOLS=0 turns it off). */
   native?: boolean;
+  /**
+   * Model calls one reply may make: a safety ceiling, not a working limit (default
+   * EDGECODER_AGENT_MAX_STEPS, 500; progress-guard.ts). A reply that goes in circles stops sooner.
+   */
   maxIterations?: number;
+  /** What the user reads when the reply reaches maxIterations (default: progress-guard.ts ceilingNote). */
+  ceilingNote?: (steps: number) => string;
   /** The tools offered to the model (default: every IDE tool). Calls to others are refused. */
   tools?: ToolSchema[];
   /**
@@ -420,8 +427,12 @@ function pause(ms: number, cancelled: () => boolean): Promise<void> {
 function callLabel(tool: string, args: Record<string, unknown>, result: string): string {
   const main = args.path ?? args.command ?? args.pattern ?? args.query ?? "";
   const lines = result ? result.split("\n").length : 0;
-  const what = result.startsWith("[Error]") || result.startsWith("[Rejected]") ? result.split("\n")[0].slice(0, 120) : `${lines} line${lines === 1 ? "" : "s"}`;
-  return `${tool}(${String(main).slice(0, 120)}): ${what}`;
+  const failedCall = result.startsWith("[Error]") || result.startsWith("[Rejected]");
+  const what = failedCall ? result.split("\n")[0].slice(0, 120) : `${lines} line${lines === 1 ? "" : "s"}`;
+  // A file read keeps its key facts (declarations, else first lines) once compacted, so the model
+  // remembers what it saw instead of reading the file again.
+  const facts = tool === "read_file" && !failedCall && !result.startsWith("[Unchanged since step") ? readSummary(result).slice(0, 240) : "";
+  return `${tool}(${String(main).slice(0, 120)}): ${what}${facts ? ` (${facts})` : ""}`;
 }
 
 const KNOWN_TOOLS = new Set<string>(TOOL_DEFINITIONS.map((t) => t.name));
@@ -453,9 +464,10 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
   const waste = d.waste ? new TurnWaste({ stamp: d.waste.stamp }) : null;
   /** Read results the waste tracker is waiting to attach to their conversation message. */
   let pendingReadKeys: string[] = [];
-  // Long enough for real repo work (a lead reading a dozen files, editing and testing); a turn that
-  // still runs out says so instead of ending silently (see the end of loop()).
-  const maxIterations = d.maxIterations ?? 40;
+  // No working step cap: the reply runs until it's done, stopped, out of budget, or going in circles
+  // (progress-guard.ts). The ceiling only catches a runaway, and says so (see the end of loop()).
+  const maxIterations = d.maxIterations ?? agentStepCeiling();
+  const progress = new ProgressGuard();
   // Context: the request being worked on stays whole; tool results get a label for summaries.
   const pinned = (msgs: ChatMessage[]) => [...msgs].reverse().find((m) => m.role === "user" && !m.content.startsWith("[Tool "));
   let request = pinned(messages);
@@ -490,10 +502,12 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
       const callId = `tc_${randomUUID().slice(0, 8)}`;
       d.sendEvent({ type: "tool_call", id: callId, tool, args, requires_approval: false });
       d.sendEvent({ type: "tool_result", id: callId, error: PLAN_REFUSAL });
+      progress.noteCall(tool, args, `[Refused]: ${PLAN_REFUSAL}`);
       return { result: `[Refused]: ${PLAN_REFUSAL}`, label: `${tool}: refused (plan mode)` };
     }
     waste?.beforeTool(tool, args);
     const result = await d.runTool(tool, args);
+    progress.noteCall(tool, args, result);
     if (fix && tool === "run_shell") {
       const command = String(args.command ?? "");
       shellArgs.set(command, args);
@@ -759,6 +773,16 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
   async function loop(): Promise<void> {
   for (let i = 0; i < maxIterations && !d.isCancelled(); i++) {
     needBreak = true;
+    if (i > 0) {
+      // The last step's calls: going in circles gets one note to the model, then the reply stops.
+      const v = progress.endStep();
+      if (v.action === "stop") {
+        flushText();
+        d.sendEvent({ type: "text", content: `\n\n${v.message}` });
+        return;
+      }
+      if (v.action === "nudge") appendToLast(v.message);
+    }
     if (i > 0 && (d.costCheck || d.waste?.act) && !(await beforeCall())) return;
     if (d.isCancelled()) return;
     if (native) {
@@ -930,7 +954,7 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
   }
   if (!d.isCancelled()) {
     flushText();
-    d.sendEvent({ type: "text", content: `\n\n_Stopped after ${maxIterations} steps without finishing. Reply "continue" to pick up where it left off._` });
+    d.sendEvent({ type: "text", content: `\n\n${(d.ceilingNote ?? ceilingNote)(maxIterations)}` });
   }
   }
 }

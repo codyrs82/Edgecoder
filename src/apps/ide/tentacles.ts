@@ -28,6 +28,7 @@
 import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
 import { runAgentLoop, type ToolSchema } from "./agent-loop.js";
+import { agentStepCeiling, HELPER_MAX_STEPS } from "./progress-guard.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { ProjectFs } from "./project-fs.js";
 import { workerModelOf, type SessionData, type TranscriptEntry } from "./sessions.js";
@@ -229,7 +230,7 @@ export interface TentacleDeps {
   workerModelFor?: (s: SessionData, cfg: TentacleConfig) => string;
   /** Where workspaces go (default the OS temp folder). */
   tmpRoot?: string;
-  /** Agent steps per attempt (default 12). */
+  /** Agent steps per attempt: a safety ceiling (default HELPER_MAX_STEPS, or EDGECODER_AGENT_MAX_STEPS when lower). */
   maxIterations?: number;
   /** Acceptance checks (default runAcceptance); tests swap it. */
   runCheck?: typeof runAcceptance;
@@ -1078,7 +1079,11 @@ export class TentacleManager {
           systemPrompt: () => tentacleSystemPrompt(!ws),
           messages: [{ role: "user", content: prompt }],
           native: true,
-          maxIterations: this.d.maxIterations ?? 12,
+          // No small working cap: a helper runs until done, out of budget or going in circles
+          // (progress-guard.ts); the ceiling only catches a runaway the lead would be waiting on.
+          maxIterations: this.d.maxIterations ?? Math.min(HELPER_MAX_STEPS, agentStepCeiling()),
+          // Re-reads of an unchanged file still in the conversation become a short pointer (turn-waste.ts).
+          waste: {},
           // Keep a network helper's history short (C7: long histories timed out on CPU hosts).
           ...(place === "worker" ? { compactAtTokens: HELPER_COMPACT_AT_TOKENS } : {}),
           // Like a bot run, nobody is there to say "go on" after a reply that only announces work.

@@ -146,7 +146,7 @@ export async function compactMessages(messages: ChatMessage[], o: CompactOptions
     if (m === o.pinned) return m;
     if (isToolResult(m)) {
       const label = o.labels.get(m) ?? `${m.tool_name ?? "tool"} result`;
-      return copy(m, `[Earlier result, compacted: ${label}. Call the tool again if you need it.]`);
+      return copy(m, `[Earlier result, compacted: ${label}. Call the tool again only if you need its exact output.]`);
     }
     if (m.role === "assistant") return copy(m, cut(m.content, 600));
     return copy(m, cut(m.content, 1500));

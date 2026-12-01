@@ -90,6 +90,7 @@ export interface TurnInput {
   /** Called before every tool and model call: throws to stop (cancel, budget, lease lost). */
   check: (activity?: string) => Promise<void>;
   signal: AbortSignal;
+  /** A safety ceiling on model calls (default EDGECODER_AGENT_MAX_STEPS, 500); budgets and stuck detection stop a turn sooner. */
   maxIterations?: number;
   shell?: boolean;
   /** A session started in the cloud (no Mac behind it). */
@@ -164,7 +165,10 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
       isCancelled: () => t.signal.aborted,
       runTool,
       tools: cloudToolSchemas(t.mode, { shell: t.shell }),
-      maxIterations: t.maxIterations ?? 30,
+      // No small working cap (agent-loop.ts default ceiling); the session's cSat budget is checked before every call (t.check).
+      ...(t.maxIterations ? { maxIterations: t.maxIterations } : {}),
+      // Re-reads of an unchanged file still in the conversation become a short pointer (turn-waste.ts).
+      waste: {},
       continueOnIntent: true,
       ...(autoRerun ? { autoFix: { rerun: (args: Record<string, unknown>) => runTool(SHELL_TOOL as ToolName, args) } } : {}),
     });

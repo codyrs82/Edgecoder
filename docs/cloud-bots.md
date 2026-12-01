@@ -43,7 +43,7 @@ Cloud bits use the desktop bits' routes with `agentId: "cloud"`.
   `"ci_failed"`, `"issue_labeled"`, or an object `{kind (or event), label?, enabled?}`. The default
   label for `issue_labeled` is `bot`.
 - Limits: `budgetCSatsPerDay` (default 100), `budgetCSatsPerRun` (25), `maxRunsPerDay` (48), and
-  `maxTurns` (12, at most 30).
+  `maxTurns` (60, at most 200; runs are also capped by their cSat budgets, tokens and time).
 - `color`.
 
 Fields from the desktop form that a cloud bit doesn't use (`mode`, `heartbeatMinutes`, …) are
