@@ -84,7 +84,10 @@ describe("Settings > Network page (everyone)", () => {
     expect(graph).toContain(`<title>${MY_MACHINE}</title>`); // the full name in the tooltip
     expect(graph).toContain(">lin-•••beee</text>");
     expect(graph).toContain(">mac-•••e782</text>");
-    for (const l of ["Idle", "Busy", "Not seen lately", "Yours", "Size: model slots."]) expect(graph).toContain(l);
+    for (const l of ["CPU", "GPU", "Apple silicon", "Hosted API", "Busy", "Not seen lately", "Yours", "Size: model slots."]) expect(graph).toContain(l);
+    // Machines by hardware kind: a class and its own shape (never colour alone).
+    expect(graph).toContain("class='wv-node st-idle k-apple mine'");
+    expect(graph).toMatch(/k-cpu[^>]*>(<title>[^<]*<\/title>)<rect class='wv-shape'/);
 
     expect(R.wvDetailsHtml(WORLD, null)).toContain("Select a machine");
     const mine = d.rows.find((r: any) => r.agent.mine);
@@ -114,7 +117,7 @@ describe("Settings > Network page (everyone)", () => {
     expect(nodes.filter((n) => n.includes("tabindex='0'"))).toHaveLength(1);
     expect(nodes[1]).toContain("tabindex='0'");
     expect(nodes.filter((n) => n.includes("aria-pressed='true'"))).toHaveLength(1);
-    expect(graph).toContain(`aria-label='Your machine ${MY_MACHINE}, idle, iad · US, 1 model, about 103 ms from you'`);
+    expect(graph).toContain(`aria-label='Your machine ${MY_MACHINE}, Apple silicon, idle, iad · US, 1 model, about 103 ms from you'`);
   });
 
   it("map words: drawn last with a halo, placed by the shared layout, hidden ones shown on hover or selection", () => {

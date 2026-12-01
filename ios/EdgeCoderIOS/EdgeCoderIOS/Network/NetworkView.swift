@@ -108,7 +108,7 @@ final class NetworkViewModel: ObservableObject {
             if Task.isCancelled { return }
             switch status {
             case 200:
-                world = try JSONDecoder().decode(NetworkWorld.self, from: data)
+                world = try JSONDecoder().decode(NetworkWorld.self, from: data).prunedDeadCoordinators()
                 error = nil
             case 401:
                 world = nil
@@ -231,10 +231,12 @@ private struct NetworkGraphScreen: View {
     }
 
     private var legend: some View {
-        let items: [(LegendMark, String)] = [
-            (.dot(Theme.green), "Idle"),
-            (.dot(Theme.yellow), "Busy"),
-            (.dot(Theme.textMuted), "Not seen lately"),
+        // Only the kinds on the map now (all four when none is), each with its shape and name.
+        let present = Set(world.agents.map(HardwareKind.of))
+        let kinds = HardwareKind.allCases.filter { present.isEmpty || present.contains($0) }
+        let items: [(LegendMark, String)] = kinds.map { (.kind($0), $0.label) } + [
+            (.busy, "Busy"),
+            (.faded, "Not seen lately"),
             (.ring(Theme.accent), "Yours"),
             (.pulse, reduceMotion ? "Thicker line: more calls" : "Moving dots: calls in flight"),
             (.path, "Your request"),
@@ -258,16 +260,67 @@ private struct NetworkGraphScreen: View {
         var parts = ["Network graph: " + NetworkText.summary(world)]
         parts.append(busy == 0 ? "No machines busy" : NetworkText.plural(busy, "machine") + " busy")
         if mine > 0 { parts.append(NetworkText.plural(mine, "machine") + " of yours") }
+        let kinds = HardwareKind.allCases.compactMap { k -> String? in
+            let n = world.agents.filter { HardwareKind.of($0) == k }.count
+            return n > 0 ? "\(n) \(k.label)" : nil
+        }
+        if !kinds.isEmpty { parts.append("By type: " + kinds.joined(separator: ", ")) }
         if !world.yourRequests.isEmpty { parts.append(NetworkText.plural(world.yourRequests.count, "request") + " of yours in flight") }
         return parts.joined(separator: ". ") + "."
     }
 }
 
+extension HardwareKind {
+    /// Its design token: the hosted APIs are GPU-class, so they share the GPU colour (with their own shape).
+    var color: Color {
+        switch self {
+        case .cpu: return Theme.hwCpu
+        case .gpu, .hostedAPI: return Theme.hwGpu
+        case .apple: return Theme.hwApple
+        }
+    }
+}
+
+/// A machine's outline on the map and in the legend.
+enum MachineShape {
+    static func path(_ shape: HardwareKind.Shape, in rect: CGRect) -> Path {
+        switch shape {
+        case .circle:
+            return Path(ellipseIn: rect)
+        case .square:
+            let s = rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.08)
+            return Path(roundedRect: s, cornerRadius: s.width * 0.18)
+        case .diamond:
+            var p = Path()
+            p.move(to: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.08))
+            p.addLine(to: CGPoint(x: rect.maxX + rect.width * 0.08, y: rect.midY))
+            p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY + rect.height * 0.08))
+            p.addLine(to: CGPoint(x: rect.minX - rect.width * 0.08, y: rect.midY))
+            p.closeSubpath()
+            return p
+        case .triangle:
+            var p = Path()
+            p.move(to: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.06))
+            p.addLine(to: CGPoint(x: rect.maxX + rect.width * 0.06, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX - rect.width * 0.06, y: rect.maxY))
+            p.closeSubpath()
+            return p
+        }
+    }
+}
+
+private struct KindShape: Shape {
+    let kind: HardwareKind
+    func path(in rect: CGRect) -> Path { MachineShape.path(kind.shape, in: rect) }
+}
+
 private enum LegendMark: View {
-    case dot(Color), ring(Color), pulse, path
+    case kind(HardwareKind), busy, faded, ring(Color), pulse, path
     var body: some View {
         switch self {
-        case .dot(let c): Circle().fill(c).frame(width: 8, height: 8)
+        case .kind(let k): KindShape(kind: k).fill(k.color).frame(width: 9, height: 9)
+        case .busy: Circle().strokeBorder(Theme.yellow, lineWidth: 2).frame(width: 9, height: 9)
+        case .faded: Circle().fill(Theme.textSecondary.opacity(0.35)).frame(width: 8, height: 8)
         case .ring(let c): Circle().strokeBorder(c, lineWidth: 2).frame(width: 9, height: 9)
         case .pulse: Circle().fill(Theme.accentSecondary).frame(width: 6, height: 6)
         case .path: RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 14, height: 3)
@@ -474,15 +527,18 @@ private struct GraphPainter {
                         .foregroundColor(Theme.onAccent), at: c, anchor: .center)
         }
 
-        // Machines: green idle, yellow busy, grey not seen lately; yours ringed in orange.
+        // Machines: coloured and shaped by hardware kind (CPU square, GPU diamond, Apple silicon
+        // circle, hosted API triangle), edged in yellow while busy, faded when not seen lately;
+        // yours ringed in orange.
         for n in layout.machines {
             let a = n.machine
             let c = t.point(n.x, n.y), r = t.nodeRadius(n.r)
             let rect = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
-            let fill: Color = a.status == .idle ? Theme.green : a.status == .busy ? Theme.yellow : Theme.textMuted
-            ctx.fill(Path(ellipseIn: rect), with: .color(fill))
-            ctx.stroke(Path(ellipseIn: rect), with: .color(selection == .machine(n.id) ? Theme.textPrimary : Theme.bgSurface),
-                       lineWidth: selection == .machine(n.id) ? 3 : 1.5)
+            let kind = HardwareKind.of(a)
+            let shape = MachineShape.path(kind.shape, in: rect)
+            ctx.fill(shape, with: .color(kind.color.opacity(a.status == .stale ? 0.35 : 1)))
+            let edge: Color = selection == .machine(n.id) ? Theme.textPrimary : a.status == .busy ? Theme.yellow : Theme.bgSurface
+            ctx.stroke(shape, with: .color(edge), lineWidth: selection == .machine(n.id) || a.status == .busy ? 2.5 : 1.5)
             if a.mine {
                 let rr = r + max(3, 4 * t.scale)
                 ctx.stroke(Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: 2 * rr, height: 2 * rr)), with: .color(Theme.accent), lineWidth: 2)
@@ -577,6 +633,13 @@ private struct NetworkDetailSheet: View {
             }
         case .machine(let id):
             if let a = world.agents.first(where: { $0.id == id }) {
+                LabeledContent("Type") {
+                    Label {
+                        Text(HardwareKind.of(a).label)
+                    } icon: {
+                        KindShape(kind: HardwareKind.of(a)).fill(HardwareKind.of(a).color).frame(width: 10, height: 10)
+                    }
+                }
                 if a.mine {
                     LabeledContent("Name", value: a.name ?? "—")
                     LabeledContent("Model", value: a.activeModel ?? a.models.first ?? "Not reported")

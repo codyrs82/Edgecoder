@@ -44,7 +44,8 @@ const cases = (["dark", "light"] as const).flatMap((mode) => [
 // WCAG 1.4.11 non-text contrast: control edges (inputs, buttons, toggles), focus rings and
 // accent fills need 3:1 against every surface they sit on. `border` and `border-strong` are
 // translucent decorative dividers and are exempt; controls must use `border-control`.
-const UI = ["border-control", "focus-ring", "accent", "accent-hover"];
+// hw-*: the hardware kinds on the network map (machine shapes, legend marks).
+const UI = ["border-control", "focus-ring", "accent", "accent-hover", "hw-cpu", "hw-gpu", "hw-apple"];
 const uiCases = (["dark", "light"] as const).flatMap((mode) =>
   UI.flatMap((fg) => BACKGROUNDS.map((bg) => [mode, fg, bg] as const)),
 );

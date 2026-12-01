@@ -197,4 +197,48 @@ final class NetworkWorldTests: XCTestCase {
         XCTAssertEqual(NetworkGraph.fitColumns(coordinators: 3, width: 700, height: 2000), 2, "three never in one column")
         XCTAssertEqual(NetworkGraph.fitColumns(coordinators: 2, width: 0, height: 800), 1)
     }
+
+    // MARK: - Retired coordinators and hardware kinds
+
+    func testPrunesCoordinatorsThatAreDownAndCarryNothing() {
+        let up = WorldCoordinator(id: "iad", url: "https://coordinator.edgecoder.io", region: "iad", agents: 2, agentsOnline: 2)
+        let busyDown = WorldCoordinator(id: "fra", url: "https://coordinator-eu.edgecoder.io", region: "fra", agents: 1, reachable: false)
+        let sin = WorldCoordinator(id: "coord-sin", url: "https://edgecoder-coord-sin.fly.dev", region: "sin", reachable: false)
+        let jnb = WorldCoordinator(id: "coord-jnb", url: "https://edgecoder-coord3-jnb.example", region: "jnb", reachable: false)
+        let w = NetworkWorld(
+            coordinators: [up, busyDown, sin, jnb],
+            links: [WorldLink(from: "iad", to: "coord-sin"), WorldLink(from: "iad", to: "fra"), WorldLink(from: "iad", to: "coord-jnb")],
+            agents: [WorldMachine(id: "m1", label: "mac-•••1", mine: false, name: nil, os: "macos", status: .idle, coordinatorId: "iad")],
+            totals: WorldTotals(coordinators: 4, agents: 1, online: 1, busy: 0, mine: 0))
+        let pruned = w.prunedDeadCoordinators()
+        XCTAssertEqual(pruned.coordinators.map(\.id), ["iad", "fra"], "a down coordinator with machines stays; empty dead ones go")
+        XCTAssertEqual(pruned.links.map(\.to), ["fra"])
+        XCTAssertEqual(pruned.totals?.coordinators, 2)
+        XCTAssertTrue(NetworkText.summary(pruned).hasPrefix("2 coordinators"))
+        // One of your requests on it keeps it on the map.
+        let withRequest = NetworkWorld(coordinators: [up, sin], agents: [],
+                                       yourRequests: [WorldYourRequest(coordinator: "coord-sin", machineKey: nil, state: .queued)])
+        XCTAssertEqual(withRequest.prunedDeadCoordinators().coordinators.count, 2)
+        // Nothing to drop: the same answer.
+        XCTAssertEqual(NetworkWorld(coordinators: [up], agents: []).prunedDeadCoordinators(), NetworkWorld(coordinators: [up], agents: []))
+    }
+
+    func testHardwareKinds() throws {
+        XCTAssertEqual(HardwareKind.of(computeClass: "cpu"), .cpu)
+        XCTAssertEqual(HardwareKind.of(computeClass: "cpu.std"), .cpu)
+        XCTAssertEqual(HardwareKind.of(computeClass: "gpu"), .gpu)
+        XCTAssertEqual(HardwareKind.of(computeClass: "gpu.dc"), .gpu)
+        XCTAssertEqual(HardwareKind.of(computeClass: "gpu.c24"), .gpu)
+        XCTAssertEqual(HardwareKind.of(computeClass: "apple"), .apple)
+        XCTAssertEqual(HardwareKind.of(computeClass: "apple.m.hi"), .apple)
+        XCTAssertEqual(HardwareKind.of(computeClass: "gpu-apple"), .apple)
+        XCTAssertEqual(HardwareKind.of(computeClass: "cloud"), .hostedAPI)
+        XCTAssertEqual(HardwareKind.of(computeClass: "cpu", os: "ios"), .apple, "iPhones are Apple silicon")
+        XCTAssertEqual(HardwareKind.of(computeClass: nil), .cpu)
+        XCTAssertEqual(HardwareKind.allCases.map(\.label), ["CPU", "GPU", "Apple silicon", "Hosted API"])
+        // Every kind has its own shape, so the map never relies on colour alone.
+        XCTAssertEqual(Set(HardwareKind.allCases.map(\.shape)).count, HardwareKind.allCases.count)
+        let w = try decode(sample)
+        XCTAssertEqual(w.agents.map(HardwareKind.of), [.apple, .cpu, .gpu, .cpu])
+    }
 }

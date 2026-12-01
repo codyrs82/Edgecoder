@@ -250,45 +250,26 @@ struct ChatTabView: View {
         }
     }
 
-    /// Settings (and who is signed in) at the bottom of the drawer (beside the "New" button on a phone).
+    /// The account's initials at the bottom of the drawer (beside the "New" button on a phone).
+    /// No visible "Settings" or email: tapping the initials opens Settings, whose first card shows
+    /// who is signed in. VoiceOver still hears "Settings".
     private var drawerFooter: some View {
-        Button {
-            showSettings = true
-            drawer.didSelect()
-        } label: {
-            HStack(spacing: 12) {
-                Circle()
-                    .fill(Theme.bgElevated)
-                    .overlay(Circle().stroke(Theme.borderStrong, lineWidth: 0.5))
-                    .overlay(
-                        Group {
-                            if let initials = Self.initials(sessionStore.user?.email) {
-                                Text(initials).font(.footnote.weight(.semibold)).foregroundColor(Theme.textPrimary)
-                            } else {
-                                Image(systemName: "person").font(.footnote.weight(.semibold)).foregroundColor(Theme.textSecondary)
-                            }
-                        }
-                    )
-                    .frame(width: 36, height: 36)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Settings")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundColor(Theme.textPrimary)
-                    Text(sessionStore.user?.email ?? "Not signed in")
-                        .font(.caption)
-                        .foregroundColor(Theme.textMuted)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
+        HStack(spacing: 0) {
+            Button {
+                showSettings = true
+                drawer.didSelect()
+            } label: {
+                AccountInitialsAvatar(email: sessionStore.user?.email, size: 40)
+                    .frame(minWidth: 44, minHeight: 52)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 4)
-            .frame(minHeight: 52)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("Settings")
+            .accessibilityHint(sessionStore.user.map { "Signed in as \($0.email)" } ?? "Not signed in")
+            .accessibilityIdentifier("drawerSettings")
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("drawerSettings")
+        .padding(.horizontal, 4)
     }
 
     /// "CS" from "cody.smith@…", "C" from "cody@…"; nil when signed out.
@@ -297,5 +278,32 @@ struct ChatTabView: View {
         let parts = local.split(whereSeparator: { ".-_+".contains($0) }).filter { !$0.isEmpty }
         let letters = parts.prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
         return letters.isEmpty ? nil : letters
+    }
+}
+
+/// The signed-in account's initials in a circle (a person icon when signed out).
+struct AccountInitialsAvatar: View {
+    let email: String?
+    var size: CGFloat = 36
+
+    var body: some View {
+        Circle()
+            .fill(Theme.bgElevated)
+            .overlay(Circle().stroke(Theme.borderStrong, lineWidth: 0.5))
+            .overlay(
+                Group {
+                    if let initials = ChatTabView.initials(email) {
+                        Text(initials)
+                            .font(.system(size: size * 0.36, weight: .semibold))
+                            .foregroundColor(Theme.textPrimary)
+                    } else {
+                        Image(systemName: "person")
+                            .font(.system(size: size * 0.36, weight: .semibold))
+                            .foregroundColor(Theme.textSecondary)
+                    }
+                }
+            )
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }

@@ -18,6 +18,9 @@
   --color-green: var(--green);
   --color-red: var(--red);
   --color-yellow: var(--yellow);
+  --color-hw-cpu: var(--hw-cpu);
+  --color-hw-gpu: var(--hw-gpu);
+  --color-hw-apple: var(--hw-apple);
   --color-on-accent: var(--on-accent);
   --color-card: var(--card);
   --color-selection: var(--selection);

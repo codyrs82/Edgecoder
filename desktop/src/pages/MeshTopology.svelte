@@ -34,6 +34,9 @@
     rowsFor,
     sortRows,
     worldLayout,
+    hardwareKind,
+    kindShapeSvg,
+    HARDWARE_KINDS,
     activityOf,
     activitySummary,
     activityText,
@@ -219,7 +222,8 @@
     const a = r.agent;
     const who = a.mine ? `Your machine ${displayName(a, view?.selfAgentId)}` : `Machine ${a.label}`;
     const lat = r.estimateMs === null ? "latency unknown" : r.sameNetwork ? `on your network, ${formatMs(r.estimateMs)} from you` : `about ${r.estimateMs} ms from you`;
-    return `${who}, ${statusText(a.status).toLowerCase()}, ${regionText(a)}, ${a.models.length} model${a.models.length === 1 ? "" : "s"}, ${lat}`;
+    const kind = HARDWARE_KINDS.find((k) => k[0] === hardwareKind(a.computeClass, a.os))?.[1] ?? "CPU";
+    return `${who}, ${kind}, ${statusText(a.status).toLowerCase()}, ${regionText(a)}, ${a.models.length} model${a.models.length === 1 ? "" : "s"}, ${lat}`;
   }
 
   function onNodeKey(e: KeyboardEvent, i: number, id: string): void {
@@ -420,7 +424,7 @@
                 {@const a = node.row.agent}
                 <g
                   data-node
-                  class="node st-{a.status}"
+                  class="node st-{a.status} k-{hardwareKind(a.computeClass, a.os)}"
                   class:mine={a.mine}
                   class:lan={node.lan}
                   class:selected={selectedId === a.id}
@@ -437,7 +441,8 @@
                   onblur={() => { if (focusedId === a.id) focusedId = null; }}
                 >
                   <title>{labelById.get(a.id)?.full ?? a.label}</title>
-                  <circle r={node.r} />
+                  <!-- Shape and colour by hardware kind (the shared kindShapeSvg; never colour alone). -->
+                  {@html kindShapeSvg(hardwareKind(a.computeClass, a.os), node.r, "wv-shape")}
                   {#if a.mine}<circle class="mine-ring" r={node.r + 4} />{/if}
                   {#if path?.machines.includes(a.id)}<circle class="serving-ring" r={node.r + (a.mine ? 8 : 5)} />{/if}
                 </g>
@@ -487,7 +492,9 @@
             <p class="vh" id="world-activity">{summary}</p>
             <div class="legend" aria-hidden="true">
               {#if reducedMotion}<span class="live"><i class="dot idle"></i>Live</span>{/if}
-              <span><i class="dot idle"></i>Idle</span>
+              {#each HARDWARE_KINDS as [k, label] (k)}
+                <span><svg class="kmark k-{k}" viewBox="-6 -6 12 12" width="10" height="10">{@html kindShapeSvg(k, 4.6, "wv-shape")}</svg>{label}</span>
+              {/each}
               <span><i class="dot busy"></i>Busy</span>
               <span><i class="dot stale"></i>Not seen lately</span>
               <span><i class="dot mine"></i>Yours</span>
@@ -654,19 +661,23 @@
   .hub-region { fill: var(--on-accent); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
   .hub-host { fill: var(--text-primary); font-size: 11px; font-weight: 500; }
   .node { cursor: pointer; outline: none; }
-  .node circle { stroke: var(--bg-surface); stroke-width: 1.5; }
-  .node.st-idle circle { fill: var(--green); }
-  .node.st-busy circle { fill: var(--yellow); }
-  .node.st-stale circle { fill: var(--text-muted); }
+  /* Machines by hardware kind (--hw-* tokens, a shape each); a yellow edge while busy, faded when not seen lately. */
+  .node :global(.wv-shape), .kmark :global(.wv-shape) { stroke: var(--bg-surface); stroke-width: 1.5; fill: var(--hw-cpu); }
+  .k-gpu :global(.wv-shape), .k-api :global(.wv-shape) { fill: var(--hw-gpu); }
+  .k-apple :global(.wv-shape) { fill: var(--hw-apple); }
+  .node.st-busy :global(.wv-shape) { stroke: var(--yellow); stroke-width: 2.5; }
+  .node.st-stale :global(.wv-shape) { fill-opacity: 0.35; }
+  .kmark { flex: none; overflow: visible; }
+  .kmark :global(.wv-shape) { stroke: none; }
   .node .mine-ring { fill: none; stroke: var(--text-primary); stroke-width: 2; }
-  .node.selected circle:first-child, .node:focus-visible circle:first-child { stroke: var(--text-primary); stroke-width: 3; }
+  .node.selected :global(.wv-shape), .node:focus-visible :global(.wv-shape) { stroke: var(--text-primary); stroke-width: 3; }
   .you circle { fill: var(--text-primary); stroke: var(--bg-surface); stroke-width: 3; }
   .you-label { fill: var(--text-primary); font-size: 11px; font-weight: 600; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 8px 2px; font-size: var(--fs-2xs); color: var(--text-secondary); }
   .legend span { display: inline-flex; align-items: center; gap: 5px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-muted); }
   .dot.idle { background: var(--green); }
-  .dot.busy { background: var(--yellow); }
+  .dot.busy { background: none; box-shadow: inset 0 0 0 2px var(--yellow); }
   .dot.mine { background: none; box-shadow: inset 0 0 0 2px var(--text-primary); }
 
   .details { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }

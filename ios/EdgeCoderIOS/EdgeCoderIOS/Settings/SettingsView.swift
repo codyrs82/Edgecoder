@@ -74,10 +74,12 @@ struct SettingsView: View {
                         Circle()
                             .fill(Theme.accent.opacity(0.2))
                             .frame(width: 44, height: 44)
-                        Text(String((sessionStore.user?.email ?? "U").prefix(1)).uppercased())
+                        // The same initials as the drawer's account button that opened this sheet.
+                        Text(ChatTabView.initials(sessionStore.user?.email) ?? "U")
                             .font(.headline.weight(.semibold))
                             .foregroundColor(Theme.accent)
                     }
+                    .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(sessionStore.user?.email ?? "Account")

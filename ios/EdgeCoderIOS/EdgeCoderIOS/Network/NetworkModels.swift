@@ -235,6 +235,24 @@ struct NetworkWorld: Decodable, Equatable {
         truncated = (try? c.decodeIfPresent(Bool.self, forKey: .truncated)) ?? nil ?? false
     }
 
+    /// The answer without coordinators that are down and carry nothing: unreachable, no machine on them
+    /// and none of your requests. A coordinator that was shut down stayed on the map as a grey "?"
+    /// (the retired SIN and JNB test coordinators) while a coordinator still listed it as a peer; the
+    /// coordinators now leave such a peer off after one failed answer (or 30 minutes of silence), and
+    /// this keeps an older coordinator's answer from bringing it back. Nothing is stored between
+    /// answers, so a dropped coordinator returns only when an answer shows it working again.
+    func prunedDeadCoordinators() -> NetworkWorld {
+        let busy = Set(agents.map(\.coordinatorId)).union(yourRequests.map(\.coordinator))
+        let kept = coordinators.filter { $0.reachable || $0.agents > 0 || busy.contains($0.id) }
+        guard kept.count != coordinators.count else { return self }
+        let ids = Set(kept.map(\.id))
+        return NetworkWorld(coordinators: kept,
+                            links: links.filter { ids.contains($0.from) && ids.contains($0.to) },
+                            agents: agents,
+                            totals: totals.map { WorldTotals(coordinators: kept.count, agents: $0.agents, online: $0.online, busy: $0.busy, mine: $0.mine) },
+                            yourRequests: yourRequests, connected: connected, generatedAtMs: generatedAtMs, truncated: truncated)
+    }
+
     /// An array where one bad element is dropped instead of failing the whole answer.
     private static func lenientArray<T: Decodable>(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [T] {
         guard let items = try? c.decodeIfPresent([Lenient<T>].self, forKey: key) else { return [] }
@@ -317,6 +335,48 @@ enum NetworkText {
         s = s.replacingOccurrences(of: "\\.local$", with: "", options: [.regularExpression, .caseInsensitive])
         if s.isEmpty { s = name }
         return s.count > 22 ? String(s.prefix(21)) + "…" : s
+    }
+}
+
+// MARK: - Hardware kind (the colour and shape of a machine on the map)
+
+/// What a machine computes on, from the class the network reports (src/economy/compute-classes.ts:
+/// cpu, apple, gpu, gpu.dc, cloud; older coordinators also sent gpu-apple and the legacy ids). Each
+/// kind has its own colour (the hw-* design tokens) and its own shape, so it never rests on colour alone.
+enum HardwareKind: String, CaseIterable, Equatable {
+    case cpu, gpu, apple, hostedAPI
+
+    static func of(computeClass: String?, os: String? = nil) -> HardwareKind {
+        let c = (computeClass ?? "").lowercased()
+        if c == "cloud" { return .hostedAPI }
+        if c.hasPrefix("apple") || c == "gpu-apple" { return .apple }
+        if c.hasPrefix("gpu") { return .gpu }
+        // Every iPhone and iPad runs on Apple silicon, whatever class it reported.
+        if (os ?? "").lowercased() == "ios" { return .apple }
+        return .cpu
+    }
+
+    static func of(_ m: WorldMachine) -> HardwareKind { of(computeClass: m.computeClass, os: m.os) }
+
+    var label: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .apple: return "Apple silicon"
+        case .hostedAPI: return "Hosted API"
+        }
+    }
+
+    /// Drawn as: CPU a square, GPU a diamond, Apple silicon a circle, a hosted API a triangle.
+    enum Shape: Equatable { case square, diamond, circle, triangle }
+
+    var shape: Shape {
+        switch self {
+        case .cpu: return .square
+        case .gpu: return .diamond
+        case .apple: return .circle
+        case .hostedAPI: return .triangle
+        }
     }
 }
 

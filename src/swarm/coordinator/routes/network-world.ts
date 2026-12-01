@@ -149,14 +149,28 @@ function linkRtt(peerId: string, nowMs: number): number | null {
   return f && nowMs - f.atMs < 5 * 60_000 ? f.ms : null;
 }
 
-/** When each listed peer was first listed and last answered (any of view, /identity, mesh socket). */
-const peerSeen = new Map<string, { firstMs: number; lastOkMs: number | null }>();
+/**
+ * When each listed peer was first listed, last answered (any of view, /identity, mesh socket) and
+ * last failed to answer (a view fetch or /identity probe).
+ */
+const peerSeen = new Map<string, { firstMs: number; lastOkMs: number | null; failedMs: number | null }>();
 function markPeerOk(peerId: string, atMs: number): void {
   const e = peerSeen.get(peerId);
   if (e) e.lastOkMs = atMs;
-  else peerSeen.set(peerId, { firstMs: atMs, lastOkMs: atMs });
+  else peerSeen.set(peerId, { firstMs: atMs, lastOkMs: atMs, failedMs: null });
 }
-/** False once a peer has been silent for WORLD_PEER_DROP_MS (or never answered in that long since first listed). */
+function markPeerFailed(peerId: string, atMs: number): void {
+  const e = peerSeen.get(peerId);
+  if (e) e.failedMs = atMs;
+  else peerSeen.set(peerId, { firstMs: atMs, lastOkMs: null, failedMs: atMs });
+}
+/**
+ * False once a peer has been silent for WORLD_PEER_DROP_MS, and at once for a peer that has never
+ * answered since this coordinator started and has failed a view fetch or /identity probe. The
+ * second rule matters because `peerSeen` lives in memory: every restart (each deploy) used to list a
+ * coordinator that was shut down weeks ago (the retired SIN and JNB test coordinators, still in the
+ * registry's trusted members or the peer table) for another 30 minutes. It's back as soon as it answers.
+ */
 export function peerAlive(peerId: string, nowMs: number): boolean {
   if (meshRtt.rttMs(peerId, nowMs) !== null) {
     markPeerOk(peerId, nowMs);
@@ -164,9 +178,10 @@ export function peerAlive(peerId: string, nowMs: number): boolean {
   }
   let e = peerSeen.get(peerId);
   if (!e) {
-    e = { firstMs: nowMs, lastOkMs: null };
+    e = { firstMs: nowMs, lastOkMs: null, failedMs: null };
     peerSeen.set(peerId, e);
   }
+  if (e.lastOkMs === null && e.failedMs !== null) return false;
   return nowMs - (e.lastOkMs ?? e.firstMs) < WORLD_PEER_DROP_MS;
 }
 /** Tests: forget when peers were seen. */
@@ -205,13 +220,17 @@ export async function probePeer(peer: { peerId: string; url: string }, now: () =
     const r = await probeFetch(url, WORLD_PEER_PROBE_TIMEOUT_MS);
     const ms = Math.max(0, now() - started);
     const j = (r.json ?? {}) as Record<string, unknown>;
-    if (r.status !== 200 || j.peerId !== peer.peerId) return null;
+    if (r.status !== 200 || j.peerId !== peer.peerId) {
+      markPeerFailed(peer.peerId, Date.now());
+      return null;
+    }
     peerProbeRtt.record(peer.peerId, ms, Date.now());
     markPeerOk(peer.peerId, Date.now());
     const place = regionInfo(typeof j.region === "string" ? j.region.toLowerCase() : null, typeof j.country === "string" ? j.country : null);
     if (place.region || place.country) peerPlace.set(peer.peerId, place);
     return Math.round(ms);
   } catch {
+    markPeerFailed(peer.peerId, Date.now());
     return null;
   }
 }
@@ -351,6 +370,8 @@ function fetchPeerWorld(peer: { peerId: string; url: string }, nowMs: number): P
     if (world) {
       peerLastGood.set(peer.peerId, { atMs: nowMs, world });
       markPeerOk(peer.peerId, nowMs);
+    } else {
+      markPeerFailed(peer.peerId, Date.now());
     }
   });
   peerCache.set(peer.peerId, entry);
