@@ -81,9 +81,11 @@ describe("GET /portal/api/code/cloud/repos", () => {
     expect(b.json()).toMatchObject({ error: "no_token", message: expect.stringContaining("Connect GitHub again") });
   });
 
-  it("is off where cloud sessions are off, and GitHub errors are a 502", async () => {
-    const off = build({ failover: false });
-    expect((await off.app.inject({ method: "GET", url: "/portal/api/code/cloud/repos", headers: auth })).json().error).toBe("cloud_sessions_off");
+  it("works where cloud sessions are off (bits use it), and GitHub errors are a 502", async () => {
+    const off = build({ failover: false, github: () => ({ status: 200, body: [{ full_name: "me/app" }] }) });
+    const listed = await off.app.inject({ method: "GET", url: "/portal/api/code/cloud/repos", headers: auth });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json().repos.map((r: { fullName: string }) => r.fullName)).toEqual(["me/app"]);
     const down = build({ github: () => ({ status: 500, body: {} }) });
     const r = await down.app.inject({ method: "GET", url: "/portal/api/code/cloud/repos", headers: auth });
     expect(r.statusCode).toBe(502);
@@ -113,5 +115,56 @@ describe("GET /portal/api/code/cloud/repos/:owner/:name/branches", () => {
     const missing = await app.inject({ method: "GET", url: "/portal/api/code/cloud/repos/me/secret/branches", headers: auth });
     expect(missing.statusCode).toBe(404);
     expect(missing.json().error).toBe("unknown_repo");
+  });
+});
+
+describe("cloud sessions with no repository (routes)", () => {
+  function withFailover(github: (url: string) => { status: number; body: unknown } = () => ({ status: 200, body: { permissions: { push: true } } })) {
+    const created: unknown[] = [];
+    const attached: unknown[] = [];
+    const app = Fastify();
+    registerCodeRoutes(app, {
+      PORTAL_SERVICE_TOKEN: "",
+      EXTERNAL_HTTP_TIMEOUT_MS: 1000,
+      discoverCoordinatorUrlsForPortal: async () => [],
+      getCurrentUser: async (req) => (req.headers.authorization === "Bearer good" ? { userId: "u1" } : null),
+      store: null,
+      codeFailover: {
+        enabled: true,
+        attach: () => undefined,
+        createCloudSession: async (_u: string, input: unknown) => (created.push(input), { status: 201, body: { sessionId: "s1", agentId: "cloud-workspaces" } }),
+        attachRepo: async (_u: string, id: string, input: unknown) => (attached.push([id, input]), { status: 200, body: { repo: "me/app", pushed: true } }),
+      } as never,
+      githubToken: async () => "gho_secret",
+      githubFetch: (async (input: string | URL) => {
+        const r = github(String(input));
+        return new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json" } });
+      }) as typeof fetch,
+    });
+    return { app, created, attached };
+  }
+  const SID = "11111111-2222-4333-8444-555555555555";
+
+  it("POST /portal/api/code/cloud/sessions takes no repo", async () => {
+    const t = withFailover();
+    const r = await t.app.inject({ method: "POST", url: "/portal/api/code/cloud/sessions", headers: auth, payload: { text: "Make a page" } });
+    expect(r.statusCode).toBe(201);
+    expect(t.created).toEqual([expect.objectContaining({ text: "Make a page" })]);
+    expect((t.created[0] as { repo?: string }).repo).toBeUndefined();
+  });
+
+  it("choose a repo to push: owner/repo or a GitHub URL, only one the account can push to", async () => {
+    const t = withFailover();
+    expect((await t.app.inject({ method: "POST", url: `/portal/api/code/cloud/sessions/${SID}/repo`, payload: { repo: "me/app" } })).statusCode).toBe(401);
+    expect((await t.app.inject({ method: "POST", url: `/portal/api/code/cloud/sessions/${SID}/repo`, headers: auth, payload: { repo: "nope" } })).statusCode).toBe(400);
+    expect((await t.app.inject({ method: "POST", url: `/portal/api/code/cloud/sessions/not-a-uuid/repo`, headers: auth, payload: { repo: "me/app" } })).statusCode).toBe(400);
+    const ok = await t.app.inject({ method: "POST", url: `/portal/api/code/cloud/sessions/${SID}/repo`, headers: auth, payload: { repo: "https://github.com/me/app.git" } });
+    expect(ok.statusCode).toBe(200);
+    expect(t.attached).toEqual([[SID, { repo: "me/app" }]]);
+    const ro = withFailover(() => ({ status: 200, body: { permissions: { push: false } } }));
+    const r = await ro.app.inject({ method: "POST", url: `/portal/api/code/cloud/sessions/${SID}/repo`, headers: auth, payload: { repo: "me/app" } });
+    expect(r.statusCode).toBe(403);
+    expect(r.json().error).toBe("no_push");
+    expect(ro.attached).toHaveLength(0);
   });
 });

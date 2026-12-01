@@ -5,43 +5,11 @@ import UIKit
 
 // Wallet & market (docs/design/wallet-and-market.md): balance, Add funds with a Lightning invoice
 // (QR, copy, open in wallet, live waiting state, paid and expired states) or, when the coordinator
-// has ONCHAIN_ENABLED, Fund with Bitcoin to a deposit address (QR, deposits with confirmations), where your sats go,
-// prices now, and (Debug builds only) earnings & withdrawals with payout methods and history. Everything comes from the
+// has ONCHAIN_ENABLED, Fund with Bitcoin to a deposit address (QR, deposits with confirmations), usage by
+// compute class, the plan's cSats left and what they cover, prices now, activity (one row per thing, with
+// what spent it: docs/wallet-activity.md), and (Debug builds only) earnings & withdrawals with payout methods and history. Everything comes from the
 // portal over the session cookie; the app never prices anything except the purchase-fee preview
 // before an invoice exists, which uses the coordinator's own rate and is replaced by the invoice.
-
-enum WalletFormat {
-    static func sats(_ n: Double) -> String { Int(n.rounded()).formatted(.number.grouping(.automatic)) }
-    /// msat as sats with up to 3 decimals, so earnings below 1 sat are not shown as 0.
-    static func msat(_ m: Double) -> String { (m / 1000).formatted(.number.precision(.fractionLength(0...3))) }
-    static func num(_ n: Double, digits: Int = 2) -> String { n.formatted(.number.precision(.fractionLength(0...digits))) }
-    static func pct(_ bps: Int) -> String { "\(num(Double(bps) / 100)) %" }
-    static func usd(_ sats: Double, _ btcUsd: Double?) -> String? {
-        guard let btcUsd, btcUsd > 0 else { return nil }
-        let usd = sats / 1e8 * btcUsd
-        if usd == 0 { return "≈ $0.00" }
-        return "≈ $" + usd.formatted(.number.precision(.fractionLength(usd < 1 ? 3...4 : 2...2)))
-    }
-    /// floor(amount × bps / 10000), the coordinator's own formula (docs/economy-math.md section 2).
-    static func preview(_ amount: Int, feeBps: Int) -> (fee: Int, get: Int) {
-        let fee = amount * feeBps / 10_000
-        return (fee, amount - fee)
-    }
-    static func time(_ ms: Double) -> String {
-        Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.month(.abbreviated).day().hour().minute())
-    }
-    static func reason(_ r: String) -> String {
-        if r.hasPrefix("credit_purchase:onchain:") { return "Bitcoin deposit" }
-        let base = String(r.split(separator: ":").first ?? "")
-        let map = [
-            "credit_purchase": "Bought cSats", "inference_reserve": "Model call (set aside)", "inference": "Model call",
-            "task_submit": "Code job (set aside)", "task_submit_refund": "Unused set-aside returned", "compute_reservation": "Reserved a machine", "cloud_workspace": "Cloud workspace time",
-            "reservation_refund": "Reservation time returned", "compute_contribution": "Earned running jobs", "payout": "Withdrawal",
-            "payout_refund": "Withdrawal returned", "fee_pool_distribution": "Infrastructure host share",
-        ]
-        return map[base] ?? base.replacingOccurrences(of: "_", with: " ")
-    }
-}
 
 /// A QR code for a Lightning invoice (or, with `scheme: "bitcoin"`, a Bitcoin deposit address), drawn
 /// with CoreImage (a system framework; no package).
@@ -88,6 +56,18 @@ struct WalletView: View {
     #endif
     @State private var loading = true
     @State private var loadError = ""
+    // Usage (GET /portal/api/wallet/spend) and the plan's period (GET /portal/api/plans)
+    @State private var spend: WalletSpend?
+    @State private var plan: WalletPlanState?
+    @State private var usagePeriod: UsagePeriod = .current
+    // Activity
+    @State private var expanded: Set<String> = []
+    @State private var groupByChat = false
+
+    enum UsagePeriod: String, CaseIterable, Identifiable {
+        case current, week, month
+        var id: String { rawValue }
+    }
 
     // Add funds
     private static let presets = [5_000, 20_000, 100_000]
@@ -144,7 +124,8 @@ struct WalletView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                networkBadge
+                // Only a test network gets a badge (its sats have no value); mainnet is the norm.
+                if (overview != nil || invoice != nil) && network.isTest { networkBadge }
                 if loading && overview == nil {
                     ProgressView("Loading wallet…").tint(Theme.textMuted).frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else {
@@ -157,7 +138,8 @@ struct WalletView: View {
                     } else if purchasePolicy.canLinkOut {
                         linkOutCard
                     }
-                    feesCard
+                    usageCard
+                    planBudgetCard
                     pricesCard
                     #if DEBUG
                     if HostEarningsPolicy.inApp { earningsSection }
@@ -205,6 +187,12 @@ struct WalletView: View {
                     .font(.footnote).foregroundColor(Theme.textSecondary)
             } else if overview?.connected == false {
                 Text("Not connected to the network right now. Your balance is safe.").font(.footnote).foregroundColor(Theme.textSecondary)
+            }
+            if let planC = overview?.planCSats, let bought = overview?.boughtCSats, planC > 0 {
+                HStack(spacing: 10) {
+                    mini("Plan", "\(WalletFormat.num(planC)) cSats")
+                    mini("Bought", "\(WalletFormat.num(bought)) cSats")
+                }
             }
             #if DEBUG
             if HostEarningsPolicy.inApp { HStack(spacing: 10) {
@@ -509,28 +497,6 @@ struct WalletView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var feesCard: some View {
-        card {
-            Text("Where your sats go").font(.headline).foregroundColor(Theme.textPrimary)
-            Text("Adding funds is \(feeBps > 0 ? "\(WalletFormat.pct(feeBps)) on this coordinator" : "free"). When you use compute on someone else's machine, \(WalletFormat.pct(10_000 - netFeeBps)) goes to that machine's owner and EdgeCoder keeps \(WalletFormat.pct(netFeeBps)). Nothing else is taken.")
-                .font(.footnote).foregroundColor(Theme.textSecondary)
-            row("Buying cSats", feeBps > 0 ? "\(WalletFormat.pct(feeBps)) purchase fee" : "Free · 1 sat = 1 cSat")
-            Text("When you spend cSats on someone else's machine").font(.footnote).foregroundColor(Theme.textSecondary)
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    Rectangle().fill(Theme.green).frame(width: geo.size.width * Double(10_000 - netFeeBps) / 10_000)
-                    Rectangle().fill(Theme.accent)
-                }
-            }
-            .frame(height: 10)
-            .clipShape(Capsule())
-            .accessibilityLabel("\(WalletFormat.pct(10_000 - netFeeBps)) to the machine's owner, \(WalletFormat.pct(netFeeBps)) kept by EdgeCoder")
-            legend(Theme.green, "\(WalletFormat.pct(10_000 - netFeeBps)) to the machine's owner (the compute host)")
-            legend(Theme.accent, "\(WalletFormat.pct(netFeeBps)) kept by EdgeCoder (the network fee)")
-            Text("Work on your own machines costs nothing. Failed work is not charged.").font(.footnote).foregroundColor(Theme.textMuted)
-        }
-    }
-
     private var pricesCard: some View {
         card {
             Text("Prices now").font(.headline).foregroundColor(Theme.textPrimary)
@@ -678,22 +644,163 @@ struct WalletView: View {
 
     private var activityCard: some View {
         card {
-            Text("Activity").font(.headline).foregroundColor(Theme.textPrimary)
-            let rows = (overview?.recent ?? []).filter { HostEarningsPolicy.inApp || !HostEarningsPolicy.isEarningsReason($0.reason) }
-            if rows.isEmpty {
-                Text(purchasePolicy.canBuyInApp ? "Nothing yet. Buy cSats or connect a machine to get started." : "Nothing yet.").font(.footnote).foregroundColor(Theme.textSecondary)
+            HStack {
+                Text("Activity").font(.headline).foregroundColor(Theme.textPrimary)
+                Spacer()
+                if overview?.activity != nil {
+                    Toggle("Group by chat", isOn: $groupByChat).toggleStyle(.button).font(.caption).tint(Theme.accent)
+                }
             }
-            ForEach(rows) { r in
-                HStack {
+            if let items = overview?.activity {
+                let rows = WalletActivity.visible(items, earningsInApp: HostEarningsPolicy.inApp)
+                if rows.isEmpty { emptyActivity }
+                if groupByChat {
+                    let groups = WalletActivity.groups(rows)
+                    if groups.isEmpty { Text("Nothing here names a chat yet.").font(.footnote).foregroundColor(Theme.textSecondary) }
+                    ForEach(groups) { g in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(g.title).font(.subheadline).foregroundColor(Theme.textPrimary).lineLimit(1)
+                                Text([g.subtitle, WalletActivity.groupLine(g)].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundColor(Theme.textMuted).lineLimit(1)
+                            }
+                            Spacer()
+                            Text("−\(WalletFormat.num(g.cSats, digits: 2))").font(.subheadline).monospacedDigit().foregroundColor(Theme.textPrimary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                } else {
+                    ForEach(rows) { item in activityRow(item) }
+                }
+            } else {
+                // An older portal: the ledger rows as they are.
+                let rows = (overview?.recent ?? []).filter { HostEarningsPolicy.inApp || !HostEarningsPolicy.isEarningsReason($0.reason) }
+                if rows.isEmpty { emptyActivity }
+                ForEach(rows) { r in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(WalletFormat.reason(r.reason)).font(.subheadline).foregroundColor(Theme.textPrimary)
+                            Text(WalletFormat.time(r.atMs)).font(.caption).foregroundColor(Theme.textMuted)
+                        }
+                        Spacer()
+                        Text("\(r.type == "earn" ? "+" : "−")\(WalletFormat.num(abs(r.cSats), digits: 3))")
+                            .font(.subheadline).monospacedDigit().foregroundColor(r.type == "earn" ? Theme.green : Theme.textPrimary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    private var emptyActivity: some View {
+        Text(purchasePolicy.canBuyInApp ? "Nothing yet. Buy cSats or connect a machine to get started." : "Nothing yet.").font(.footnote).foregroundColor(Theme.textSecondary)
+    }
+
+    private func activityRow(_ item: WalletActivityItem) -> some View {
+        let open = expanded.contains(item.id)
+        let details = WalletActivity.details(item)
+        let secondary = WalletActivity.secondary(item)
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                guard !details.isEmpty else { return }
+                if open { expanded.remove(item.id) } else { expanded.insert(item.id) }
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(WalletFormat.reason(r.reason)).font(.subheadline).foregroundColor(Theme.textPrimary)
-                        Text(WalletFormat.time(r.atMs)).font(.caption).foregroundColor(Theme.textMuted)
+                        Text(WalletActivity.title(item)).font(.subheadline).foregroundColor(Theme.textPrimary)
+                        Text([WalletFormat.time(item.atMs), secondary].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption).foregroundColor(Theme.textMuted).lineLimit(1)
                     }
                     Spacer()
-                    Text("\(r.type == "earn" ? "+" : "−")\(WalletFormat.num(abs(r.cSats), digits: 3))")
-                        .font(.subheadline).monospacedDigit().foregroundColor(r.type == "earn" ? Theme.green : Theme.textPrimary)
+                    Text(WalletActivity.amount(item))
+                        .font(item.inProgress ? .caption : .subheadline).monospacedDigit()
+                        .foregroundColor(item.inProgress ? Theme.textSecondary : item.type == "earn" ? Theme.green : Theme.textPrimary)
+                    if !details.isEmpty {
+                        Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2).foregroundColor(Theme.textMuted).accessibilityHidden(true)
+                    }
                 }
-                .accessibilityElement(children: .combine)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(details.isEmpty ? "" : (open ? "Hides the details" : "Shows the details"))
+            if open {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(details.enumerated()), id: \.offset) { _, d in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(d.0).font(.caption).foregroundColor(Theme.textSecondary)
+                            Spacer()
+                            Text(d.1).font(.caption).foregroundColor(Theme.textPrimary).multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(Theme.bgBase).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+    }
+
+    // MARK: Usage and plan budget
+
+    @ViewBuilder private var usageCard: some View {
+        card {
+            HStack {
+                Text("Usage").font(.headline).foregroundColor(Theme.textPrimary)
+                Spacer()
+                Picker("Period", selection: $usagePeriod) {
+                    Text(planPeriodActive ? "This plan period" : "This month").tag(UsagePeriod.current)
+                    Text("7 days").tag(UsagePeriod.week)
+                    Text("30 days").tag(UsagePeriod.month)
+                }
+                .pickerStyle(.menu).font(.caption).tint(Theme.textSecondary)
+            }
+            if let cats = spend?.categories, let total = spend?.totalCSats {
+                if cats.isEmpty {
+                    Text("Nothing spent in this period.").font(.footnote).foregroundColor(Theme.textSecondary)
+                } else {
+                    Text("\(WalletFormat.num(total)) cSats spent").font(.footnote).foregroundColor(Theme.textSecondary)
+                    ForEach(cats) { c in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(WalletActivity.categoryLabel(c.key)).font(.subheadline).foregroundColor(Theme.textPrimary)
+                                Spacer()
+                                Text("\(WalletFormat.num(c.pct, digits: 1)) % · \(WalletFormat.num(c.cSats)) cSats").font(.subheadline).monospacedDigit().foregroundColor(Theme.textPrimary)
+                            }
+                            GeometryReader { geo in
+                                Capsule().fill(Theme.accent).frame(width: max(2, geo.size.width * min(1, c.pct / 100)))
+                            }
+                            .frame(height: 4)
+                            .accessibilityHidden(true)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            } else {
+                Text("Usage appears when a coordinator is reachable.").font(.footnote).foregroundColor(Theme.textSecondary)
+            }
+        }
+        .onChange(of: usagePeriod) { _, _ in Task { await loadSpend() } }
+    }
+
+    private var planPeriodActive: Bool {
+        guard let c = plan?.current else { return false }
+        return c.tier != "free" && c.termEndMs != nil
+    }
+
+    /// The plan's cSats left and what they cover per class at current prices (a plan has one allowance, not per-class budgets).
+    @ViewBuilder private var planBudgetCard: some View {
+        if let planC = overview?.planCSats, planC > 0 {
+            card {
+                Text("Plan budget").font(.headline).foregroundColor(Theme.textPrimary)
+                row("Left this month", "\(WalletFormat.num(planC)) cSats", bold: true)
+                Text("What that covers at current prices").font(.footnote).foregroundColor(Theme.textSecondary)
+                ForEach(["cpu", "gpu", "apple", "gpu.dc"], id: \.self) { key in
+                    if let h = WalletActivity.hours(planC, cSatsPerSecond: overview?.classes[key]?.cSatsPerSecondBaseTier) {
+                        row(WalletActivity.classLabel(key) ?? key, WalletActivity.hoursText(h))
+                    }
+                }
+                if let perHour = overview?.workspaceCSatsPerHour, perHour > 0 {
+                    row("Cloud workspace", WalletActivity.hoursText(planC / perHour))
+                }
             }
         }
     }
@@ -769,13 +876,6 @@ struct WalletView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func legend(_ color: Color, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9).accessibilityHidden(true)
-            Text(text).font(.footnote).foregroundColor(Theme.textSecondary)
-        }
-    }
-
     #if DEBUG
     private func kpi(_ label: String, _ value: String, _ detail: String, _ tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -835,6 +935,16 @@ struct WalletView: View {
 
     // MARK: Actions
 
+    private func loadSpend() async {
+        let query: URLQueryItem
+        switch usagePeriod {
+        case .current: query = URLQueryItem(name: "sinceMs", value: String(Int(WalletActivity.periodStart(plan: plan).timeIntervalSince1970 * 1000)))
+        case .week: query = URLQueryItem(name: "days", value: "7")
+        case .month: query = URLQueryItem(name: "days", value: "30")
+        }
+        spend = try? await APIClient.shared.request(baseURL: portal, path: "/portal/api/wallet/spend", query: [query])
+    }
+
     private func load() async {
         loading = true
         defer { loading = false }
@@ -844,6 +954,9 @@ struct WalletView: View {
         } catch {
             loadError = "Could not load your wallet: \(error.localizedDescription)"
         }
+        // The plan's period for Usage; no plans API (older portal) or no plan: this calendar month.
+        plan = try? await APIClient.shared.request(baseURL: portal, path: "/portal/api/plans")
+        await loadSpend()
         #if DEBUG
         // Only a build that shows host earnings asks for the payout destination.
         if HostEarningsPolicy.inApp {

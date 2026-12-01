@@ -210,7 +210,7 @@ export function registerTaskRoutes(app: CoordinatorApp): void {
         // One charge per task id network-wide: one reserve key per task id, whatever its kind.
         if (!remoteLedger()) await spendCredits(body.submitterAccountId, msatToCSats(perSubtask), "task_reserve", body.taskId, { idempotencyKey: taskReserveKey(body.taskId) });
         taskBilling.set(body.taskId, { accountId: body.submitterAccountId, reservedMsat: perSubtask, perSubtaskReserveMsat: perSubtask, costMsat: 0, refunded: false });
-        usagePending.set(body.taskId, { id: body.taskId, accountId: body.submitterAccountId, atMs: Date.now(), kind: "job", placement: "network", computeClass: early.computeClass ?? undefined, ok: false, durationMs: 0, costMsat: 0, ...(body.source ? { source: body.source } : {}) });
+        usagePending.set(body.taskId, { id: body.taskId, accountId: body.submitterAccountId, atMs: Date.now(), kind: "job", placement: "network", computeClass: early.computeClass ?? undefined, ok: false, durationMs: 0, costMsat: 0, ...(body.source ? { source: body.source } : {}), ...(body.origin ? { origin: body.origin } : {}) });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (err instanceof DuplicateDebitError) return reply.code(409).send({ error: "duplicate_task", taskId: body.taskId });
@@ -225,7 +225,9 @@ export function registerTaskRoutes(app: CoordinatorApp): void {
       }
     }
 
-    const decomposeBody = JSON.stringify(body);
+    // The spend descriptor (title of the buyer's chat or session) stays on the buyer's usage record only.
+    const { origin: _origin, ...decomposeFields } = body;
+    const decomposeBody = JSON.stringify(decomposeFields);
     const decomposeBodySha256 = createHash("sha256").update(decomposeBody).digest("hex");
     const decomposeTimestampMs = Date.now();
     const decomposeNonce = randomUUID();

@@ -5,6 +5,7 @@
  * Free web on your own machine (docs/web-tool.md): who may claim it, and how free calls are kept
  * in the usage records. Used by the coordinator's web tool routes (routes/web-tools.ts).
  */
+import type { SpendOrigin } from "../common/spend-origin.js";
 import type { CallerAccount } from "../swarm/coordinator/auth.js";
 import type { UsageRecord } from "../economy/usage.js";
 import type { FreeWebCount, WebCallBasis } from "./service.js";
@@ -30,6 +31,24 @@ export function ownMachineBasis(caller: CallerAccount, claimed: boolean | undefi
  * Free web calls in the usage records (ops visibility; no cSats move): one record per account per
  * UTC day per coordinator, rewritten with the day's totals after each free call.
  */
+/** A paid web search or page read: its usage record, tied to its debit row by the row's tx id (the Activity list). */
+export function paidWebUsageRecord(accountId: string, call: { tool: "web_search" | "read_page"; cSats: number; ledgerTxId: string; origin?: SpendOrigin }, nowMs = Date.now()): UsageRecord {
+  return {
+    id: `web:${call.ledgerTxId}`,
+    accountId,
+    atMs: nowMs,
+    kind: "web",
+    placement: "network",
+    source: call.tool === "web_search" ? "web search" : "page read",
+    ok: true,
+    durationMs: 0,
+    costMsat: Math.round(call.cSats * 1000),
+    webTool: call.tool,
+    ledgerTxId: call.ledgerTxId,
+    ...(call.origin ? { origin: call.origin } : {}),
+  };
+}
+
 export function freeWebUsageRecord(accountId: string, count: FreeWebCount, coordinatorId: string, nowMs = Date.now()): UsageRecord {
   return {
     id: `webfree:${coordinatorId}:${accountId}:${count.day}`,

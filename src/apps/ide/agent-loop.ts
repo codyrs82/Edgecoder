@@ -17,6 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { request } from "undici";
 import type { ChatBackend, ChatMedia, ToolSpec } from "../../inference-api/types.js";
+import type { SpendOrigin } from "../../common/spend-origin.js";
 import { thisComputer } from "../../inference-api/backends.js";
 import { READ_TOOLS, TENTACLE_TOOLS, TOOL_DEFINITIONS, WEB_TOOLS, type IdeStreamEvent, type ToolName } from "./tool-types.js";
 import { PLAN_REFUSAL, type Decision } from "./permission-policy.js";
@@ -78,13 +79,13 @@ export function toolSchemas(): ToolSchema[] {
  */
 /** `onSpent`'s third argument: the backend's own `where` for the call (Auto's "routed to <model> on <class> …"). */
 /** `opts.cacheKey`: the conversation's prompt cache key (src/common/prompt-cache-key.ts), sent with every call. */
-export function backendChat(backend: ChatBackend, onSpent?: (cSats: number, served?: ChatResult["served"], where?: string) => void, signal?: AbortSignal, opts: { cacheKey?: string } = {}): ChatFn {
+export function backendChat(backend: ChatBackend, onSpent?: (cSats: number, served?: ChatResult["served"], where?: string) => void, signal?: AbortSignal, opts: { cacheKey?: string; origin?: SpendOrigin } = {}): ChatFn {
   return async ({ messages, tools }, onDelta) => {
     let content = "";
     const toolCalls: ChatResult["toolCalls"] = [];
     let served: ChatResult["served"];
     try {
-      for await (const p of backend({ messages: messages.map((m) => ({ ...m, role: (["system", "user", "assistant", "tool"].includes(m.role) ? m.role : "user") as "user" })), ...(tools ? { tools: tools as ToolSpec[] } : {}), temperature: 0.3, ...(opts.cacheKey ? { cacheKey: opts.cacheKey } : {}) }, signal)) {
+      for await (const p of backend({ messages: messages.map((m) => ({ ...m, role: (["system", "user", "assistant", "tool"].includes(m.role) ? m.role : "user") as "user" })), ...(tools ? { tools: tools as ToolSpec[] } : {}), temperature: 0.3, ...(opts.cacheKey ? { cacheKey: opts.cacheKey } : {}), ...(opts.origin ? { origin: opts.origin } : {}) }, signal)) {
         if ("delta" in p) {
           content += p.delta;
           onDelta?.(p.delta);

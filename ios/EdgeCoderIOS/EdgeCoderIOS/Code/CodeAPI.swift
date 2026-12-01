@@ -35,10 +35,17 @@ struct CodeAPI {
         return try await run(agentId, "messages", args, as: CodeMessagesPage.self)
     }
 
+    /// A new session; an empty `projectId` starts it now in a new scratch folder on the Mac (newer Macs).
     func create(agentId: String, projectId: String, title: String?, mode: CodeMode) async throws -> String {
-        var args: [String: CodeJSON] = ["projectId": .string(projectId), "mode": .string(mode.rawValue)]
+        try await run(agentId, "create", Self.createArgs(projectId: projectId, title: title, mode: mode), as: CodeCreated.self).sessionId
+    }
+
+    /// The "create" command's arguments: no projectId at all for a session with no project.
+    static func createArgs(projectId: String, title: String?, mode: CodeMode) -> [String: CodeJSON] {
+        var args: [String: CodeJSON] = ["mode": .string(mode.rawValue)]
+        if !projectId.isEmpty { args["projectId"] = .string(projectId) }
         if let title, !title.isEmpty { args["title"] = .string(String(title.prefix(120))) }
-        return try await run(agentId, "create", args, as: CodeCreated.self).sessionId
+        return args
     }
 
     func send(agentId: String, sessionId: String, text: String) async throws {
@@ -199,5 +206,19 @@ final class CodeStore: ObservableObject {
 
     func refreshInBackground() {
         Task { await refresh() }
+    }
+}
+
+/// Wording and checks for New session.
+enum CodeHomeCopy {
+    static let updateForNoProject = "Update EdgeCoder on this Mac to start without a project, or pick a project."
+
+    /// A Mac from before sessions without a project refuses the command as malformed.
+    static func isOldMacRefusal(_ e: CodeError) -> Bool {
+        switch e.kind {
+        case .badRequest: return true
+        case .refused(let code, _): return code == "invalid_request" || code == "malformed"
+        default: return false
+        }
     }
 }

@@ -60,6 +60,11 @@ export interface CloudBotServiceDeps {
   bitsLimitFor?: (userId: string) => Promise<number | null>;
   /** GitHub poll interval, for the first poll after a change. */
   pollIntervalMs?: number;
+  /**
+   * The account's GitHub connection (Settings > Integrations): whether it has one. Bits use it for
+   * their repository; a token stored on a bit before this (per-bit tokens) still wins for that bit.
+   */
+  accountGithub?: (userId: string) => Promise<boolean>;
   /** Per-account rate limits (per portal machine): new bots an hour, messages a minute. */
   rate?: { createsPerHour: number; messagesPerMinute: number };
 }
@@ -133,8 +138,9 @@ export class CloudBotService {
     this.messages = new Window(d.rate?.messagesPerMinute ?? 20, 60_000);
   }
 
+  /** GitHub can be used by cloud bits here: through the account connection, or (older bits) a sealed token. */
   get githubEnabled(): boolean {
-    return this.d.secrets.enabled;
+    return this.d.secrets.enabled || !!this.d.accountGithub;
   }
 
   /** What a client sees of a cloud bot: the desktop bot summary's fields, plus `runtime` and `cloud`. */
@@ -149,13 +155,23 @@ export class CloudBotService {
       opts.tail ? s.countMessages(bot.id) : Promise.resolve(0),
       bot.config.github ? s.getGithubState(bot.id) : Promise.resolve(null),
     ]);
+    const connected = bot.config.github && this.d.accountGithub ? await this.d.accountGithub(bot.userId).catch(() => false) : false;
     const last = lastRuns.find((r) => r.status !== "queued" && r.status !== "running") ?? null;
     const limits = bot.config.limits;
     const overBudget = day.cSats >= limits.budgetCSatsPerDay;
     const status = active ? "running" : bot.paused ? "paused" : overBudget ? "over_budget" : last && (last.status === "failed" || last.status === "interrupted") ? "error" : "idle";
     const g = bot.config.github;
     const triggers = (g?.triggers ?? []).map((t) => ({ id: t.id, kind: t.kind, enabled: t.enabled, ...(t.label ? { label: t.label } : {}) }));
-    const triggerError = !g ? undefined : !this.d.secrets.enabled ? BOT_SECRETS_DISABLED_MESSAGE : !bot.hasGithubToken ? "Add a GitHub token to use triggers" : gstate?.error;
+    // Its own token (older bits) needs the token store; otherwise it uses the account's connection.
+    const triggerError = !g
+      ? undefined
+      : bot.hasGithubToken && this.d.secrets.enabled
+        ? gstate?.error
+        : connected
+          ? gstate?.error
+          : bot.hasGithubToken
+            ? BOT_SECRETS_DISABLED_MESSAGE
+            : "Connect GitHub to use triggers";
     return {
       id: bot.id,
       runtime: "cloud" as const,
@@ -192,7 +208,7 @@ export class CloudBotService {
         compute: bot.compute,
         web: bot.config.web,
         schedule: bot.config.schedule,
-        github: g ? { repo: g.repo, hasToken: bot.hasGithubToken, triggers: g.triggers, available: this.d.secrets.enabled } : null,
+        github: g ? { repo: g.repo, hasToken: bot.hasGithubToken, connected, triggers: g.triggers, available: this.githubEnabled } : null,
         limits,
       },
     };

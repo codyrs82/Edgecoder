@@ -45,7 +45,8 @@ import type { BackgroundTask } from "../../common/background-tasks.js";
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
-import { isProjectOpenToPhone, listTrustedProjects, projectIdOf, trustedRootForId, type ProjectGitInfo, type TrustedProject } from "./workspace-trust.js";
+import { createScratchProject } from "./new-project.js";
+import { isProjectOpenToPhone, listTrustedProjects, markCodeProject, projectIdOf, trustedRootForId, type ProjectGitInfo, type TrustedProject } from "./workspace-trust.js";
 
 /** A pending command longer than this is shown cut and must be approved on the Mac. */
 export const MAX_APPROVABLE_COMMAND_BYTES = 4 * 1024;
@@ -328,7 +329,8 @@ export const codeRemoteCommandSchema = z.discriminatedUnion("action", [
   z.object({ requestedBy: account, action: z.literal("snapshot"), sessionId }).strict(),
   z.object({ requestedBy: account, action: z.literal("changes"), sessionId, turnId }).strict(),
   z.object({ requestedBy: account, action: z.literal("messages"), sessionId, beforeId: z.string().uuid().optional(), limit: z.number().int().min(1).max(MAX_PAGE_MESSAGES).optional() }).strict(),
-  z.object({ requestedBy: account, action: z.literal("create"), projectId: z.string().regex(/^[0-9a-f]{16}$/), title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.default("ask") }).strict(),
+  // No projectId: the session gets a scratch folder of its own (new-project.ts createScratchProject).
+  z.object({ requestedBy: account, action: z.literal("create"), projectId: z.string().regex(/^[0-9a-f]{16}$/).optional(), title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.default("ask") }).strict(),
   z.object({ requestedBy: account, action: z.literal("message"), sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional() }).strict(),
   z.object({ requestedBy: account, action: z.literal("approve"), sessionId, callId: z.string().min(1).max(200), approved: z.boolean(), scope: z.enum(["once", "session"]).optional(), via: via.optional() }).strict(),
   z.object({ requestedBy: account, action: z.literal("cancel"), sessionId }).strict(),
@@ -470,9 +472,23 @@ function withImages(text: string, root: string, images: CodeImage[]): string {
   return `${text}\n\n${attachedLine(saved)}\n${savedAttachmentsText(root, saved, false)}`;
 }
 
-/** "create": a session in a trusted folder named by its projectId, owned by the phone's account. */
+/** "create": a session in a trusted folder named by its projectId (none: a new scratch folder), owned by the phone's account. */
 function createSession(hub: SessionHub, cmd: Extract<CodeRemoteCommand, { action: "create" }>, salt: string, client: ClientRef): CodeRemoteOutcome {
   if (cmd.mode === "full") return FULL_ON_CREATE;
+  if (!cmd.projectId) {
+    // Start now, no project: a fresh scratch folder the phone may reach (never trusted for its tooling).
+    let root: string;
+    try {
+      root = createScratchProject();
+    } catch {
+      return { status: "refused", error: "scratch_failed", message: "Couldn't make a scratch folder on this Mac." };
+    }
+    markCodeProject(root);
+    const s = hub.create({ projectRoot: root, ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.model ? { model: cmd.model } : {}), mode: cmd.mode, client, ownerAccount: client.accountId });
+    hub.publish(s.id, true, client);
+    hub.recordNote(s.id, { content: "Started from iPhone in a new scratch folder" });
+    return { status: "done", data: { sessionId: s.id, projectId: projectIdOf(root, salt), scratch: true } };
+  }
   // The id is looked up over the trusted list as it is now, then trust and the folder are checked
   // again right before use (the list may have changed since the phone fetched it).
   const root = trustedRootForId(cmd.projectId, salt);

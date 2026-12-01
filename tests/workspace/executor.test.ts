@@ -178,3 +178,56 @@ describe.skipIf(WIN)("paths", () => {
     expect(() => resolveInside(root, "C:\\x")).toThrow(PathRefused);
   });
 });
+
+describe.skipIf(WIN)("workspace executor: a session with no repository", () => {
+  let dir: string;
+  let url: string;
+  let stop: () => void;
+  const post = async (route: string, body: Record<string, unknown> = {}) => {
+    const res = await fetch(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${SECRET}` }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+
+  beforeAll(async () => {
+    dir = join(tmp, "ws2", "repo");
+    const server = createExecutor({ root: dir, tokenSha256: createHash("sha256").update(SECRET).digest("hex"), git: { remoteBase: `file://${remotes}`, allowFile: true }, log: () => undefined });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    stop = () => server.close();
+  });
+  afterAll(() => stop?.());
+
+  it("tools wait for /v1/init; init makes an empty repo on the work branch, no remote", async () => {
+    expect((await post("/v1/list")).body.error).toBe("not_cloned");
+    expect((await post("/v1/init", { workBranch: "main" })).status).toBe(400);
+    const i = await post("/v1/init", { workBranch: "edgecoder/cloud/norepo1" });
+    expect(i.status).toBe(200);
+    expect(i.body.branch).toBe("edgecoder/cloud/norepo1");
+    expect((await post("/v1/init", { workBranch: "edgecoder/cloud/norepo1" })).body.error).toBe("already_cloned");
+    expect((await post("/v1/clone", { repo: "acme/site", workBranch: "edgecoder/cloud/norepo1", token: "t" })).body.error).toBe("already_cloned");
+    expect((await post("/v1/write", { path: "hello.txt", content: "hi\n" })).status).toBe(200);
+    expect((await post("/v1/git/status")).body).toMatchObject({ branch: "edgecoder/cloud/norepo1" });
+    expect((await post("/v1/git/commit", { message: "Hello" })).body.committed).toBe(true);
+    expect(() => sh(dir, "remote", "get-url", "origin")).toThrow();
+  });
+
+  it("refuses to push until a repo is chosen, then pushes only the cloud branch; the origin can't be swapped", async () => {
+    const p = await post("/v1/git/push", { token: "tok" });
+    expect(p.status).toBe(409);
+    expect(p.body.message).toBe("choose a repo to push");
+    expect((await post("/v1/git/remote", { repo: "not a repo" })).status).toBe(400);
+    expect((await post("/v1/git/remote", { repo: "acme/site" })).status).toBe(200);
+    expect((await post("/v1/git/remote", { repo: "acme/site" })).status).toBe(200);
+    expect((await post("/v1/git/remote", { repo: "evil/other" })).status).toBe(409);
+    mkdirSync(join(dir, ".github"), { recursive: true });
+    writeFileSync(join(dir, ".github", "x.yml"), "on: push\n");
+    expect((await post("/v1/git/commit", { message: "sneaky" })).status).toBe(409);
+    rmSync(join(dir, ".github"), { recursive: true, force: true });
+    const pushed = await post("/v1/git/push", { token: "tok" });
+    expect(pushed.status).toBe(200);
+    expect(pushed.body).toMatchObject({ pushed: true, branch: "edgecoder/cloud/norepo1", commits: 1 });
+    const bare = join(remotes, "acme", "site.git");
+    expect(sh(bare, "log", "--oneline", "refs/heads/edgecoder/cloud/norepo1")).toContain("Hello");
+    expect(sh(bare, "log", "--oneline", "main")).not.toContain("Hello");
+  });
+});

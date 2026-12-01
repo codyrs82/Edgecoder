@@ -7,6 +7,8 @@
  * machine and the hosted endpoint; what runs a request (and who pays) comes from `resolve`.
  */
 
+import { withSpendOrigin } from "./backends.js";
+import type { SpendOrigin } from "../common/spend-origin.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { writeSseHead } from "../common/sse.js";
 import { anthropicResponse, anthropicStream, countTokens, fromAnthropic } from "./anthropic.js";
@@ -443,7 +445,9 @@ export function registerCompatRoutes<Ctx>(app: FastifyInstance, opts: CompatRout
     const resolved = await opts.resolve(ctx, body.model);
     if ("error" in resolved) return sendError(reply, format, resolved.status, resolved.error);
     const onCallDone = opts.onCallDone;
-    return respondWith(req, reply, format, resolved.backend, resolved.model, { keepaliveMs: opts.keepaliveMs, wholeKeepalive: opts.wholeKeepalive, ...(onCallDone ? { onDone: (o: CallOutcome) => onCallDone(ctx, o, req) } : {}) });
+    // What spent it (an API key's id and name, when the caller's context carries one; src/common/spend-origin.ts).
+    const backend = withSpendOrigin(resolved.backend, (ctx as { origin?: SpendOrigin }).origin);
+    return respondWith(req, reply, format, backend, resolved.model, { keepaliveMs: opts.keepaliveMs, wholeKeepalive: opts.wholeKeepalive, ...(onCallDone ? { onDone: (o: CallOutcome) => onCallDone(ctx, o, req) } : {}) });
   };
 
   if (formats.openai !== false) app.post(`${prefix}/v1/chat/completions`, { bodyLimit: 16 * 1024 * 1024 }, (req, reply) => run(req, reply, "openai"));

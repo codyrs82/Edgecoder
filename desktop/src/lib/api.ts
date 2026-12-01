@@ -1,4 +1,5 @@
 import { localAgentUsable, parseAgentStatus, shouldDropToken, statusFromTokenError, type LocalAgentStatus } from "./agent-status";
+import type { ActivityItem as WalletActivityItem, WalletSpendView } from "./wallet-activity";
 import type { EngineMode } from "./permission-modes";
 import type { AttachmentPayload } from "./attachments";
 import type { OtherChat } from "./workstream";
@@ -1103,6 +1104,33 @@ export interface WalletOverview {
   fees: { purchaseFeeBps: number | null; networkFeeBps: number | null };
   topup: { minSats: number; maxSats: number };
   payouts: { balance: PayoutBalance | null; policy: PayoutPolicyView | null; payouts: PayoutRow[] } | null;
+  /** Plans: plan and bought cSats (null or absent from older portals). */
+  planCSats?: number | null;
+  boughtCSats?: number | null;
+  /** The Activity list, one item per thing (docs/wallet-activity.md); null from older coordinators. */
+  items?: WalletActivityItem[] | null;
+  /** An hour of cloud workspace time in cSats (null when unknown). */
+  workspaceCSatsPerHour?: number | null;
+}
+
+/** GET /portal/api/wallet/spend: where the period's cSats went (by class, workspace time, web tools). */
+export async function getWalletSpend(period: { sinceMs: number } | { days: number }): Promise<WalletSpendView> {
+  const q = "sinceMs" in period ? `sinceMs=${Math.floor(period.sinceMs)}` : `days=${period.days}`;
+  const res = await fetch(`${portalBase()}/portal/api/wallet/spend?${q}`, { headers: { ...authHeaders() }, credentials: "include" });
+  if (!res.ok) throw new Error("Could not load your usage.");
+  return res.json();
+}
+
+/** GET /portal/api/plans: the account's plan (null when plans aren't there yet or can't be read). */
+export async function getPlanState(): Promise<{ tier: string | null; termEndMs: number | null; label?: string } | null> {
+  try {
+    const res = await fetch(`${portalBase()}/portal/api/plans`, { headers: { ...authHeaders() }, credentials: "include" });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { current?: { tier?: string; termEndMs?: number | null; label?: string } };
+    return j.current ? { tier: j.current.tier ?? null, termEndMs: j.current.termEndMs ?? null, ...(j.current.label ? { label: j.current.label } : {}) } : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1617,6 +1645,8 @@ export async function streamIdeChat(
   helpers?: { sessionId: string; enabled: boolean; maxParallel: number; budgetCSats: number },
   /** The Code view chat's id: its mirror on the provider shows the turn to your phone (code-chat-mirror.ts). */
   chatId?: string,
+  /** Names the chat in the Wallet's Activity: its title, or only that it is end-to-end encrypted (wallet-activity.ts chatSpendFields). */
+  spend?: { chatTitle?: string; chatEncrypted?: true },
 ): Promise<void> {
   const base = ideBase();
   // A Code turn's workstream briefing: the project's other chats here and on your account (workstream.ts).
@@ -1643,6 +1673,7 @@ export async function streamIdeChat(
       replyAskUsd: replyAskUsdSetting(),
       ...(chatId ? { chatId } : {}),
       ...(otherChats.length ? { otherChats } : {}),
+      ...(spend ?? {}),
     }),
     signal,
   });
@@ -1738,11 +1769,13 @@ export async function streamIdeWebChat(
   onEvent: (event: IdeStreamEvent) => void,
   signal?: AbortSignal,
   requestedModel?: string,
+  /** The chat's id and title (or that it is encrypted), for the Wallet's Activity. */
+  spend?: { chatId?: string; chatTitle?: string; chatEncrypted?: true },
 ): Promise<void> {
   const res = await ideFetch(`${ideBase()}/v1/ide/web-chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, ...computeFields(requestedModel) }),
+    body: JSON.stringify({ messages, ...computeFields(requestedModel), ...(spend ?? {}) }),
     signal,
   });
   if (!res.ok) {
@@ -2022,6 +2055,10 @@ export const ideSetProjectTrust = (trusted: boolean) => fsCall<ProjectTrust>("PO
 
 /** Create <projects folder>/<name> (a git repo) and make it the open project. */
 export const ideNewProject = (name: string) => fsCall<{ projectRoot: string }>("POST", "/v1/ide/projects/new", { name }).then((r) => r.projectRoot);
+/** A coding chat started with no project: a fresh git folder of its own, <projects folder>/Scratch/<id>. */
+/** "Choose project" for a scratch chat: its folder moves to <parentDir>/<folder>; returns the new path. */
+export const ideMoveScratchProject = (from: string, parentDir: string, folder: string) => fsCall<{ projectRoot: string }>("POST", "/v1/ide/projects/move-scratch", { from, parentDir, folder }).then((r) => r.projectRoot);
+export const ideNewScratchProject = () => fsCall<{ projectRoot: string }>("POST", "/v1/ide/projects/new", { scratch: true }).then((r) => r.projectRoot);
 export type ProjectTemplate = "empty" | "web" | "node";
 export interface NewProjectRequest {
   /** The exact folder name. */
@@ -2051,6 +2088,8 @@ export interface ComputeOverview {
     routingFeeSats?: number;
     /** coordinator: on a routing-fee row, the coordinator that routed the call. */
     recent: Array<{ type: string; cSats: number; reason: string; taskId?: string; atMs: number; coordinator?: string }>;
+    /** One item per thing (docs/wallet-activity.md); absent from older coordinators. */
+    items?: WalletActivityItem[];
     machines?: Machine[];
     networkAgents?: number;
     coordinator?: { peerId: string; url: string };
@@ -2325,6 +2364,9 @@ export const listCloudBranches = (repo: string) => {
 };
 /** Start a Code session in the cloud: 201 { sessionId, agentId }. */
 export const startCloudSession = (args: CloudStartArgs) => portalCode<{ sessionId: string; agentId: string }>("POST", `${CLOUD_CODE}/sessions`, args);
+/** "Choose a repo to push" for a cloud session started with none (pushes stay on edgecoder/cloud/*). */
+export const chooseCloudSessionRepo = (sessionId: string, repo: string) =>
+  portalCode<{ repo: string; workBranch: string; pushed: boolean }>("POST", `${CLOUD_CODE}/sessions/${encodeURIComponent(sessionId)}/repo`, { repo });
 /** A command for a cloud session (snapshot, message, approve, cancel): { commandId }. */
 export const cloudSessionCommand = (action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
   portalCode<{ commandId: string }>("POST", "/portal/api/code/cloud-workspaces/commands", { action, ...args });

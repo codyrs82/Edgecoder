@@ -91,7 +91,8 @@ export function normalizeRepo(input: string): string | null {
 }
 
 export interface CloudStartArgs {
-  repo: string;
+  /** Left out: no repository (an empty project; choose a repo to push later). */
+  repo?: string;
   branch?: string;
   title?: string;
   mode?: string;
@@ -104,8 +105,8 @@ export function cloudStartBody(i: { repo: string; branch?: string | null; defaul
   const branch = i.branch?.trim();
   const text = i.text?.trim();
   return {
-    repo,
-    ...(branch && branch !== i.defaultBranch ? { branch } : {}),
+    ...(repo ? { repo } : {}),
+    ...(repo && branch && branch !== i.defaultBranch ? { branch } : {}),
     ...(i.mode ? { mode: i.mode } : {}),
     ...(text ? { text: text.slice(0, 32_000) } : {}),
   };

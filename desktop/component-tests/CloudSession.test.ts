@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   startCloudSession: vi.fn(),
   getCloudSnapshot: vi.fn(),
   cloudSessionCommand: vi.fn(),
+  chooseCloudSessionRepo: vi.fn(),
   pullCodeCloudBranch: vi.fn(),
 }));
 vi.mock("../src/lib/api", () => api);
@@ -39,13 +40,13 @@ afterEach(() => {
 describe("New session: where it runs", () => {
   const props = (over = {}) => ({ onClose: vi.fn(), onStarted: vi.fn(), onThisMac: vi.fn(), onConnectGitHub: vi.fn(), ...over });
 
-  it("offers This Mac and In the cloud; This Mac goes to the usual folder chooser", async () => {
+  it("offers This Mac and In the cloud; This Mac starts the usual coding chat (a project is optional)", async () => {
     const p = props();
     render(NewCloudSessionDialog, p);
     await screen.findByRole("dialog", { name: "New session" });
     expect(screen.getByRole("radio", { name: /In the cloud/ })).toHaveProperty("checked", true);
     await fireEvent.click(screen.getByRole("radio", { name: /This Mac/ }));
-    await fireEvent.click(screen.getByRole("button", { name: "Choose a folder" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Start on this Mac" }));
     expect(p.onThisMac).toHaveBeenCalled();
     expect(api.startCloudSession).not.toHaveBeenCalled();
   });
@@ -55,7 +56,6 @@ describe("New session: where it runs", () => {
     const p = props();
     render(NewCloudSessionDialog, p);
     const start = screen.getByRole("button", { name: "Start in the cloud" });
-    expect(start).toHaveProperty("disabled", true);
     await fireEvent.click(await screen.findByRole("button", { name: /acme\/app/ }));
     expect(api.listCloudBranches).toHaveBeenCalledWith("acme/app");
     await fireEvent.input(screen.getByRole("textbox", { name: /First message/ }), { target: { value: "Fix the failing tests" } });
@@ -64,6 +64,19 @@ describe("New session: where it runs", () => {
     // The default branch isn't sent (the portal uses it anyway).
     expect(api.startCloudSession).toHaveBeenCalledWith({ repo: "acme/app", mode: "ask", text: "Fix the failing tests" });
     expect(p.onStarted.mock.calls[0][0]).toEqual({ sessionId: SID, repo: "acme/app", branch: null, title: "Fix the failing tests" });
+  });
+
+  it("starts with no repo by default: an empty project, nothing about a branch sent", async () => {
+    api.startCloudSession.mockResolvedValue({ sessionId: SID, agentId: "cloud-workspaces" });
+    const p = props();
+    render(NewCloudSessionDialog, p);
+    expect((await screen.findByRole("button", { name: /No repo/ })).getAttribute("aria-pressed")).toBe("true");
+    const start = screen.getByRole("button", { name: "Start in the cloud" });
+    expect(start).toHaveProperty("disabled", false);
+    await fireEvent.input(screen.getByRole("textbox", { name: /First message/ }), { target: { value: "Make a landing page" } });
+    await fireEvent.click(start);
+    await waitFor(() => expect(api.startCloudSession).toHaveBeenCalledWith({ mode: "ask", text: "Make a landing page" }));
+    expect(p.onStarted.mock.calls[0][0]).toEqual({ sessionId: SID, repo: null, branch: null, title: "Make a landing page" });
   });
 
   it("takes a typed owner/repo that isn't in the list", async () => {
@@ -118,6 +131,21 @@ describe("A session in the cloud, in the Code view", () => {
     expect(screen.getByText(/acme\/app · from dev/)).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("In the cloud");
     expect(screen.getByText("edgecoder/cloud/3f2a9c10-111")).toBeTruthy();
+    expect(document.body.textContent?.toLowerCase()).not.toContain("offline");
+  });
+
+  it("a session with no repo yet: Choose a repo to push, then Pull and GitHub show up", async () => {
+    api.getCloudSnapshot.mockResolvedValue(snapshot());
+    api.chooseCloudSessionRepo.mockResolvedValue({ repo: "acme/app", workBranch: "edgecoder/cloud/3f2a9c10-111", pushed: true });
+    render(CloudSessionPanel, { session: session({ repo: null, branch: null }) });
+    expect(await screen.findByText(/No repo yet/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Pull/ })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Choose a repo to push" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "Repository to push to" }), { target: { value: "https://github.com/acme/app" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Push here" }));
+    await waitFor(() => expect(api.chooseCloudSessionRepo).toHaveBeenCalledWith(SID, "acme/app"));
+    expect(await screen.findByText("Pushed to acme/app on edgecoder/cloud/3f2a9c10-111.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open on GitHub" })).toBeTruthy();
     expect(document.body.textContent?.toLowerCase()).not.toContain("offline");
   });
 

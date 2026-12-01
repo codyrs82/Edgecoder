@@ -7,8 +7,11 @@ enum ChatCommand: Equatable {
     case newChat
 }
 
-/// The first tab ("Chat"): a Chat | Code switch, a hamburger that opens the side drawer (chats or
-/// code sessions), and the screen for the chosen mode.
+/// The first tab ("Chat"): a hamburger that opens the side drawer (chats or code sessions), a
+/// Chat | Code switch, and the screen for the chosen mode. The switch sits at the top of the
+/// drawer; the top bar shows it only while the drawer is away (the iPad sidebar hidden, or the
+/// iPhone's drawer closed), so it is always one tap away and never on screen twice. The other
+/// tabs are in the tab bar (or the side rail), not repeated in the drawer.
 struct ChatTabView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var networkStatus: NetworkStatusStore
@@ -28,7 +31,6 @@ struct ChatTabView: View {
     @State private var openedListOnLaunch = false
     @AccessibilityFocusState private var menuButtonFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.selectAppTab) private var selectAppTab
 
     init(conversationStore: ConversationStore, conversationSync: ConversationSync) {
         _chatSource = StateObject(wrappedValue: DrawerFixture.isEnabled
@@ -138,16 +140,18 @@ struct ChatTabView: View {
 
             Spacer(minLength: 0)
 
-            Picker("Mode", selection: $mode) {
-                ForEach(WorkspaceMode.allCases) { m in
-                    Text(m.label).tag(m)
+            if !drawer.isShowing {
+                Picker("Mode", selection: $mode) {
+                    ForEach(WorkspaceMode.allCases) { m in
+                        Text(m.label).tag(m)
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 180)
-            .accessibilityIdentifier("modeSwitch")
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 180)
+                .accessibilityIdentifier("modeSwitch")
 
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
+            }
 
             HStack(spacing: 8) {
                 NetworkBadge(network: networkStatus.network, compact: true)
@@ -173,8 +177,8 @@ struct ChatTabView: View {
         case .chat:
             ConversationSidebar(
                 source: chatSource,
-                navItems: navItems,
-                onNav: navigate,
+                mode: $mode,
+                showsNewButton: !drawer.isPersistent,
                 onClose: closeAction,
                 onSelect: { id in
                     chatCommand = .select(id)
@@ -189,8 +193,8 @@ struct ChatTabView: View {
         case .code:
             ConversationSidebar(
                 source: codeSource,
-                navItems: navItems,
-                onNav: navigate,
+                mode: $mode,
+                showsNewButton: !drawer.isPersistent,
                 onClose: closeAction,
                 onSelect: { id in
                     if let r = CodeDrawerSource.parse(id) {
@@ -215,29 +219,7 @@ struct ChatTabView: View {
         }
     }
 
-    /// Quick links at the top of the drawer: the other workspace mode, then the other tabs.
-    private var navItems: [DrawerNavItem] {
-        let other = mode == .chat
-            ? DrawerNavItem(id: "mode.code", title: "Code", systemImage: "chevron.left.forwardslash.chevron.right")
-            : DrawerNavItem(id: "mode.chat", title: "Chats", systemImage: AppTab.chat.systemImage)
-        let tabs = AppTab.allCases.filter { $0 != .chat }.map {
-            DrawerNavItem(id: "tab.\($0.rawValue)", title: $0.title, systemImage: $0.systemImage)
-        }
-        return [other] + tabs
-    }
-
-    private func navigate(_ id: String) {
-        switch id {
-        case "mode.code": mode = .code
-        case "mode.chat": mode = .chat
-        default:
-            guard id.hasPrefix("tab."), let tab = AppTab(rawValue: String(id.dropFirst(4))) else { return }
-            selectAppTab(tab)
-            drawer.didSelect()
-        }
-    }
-
-    /// Settings (and who is signed in) at the bottom of the drawer, beside the "New" button.
+    /// Settings (and who is signed in) at the bottom of the drawer (beside the "New" button on a phone).
     private var drawerFooter: some View {
         Button {
             showSettings = true

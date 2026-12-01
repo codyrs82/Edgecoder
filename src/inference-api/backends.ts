@@ -14,6 +14,7 @@ import { ChatBackendError, DEADLINE_ERROR, DEADLINE_ERROR_CODE, type ChatBackend
 import type { RoutingHints } from "./job-descriptor.js";
 import { runFailureClass } from "../common/run-failures.js";
 import { promptCacheKey } from "../common/prompt-cache-key.js";
+import type { SpendOrigin } from "../common/spend-origin.js";
 import { BLUETOOTH_FAILOVER_WHY, bluetoothBackend, bluetoothCandidates, type BluetoothLink } from "./bluetooth-failover.js";
 
 /** Said on a call Network only ran on this computer because the network couldn't be reached. */
@@ -93,7 +94,8 @@ export function networkBackend(deps: NetworkDeps, target: { model: string; compu
     try {
       const routing = target.model === "auto" ? { routing: target.routing ?? req.hints } : namedModelCeiling(target.routing, req.hints);
       const cacheKey = networkCacheKey(deps, target, req);
-      for await (const p of streamNetworkCompletion(deps, { ...target, ...routing, computeClass: target.computeClass ?? "any", messages: req.messages, tools: req.tools, maxTokens: req.maxTokens, temperature: req.temperature, ...(req.redirected ? { redirected: true } : {}), ...(cacheKey ? { cacheKey } : {}) }, signal)) {
+      const origin = req.origin ?? target.origin;
+      for await (const p of streamNetworkCompletion(deps, { ...target, ...routing, computeClass: target.computeClass ?? "any", messages: req.messages, tools: req.tools, maxTokens: req.maxTokens, temperature: req.temperature, ...(req.redirected ? { redirected: true } : {}), ...(cacheKey ? { cacheKey } : {}), ...(origin ? { origin } : {}) }, signal)) {
         if (p.delta) yield { delta: p.delta };
         if (p.toolCalls?.length) yield { toolCalls: p.toolCalls };
         if (p.done) {
@@ -113,6 +115,12 @@ export function networkBackend(deps: NetworkDeps, target: { model: string; compu
       throw new ChatBackendError((err as Error).message, 502);
     }
   };
+}
+
+/** A backend whose requests say what spent them (src/common/spend-origin.ts), unless a request already does. */
+export function withSpendOrigin(backend: ChatBackend, origin: SpendOrigin | undefined): ChatBackend {
+  if (!origin) return backend;
+  return (req, signal) => backend(req.origin ? req : { ...req, origin }, signal);
 }
 
 /**

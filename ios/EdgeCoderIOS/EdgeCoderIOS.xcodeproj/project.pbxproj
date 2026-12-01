@@ -84,6 +84,7 @@
 		65A05CA7B75A0AAF93848F32 /* SideDrawerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBAD2DD828B61996C03AE971 /* SideDrawerTests.swift */; };
 		65D51898DEDD4B29159180A8 /* ChatDrawerSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8E09829EC099549F10C4A6D /* ChatDrawerSource.swift */; };
 		687B495F0B9CFAA3EA86BAC0 /* PasskeyPRF.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4EDBC2808632CFD69137D20 /* PasskeyPRF.swift */; };
+		699E021A7F3312792F223DA1 /* WalletActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91556579CAF71B6DA309BEC8 /* WalletActivity.swift */; };
 		69B6A5293335009A25ED972D /* BackgroundTasksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A552C2219B1B7BD077316F5 /* BackgroundTasksTests.swift */; };
 		6A5B3823F47E279D2365CB7A /* CodeAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 984CE548571308288509B0EE /* CodeAPI.swift */; };
 		6ABFF96CA814EBD50E9F3A8F /* NetworkFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F7B1A41CDD28D58727A081E /* NetworkFixture.swift */; };
@@ -138,6 +139,7 @@
 		BDFB375DD7A094B1619D8064 /* ChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D772FF8CC80706B636E1B73 /* ChatModels.swift */; };
 		C25249EF45C829ED13598350 /* SleekUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EDF4C95B1561315B746DC1F /* SleekUI.swift */; };
 		C3898FECA10395D8E89075FE /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A7CA4F071392F4801C6C60 /* AuthView.swift */; };
+		C400A78722E2BA232E5CF732 /* WalletActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91556579CAF71B6DA309BEC8 /* WalletActivity.swift */; };
 		C58B0AF7BA0CE7B7055A7C47 /* BLEConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3A4C3E5BF20EF662B00D426 /* BLEConstants.swift */; };
 		C6A84981364C4B974D79E9EA /* CodeCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD8C2A04E5807B27DB37C8A1 /* CodeCloud.swift */; };
 		C82BF7CF9EB2789C45429438 /* ConversationSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19B2FB61BE0D7E3386F6D9F /* ConversationSync.swift */; };
@@ -267,6 +269,7 @@
 		8EE6B7CD227619BCFDEE13ED /* AuthViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthViewModel.swift; sourceTree = "<group>"; };
 		8F0D7C2842B900977AF2CB65 /* ChatE2EUploadVectorsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatE2EUploadVectorsTests.swift; sourceTree = "<group>"; };
 		8F7B1A41CDD28D58727A081E /* NetworkFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkFixture.swift; sourceTree = "<group>"; };
+		91556579CAF71B6DA309BEC8 /* WalletActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletActivity.swift; sourceTree = "<group>"; };
 		93A41FCCF2A95E5E965C2D11 /* ConversationSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSidebar.swift; sourceTree = "<group>"; };
 		9580DF0E7DDEB1B61CF0A59F /* MachinesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachinesTests.swift; sourceTree = "<group>"; };
 		984CE548571308288509B0EE /* CodeAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeAPI.swift; sourceTree = "<group>"; };
@@ -404,6 +407,7 @@
 		289BCEBB5BA518C0F3486F58 /* Wallet */ = {
 			isa = PBXGroup;
 			children = (
+				91556579CAF71B6DA309BEC8 /* WalletActivity.swift */,
 				A6D48B6FF3BF3C392162B166 /* WalletView.swift */,
 			);
 			path = Wallet;
@@ -820,6 +824,7 @@
 				1196DE6B01AC41E3B4958DF1 /* SwarmChatProtocolTests.swift in Sources */,
 				B263F8DC8BFCDBFE9C07BBDC /* Theme.swift in Sources */,
 				232F379E51D18CDFC787631A /* UnifiedDiff.swift in Sources */,
+				699E021A7F3312792F223DA1 /* WalletActivity.swift in Sources */,
 				21EFF844FEB91A2758856D54 /* WorkspaceMode.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -909,6 +914,7 @@
 				DBB6DA1C38F94E939183AD59 /* SwarmRuntimeController.swift in Sources */,
 				0643A36B95A8598DC4E919F9 /* Theme.swift in Sources */,
 				537F9EC0FFBB1C276088AA8A /* UnifiedDiff.swift in Sources */,
+				C400A78722E2BA232E5CF732 /* WalletActivity.swift in Sources */,
 				B016C5F9FAFAD95844D7FF05 /* WalletView.swift in Sources */,
 				5932F0F483F872B0E15BEDD7 /* WorkspaceMode.swift in Sources */,
 			);
@@ -1034,7 +1040,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 57;
+				CURRENT_PROJECT_VERSION = 59;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -1053,7 +1059,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.14;
+				MARKETING_VERSION = 1.0.15;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1140,7 +1146,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 57;
+				CURRENT_PROJECT_VERSION = 59;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1153,7 +1159,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.14;
+				MARKETING_VERSION = 1.0.15;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = EdgeCoder;

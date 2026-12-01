@@ -421,6 +421,19 @@ describe("BotView avatar, ask cards and details panel", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: /Edit/ }));
     expect(p.onEdit).toHaveBeenCalled();
   });
+
+  it("the bit's name opens and closes its details and settings, like a chat's title", async () => {
+    api.getBot.mockResolvedValue({ bot: harry(), memory: "" });
+    setup(harry({ status: "idle", lastRun: undefined }));
+    expect(screen.queryByTestId("bot-details")).toBeNull();
+    const name = screen.getByTestId("bot-name-button");
+    expect(screen.getByRole("heading", { name: /Harry/ })).toBeTruthy();
+    await fireEvent.click(name);
+    expect(screen.getByTestId("bot-details")).toBeTruthy();
+    expect(name.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(name);
+    expect(screen.queryByTestId("bot-details")).toBeNull();
+  });
 });
 
 describe("BotView settles (it froze the app on a bot with a last run)", () => {

@@ -203,7 +203,7 @@ export interface TentacleDeps {
    * frontier one); hints ride on each request. It runs as the turn hook's worker role: it must
    * never carry the user's frontier key.
    */
-  workerBackend: (model: string, sessionId: string, ctx: { role: "worker" }) => ChatBackend;
+  workerBackend: (model: string, sessionId: string, ctx: { role: "worker"; helper?: { id: string; task: string } }) => ChatBackend;
   checkpoints: CheckpointStore;
   config?: Partial<TentacleConfig>;
   /**
@@ -906,7 +906,7 @@ export class TentacleManager {
           // Local first on this computer; otherwise the worker. An explicit worker model stays the
           // same on the retry (no surprise spend); "auto" moves up a tier by its hints, and a local
           // attempt's retry goes to the network.
-          place === "local" ? this.d.localBackend!(localModel) : this.d.workerBackend(model, sessionId, { role: "worker" }),
+          place === "local" ? this.d.localBackend!(localModel) : this.d.workerBackend(model, sessionId, { role: "worker", helper: { id: t.view.id, task: t.view.task } }),
           async () => {
             const hintsFor = (maxCSats: number) =>
               workerHints(t.spec, { escalate: tierUp, promptChars: prompt.length, maxCSats, tentacleId: escalate && (again?.freshHost || !tierUp) ? `${t.view.id}:retry` : t.view.id, ...(place === "worker" && model === "auto" ? { minParamsB: tierUp ? Math.max(minB, TENTACLE_RETRY_MIN_PARAMS_B) : minB } : {}) });

@@ -85,6 +85,9 @@ function fakeFly(log: string[]) {
     const route = new URL(url).pathname;
     log.push(`exec:${route}`);
     if (route === "/v1/clone") return reply(200, { head: "abc", branch: body.workBranch });
+    if (route === "/v1/init") return reply(200, { head: "abc", branch: body.workBranch });
+    if (route === "/v1/git/remote") return reply(200, { repo: body.repo });
+    if (route === "/v1/git/status") return reply(200, { branch: "edgecoder/cloud/x", files: [], commits: 1 });
     if (route === "/v1/write") {
       mach.files[body.path] = body.content;
       return reply(200, { path: body.path, bytes: body.content.length, created: true });
@@ -122,7 +125,7 @@ function machine(over: Partial<CodeMachineLike> = {}, mode = "auto-edits"): Code
   };
 }
 
-function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean; capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null> } = {}) {
+function setup(opts: { github?: boolean; turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean; capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null> } = {}) {
   let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
   const now = () => clock;
   const log: string[] = [];
@@ -139,7 +142,7 @@ function setup(opts: { turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean;
     rows,
     manager,
     conversations,
-    githubToken: async () => "gho_token",
+    githubToken: async () => (opts.github === false ? null : "gho_token"),
     secretsEnabled: true,
     account: async () => ({ verified: opts.verified ?? true, funded: opts.isFunded ? opts.isFunded() : (opts.funded ?? true) }),
     inference: inference([...(opts.turns ?? [])]),
@@ -386,5 +389,55 @@ describe("Code sessions started in the cloud (no Mac)", () => {
     const t = setup();
     t.conversations.accountE2EOn = true;
     expect((await t.failover.createCloudSession("u1", { repo: "acme/site" })).body.error).toBe("e2e");
+  });
+});
+
+describe("Code sessions in the cloud with no repository", () => {
+  it("start with no repo and no GitHub: an empty project, commits kept, nothing pushed until a repo is chosen", async () => {
+    const t = setup({ turns: writeTurn, github: false });
+    const r = await t.failover.createCloudSession("u1", { mode: "auto-edits", text: "Make a landing page", via: "iphone" });
+    expect(r.status).toBe(201);
+    const id = r.body.sessionId as string;
+    await t.failover.idle();
+    expect(t.log).toContain("exec:/v1/init");
+    expect(t.log).not.toContain("exec:/v1/clone");
+    expect(t.log).toContain("exec:/v1/git/commit");
+    expect(t.log).not.toContain("exec:/v1/git/push");
+    const st = await t.state();
+    expect(st.cloudSessions?.[id]).toMatchObject({ repo: "", branch: null });
+    const msgs = t.conversations.convs.get(id)!.messages;
+    expect(msgs[1].content).toBe("Working in the cloud in a new, empty project. Choose a repo when you want to push its changes.");
+    expect(msgs.at(-1)!.content).toContain("Choose a repo to push it.");
+    expect(msgs.map((m) => m.content).join(" ")).not.toMatch(/offline/i);
+    const view = (await t.failover.cloudView("u1"))!;
+    expect(view.machine.projects).toEqual([expect.objectContaining({ name: "No repo yet" })]);
+    expect(view.machine.projects[0].remote).toBeUndefined();
+    // Choosing a repo needs GitHub.
+    expect((await t.failover.attachRepo("u1", id, { repo: "acme/site" })).body.error).toBe("no_token");
+  });
+
+  it("choosing a repo sets the workspace's origin and pushes what's committed; it's set once", async () => {
+    const t = setup({ turns: writeTurn });
+    const id = (await t.failover.createCloudSession("u1", { mode: "auto-edits", text: "Make a landing page" })).body.sessionId as string;
+    await t.failover.idle();
+    expect(t.log).not.toContain("exec:/v1/git/push");
+    expect((await t.failover.attachRepo("u1", id, { repo: "not a repo" })).status).toBe(400);
+    expect((await t.failover.attachRepo("u1", "00000000-0000-4000-8000-000000000000", { repo: "acme/site" })).status).toBe(404);
+    const a = await t.failover.attachRepo("u1", id, { repo: "acme/site" });
+    expect(a).toMatchObject({ status: 200, body: { repo: "acme/site", pushed: true } });
+    expect(a.body.workBranch).toMatch(/^edgecoder\/cloud\//);
+    expect(t.log).toContain("exec:/v1/git/remote");
+    expect(t.log).toContain("exec:/v1/git/push");
+    const st = await t.state();
+    expect(st.cloudSessions?.[id].repo).toBe("acme/site");
+    expect(st.code?.[id].repo).toBe("acme/site");
+    expect((await t.failover.attachRepo("u1", id, { repo: "acme/other" })).body.error).toBe("has_repo");
+    expect((await t.failover.attachRepo("u1", id, { repo: "acme/site" })).status).toBe(200);
+  });
+
+  it("a branch needs a repository; the other limits still apply", async () => {
+    expect((await setup().failover.createCloudSession("u1", { branch: "main" })).status).toBe(400);
+    expect((await setup({ verified: false }).failover.createCloudSession("u1", {})).body.error).toBe("unverified");
+    expect((await setup({ funded: false }).failover.createCloudSession("u1", {})).body.error).toBe("unfunded");
   });
 });

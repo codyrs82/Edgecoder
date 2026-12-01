@@ -22,6 +22,8 @@ struct CodeSessionView: View {
     @State private var confirmUndo = false
     /// Full access was picked: the confirm alert is up.
     @State private var confirmFullAccess = false
+    /// Choose a repo to push (a cloud session started with none).
+    @State private var choosingRepo = false
     @FocusState private var draftFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Whether the transcript follows a running turn (see ReplyFollow).
@@ -38,6 +40,11 @@ struct CodeSessionView: View {
     static let pollInterval: UInt64 = 2_500_000_000
 
     private var machine: CodeMachine? { store.machine(agentId) }
+    /// A cloud session started with no repository: its project has no GitHub remote yet.
+    private var needsRepo: Bool {
+        guard agentId == CodeCloud.agentId, let m = machine, let s = m.sessions.first(where: { $0.sessionId == sessionId }) else { return false }
+        return m.project(s.projectId)?.remote == nil
+    }
     private var canDrive: Bool { machine?.canDrive ?? false }
     private var status: CodeSessionStatus { snapshot?.status ?? .idle }
     private var pollKey: String { "\(scenePhase == .active)-\(status.isActive)-\(kick > 0)" }
@@ -144,6 +151,12 @@ struct CodeSessionView: View {
             }
         } message: {
             Text("Files the last turn changed go back to how they were before it.")
+        }
+        .sheet(isPresented: $choosingRepo) {
+            ChooseCloudRepoSheet(sessionId: sessionId) { r in
+                note = CodeCloud.repoChosenText(r)
+                store.refreshInBackground()
+            }
         }
         .alert(CodeMode.fullAccessConfirmTitle, isPresented: $confirmFullAccess) {
             Button("Turn on Full access", role: .destructive) {
@@ -324,6 +337,11 @@ struct CodeSessionView: View {
                     }
                     if !s.session.remoteModes, let current = CodeMode(rawValue: s.session.mode), current.needsRemoteModes {
                         Text("Now: \(s.session.modeLabel)")
+                    }
+                    if needsRepo {
+                        Button { choosingRepo = true } label: {
+                            Label("Choose a repo to push", systemImage: "arrow.up.doc")
+                        }
                     }
                     if status == .idle, s.lastTurnId != nil {
                         Button(role: .destructive) { confirmUndo = true } label: {

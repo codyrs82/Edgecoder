@@ -29,6 +29,38 @@ final class CodeCloudTests: XCTestCase {
         XCTAssertEqual(long.title?.count, 120)
     }
 
+    func testStartsWithNoRepository() throws {
+        // No repo: an empty project; a branch means nothing without one, so it isn't sent.
+        let r = try XCTUnwrap(CodeCloud.startRequest(repo: "", branch: "dev", defaultBranch: nil, text: " Make a landing page ", mode: "auto-edits"))
+        XCTAssertEqual(try json(r) as NSDictionary, ["mode": "auto-edits", "text": "Make a landing page"] as NSDictionary)
+        XCTAssertNotNil(CodeCloud.startRequest(repo: "  ", branch: nil, defaultBranch: nil, text: "x"))
+    }
+
+    func testChooseARepoToPush() throws {
+        XCTAssertEqual(CodeCloud.chooseRepoPath(sessionId: "3f2a9c10-1111-4111-8111-111111111111"), "/portal/api/code/cloud/sessions/3f2a9c10-1111-4111-8111-111111111111/repo")
+        let pushed = try JSONDecoder().decode(CodeCloud.RepoChosen.self, from: Data(#"{"repo":"acme/app","workBranch":"edgecoder/cloud/3f2a9c10-111","pushed":true}"#.utf8))
+        XCTAssertEqual(CodeCloud.repoChosenText(pushed), "Pushed to acme/app on edgecoder/cloud/3f2a9c10-111.")
+        let later = CodeCloud.RepoChosen(repo: "acme/app", workBranch: "edgecoder/cloud/x", pushed: false)
+        XCTAssertEqual(CodeCloud.repoChosenText(later), "It pushes to acme/app on edgecoder/cloud/x from now on.")
+        XCTAssertEqual(CodeCloudError.from(status: 403, data: Data(#"{"error":"no_push"}"#.utf8)).text, "Your GitHub account can't push to that repository.")
+        // A cloud project with no remote has no repo yet.
+        let project = try JSONDecoder().decode(CodeProject.self, from: Data(#"{"projectId":"p1","name":"No repo yet","parent":""}"#.utf8))
+        XCTAssertNil(project.remote)
+        XCTAssertEqual(try JSONDecoder().decode(CodeProject.self, from: Data(#"{"projectId":"p2","name":"app","parent":"acme","remote":"acme/app"}"#.utf8)).remote, "acme/app")
+    }
+
+    func testNewMacSessionNeedsNoProject() {
+        let none = CodeAPI.createArgs(projectId: "", title: "Try it", mode: .ask)
+        XCTAssertNil(none["projectId"], "no project: the Mac makes a scratch folder")
+        XCTAssertEqual(none["mode"], .string("ask"))
+        XCTAssertEqual(CodeAPI.createArgs(projectId: "0123456789abcdef", title: nil, mode: .plan)["projectId"], .string("0123456789abcdef"))
+        // A Mac from before: its refusal becomes "update this Mac", never "offline".
+        XCTAssertTrue(CodeHomeCopy.isOldMacRefusal(.badRequest("invalid")))
+        XCTAssertTrue(CodeHomeCopy.isOldMacRefusal(.refused(code: "invalid_request", message: nil)))
+        XCTAssertFalse(CodeHomeCopy.isOldMacRefusal(.offline))
+        XCTAssertFalse(CodeHomeCopy.updateForNoProject.lowercased().contains("offline"))
+    }
+
     func testPaths() {
         XCTAssertEqual(CodeCloud.startPath, "/portal/api/code/cloud/sessions")
         XCTAssertEqual(CodeCloud.branchesPath("acme/app"), "/portal/api/code/cloud/repos/acme/app/branches")

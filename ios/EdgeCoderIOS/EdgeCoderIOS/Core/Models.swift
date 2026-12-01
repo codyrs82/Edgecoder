@@ -191,6 +191,32 @@ struct WalletOverview: Decodable {
     let classes: [String: ClassPrice]
     let models: [ModelPrice]
     let payouts: Payouts?
+    /// The Activity list, one item per thing (docs/wallet-activity.md); nil from older portals (then `recent` is shown).
+    /// An item that doesn't decode is skipped rather than failing the whole wallet.
+    let items: LossyList<WalletActivityItem>?
+    /// Plans: plan cSats (spent first) and bought cSats; nil without plan data.
+    let planCSats: Double?
+    let boughtCSats: Double?
+    /// An hour of cloud workspace time in cSats (for "what your plan cSats cover").
+    let workspaceCSatsPerHour: Double?
+
+    var activity: [WalletActivityItem]? { items?.values }
+}
+
+/// A JSON array decoded element by element: elements that don't decode are dropped.
+struct LossyList<T: Decodable>: Decodable {
+    let values: [T]
+    init(_ values: [T]) { self.values = values }
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        var out: [T] = []
+        while !c.isAtEnd {
+            if let v = try? c.decode(T.self) { out.append(v) } else { _ = try? c.decode(Skip.self) }
+        }
+        values = out
+    }
+    /// Takes any JSON value (so the container moves past it).
+    private struct Skip: Decodable { init(from decoder: Decoder) throws {} }
 }
 
 struct TopupInvoice: Decodable {

@@ -166,6 +166,39 @@ describe("EditorChatPanel and projects", () => {
     expect(screen.getByRole("region", { name: "Pick a project to start" })).toBeTruthy();
   });
 
+  it("start now, no project: a New chat can be typed into at once; the first message makes its scratch folder", async () => {
+    api.streamIdeChat.mockImplementation(async (_msgs: unknown, _root: string, onEvent: (e: unknown) => void) => {
+      onEvent({ type: "text", content: "Started." });
+    });
+    const scratch = "/Users/me/EdgeCoder/Scratch/ab12cd34";
+    const onStartScratch = vi.fn(async () => scratch);
+    const view = render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site", onStartScratch, onScratch: vi.fn() });
+    await screen.findByRole("textbox");
+    await (view.component as unknown as Panel).newChat(true);
+    // Picking a project is optional: the prompt says so and the composer is there.
+    expect(await screen.findByRole("region", { name: "Type to start, or pick a project" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose a project" })).toBeTruthy();
+    const box = screen.getByRole("textbox");
+    expect(onStartScratch).not.toHaveBeenCalled();
+    await fireEvent.input(box, { target: { value: "Make a landing page" } });
+    await fireEvent.keyDown(box, { key: "Enter" });
+    await vi.waitFor(() => expect(api.streamIdeChat).toHaveBeenCalled());
+    expect(onStartScratch).toHaveBeenCalledTimes(1);
+    expect(api.streamIdeChat.mock.calls[0][1]).toBe(scratch);
+    await vi.waitFor(() => expect(db.saved.at(-1)).toMatchObject({ title: "Make a landing page", projectRoot: scratch }));
+    expect(document.body.textContent).not.toMatch(/offline/i);
+  });
+
+  it("a chat in its scratch folder offers Choose project, which moves the folder", async () => {
+    const onMoveScratch = vi.fn();
+    const scratch = "/Users/me/EdgeCoder/Scratch/ab12cd34";
+    db.convs.set("s1", { ...legacy, id: "s1", title: "Scratch work", projectRoot: scratch });
+    localStorage.setItem("edgecoder-last-editor-id:" + scratch, "s1");
+    render(EditorChatPanel, { projectRoot: scratch, onMoveScratch });
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose project…" }));
+    expect(onMoveScratch).toHaveBeenCalledWith(scratch);
+  });
+
   it("choosing the project that's already open starts the chat in it", async () => {
     const onPickProject = vi.fn();
     const view = render(EditorChatPanel, { projectRoot: "/Users/me/EdgeCoder/site", onPickProject });

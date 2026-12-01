@@ -288,13 +288,14 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     return reply.send({ machines, cloudSessions: !!cloud });
   });
 
-  // A new Code session that belongs to no Mac: a GitHub repository (and branch), run in a cloud
-  // workspace (docs/cloud-workspaces.md). Verified, funded accounts with GitHub connected.
+  // A new Code session that belongs to no Mac: a GitHub repository (and branch), or no repository
+  // (an empty project; choose a repo to push later), run in a cloud workspace
+  // (docs/cloud-workspaces.md). Verified, funded accounts; GitHub connected for a repository.
   app.post("/portal/api/code/cloud/sessions", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
     const userId = await signedIn(req, reply);
     if (!userId) return reply;
     const b = z
-      .object({ repo: z.string().min(3).max(200), branch: z.string().max(255).optional(), title: z.string().max(120).optional(), mode: z.enum(["ask", "auto-edits", "plan", "auto", "full"]).optional(), text: z.string().max(32_000).optional() })
+      .object({ repo: z.string().min(3).max(200).optional(), branch: z.string().max(255).optional(), title: z.string().max(120).optional(), mode: z.enum(["ask", "auto-edits", "plan", "auto", "full"]).optional(), text: z.string().max(32_000).optional() })
       .strict()
       .safeParse(req.body ?? {});
     if (!b.success) return reply.code(400).send({ error: "bad_request" });
@@ -303,11 +304,36 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     return reply.code(r.status).send(r.body);
   });
 
-  // The New session pickers (the Mac and iPhone apps): the repositories and branches the account's
-  // GitHub connection can read. Only GitHub is asked, with the account's own token; nothing is kept.
+  // "Choose a repo to push" for a cloud session that started with none: the account's GitHub
+  // connection must be able to push to it; the session's pushes stay on edgecoder/cloud/*.
+  app.post("/portal/api/code/cloud/sessions/:sessionId/repo", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const userId = await signedIn(req, reply);
+    if (!userId) return reply;
+    const p = z.object({ sessionId: z.string().uuid() }).safeParse(req.params ?? {});
+    const b = z.object({ repo: z.string().min(3).max(200) }).strict().safeParse(req.body ?? {});
+    if (!p.success || !b.success) return reply.code(400).send({ error: "bad_request" });
+    const repo = b.data.repo.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/, "").replace(/\/+$/, "");
+    if (!GITHUB_REPO_RE.test(repo)) return reply.code(400).send({ error: "bad_repo", message: "Use a GitHub repository as owner/repo." });
+    const gh = await githubFor(userId, reply);
+    if (!gh) return reply;
+    try {
+      const r = await gh("GET", `/repos/${repo.split("/").map(encodeURIComponent).join("/")}`);
+      if (r.status !== 200) return githubFailed(reply, r.status);
+      if (r.json?.permissions && r.json.permissions.push !== true) return reply.code(403).send({ error: "no_push", message: "Your GitHub account can't push to that repository." });
+    } catch {
+      return githubFailed(reply, 502);
+    }
+    const out = await deps.codeFailover!.attachRepo(userId, p.data.sessionId, { repo });
+    return reply.code(out.status).send(out.body);
+  });
+
+  // The repository pickers (New session, and every bit's GitHub settings on the web, Mac and
+  // iPhone): the repositories and branches the account's GitHub connection can read. Only GitHub is
+  // asked, with the account's own token; nothing is kept. Bits use them too, so they don't need
+  // cloud sessions to be on.
   async function githubFor(userId: string, reply: FastifyReply): Promise<GithubHttp | null> {
-    if (!deps.codeFailover) {
-      void reply.code(404).send({ error: "cloud_sessions_off", message: "Code in the cloud isn't on for this server." });
+    if (!deps.githubToken) {
+      void reply.code(404).send({ error: "github_off", message: "GitHub isn't set up on this server." });
       return null;
     }
     const token = deps.githubToken ? await deps.githubToken(userId).catch(() => null) : null;

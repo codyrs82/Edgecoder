@@ -25,6 +25,7 @@
  * session (acct-<userId>); the client never names an account.
  */
 
+import { enrichActivityItems, type ActivityLookups } from "../wallet-activity.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { computeOverview } from "../../apps/ide/network-inference.js";
@@ -34,6 +35,8 @@ import { accountIdFor, portalCoordinatorTransport, portalNetworkDeps, type Compu
 export interface WalletApiDeps extends ComputeRoutesDeps {
   /** The portal's configured network (WALLET_DEFAULT_NETWORK), used only when the coordinator does not say. */
   fallbackNetwork: string;
+  /** The user's own chats and cloud workspaces, to name what spent each Activity item (wallet-activity.ts). */
+  activity?: ActivityLookups;
 }
 
 /** Portal action → coordinator route for the direct payment paths (flag-gated on the coordinator). */
@@ -58,6 +61,21 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 const isExpiry = (v: unknown): v is { atMs: number; credits: number } =>
   typeof v === "object" && v !== null && num((v as Json).atMs) !== null && num((v as Json).credits) !== null;
 
+/** The response of GET /portal/api/wallet/spend: the coordinator's byCategory and the period's totals (null from older coordinators). */
+export function walletSpendView(usage: Json) {
+  const b = (usage.byCategory ?? null) as Json | null;
+  const totals = (usage.totals ?? null) as Json | null;
+  return {
+    sinceMs: num(b?.sinceMs) ?? num(usage.sinceMs),
+    untilMs: num(b?.untilMs),
+    totalCSats: num(b?.totalCSats),
+    categories: Array.isArray(b?.categories) ? (b!.categories as unknown[]) : null,
+    requests: num(totals?.requests),
+    promptTokens: num(totals?.promptTokens),
+    outputTokens: num(totals?.outputTokens),
+  };
+}
+
 /** The response of GET /portal/api/wallet/overview (pure, so the shape is tested without a coordinator). */
 export function walletOverviewView(input: {
   fallbackNetwork: string;
@@ -65,6 +83,10 @@ export function walletOverviewView(input: {
   rates: Json | null;
   book: Json | null;
   payouts: Json | null;
+  /** The account's items after the portal named them (enrichActivityItems); else the coordinator's as sent. */
+  items?: unknown[] | null;
+  /** cSats an hour of cloud workspace time costs (CLOUD_WORKSPACES_CSATS_PER_VCPU_MINUTE × vCPUs × 60), when configured. */
+  workspaceCSatsPerHour?: number | null;
 }) {
   const acct = input.overview?.account ?? null;
   const epoch = (input.rates?.epoch ?? null) as Json | null;
@@ -84,6 +106,14 @@ export function walletOverviewView(input: {
     /** Of what was earned, the routing fees of calls the account's coordinators routed (ledger service). */
     routingFeeSats: num(acct?.routingFeeSats),
     recent: Array.isArray(acct?.recent) ? acct!.recent : [],
+    /**
+     * The Activity list, one item per thing (src/economy/activity-items.ts): a model call's set-aside
+     * and its return as one net cost, with what spent it, model, class, where and tokens. Null from
+     * older coordinators (the apps then show `recent`).
+     */
+    items: Array.isArray(input.items) ? input.items : Array.isArray(acct?.items) ? (acct!.items as unknown[]) : null,
+    /** For "what your plan cSats cover": an hour of cloud workspace time in cSats (null when unknown). */
+    workspaceCSatsPerHour: num(input.workspaceCSatsPerHour ?? null),
     btcUsd: num(epoch?.btcUsd),
     rateAsOfMs: num(epoch?.createdAtMs),
     rateStale: input.rates?.stale === true,
@@ -121,7 +151,27 @@ export function registerWalletApiRoutes(app: FastifyInstance, deps: WalletApiDep
       t("GET", "/economy/market/book").then(ok).catch(() => null),
       t("GET", `/economy/payouts/${encodeURIComponent(accountId)}`).then(ok).catch(() => null)
     ]);
-    return reply.send(walletOverviewView({ fallbackNetwork: deps.fallbackNetwork, overview: overview as never, rates, book, payouts }));
+    const rawItems = (overview as { account?: Json } | null)?.account?.items;
+    const items = Array.isArray(rawItems) ? await enrichActivityItems(rawItems, user.userId, { conversations: deps.store ? (uid) => deps.store!.listConversations(uid, 200) : undefined, ...(deps.activity ?? {}) }).catch(() => rawItems) : null;
+    const wr = deps.activity?.workspaceRate;
+    const workspaceCSatsPerHour = wr && wr.cSatsPerVcpuMinute > 0 ? Math.round(wr.cSatsPerVcpuMinute * wr.vcpus * 60 * 1000) / 1000 : null;
+    return reply.send(walletOverviewView({ fallbackNetwork: deps.fallbackNetwork, overview: overview as never, rates, book, payouts, items, workspaceCSatsPerHour }));
+  });
+
+  /**
+   * GET /portal/api/wallet/spend?sinceMs=…|days=…: where the period's cSats went, by compute class,
+   * cloud workspace time and web tools (the Wallet's Usage card). The period starts at `sinceMs`
+   * (this month, the plan's period; at most 90 days back), else the last `days` (default 30).
+   */
+  app.get("/portal/api/wallet/spend", async (req, reply) => {
+    const user = await userOf(req, reply);
+    if (!user) return reply;
+    const q = z.object({ sinceMs: z.coerce.number().int().nonnegative().optional(), days: z.coerce.number().int().min(1).max(90).optional() }).safeParse(req.query ?? {});
+    if (!q.success) return reply.code(400).send({ error: "invalid_period" });
+    const body = q.data.sinceMs !== undefined ? { sinceMs: q.data.sinceMs } : { days: q.data.days ?? 30 };
+    const r = await portalCoordinatorTransport(deps, accountIdFor(user.userId))("POST", "/account/usage", body).catch(() => unreachable);
+    if (r.status !== 200) return reply.code(r.status === 0 ? 502 : r.status).send(r.json);
+    return reply.send(walletSpendView(r.json as Json));
   });
 
   // Direct payments (docs/design/noncustodial-payments.md): pass-through to the coordinator's

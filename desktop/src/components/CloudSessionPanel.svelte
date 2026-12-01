@@ -10,8 +10,8 @@
   import MarkdownRenderer from "./MarkdownRenderer.svelte";
   import BackgroundTasks from "./BackgroundTasks.svelte";
   import { emptyTasks } from "../lib/background-tasks";
-  import { cloudSessionCommand, getCloudSnapshot, pullCodeCloudBranch } from "../lib/api";
-  import { cloudBranchUrl, cloudErrorText, cloudStatusText, cloudWorkBranch, localCheckoutFor, type CloudSessionSummary, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
+  import { chooseCloudSessionRepo, cloudSessionCommand, getCloudSnapshot, pullCodeCloudBranch } from "../lib/api";
+  import { cloudBranchUrl, cloudErrorText, cloudStatusText, cloudWorkBranch, localCheckoutFor, normalizeRepo, type CloudSessionSummary, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { loadRecentProjects, projectName, projectRemote, tildePath } from "../lib/projects";
 
   interface Props {
@@ -31,13 +31,39 @@
   /** Sent here, until the snapshot shows them. */
   let local = $state<CloudTailItem[]>([]);
   let pulling = $state(false);
+  /** "Choose a repo to push" (a session started with no repository). */
+  let chosenRepo = $state<string | null>(null);
+  let repoDraft = $state("");
+  let repoBusy = $state(false);
+  let repoOpen = $state(false);
+  const repo = $derived(session.repo ?? chosenRepo);
   let pullNote = $state<{ ok: boolean; text: string } | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
 
   const branch = $derived(cloudWorkBranch(session.sessionId));
-  const webUrl = $derived(cloudBranchUrl(session.repo, branch));
-  const checkout = $derived(localCheckoutFor(session.repo, loadRecentProjects().map((r) => r.root), projectRemote, currentProject));
+  const webUrl = $derived(cloudBranchUrl(repo, branch));
+  const checkout = $derived(localCheckoutFor(repo, loadRecentProjects().map((r) => r.root), projectRemote, currentProject));
+
+  async function chooseRepo(e: SubmitEvent) {
+    e.preventDefault();
+    const r = normalizeRepo(repoDraft);
+    if (!r) {
+      pullNote = { ok: false, text: "Use a GitHub repository as owner/repo." };
+      return;
+    }
+    repoBusy = true;
+    try {
+      const out = await chooseCloudSessionRepo(session.sessionId, r);
+      chosenRepo = out.repo;
+      repoOpen = false;
+      pullNote = { ok: true, text: out.pushed ? `Pushed to ${out.repo} on ${out.workBranch}.` : `It pushes to ${out.repo} on ${out.workBranch} from now on.` };
+    } catch (err) {
+      pullNote = { ok: false, text: cloudErrorText(err) };
+    } finally {
+      repoBusy = false;
+    }
+  }
   const working = $derived(!!snap?.running || (snap?.session.queued ?? 0) > 0);
   const tail = $derived(snap?.tail ?? []);
   const messages = $derived([...tail, ...local.filter((m) => !tail.some((t) => t.role === "user" && t.content === m.content))]);
@@ -155,7 +181,7 @@
     <Cloud size={18} aria-hidden="true" />
     <div class="cs-who">
       <h2>{snap?.session.title || session.title}</h2>
-      <p class="cs-sub"><span class="cs-chip">Cloud</span> {session.repo ?? "GitHub repository"}{session.branch ? ` · from ${session.branch}` : ""} · <span class="cs-status" role="status">{statusLine}</span></p>
+      <p class="cs-sub"><span class="cs-chip">Cloud</span> {repo ?? "No repo yet"}{session.branch ? ` · from ${session.branch}` : ""} · <span class="cs-status" role="status">{statusLine}</span></p>
     </div>
     {#if working}
       <button class="cs-stop" type="button" onclick={() => void stop()} title="Stop the turn running in the cloud"><Square size={12} /> Stop</button>
@@ -164,8 +190,18 @@
 
   <div class="cs-branch" data-testid="cloud-session-branch">
     <GitBranch size={14} aria-hidden="true" />
-    <span class="cs-branch-text">Changes go to <code>{branch}</code></span>
+    <span class="cs-branch-text">Changes go to <code>{branch}</code>{repo ? "" : " once you choose a repo"}</span>
     <span class="cs-branch-actions">
+      {#if !repo}
+        {#if repoOpen}
+          <form class="cs-repo-form" onsubmit={chooseRepo}>
+            <input type="text" bind:value={repoDraft} placeholder="owner/repo" aria-label="Repository to push to" spellcheck="false" autocomplete="off" disabled={repoBusy} />
+            <button type="submit" class="primary" disabled={repoBusy}>{repoBusy ? "Pushing…" : "Push here"}</button>
+          </form>
+        {:else}
+          <button type="button" class="primary" onclick={() => (repoOpen = true)}>Choose a repo to push</button>
+        {/if}
+      {:else}
       {#if checkout}
         <button type="button" class="primary" disabled={pulling} onclick={() => void pullInto(checkout)} title={tildePath(checkout)}>{pulling ? "Pulling…" : `Pull into ${projectName(checkout)}`}</button>
         <button type="button" disabled={pulling} onclick={() => void pullChoose()}>Other folder…</button>
@@ -173,6 +209,7 @@
         <button type="button" class="primary" disabled={pulling} onclick={() => void pullChoose()}>{pulling ? "Pulling…" : "Pull into a folder…"}</button>
       {/if}
       {#if webUrl}<button type="button" onclick={openOnGitHub}>Open on GitHub</button>{/if}
+      {/if}
     </span>
   </div>
   {#if pullNote}<p class="cs-note" class:bad={!pullNote.ok} role={pullNote.ok ? "status" : "alert"}>{pullNote.text}</p>{/if}
@@ -181,7 +218,7 @@
     {#if !snap && !loadError}
       <p class="cs-empty">Loading the session…</p>
     {:else if messages.length === 0}
-      <p class="cs-empty">No messages yet. Say what to build or change; it runs on a fresh checkout of {session.repo ?? "the repository"}.</p>
+      <p class="cs-empty">No messages yet. Say what to build or change; it runs {repo ? `on a fresh checkout of ${repo}` : "in a new, empty project"}.</p>
     {/if}
     {#each messages as m (m.id)}
       {#if m.role === "event"}
@@ -237,6 +274,8 @@
   .cs-branch-actions button, .cs-approval button { padding: 4px 10px; border: 0.5px solid var(--border-strong); border-radius: 7px; background: var(--bg-base); color: var(--text-primary); font-size: 12px; cursor: pointer; white-space: nowrap; }
   .cs-branch-actions button.primary, .cs-approval button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .cs-branch-actions button:disabled { opacity: 0.6; cursor: default; }
+  .cs-repo-form { display: flex; gap: 6px; }
+  .cs-repo-form input { padding: 4px 8px; border: 0.5px solid var(--border-strong); border-radius: 7px; background: var(--bg-base); color: var(--text-primary); font-size: 12px; min-width: 160px; }
   .cs-note { margin: 6px 18px 0; font-size: 12px; color: var(--text-secondary); }
   .cs-note.bad { color: var(--danger); }
   .cs-thread { flex: 1; overflow-y: auto; padding: 12px 18px; max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }

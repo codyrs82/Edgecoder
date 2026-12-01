@@ -44,9 +44,12 @@ import { networkWorld } from "./network-world.js";
 import { ConnectionManager } from "./connections.js";
 import { registerRemoteBotRoutes } from "./bot-remote.js";
 import { allowanceOffer, sharedAllowances, withAllowances } from "./session-allowances.js";
-import { BotManager, agentBotRunner, botBranchPrefix, botComputeChat, botWorkRoot, registerBotRoutes, type ApprovalEntry } from "./bots.js";
+import { BotManager, agentBotRunner, bitSpendOrigin, botBranchPrefix, botComputeChat, botWorkRoot, registerBotRoutes, type ApprovalEntry } from "./bots.js";
 import { autoBackend, localBackend, networkBackend, networkCacheKey } from "../../inference-api/backends.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
+import { cleanSpendOrigin, helperOrigin, type SpendOrigin } from "../../common/spend-origin.js";
+import { withSpendOrigin } from "../../inference-api/backends.js";
+import { hostname } from "node:os";
 import { routingHintsFrom } from "../../inference-api/job-descriptor.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
 import { defaultDeviceName, loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
@@ -63,7 +66,7 @@ import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./deskto
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
 import { referenceReplyCost } from "../../common/reply-cost.js";
 import { createPreviewServer, PREVIEW_DEFAULT_PORT } from "./preview-server.js";
-import { NewProjectError, PROJECT_TEMPLATES, createNewProject } from "./new-project.js";
+import { NewProjectError, PROJECT_TEMPLATES, createNewProject, createScratchProject, moveScratchProject } from "./new-project.js";
 import type { IdeStreamEvent, ToolName } from "./tool-types.js";
 import { defaultPermissionsFile, PermissionStore, riskOf, type PermissionMode } from "./permissions.js";
 import { decideToolCall, suggestToolRules, type Decision } from "./permission-policy.js";
@@ -1168,12 +1171,29 @@ app.post("/v1/ide/projects/new", async (req, reply) => {
     folder: z.string().min(1).max(200).optional(),
     template: z.enum(PROJECT_TEMPLATES).default("empty"),
     git: z.boolean().default(true),
+    /** A Code session started with no project: <projects folder>/Scratch/<short id>, git-initialized. */
+    scratch: z.boolean().default(false),
   }).safeParse(req.body ?? {});
   if (!b.success) return reply.status(400).send({ error: "invalid", message: zodMessage(b.error) });
   try {
-    const { name, ...opts } = b.data;
-    const projectRoot = createNewProject(name, opts);
+    const { name, scratch, ...opts } = b.data;
+    const projectRoot = scratch ? createScratchProject() : createNewProject(name, opts);
     activeProjectRoot = projectRoot;
+    return reply.send({ projectRoot });
+  } catch (err) {
+    if (err instanceof NewProjectError) return reply.status(err.code === "exists" ? 409 : 400).send({ error: err.code, message: err.message });
+    throw err;
+  }
+});
+
+// "Choose project" on a chat that started in a scratch folder: the folder moves to <parentDir>/<folder>
+// and becomes the open project (the desktop then moves its chats and sessions: sessions/reroot).
+app.post("/v1/ide/projects/move-scratch", async (req, reply) => {
+  const b = z.object({ from: z.string().min(1).max(4096), parentDir: z.string().min(1).max(4096), folder: z.string().min(1).max(200) }).strict().safeParse(req.body ?? {});
+  if (!b.success) return reply.status(400).send({ error: "invalid", message: zodMessage(b.error) });
+  try {
+    const projectRoot = moveScratchProject(b.data.from, b.data.parentDir, b.data.folder);
+    if (activeProjectRoot === b.data.from) activeProjectRoot = projectRoot;
     return reply.send({ projectRoot });
   } catch (err) {
     if (err instanceof NewProjectError) return reply.status(err.code === "exists" ? 409 : 400).send({ error: err.code, message: err.message });
@@ -1292,6 +1312,7 @@ const bots = new BotManager({
             call: webCall,
             emit: ctx.sendEvent,
             signal: ctx.signal,
+            origin: bitSpendOrigin(ctx.bot),
             allow: () => {
               const left = ctx.budgetLeft();
               return left !== null && left <= 0 ? "Today's budget for this bit is spent, so the web tool is off until tomorrow." : null;
@@ -1531,6 +1552,13 @@ const ideChatSchema = z.object({
   /** The Code view chat this turn belongs to: its mirror session shows the turn live (desktop-chats.ts). */
   chatId: z.string().uuid().optional(),
   /**
+   * The chat's title, for the Wallet's Activity ("BTIG proposal · Model call"; src/common/spend-origin.ts).
+   * Kept on the account's own usage records only. `chatEncrypted`: an end-to-end encrypted chat
+   * (docs/chat-e2e.md), whose title is never sent on: the Activity says "Encrypted chat".
+   */
+  chatTitle: z.string().max(400).optional(),
+  chatEncrypted: z.boolean().optional(),
+  /**
    * The project's other Code chats in the app (this Mac's and the ones synced to your account), for
    * the workstream briefing (workstream-briefing.ts): title, last activity, where each left off.
    */
@@ -1581,8 +1609,8 @@ function sessionModelId(compute: NonNullable<z.infer<typeof ideChatSchema>["comp
  * The agent's model calls, on the compute the chat picked. `cacheKey`: the conversation's prompt
  * cache key (src/common/prompt-cache-key.ts), so its network calls go back to the host holding its prefix.
  */
-function chatFnFor(compute: z.infer<typeof ideChatSchema>["compute"], model: string, ollamaHost: string, sendEvent: (e: IdeStreamEvent) => void, signal: AbortSignal, source = "EdgeCoder chat", frontierAuto?: Omit<FrontierRequest, "onWarn" | "onCost">, cacheKey?: string) {
-  const keyed = { cacheKey };
+function chatFnFor(compute: z.infer<typeof ideChatSchema>["compute"], model: string, ollamaHost: string, sendEvent: (e: IdeStreamEvent) => void, signal: AbortSignal, source = "EdgeCoder chat", frontierAuto?: Omit<FrontierRequest, "onWarn" | "onCost">, cacheKey?: string, origin?: SpendOrigin) {
+  const keyed = { cacheKey, origin };
   if (compute?.target === "auto" && !networkDeps && hosted) {
     return backendChat(hostedBackend(hosted, "auto"), (cSats, served) => sendEvent({ type: "usage", cSats, where: "Auto (hosted)", ...(served ? { served } : {}) }), signal, keyed);
   }
@@ -1705,6 +1733,8 @@ async function workstreamBriefing(projectRoot: string, exclude: { sessionId?: st
 
 app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply) => {
   const body = ideChatSchema.parse(req.body);
+  // What the Wallet's Activity names this turn's spends after (the chat; its helpers name it as their parent).
+  const turnOrigin = chatSpendOrigin(body.origin === "chat" ? "chat" : "code", body.chatId ?? body.helpers?.sessionId, body.chatTitle, body.chatEncrypted);
   const projectRoot = body.projectRoot ?? activeProjectRoot;
 
   if (!projectRoot) {
@@ -1798,12 +1828,13 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   const appQuestion = isAboutEdgeCoderApp(lastUser?.content);
   const avail = body.web && webCall && !appQuestion ? await webAvailability(webCall, "local", { signal: abort.signal, ownMachine }) : null;
   if (avail && !avail.offer && avail.reason !== "not_configured") sendEvent({ type: "web_off", reason: avail.reason ?? "unreachable", message: avail.message ?? "" });
-  const web = avail?.offer && webCall ? new WebToolSession({ call: webCall, emit: sendEvent, signal: abort.signal, ownMachine }) : null;
+  const web = avail?.offer && webCall ? new WebToolSession({ call: webCall, emit: sendEvent, signal: abort.signal, ownMachine, ...(turnOrigin ? { origin: turnOrigin } : {}) }) : null;
   if (web) executor.web = (tool, args) => web.run(tool, args);
   // Helpers (tentacles.ts): the chat's switch, never on a hub session's id, and not while planning.
   const helperId = body.helpers && !sessions.peek(body.helpers.sessionId) ? body.helpers.sessionId : null;
   const helpersOn = !!helperId && body.helpers!.enabled && chatMode !== "plan";
   const helperBinding = helperId ? bindChatHelpers(helperId, { projectRoot, mode: chatMode, model: chatModel }, (ev) => sendEvent(ev as unknown as IdeStreamEvent)) : null;
+  if (helperId && turnOrigin) chatHelperOrigins.set(helperId, turnOrigin);
   if (helperId) tentacles.configure(helperId, { enabled: helpersOn, ...(body.helpers!.maxParallel !== undefined ? { maxParallel: body.helpers!.maxParallel } : {}), ...(body.helpers!.budgetCSats !== undefined ? { budgetCSats: body.helpers!.budgetCSats } : {}) });
   // Stopping the turn stops its helpers, like a session's stop.
   if (helperId) abort.signal.addEventListener("abort", () => void tentacles.cancelAll(helperId), { once: true });
@@ -1864,7 +1895,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
     await runAgentLoop({
       chat: isFrontierModelId(chatModel)
         ? frontierChatFn(chatModel, { sessionKey: `chat:${turnId}` }, sendEvent, abort.signal)
-        : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined, promptCacheKey("ide-chat", body.chatId ?? body.helpers?.sessionId)),
+        : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined, promptCacheKey("ide-chat", body.chatId ?? body.helpers?.sessionId), turnOrigin),
       systemPrompt: helpersOn ? withTentacleGuidance(basePrompt, true, tentacles.unreported(helperId!)) : basePrompt,
       messages,
       contextWindow: () => sessionContextWindow(lead),
@@ -1994,6 +2025,10 @@ const webChatSchema = z.object({
   messages: z.array(z.object({ role: z.string(), content: z.string() })).min(1),
   model: z.string().optional(),
   compute: ideChatSchema.shape.compute,
+  /** The chat (its id, title, and whether it is end-to-end encrypted) for the Wallet's Activity, as on /v1/ide/chat. */
+  chatId: z.string().max(100).optional(),
+  chatTitle: ideChatSchema.shape.chatTitle,
+  chatEncrypted: ideChatSchema.shape.chatEncrypted,
 });
 
 /**
@@ -2033,13 +2068,14 @@ app.post("/v1/ide/web-chat", async (req, reply) => {
   reply.raw.on("close", () => {
     if (!reply.raw.writableEnded) abort.abort();
   });
-  const web = new WebToolSession({ call: webCall, emit: sendEvent, signal: abort.signal, ownMachine });
+  const webOrigin = chatSpendOrigin("chat", body.chatId, body.chatTitle, body.chatEncrypted);
+  const web = new WebToolSession({ call: webCall, emit: sendEvent, signal: abort.signal, ownMachine, ...(webOrigin ? { origin: webOrigin } : {}) });
   const turnId = randomUUID();
   sendEvent({ type: "turn", id: turnId });
   await runAgentLoop({
     chat: isFrontierModelId(chatModel)
       ? frontierChatFn(chatModel, { sessionKey: `chat:${turnId}` }, sendEvent, abort.signal)
-      : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined),
+      : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined, undefined, chatSpendOrigin("chat", body.chatId, body.chatTitle, body.chatEncrypted)),
     systemPrompt: () => `${buildChatSystemPrompt(promptCtx)}\n\n${webSystemNote()}`,
     messages: body.messages,
     ...webGrounding(web, body.messages),
@@ -2090,7 +2126,7 @@ function sessionChat(s: SessionData, id: string, emit: (e: IdeStreamEvent) => vo
   const p = parseModelIdForChat(id);
   const model = p.compute.target === "local" ? p.model || process.env.OLLAMA_MODEL || "qwen3.5:9b" : p.model;
   // Only the lead may let Auto pick the frontier key (when the user opted in); worker calls never do.
-  return chatFnFor({ target: p.compute.target as "local", computeClass: p.compute.computeClass as never, reservationId: p.compute.reservationId }, model, ollamaHost, emit, signal, source, p.compute.target === "auto" && role === "lead" ? who : undefined, promptCacheKey(`session-${role}`, s.id));
+  return chatFnFor({ target: p.compute.target as "local", computeClass: p.compute.computeClass as never, reservationId: p.compute.reservationId }, model, ollamaHost, emit, signal, source, p.compute.target === "auto" && role === "lead" ? who : undefined, promptCacheKey(`session-${role}`, s.id), sessionSpendOrigin(s.id));
 }
 
 // --- Tentacles (tentacles.ts, docs/tentacles.md): helper agents a session's lead delegates to ---
@@ -2125,6 +2161,26 @@ interface ChatHelpers {
   emit: ((ev: Record<string, unknown> & { type: string }) => void) | null;
 }
 const chatHelpers = new Map<string, ChatHelpers>();
+/** A Code view chat's spend descriptor (title as the app sent it), for its helpers' spends. */
+const chatHelperOrigins = new Map<string, SpendOrigin>();
+
+/** This machine's name as the Activity shows it ("Code on Codys Mac Studio"). */
+function machineLabel(): string {
+  return hostname().replace(/\.local$/i, "").replace(/-/g, " ").slice(0, 40);
+}
+
+/** A desktop chat's or Code chat's spend descriptor (src/common/spend-origin.ts). */
+function chatSpendOrigin(kind: "chat" | "code", id: string | undefined, title: string | undefined, encrypted: boolean | undefined): SpendOrigin | undefined {
+  return cleanSpendOrigin({ kind, id, title, ...(encrypted ? { encrypted: true } : {}), ...(kind === "code" ? { machine: machineLabel() } : {}) });
+}
+
+/** A hub session's (or a Code view chat's) spend descriptor. */
+function sessionSpendOrigin(id: string): SpendOrigin | undefined {
+  const chat = chatHelperOrigins.get(id);
+  if (chat) return chat;
+  const s = sessions.peek(id);
+  return s ? chatSpendOrigin("code", s.id, s.title === "New session" ? undefined : s.title, false) : undefined;
+}
 
 function bindChatHelpers(id: string, o: { projectRoot: string; mode: PermissionMode; model: string }, emit: ChatHelpers["emit"]): ChatHelpers {
   const now = Date.now();
@@ -2171,7 +2227,8 @@ const tentacles: TentacleManager = new TentacleManager({
     // A Code view chat keeps its own transcript in the app: the tentacle's result reaches the lead and the stream.
     recordNote: (id, note) => (chatHelpers.has(id) ? null : sessions.recordNote(id, note)),
   },
-  workerBackend: (model) => tentacleWorkerBackend(model),
+  // A helper's spends name the helper and its session (the Wallet's Activity: "Helper of <session>").
+  workerBackend: (model, sessionId, ctx) => withSpendOrigin(tentacleWorkerBackend(model), helperOrigin(sessionSpendOrigin(sessionId), { id: ctx.helper?.id, title: ctx.helper?.task })),
   // Run 14: the balance helpers' reserves come out of (delegate's coverage note).
   balance: async () => (networkDeps ? (await computeOverview(networkDeps).catch(() => null))?.account?.cSats : hosted ? hostedBalance(hosted) : undefined),
   // Local first: a capable model on this computer for low-complexity helpers on auto (Auto's view of

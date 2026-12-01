@@ -55,9 +55,9 @@ enum CodeCloud {
         let branches: [String]
     }
 
-    /// The body of POST /portal/api/code/cloud/sessions.
+    /// The body of POST /portal/api/code/cloud/sessions. No repo: an empty project (choose a repo to push later).
     struct StartRequest: Encodable, Equatable {
-        let repo: String
+        let repo: String?
         let branch: String?
         let title: String?
         let mode: String?
@@ -66,7 +66,7 @@ enum CodeCloud {
         // Leave out what isn't set (the portal's schema is strict).
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(repo, forKey: .repo)
+            try c.encodeIfPresent(repo, forKey: .repo)
             try c.encodeIfPresent(branch, forKey: .branch)
             try c.encodeIfPresent(title, forKey: .title)
             try c.encodeIfPresent(mode, forKey: .mode)
@@ -93,14 +93,17 @@ enum CodeCloud {
     }
 
     /// The start request: the branch only when it isn't the default, the first message and title
-    /// trimmed. nil when the repository isn't owner/repo.
+    /// trimmed. An empty `repo` starts with no repository (no branch either). nil when the
+    /// repository isn't owner/repo.
     static func startRequest(repo: String, branch: String?, defaultBranch: String?, text: String, title: String = "", mode: String? = nil) -> StartRequest? {
-        guard let repo = normalizeRepo(repo) else { return nil }
-        let b = branch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let none = repo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let normalized = none ? nil : normalizeRepo(repo)
+        if !none && normalized == nil { return nil }
+        let b = none ? "" : branch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let tt = title.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         return StartRequest(
-            repo: repo,
+            repo: normalized,
             branch: b.isEmpty || b == defaultBranch ? nil : b,
             title: tt.isEmpty ? nil : String(tt.prefix(120)),
             mode: mode,
@@ -110,6 +113,24 @@ enum CodeCloud {
 
     static let reposPath = "/portal/api/code/cloud/repos"
     static let startPath = "/portal/api/code/cloud/sessions"
+
+    /// POST …/sessions/{id}/repo: "Choose a repo to push" for a session started with none.
+    static func chooseRepoPath(sessionId: String) -> String {
+        "\(startPath)/\(sessionId.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) ?? sessionId)/repo"
+    }
+
+    /// The answer to Choose a repo to push.
+    struct RepoChosen: Decodable, Equatable {
+        let repo: String
+        let workBranch: String?
+        let pushed: Bool?
+    }
+
+    /// What the session view says after a repo was chosen.
+    static func repoChosenText(_ r: RepoChosen) -> String {
+        let branch = r.workBranch ?? "its edgecoder/cloud branch"
+        return r.pushed == true ? "Pushed to \(r.repo) on \(branch)." : "It pushes to \(r.repo) on \(branch) from now on."
+    }
 
     /// GET …/repos/{owner}/{name}/branches for owner/repo.
     static func branchesPath(_ repo: String) -> String? {
@@ -143,6 +164,8 @@ enum CodeCloud {
             return "Sessions in the cloud aren't available on this server yet."
         case "github_unavailable": return "GitHub didn't answer. Try again in a moment."
         case "unknown_repo": return "GitHub doesn't show that repository to your account."
+        case "no_push": return "Your GitHub account can't push to that repository."
+        case "has_repo": return message ?? "This session already has a repository."
         case "rate_limited": return "Too many requests; try again in a minute."
         case "not_authenticated", "unauthorized", "not_signed_in": return "You're signed out. Sign in again to use the cloud."
         default: break
@@ -183,6 +206,14 @@ struct CodeCloudClient {
         let r = try await raw(path)
         guard (200...299).contains(r.status) else { throw CodeCloudError.from(status: r.status, data: r.data) }
         guard let decoded = try? JSONDecoder().decode(CodeCloud.BranchesResponse.self, from: r.data) else { throw CodeError.unreadable }
+        return decoded
+    }
+
+    func chooseRepo(sessionId: String, repo: String) async throws -> CodeCloud.RepoChosen {
+        guard let r = CodeCloud.normalizeRepo(repo) else { throw CodeCloudError(code: "bad_repo", text: "Use a GitHub repository as owner/repo.") }
+        let r2 = try await raw(CodeCloud.chooseRepoPath(sessionId: sessionId), method: "POST", body: ["repo": r])
+        guard (200...299).contains(r2.status) else { throw CodeCloudError.from(status: r2.status, data: r2.data) }
+        guard let decoded = try? JSONDecoder().decode(CodeCloud.RepoChosen.self, from: r2.data) else { throw CodeError.unreadable }
         return decoded
     }
 

@@ -7,8 +7,21 @@
  * request settles; the usage page summarizes them.
  */
 
-/** "web": an account's free web calls for one day (own machine; no cSats), kept for ops, not listed as requests. */
+import type { SpendOrigin } from "../common/spend-origin.js";
+
+/** "web": an account's free web calls for one day (own machine; no cSats), or one paid web call (webTool, for the Activity list); kept apart, not listed as requests. */
 export type UsageKind = "inference" | "job" | "reservation" | "web";
+
+/** Where a call ran, as its buyer sees it (src/swarm/served-by.ts): never an agent id, account or address. */
+export interface UsageWhere {
+  /** `lin-•••3f2a`, or "your machine (Mac)". */
+  label: string;
+  own: boolean;
+  /** "Datacenter GPU (gpu.dc40)". */
+  hardware?: string;
+  region?: string;
+  city?: string;
+}
 export type UsagePlacement = "network" | "mine" | "reserved";
 
 export interface UsageRecord {
@@ -37,6 +50,17 @@ export interface UsageRecord {
   routing?: string;
   /** kind "web": the day's free web searches and page reads (src/swarm/coordinator/routes/web-tools.ts). */
   webFree?: { searches: number; reads: number };
+  /** What spent it (src/common/spend-origin.ts): the buyer's chat, session, Bit or key. Only ever shown to this account. */
+  origin?: SpendOrigin;
+  /** How the call was priced: by tokens, the class power floor, or per second (job-pricing.ts). */
+  basis?: "tokens" | "power_floor" | "per_second";
+  /** Prompt tokens the host read from its cache (cloud models that report them). */
+  cachedPromptTokens?: number;
+  /** Where it ran (masked), when known at settle. */
+  where?: UsageWhere;
+  /** kind "web" (paid): which tool, and the ledger row it was charged with (credit_transactions.tx_id). */
+  webTool?: "web_search" | "read_page";
+  ledgerTxId?: string;
 }
 
 export interface UsageSlice {

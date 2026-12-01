@@ -10,6 +10,7 @@
 import type { ServedBy } from "../swarm/served-by.js";
 import type { RoutingHints } from "./job-descriptor.js";
 import type { Complexity } from "./job-complexity.js";
+import type { SpendOrigin } from "../common/spend-origin.js";
 
 export interface ToolCall {
   function: { name: string; arguments: Record<string, unknown> };
@@ -60,6 +61,8 @@ export interface ChatRequest {
    * network call can go to the host that holds its prompt prefix. Never derived from the content.
    */
   cacheKey?: string;
+  /** What spent it (src/common/spend-origin.ts), for the buyer's own Wallet Activity. Not the cache key. */
+  origin?: SpendOrigin;
 }
 
 /** What a backend yields: text as it is generated, the tool calls, then the end. */
