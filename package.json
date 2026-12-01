@@ -64,7 +64,7 @@
     "@fastify/cors": "^11.2.0",
     "@fastify/helmet": "^13.2.0",
     "@fastify/rate-limit": "^11.2.1",
-    "@fastify/websocket": "^11.2.0",
+    "@fastify/websocket": "^11.3.8",
     "@noble/curves": "2.0.1",
     "@scure/base": "^2.0.0",
     "@sentry/node": "^10.78.0",
