@@ -72,6 +72,9 @@ export function registerBotsPage(app: FastifyInstance): void {
       .bot-head .who { flex:1; min-width:0; }
       .bot-head .line1 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       .bot-head h2 { font-size:16px; margin:0; }
+      .bot-head .name-btn { all:unset; cursor:pointer; border-radius:4px; }
+      .bot-head .name-btn:hover { text-decoration:underline; text-decoration-color:var(--text-muted); }
+      .bot-head .name-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
       .bot-head .role { color:var(--muted); font-weight:500; }
       .bot-head .meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--muted); margin-top:4px; }
       .bot-head .meta .m { display:inline-flex; align-items:center; gap:4px; min-width:0; }
@@ -554,7 +557,8 @@ const BOTS_PAGE_JS = String.raw`
       document.title = "EdgeCoder | " + b.name;
       setPageTitle(b.name, [b.role, isCloud ? "Cloud" : m.machineName].filter(Boolean).join(" \u00B7 "));
       document.getElementById("bpAva").innerHTML = botAvatarHtml(b, online() || cloudMessages(), "lg");
-      document.getElementById("bpName").innerHTML = escapeHtml(b.name) + (b.role ? '<span class="role"> · ' + escapeHtml(b.role) + "</span>" : "");
+      // The name opens its details and settings (the panel), like a chat's title.
+      document.getElementById("bpName").innerHTML = '<button type="button" class="name-btn" data-open-details title="Details and settings">' + escapeHtml(b.name) + (b.role ? '<span class="role"> · ' + escapeHtml(b.role) + "</span>" : "") + "</button>";
       var chipEl = document.getElementById("bpChip");
       chipEl.textContent = online() || isCloud ? chip.text : awayChip();
       chipEl.className = "chip " + (online() || isCloud ? "tone-" + chip.tone : "");
@@ -919,6 +923,7 @@ const BOTS_PAGE_JS = String.raw`
       function setPanel(v) { panel.hidden = !v; panelBtn.setAttribute("aria-pressed", v ? "true" : "false"); panelBtn.setAttribute("aria-label", v ? "Hide details" : "Show details"); }
       setPanel(open);
       panelBtn.addEventListener("click", function() { var v = panel.hidden; setPanel(v); try { localStorage.setItem("edgecoder-bot-panel", v ? "open" : "closed"); } catch {} });
+      document.getElementById("bpName").addEventListener("click", function(e) { if (e.target && e.target.closest && e.target.closest("[data-open-details]")) panelBtn.click(); });
       document.addEventListener("keydown", function(e) { if (e.key === "Escape" && !panel.hidden && window.innerWidth < 1100 && !document.getElementById("bpEditDialog").open) setPanel(false); });
       var tc = document.getElementById("tabChat"), tr = document.getElementById("tabRuns");
       tc.addEventListener("click", function() { selectTab("chat"); });
