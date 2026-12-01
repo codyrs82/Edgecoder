@@ -110,16 +110,92 @@ struct WalletSpend: Decodable, Equatable {
     let categories: [Category]?
 }
 
-/// GET /portal/api/plans, only what the Wallet needs (the plan's period).
+/// GET /portal/api/plans, only what the Wallet needs: the plan, its dates and this month's allowance
+/// (src/portal/plans/service.ts view). Every field beyond the tier is optional for older portals.
 struct WalletPlanState: Decodable, Equatable {
+    struct Change: Decodable, Equatable {
+        let tier: String
+        let cycle: String?
+    }
+    struct Next: Decodable, Equatable {
+        let tier: String
+        let startMs: Double?
+    }
     struct Current: Decodable, Equatable {
         let tier: String
         let label: String?
         let cycle: String?
         let termEndMs: Double?
+        var inGrace: Bool? = nil
+        var graceEndsMs: Double? = nil
+        var autoRenew: Bool? = nil
+        var pendingChange: Change? = nil
+        var next: Next? = nil
+    }
+    /// Plan cSats left (last month's rollover included), this month's allowance and when the month ends.
+    struct Allowance: Decodable, Equatable {
+        let planCSats: Double?
+        var monthCSats: Double? = nil
+        var monthEndMs: Double? = nil
     }
     let enabled: Bool?
     let current: Current?
+    var allowance: Allowance? = nil
+}
+
+/// The Wallet's Plan card in words (the desktop's planCard in desktop/src/lib/wallet-activity.ts).
+struct WalletPlanCard: Equatable {
+    struct Month: Equatable {
+        let usedCSats: Double
+        let leftCSats: Double
+        let monthCSats: Double
+        /// 0...1
+        let usedShare: Double
+        let resetsOn: String?
+    }
+    let title: String
+    /// "Renews on 2026-12-31", "Ends on …", "Ended; renew by …"; nil on Free.
+    let dateLine: String?
+    let autoRenew: Bool?
+    let changeLine: String?
+    let month: Month?
+
+    static func day(_ ms: Double) -> String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date(timeIntervalSince1970: ms / 1000))
+    }
+
+    private static func tierWord(_ t: String) -> String { t.prefix(1).uppercased() + t.dropFirst() }
+
+    /// nil when plans are off or the portal has none.
+    static func make(_ plan: WalletPlanState?) -> WalletPlanCard? {
+        guard let plan, plan.enabled != false, let c = plan.current else { return nil }
+        let name = c.label ?? tierWord(c.tier)
+        let paid = c.tier != "free" && c.termEndMs != nil
+        let title = paid && c.cycle != nil ? "\(name) · \(c.cycle == "annual" ? "annual" : "monthly")" : name
+        var dateLine: String?
+        if paid, let end = c.termEndMs {
+            if c.inGrace == true { dateLine = c.graceEndsMs.map { "Ended; renew by \(day($0))" } ?? "Ended" }
+            else if let n = c.next, let start = n.startMs { dateLine = "Renewed; next term from \(day(start))" }
+            else if c.autoRenew == true && c.pendingChange == nil { dateLine = "Renews on \(day(end))" }
+            else { dateLine = "Ends on \(day(end))" }
+        }
+        var changeLine: String?
+        if paid, let pc = c.pendingChange {
+            changeLine = "Changes to \(tierWord(pc.tier))\(pc.tier != "free" ? " (\(pc.cycle ?? "monthly"))" : "") at the renewal"
+        }
+        var month: Month?
+        if paid, let a = plan.allowance, let m = a.monthCSats, m > 0, let left = a.planCSats {
+            // Spends take the oldest plan cSats first: last month's rollover goes before this month's allowance.
+            let l = max(0, min(left, m))
+            month = Month(usedCSats: m - l, leftCSats: l, monthCSats: m, usedShare: (m - l) / m, resetsOn: a.monthEndMs.map(day))
+        }
+        return WalletPlanCard(title: title, dateLine: dateLine, autoRenew: paid ? (c.autoRenew ?? false) : nil, changeLine: changeLine, month: month)
+    }
 }
 
 /// A group of Activity items spent by one chat, session, Bit or key.
@@ -260,7 +336,8 @@ enum WalletActivity {
     /// The Usage card's default period: the plan's current period (a month back from its term end) when
     /// the account has a plan, else this calendar month.
     static func periodStart(plan: WalletPlanState?, now: Date = Date(), calendar: Calendar = .current) -> Date {
-        if let c = plan?.current, c.tier != "free", let end = c.termEndMs {
+        // The plan's month (an annual term's too) when the portal states it, else the term's last month.
+        if let c = plan?.current, c.tier != "free", let end = plan?.allowance?.monthEndMs ?? c.termEndMs {
             let endDate = Date(timeIntervalSince1970: end / 1000)
             if let start = calendar.date(byAdding: .month, value: -1, to: endDate), start <= now { return start }
         }

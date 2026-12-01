@@ -4,7 +4,7 @@ Status: design approved by the owner on 2026-11-30 (prices, prepaid model, Zcash
 version). Built: step 1 (ledger buckets and expiry, admin plan grants; "Plan cSats and bought cSats"
 in docs/economy-math.md, `src/db/plan-ledger.ts`) and step 2 (Lightning plans on the web, renewal,
 auto-renew, the perks that already had settings; "Built: step 2" below) and step 3 (queue priority;
-"Built: step 3" below), behind `PLANS_ENABLED`.
+"Built: step 3" below) and step 5 (app plan views; "Built: step 5" below), behind `PLANS_ENABLED`.
 
 ## Summary
 
@@ -149,7 +149,7 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
 3. Perks: workspace hours, concurrency, caps, Bits; queue priority. **Built** (the first four came
    with step 2; queue priority: "Built: step 3" below).
 4. Zcash plans and top-ups.
-5. Desktop and iPhone plan views.
+5. Desktop and iPhone plan views. **Built** ("Built: step 5" below).
 
 ## Built: step 2
 
@@ -211,6 +211,18 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
   first) and never pre-empts a running call. A call held for a host (prompt-cache affinity, 2.5 s;
   locality; best fit) is still claimed by that host first, before any higher-ranked call. The rank
   lives in the coordinator's memory only: a call re-queued after a restart is standard.
+
+## Built: step 5
+
+- **API.** `GET /portal/api/plans` also returns `allowance.monthCSats` (this month's granted allowance,
+  upgrades included) and `allowance.monthEndMs`. Spends take the oldest plan cSats first, so used this month =
+  `monthCSats - min(planCSats, monthCSats)` (0 while last month's rollover lasts).
+- **Desktop** (Settings > Wallet, `PlanUsage.svelte`): the Plan card shows the tier and cycle, the renewal or end
+  date, auto-renew, a pending change, this month's allowance used and left, and what the plan cSats left cover.
+  "Change plan on the web" opens the Plans page; the desktop doesn't buy. Usage's "This plan period" follows the
+  plan's month (annual terms too).
+- **iPhone/iPad** (Wallet): the same card. Plans aren't sold in the app; the link to the web Plans page shows
+  only where `PlansWebLink` allows it (docs/ios-app-store-release.md: TestFlight and Debug by default).
 
 ## Open questions
 

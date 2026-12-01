@@ -34,6 +34,9 @@ targets:
         # (Guideline 3.1.5(i) also limits wallet functions to organization developer accounts). Hosts see
         # earnings and withdraw in the desktop app or on the web.
         EDGECODER_HOST_EARNINGS_IN_APP: NO
+        # The Wallet's link to the web Plans page (Core/PurchasePolicy.swift PlansWebLink): beta | off |
+        # link-out-us | on. `beta` shows it in Debug and TestFlight installs only; the app never sells plans.
+        EDGECODER_PLANS_WEB_LINK: beta
       configs:
         Debug:
           CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
@@ -48,6 +51,7 @@ targets:
         CFBundleIconName: AppIcon
         EdgeCoderPurchaseMode: $(EDGECODER_PURCHASE_MODE)
         EdgeCoderHostEarningsInApp: $(EDGECODER_HOST_EARNINGS_IN_APP)
+        EdgeCoderPlansWebLink: $(EDGECODER_PLANS_WEB_LINK)
         # The keychain group shared with the share extension (ShareHandoff.swift ShareSession).
         EdgeCoderKeychainGroup: $(AppIdentifierPrefix)io.edgecoder.shared
         NSBluetoothAlwaysUsageDescription: EdgeCoder uses Bluetooth to share your device's AI compute with nearby machines when internet is unavailable, enabling local AI task execution without a coordinator.

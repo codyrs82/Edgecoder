@@ -305,4 +305,51 @@ final class PortalAPIParsingTests: XCTestCase {
         let spend = try JSONDecoder().decode(WalletSpend.self, from: Data(#"{"sinceMs":1,"untilMs":2,"totalCSats":10,"categories":[{"key":"gpu","cSats":7,"pct":70,"count":3},{"key":"workspace","cSats":3,"pct":30,"count":1}]}"#.utf8))
         XCTAssertEqual(spend.categories?.map { WalletActivity.categoryLabel($0.key) }, ["GPU", "Cloud workspace time"])
     }
+
+    // docs/plans-design.md step 5: the Wallet's Plan card (the portal's GET /portal/api/plans).
+    func testPlanCardFromPlansAPI() throws {
+        let json = #"{"enabled":true,"btcUsd":59368,"current":{"tier":"pro","label":"Pro","cycle":"monthly","termEndMs":1798675200000,"inGrace":false,"graceEndsMs":null,"next":null,"autoRenew":true,"pendingChange":null,"perks":{}},"allowance":{"planCSats":30000,"boughtCSats":5,"nextPlanExpiry":null,"monthCSats":35000,"monthEndMs":1798675200000},"notice":null,"pending":[]}"#
+        let plan = try JSONDecoder().decode(WalletPlanState.self, from: Data(json.utf8))
+        let card = try XCTUnwrap(WalletPlanCard.make(plan))
+        XCTAssertEqual(card.title, "Pro · monthly")
+        XCTAssertEqual(card.dateLine, "Renews on 2026-12-31")
+        XCTAssertEqual(card.autoRenew, true)
+        XCTAssertEqual(card.month, .init(usedCSats: 5_000, leftCSats: 30_000, monthCSats: 35_000, usedShare: 5_000.0 / 35_000, resetsOn: "2026-12-31"))
+        // The Usage period follows the plan's month when the portal states it.
+        XCTAssertEqual(WalletActivity.periodStart(plan: plan, now: Date(timeIntervalSince1970: 1_797_000_000)).timeIntervalSince1970,
+                       Calendar.current.date(byAdding: .month, value: -1, to: Date(timeIntervalSince1970: 1_798_675_200))!.timeIntervalSince1970)
+    }
+
+    func testPlanCardStates() throws {
+        func card(_ current: String, allowance: String = "null") throws -> WalletPlanCard? {
+            WalletPlanCard.make(try JSONDecoder().decode(WalletPlanState.self, from: Data(#"{"enabled":true,"current":\#(current),"allowance":\#(allowance)}"#.utf8)))
+        }
+        // Rollover is spent first, so this month's allowance is untouched while it lasts.
+        let rollover = try card(#"{"tier":"max","cycle":"annual","termEndMs":1801353600000,"autoRenew":false}"#, allowance: #"{"planCSats":50000,"monthCSats":35000}"#)
+        XCTAssertEqual(rollover?.title, "Max · annual")
+        XCTAssertEqual(rollover?.dateLine, "Ends on 2027-01-31")
+        XCTAssertEqual(rollover?.month?.usedCSats, 0)
+        XCTAssertEqual(rollover?.month?.leftCSats, 35_000)
+        let grace = try card(#"{"tier":"pro","cycle":"monthly","termEndMs":1798675200000,"inGrace":true,"graceEndsMs":1798934400000}"#)
+        XCTAssertEqual(grace?.dateLine, "Ended; renew by 2027-01-03")
+        let change = try card(#"{"tier":"pro","cycle":"monthly","termEndMs":1798675200000,"autoRenew":true,"pendingChange":{"tier":"free","cycle":"monthly"}}"#)
+        XCTAssertEqual(change?.dateLine, "Ends on 2026-12-31")
+        XCTAssertEqual(change?.changeLine, "Changes to Free at the renewal")
+        let free = try card(#"{"tier":"free","label":"Free","cycle":null,"termEndMs":null}"#, allowance: #"{"planCSats":0}"#)
+        XCTAssertEqual(free, WalletPlanCard(title: "Free", dateLine: nil, autoRenew: nil, changeLine: nil, month: nil))
+        // Plans off, or an older portal without the API: no card.
+        XCTAssertNil(WalletPlanCard.make(try JSONDecoder().decode(WalletPlanState.self, from: Data(#"{"enabled":false,"current":{"tier":"free"}}"#.utf8))))
+        XCTAssertNil(WalletPlanCard.make(nil))
+    }
+
+    /// The app never sells plans; the web link is hidden on App Store installs unless a build allows it.
+    func testPlansWebLinkIsHiddenOnAppStoreByDefault() {
+        XCTAssertEqual(PlansWebLink(rawValue: "") ?? .beta, .beta)
+        XCTAssertFalse(PlansWebLink.allowed(.beta, isBeta: false, storefrontCountry: "USA"))
+        XCTAssertTrue(PlansWebLink.allowed(.beta, isBeta: true, storefrontCountry: nil))
+        XCTAssertFalse(PlansWebLink.allowed(.off, isBeta: true, storefrontCountry: "USA"))
+        XCTAssertTrue(PlansWebLink.allowed(.linkOutUS, isBeta: false, storefrontCountry: "USA"))
+        XCTAssertFalse(PlansWebLink.allowed(.linkOutUS, isBeta: false, storefrontCountry: "GBR"))
+        XCTAssertTrue(PlansWebLink.allowed(.on, isBeta: false, storefrontCountry: nil))
+    }
 }

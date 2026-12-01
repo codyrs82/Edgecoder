@@ -206,3 +206,94 @@ export function chatSpendFields(title: string | null | undefined, e2eOn: boolean
   const t = (title ?? "").trim();
   return t && t !== "New chat" ? { chatTitle: t.slice(0, 80) } : {};
 }
+
+/** The Plan card (Settings > Wallet): the plan, its dates and this month's allowance in words. */
+export interface PlanCardView {
+  title: string;
+  /** "Renews on 2026-12-31", "Ends on …", "Ended; renew by …"; null on Free. */
+  dateLine: string | null;
+  autoRenew: boolean | null;
+  /** This month's allowance: used and left (cSats), and the share used (0..1); null without one. */
+  allowance: { usedCSats: number; leftCSats: number; monthCSats: number; usedShare: number; resetsOn: string | null } | null;
+  changeLine: string | null;
+}
+
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const tierWord = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+export function planCard(p: {
+  tier: string | null; label?: string; cycle: string | null; termEndMs: number | null; inGrace: boolean; graceEndsMs: number | null;
+  autoRenew: boolean; pendingChange: { tier: string; cycle: string } | null; next: { tier: string; startMs: number } | null;
+  allowance: { planCSats: number | null; monthCSats: number | null; monthEndMs: number | null } | null;
+}): PlanCardView {
+  const tier = p.tier ?? "free";
+  const name = p.label ?? tierWord(tier);
+  const paid = tier !== "free" && p.termEndMs !== null;
+  const title = paid && p.cycle ? `${name} · ${p.cycle === "annual" ? "annual" : "monthly"}` : name;
+  let dateLine: string | null = null;
+  if (paid) {
+    const end = p.termEndMs!;
+    if (p.inGrace) dateLine = p.graceEndsMs ? `Ended; renew by ${isoDay(p.graceEndsMs)}` : "Ended";
+    else if (p.next) dateLine = `Renewed; next term from ${isoDay(p.next.startMs)}`;
+    else if (p.autoRenew && !p.pendingChange) dateLine = `Renews on ${isoDay(end)}`;
+    else dateLine = `Ends on ${isoDay(end)}`;
+  }
+  const pc = p.pendingChange;
+  const changeLine = paid && pc ? `Changes to ${tierWord(pc.tier)}${pc.tier !== "free" ? ` (${pc.cycle})` : ""} at the renewal` : null;
+  let allowance: PlanCardView["allowance"] = null;
+  const a = p.allowance;
+  if (paid && a && typeof a.monthCSats === "number" && a.monthCSats > 0 && typeof a.planCSats === "number") {
+    // Spends take the oldest plan cSats first: last month's rollover goes before this month's allowance.
+    const leftCSats = Math.max(0, Math.min(a.planCSats, a.monthCSats));
+    const usedCSats = a.monthCSats - leftCSats;
+    allowance = { usedCSats, leftCSats, monthCSats: a.monthCSats, usedShare: usedCSats / a.monthCSats, resetsOn: a.monthEndMs ? isoDay(a.monthEndMs) : null };
+  }
+  return { title, dateLine, autoRenew: paid ? p.autoRenew : null, allowance, changeLine };
+}
+
+/** The account's plan from GET /portal/api/plans (src/portal/plans/service.ts view); buying is on the web. */
+export interface PlanStateView {
+  enabled: boolean;
+  tier: string | null;
+  label?: string;
+  cycle: "monthly" | "annual" | null;
+  termEndMs: number | null;
+  inGrace: boolean;
+  graceEndsMs: number | null;
+  autoRenew: boolean;
+  /** A downgrade or change of cycle taking effect at the renewal. */
+  pendingChange: { tier: string; cycle: string } | null;
+  /** A renewal already paid. */
+  next: { tier: string; cycle: string; startMs: number } | null;
+  notice: string | null;
+  /** Plan cSats left (rollover included), this month's allowance and when the month ends. */
+  allowance: { planCSats: number | null; monthCSats: number | null; monthEndMs: number | null } | null;
+}
+
+/** The fields the apps show from the Plans API answer (tolerant of older portals). */
+export function parsePlanState(raw: unknown): PlanStateView | null {
+  const j = (raw ?? {}) as { enabled?: unknown; current?: Record<string, unknown>; notice?: unknown; allowance?: Record<string, unknown> | null };
+  const c = j.current;
+  if (!c || typeof c !== "object") return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  const pc = c.pendingChange as { tier?: unknown; cycle?: unknown } | null | undefined;
+  const nx = c.next as { tier?: unknown; cycle?: unknown; startMs?: unknown } | null | undefined;
+  const cycle = str(c.cycle);
+  const label = str(c.label);
+  const a = j.allowance;
+  return {
+    enabled: j.enabled !== false,
+    tier: str(c.tier),
+    ...(label ? { label } : {}),
+    cycle: cycle === "monthly" || cycle === "annual" ? cycle : null,
+    termEndMs: num(c.termEndMs),
+    inGrace: c.inGrace === true,
+    graceEndsMs: num(c.graceEndsMs),
+    autoRenew: c.autoRenew === true,
+    pendingChange: pc && str(pc.tier) && str(pc.cycle) ? { tier: str(pc.tier)!, cycle: str(pc.cycle)! } : null,
+    next: nx && str(nx.tier) && num(nx.startMs) !== null ? { tier: str(nx.tier)!, cycle: str(nx.cycle) ?? "", startMs: num(nx.startMs)! } : null,
+    notice: str(j.notice),
+    allowance: a && typeof a === "object" ? { planCSats: num(a.planCSats), monthCSats: num(a.monthCSats), monthEndMs: num(a.monthEndMs) } : null,
+  };
+}

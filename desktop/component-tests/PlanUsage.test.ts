@@ -189,3 +189,24 @@ describe("Wallet: host tax info status", () => {
     expect(screen.queryByTestId("tax-info-status")).toBeNull();
   });
 });
+
+describe("Wallet: the account's plan (docs/plans-design.md step 5)", () => {
+  it("shows the tier, cycle, renewal date, auto-renew and this month's allowance, and opens the web Plans page", async () => {
+    const shell = await import("@tauri-apps/plugin-shell");
+    api.getWalletOverview.mockResolvedValue({ ...overview(null), planCSats: 30_000, boughtCSats: 100 });
+    api.getPayoutDestination.mockResolvedValue(dest(false));
+    api.getPlanState.mockResolvedValueOnce({
+      enabled: true, tier: "pro", label: "Pro", cycle: "monthly", termEndMs: Date.UTC(2026, 11, 31), inGrace: false, graceEndsMs: null,
+      autoRenew: true, pendingChange: null, next: null, notice: null,
+      allowance: { planCSats: 30_000, monthCSats: 35_000, monthEndMs: Date.UTC(2026, 11, 31) },
+    } as never);
+    render(PlanUsage);
+    const card = await screen.findByTestId("wallet-plan-budget");
+    expect(within(card).getByRole("heading").textContent).toBe("Plan: Pro · monthly");
+    expect(within(card).getByTestId("wallet-plan-dates").textContent).toBe("Renews on 2026-12-31 · Auto-renew on");
+    expect(within(card).getByTestId("wallet-plan-allowance").textContent).toMatch(/Used 5,000 · left 30,000 of 35,000 cSats this month/);
+    expect(within(card).getByRole("meter", { name: "Allowance used this month" }).getAttribute("aria-valuenow")).toBe("5000");
+    await fireEvent.click(within(card).getByRole("button", { name: /Change plan on the web/ }));
+    expect(shell.open).toHaveBeenCalledWith("/portal/settings/plans");
+  });
+});
