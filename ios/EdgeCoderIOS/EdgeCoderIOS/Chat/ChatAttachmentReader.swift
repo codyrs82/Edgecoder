@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import PDFKit
 import UIKit
 import UniformTypeIdentifiers
@@ -27,8 +28,7 @@ enum ChatAttachmentReader {
         case .pdf:
             return pdf(url: url, name: fileName, size: size)
         case .image:
-            guard let data = try? Data(contentsOf: url) else { return .failure(Failure(message: "\(fileName) couldn't be read.")) }
-            return await image(data: data, name: fileName)
+            return image(url: url, name: fileName, size: size)
         case .archive, .document:
             return .success(ChatAttachment(name: fileName, kind: kind, size: size, text: nil, detail: "Can't be read in chat; the model gets its name"))
         }
@@ -107,15 +107,40 @@ enum ChatAttachmentReader {
 
     /// An image: the text in it (Vision), sent as text; no chat model reads the picture itself.
     static func image(data: Data, name: String) async -> Result<ChatAttachment, Failure> {
-        guard let ui = UIImage(data: data), let cg = ui.cgImage else {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else {
             return .failure(Failure(message: "\(name) couldn't be opened as an image."))
         }
-        if let raw = recognizeText(cg, orientation: CGImagePropertyOrientation(ui.imageOrientation)), !raw.isEmpty {
+        return image(source: src, name: name, size: data.count)
+    }
+
+    /// An image file, decoded straight from disk at a bounded size (the share extension has little
+    /// memory: a 48 MP photo decoded whole is ~190 MB).
+    static func image(url: URL, name: String, size: Int) -> Result<ChatAttachment, Failure> {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return .failure(Failure(message: "\(name) couldn't be opened as an image."))
+        }
+        return image(source: src, name: name, size: size)
+    }
+
+    /// The longest side an image is read at: enough for Vision to read a phone screenshot or a page.
+    static let imageReadMaxPixels = 3000
+
+    private static func image(source: CGImageSource, name: String, size: Int) -> Result<ChatAttachment, Failure> {
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: imageReadMaxPixels,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else {
+            return .failure(Failure(message: "\(name) couldn't be opened as an image."))
+        }
+        if let raw = recognizeText(cg), !raw.isEmpty {
             let (text, clipped) = ChatAttachmentFormat.clip(raw)
-            return .success(ChatAttachment(name: name, kind: .image, size: data.count, text: text,
+            return .success(ChatAttachment(name: name, kind: .image, size: size, text: text,
                                            detail: clipped ? "Text in the image (first part)" : "Text in the image"))
         }
-        return .success(ChatAttachment(name: name, kind: .image, size: data.count, text: nil,
+        return .success(ChatAttachment(name: name, kind: .image, size: size, text: nil,
                                        detail: "The model can't see images; it gets the name"))
     }
 
@@ -136,21 +161,5 @@ enum ChatAttachmentReader {
               let data = try? Data(contentsOf: url), !data.contains(0),
               String(data: data, encoding: .utf8) != nil else { return nil }
         return .text
-    }
-}
-
-extension CGImagePropertyOrientation {
-    init(_ o: UIImage.Orientation) {
-        switch o {
-        case .up: self = .up
-        case .down: self = .down
-        case .left: self = .left
-        case .right: self = .right
-        case .upMirrored: self = .upMirrored
-        case .downMirrored: self = .downMirrored
-        case .leftMirrored: self = .leftMirrored
-        case .rightMirrored: self = .rightMirrored
-        @unknown default: self = .up
-        }
     }
 }

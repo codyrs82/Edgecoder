@@ -16,6 +16,7 @@
 		0397B8513B3338CA33349848 /* NetworkBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6AF428A5BAF919E6D2B895D /* NetworkBadge.swift */; };
 		04A5EE28FF50243C06985236 /* ConversationSyncLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8770726724E7FE34A6D9076D /* ConversationSyncLogic.swift */; };
 		0643A36B95A8598DC4E919F9 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0CE2074D38918B8392965A /* Theme.swift */; };
+		086879518DF64EDD5C67E591 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 617BD54C4B03438812E960F9 /* ShareInbox.swift */; };
 		0A5A9EE61E4F6CEB93208A5A /* EdgeCoderShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9F81AE7F08F622B16C06891E /* EdgeCoderShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0C27EBFD8E3D2F6688028516 /* ConversationSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19B2FB61BE0D7E3386F6D9F /* ConversationSync.swift */; };
 		0EF1E3CE7517360A0AFB8E33 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD280B14C422C854EB8D18DF /* AppDelegate.swift */; };
@@ -96,10 +97,12 @@
 		8654DC9A4B0E363B6265D48D /* RealLlamaContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0676973CD654A6BD253A66 /* RealLlamaContext.swift */; };
 		889AD48EB263108F3A295E55 /* ShareHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64499A96BCDFC6DA770B1CAE /* ShareHandoffTests.swift */; };
 		89088AFA12BF751F0F4B4831 /* LocalModelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2733B6A0674685579153C996 /* LocalModelManager.swift */; };
+		893B5DB22EA7A6A55FD764B0 /* ChatAttachmentReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B8ACEF0647BFEE07CA06A58 /* ChatAttachmentReader.swift */; };
 		8C041FCB83758B522D4D65E5 /* CodeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 830230E4C86E2CA1EB794754 /* CodeModels.swift */; };
 		8D5E31F9D98473054447741F /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D29E66F7BB2B2DD53363564C /* RootTabView.swift */; };
 		8D8098D3E53EC8C3CEB19E63 /* IDEView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 273E1728A975361EDA5901F1 /* IDEView.swift */; };
 		920D8DFC385D9F22CB53742D /* MachinesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12367B62AC1DC0A50FD34CD0 /* MachinesModels.swift */; };
+		9359218C3EDB08A9D937D8B8 /* ChatAttachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92F780800B7F23A6922F625 /* ChatAttachments.swift */; };
 		943B1DE375716BAF91C6FAB4 /* MachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E18B53BBBCE7A0692B0E4A6 /* MachinesView.swift */; };
 		95B93613856251FD87F0EB4B /* CodeDrawerSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C6966DD6A8330827FF125CD /* CodeDrawerSource.swift */; };
 		97BC8F55EB908435C2E283CB /* BluetoothTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB3AD26514C723A4A5787814 /* BluetoothTransport.swift */; };
@@ -718,6 +721,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				893B5DB22EA7A6A55FD764B0 /* ChatAttachmentReader.swift in Sources */,
+				9359218C3EDB08A9D937D8B8 /* ChatAttachments.swift in Sources */,
 				0F886CA0EA7F76FE20163C5F /* ShareHandoff.swift in Sources */,
 				B04959D068924A2B91B31830 /* ShareView.swift in Sources */,
 				7661FC77DF0045CA951B0E1E /* ShareViewController.swift in Sources */,
@@ -789,6 +794,7 @@
 				F09719A20AF9E871E5CCA8E3 /* ServedFormatterTests.swift in Sources */,
 				618E9A0F7C60B2615054D353 /* ShareHandoff.swift in Sources */,
 				889AD48EB263108F3A295E55 /* ShareHandoffTests.swift in Sources */,
+				086879518DF64EDD5C67E591 /* ShareInbox.swift in Sources */,
 				392F07B757E2AC1834751332 /* SideDrawer.swift in Sources */,
 				65A05CA7B75A0AAF93848F32 /* SideDrawerTests.swift in Sources */,
 				A8B5C783AF5198DB3FB1B91C /* SleekUI.swift in Sources */,
@@ -1008,7 +1014,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 56;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -1114,7 +1120,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 56;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

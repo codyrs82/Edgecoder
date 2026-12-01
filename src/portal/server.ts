@@ -34,7 +34,7 @@ import { registerNetworkAdminRoutes } from "./routes/network-admin.js"; import {
 import { registerAdminUserRoutes } from "./routes/admin-users.js";
 import { fetchAccountBalances, startUnverifiedPurge } from "./account-admin.js";
 import { registerWalletApiRoutes } from "./routes/wallet-api.js";
-import { registerConversationRoutes } from "./routes/conversations.js";
+import { registerConversationRoutes } from "./routes/conversations.js"; import { registerShareInboxRoutes } from "./routes/share-inbox.js";
 import { registerLegalRoutes } from "./routes/legal.js";
 import { registerEscalationRoutes } from "./routes/escalations.js"; import { registerOnboardingRoutes } from "./routes/onboarding.js";
 // Kept for existing importers (tests/portal/download-page.test.ts).
@@ -859,7 +859,7 @@ const coordinatorOpsRouteDeps = { autoRequestHost, coordinatorAdminUrls: (() => 
 export type CoordinatorOpsRoutesDeps = typeof coordinatorOpsRouteDeps; registerCoordinatorOpsRoutes(app, coordinatorOpsRouteDeps);
 
 // Chat API — conversations CRUD + streaming chat
-registerConversationRoutes(app, { store, getCurrentUser });
+registerConversationRoutes(app, { store, getCurrentUser }); registerShareInboxRoutes(app, { store, getCurrentUser }); // iOS share sheet inbox (share-inbox.ts)
 registerLegalRoutes(app, { store, getCurrentUser });
 
 // #39: a chat goes to a coordinator that reports capacity for it (src/portal/chat-capacity.ts):

@@ -89,6 +89,8 @@ struct RootTabView: View {
             }
         }
         .task(id: sessionStore.user?.userId) {
+            // Files shared from other apps wait on the portal for the signed-in account.
+            shareInbox.setSignedIn(sessionStore.user != nil)
             // Chat sync follows who is signed in: started for the account, stopped signed out.
             if let userId = sessionStore.user?.userId {
                 await conversationSync.start(userId: userId)

@@ -1,117 +1,96 @@
 import Foundation
+import Security
 
 /// Sharing a file to EdgeCoder from another app (the "EdgeCoder" share extension, EdgeCoderShare/).
 ///
-/// The extension does no network work and holds no sign-in: it lists your recent chats from a
-/// snapshot the app keeps in the App Group container (`recent-chats.json`, written whenever the chat
-/// list changes), copies the shared files into `ShareInbox/<id>/` with a `manifest.json` (the chosen
-/// chat or a new one, and your note), and asks iOS to open the app. The app (also on its next
-/// foreground, if it wasn't opened) takes the oldest waiting share, opens that chat and puts the
-/// files on its composer ready to send: you review and tap send.
+/// No App Group: the extension and the app share only a keychain group
+/// (`<team>.io.edgecoder.shared`, both targets' entitlements). The app keeps the signed-in account's
+/// portal session there (`ShareSession`, written on sign-in and launch, removed on sign-out). With
+/// it the extension lists your recent chats from the portal (the same conversations index the
+/// drawer uses), reads the shared files on the phone with the composer's own code
+/// (ChatAttachmentReader: text, a PDF's text, the text in an image) and posts the result to the
+/// portal's share inbox (`POST /portal/api/share-inbox`, src/portal/share-inbox.ts). The app, on
+/// launch and foreground, takes the oldest item, opens that chat (or a new one) with the files as
+/// composer chips and the note in the message box, and deletes the item: you review and tap send.
 ///
 /// Compiled into the app, the extension and the unit tests.
 enum ShareHandoff {
-    static let appGroup = "group.io.edgecoder.ios"
+    /// Opening this URL makes the app look for waiting shares at once.
     static let openURL = URL(string: "edgecoder://share")!
-    static let manifestVersion = 1
-    static let maxFiles = 10
+    /// Items read from the share sheet (the extension's activation rule allows 10).
+    static let maxSharedItems = 10
     static let maxRecentChats = 30
-    /// A share nobody picked up in this long is dropped.
+    /// The portal's caps (src/portal/share-inbox.ts): items waiting per account and their lifetime.
+    static let maxInboxItems = 20
     static let maxAgeMs: Int64 = 7 * 24 * 60 * 60 * 1000
 
     // MARK: - Payloads
 
     /// One chat in the extension's list.
-    struct ChatSummary: Codable, Equatable {
+    struct ChatSummary: Codable, Equatable, Identifiable {
         let id: String
         let title: String
         let updatedAtMs: Int64
-        /// On your account (synced) rather than only on this iPhone.
-        var synced: Bool? = nil
     }
 
-    struct RecentChats: Codable, Equatable {
-        var version = 1
-        /// The account the list belongs to (nil when signed out).
-        var userId: String?
-        var chats: [ChatSummary]
-    }
-
-    struct File: Codable, Equatable {
-        /// The file's name in the share's folder (one path component).
-        let path: String
-        /// The name shown and sent (the original file name).
+    /// One file of a share: what the composer's chip holds (ChatAttachment) on the wire.
+    struct Attachment: Codable, Equatable {
         let name: String
-        var typeIdentifier: String?
+        let size: Int
+        let kind: String
+        var text: String?
+        /// The chip's short line ("Text from the PDF").
+        var note: String?
     }
 
-    struct Manifest: Codable, Equatable {
-        var version: Int
-        let id: String
-        let createdAtMs: Int64
+    /// POST /portal/api/share-inbox.
+    struct NewItem: Codable, Equatable {
         /// The chat to add the files to; nil for a new chat.
         let chatId: String?
-        /// The note typed in the share sheet (and shared text or links), put in the message box.
+        /// The note typed in the share sheet, and shared text or links.
         let note: String
-        let files: [File]
+        let attachments: [Attachment]
     }
 
-    // MARK: - Encoding
-
-    static func encode<T: Encodable>(_ value: T) throws -> Data {
-        let e = JSONEncoder()
-        e.outputFormatting = [.sortedKeys]
-        return try e.encode(value)
+    /// An item of GET /portal/api/share-inbox.
+    struct Item: Codable, Equatable {
+        let id: String
+        let createdAtMs: Int64
+        let chatId: String?
+        let note: String
+        let attachments: [Attachment]
     }
 
-    /// A manifest, or nil when it is malformed, from a newer app, or names a path outside its folder.
-    static func parseManifest(_ data: Data) -> Manifest? {
-        guard var m = try? JSONDecoder().decode(Manifest.self, from: data) else { return nil }
-        guard m.version >= 1, m.version <= manifestVersion, validId(m.id) else { return nil }
-        if let c = m.chatId, !validId(c) { return nil }
-        guard m.files.count <= maxFiles, m.files.allSatisfy({ safeComponent($0.path) }) else { return nil }
-        guard !m.files.isEmpty || !m.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        m.version = manifestVersion
-        return m
+    struct ItemList: Codable, Equatable {
+        let items: [Item]
     }
 
-    static func parseRecentChats(_ data: Data) -> RecentChats? {
-        guard let r = try? JSONDecoder().decode(RecentChats.self, from: data), r.version == 1 else { return nil }
-        return RecentChats(userId: r.userId, chats: Array(r.chats.filter { validId($0.id) }.prefix(maxRecentChats)))
+    static func attachment(_ a: ChatAttachment) -> Attachment {
+        Attachment(name: a.name, size: a.size, kind: a.kind.rawValue, text: a.text, note: a.detail)
     }
 
-    /// Chat and share ids: letters, digits, "-" and "_" (UUIDs, the portal's ids).
+    /// The composer chip for a shared file (nil for a kind this app doesn't know).
+    static func chatAttachment(_ a: Attachment) -> ChatAttachment? {
+        guard let kind = ChatAttachmentKind(rawValue: a.kind) else { return nil }
+        return ChatAttachment(name: a.name, kind: kind, size: a.size, text: a.text, detail: a.note)
+    }
+
+    /// The chats the extension lists, from GET /portal/api/conversations/index: the account's chats
+    /// (not the desktop's Code chats, nor web chats the app doesn't sync), newest first.
+    static func recentChats(indexJSON data: Data) -> [ChatSummary]? {
+        struct Head: Decodable { let conversationId: String; let title: String; let source: String?; let updatedAtMs: Int64 }
+        struct Index: Decodable { let conversations: [Head] }
+        guard let index = try? JSONDecoder().decode(Index.self, from: data) else { return nil }
+        return Array(index.conversations
+            .filter { $0.source == "chat" && validId($0.conversationId) }
+            .sorted { $0.updatedAtMs > $1.updatedAtMs }
+            .prefix(maxRecentChats)
+            .map { ChatSummary(id: $0.conversationId, title: $0.title, updatedAtMs: $0.updatedAtMs) })
+    }
+
+    /// Chat and item ids: letters, digits, "-" and "_" (UUIDs, the portal's ids).
     static func validId(_ s: String) -> Bool {
         !s.isEmpty && s.count <= 128 && s.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
-    }
-
-    /// One path component, nothing that climbs out of the share's folder.
-    static func safeComponent(_ s: String) -> Bool {
-        !s.isEmpty && s != "." && s != ".." && !s.contains("/") && !s.contains("\\") && !s.contains("\0") && s.count <= 255
-    }
-
-    /// A file name safe to write (keeps the extension), unique within `taken`.
-    static func storedName(for name: String, taken: Set<String>) -> String {
-        var base = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_").replacingOccurrences(of: "\0", with: "")
-        base = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty || base == "." || base == ".." { base = "file" }
-        if base.count > 200 { base = String(base.suffix(200)) }
-        if base.hasPrefix(".") { base = "_" + base }
-        var candidate = base
-        var n = 2
-        while taken.contains(candidate) {
-            let ns = base as NSString
-            let ext = ns.pathExtension
-            let stem = ns.deletingPathExtension
-            candidate = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
-            n += 1
-        }
-        return candidate
-    }
-
-    /// The chats the extension lists: newest first, at most `maxRecentChats`.
-    static func recentChats(_ chats: [ChatSummary], userId: String?) -> RecentChats {
-        RecentChats(userId: userId, chats: Array(chats.filter { validId($0.id) }.sorted { $0.updatedAtMs > $1.updatedAtMs }.prefix(maxRecentChats)))
     }
 
     /// The note and the shared text and links, as one message-box text.
@@ -119,9 +98,40 @@ enum ShareHandoff {
         ([note] + sharedText).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
+    /// The files that go with `note` in one chat message (ChatAttachmentFormat's 32,000-character
+    /// limit and its 5 files), in order; the rest are left out.
+    static func fitting(note: String, attachments: [ChatAttachment]) -> (sent: [ChatAttachment], left: [ChatAttachment]) {
+        var sent: [ChatAttachment] = []
+        var left: [ChatAttachment] = []
+        for a in attachments {
+            if sent.count < ChatAttachmentFormat.maxAttachments,
+               ChatAttachmentFormat.sizeError(ChatAttachmentFormat.compose(typed: note, attachments: sent + [a])) == nil {
+                sent.append(a)
+            } else {
+                left.append(a)
+            }
+        }
+        return (sent, left)
+    }
+
+    // MARK: - The portal session
+
+    /// The portal's session cookie (src/portal/portal-utils.ts cookieName: `__Host-` when secure).
+    static let sessionCookieNames = ["__Host-edgecoder_portal_session", "edgecoder_portal_session"]
+
+    /// The session token among the portal's cookies (the secure name first; expired ones skipped).
+    static func sessionToken(in cookies: [HTTPCookie], now: Date = Date()) -> String? {
+        for name in sessionCookieNames {
+            if let c = cookies.first(where: { $0.name == name && !$0.value.isEmpty && ($0.expiresDate.map { $0 > now } ?? true) }) {
+                return c.value
+            }
+        }
+        return nil
+    }
+
     // MARK: - Waking the app
 
-    /// Posted by the extension once a share is written, so an app already on screen (iPad split
+    /// Posted by the extension once a share is in the inbox, so an app already on screen (iPad split
     /// view) takes it at once; otherwise the app takes it on its next foreground.
     static let waitingNotification = "io.edgecoder.ios.share-waiting"
 
@@ -141,42 +151,125 @@ enum ShareHandoff {
             DispatchQueue.main.async { MainActor.assumeIsolated { ShareHandoff.onWaiting?() } }
         }, waitingNotification as CFString, nil, .deliverImmediately)
     }
+}
 
-    // MARK: - Container
+/// The signed-in account's portal session, in the keychain group the app and the extension share.
+struct ShareSession: Codable, Equatable {
+    /// The session token (the portal's session cookie), sent by the extension as a Bearer token.
+    let token: String
+    let userId: String
+    /// The portal it belongs to (AppConfig.portalBaseURL).
+    let portal: String
 
-    static var containerURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+    static let service = "io.edgecoder.share.session"
+    static let account = "portal"
+
+    /// `<team>.io.edgecoder.shared` (Info.plist EdgeCoderKeychainGroup, from the entitlements' group).
+    static var accessGroup: String {
+        let fromPlist = Bundle.main.object(forInfoDictionaryKey: "EdgeCoderKeychainGroup") as? String ?? ""
+        return fromPlist.hasSuffix(".io.edgecoder.shared") ? fromPlist : "63CL88WY7G.io.edgecoder.shared"
     }
 
-    static func inboxURL(in root: URL) -> URL { root.appendingPathComponent("ShareInbox", isDirectory: true) }
-    static func recentChatsURL(in root: URL) -> URL { root.appendingPathComponent("recent-chats.json") }
-
-    static func writeRecentChats(_ r: RecentChats, root: URL) {
-        guard let data = try? encode(r) else { return }
-        try? data.write(to: recentChatsURL(in: root), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    private static func query() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: accessGroup,
+        ]
     }
 
-    static func readRecentChats(root: URL) -> RecentChats? {
-        (try? Data(contentsOf: recentChatsURL(in: root))).flatMap(parseRecentChats)
+    static func load() -> ShareSession? {
+        var q = query()
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return try? JSONDecoder().decode(ShareSession.self, from: data)
     }
 
-    /// The waiting shares, oldest first; malformed or expired ones are removed.
-    static func pending(root: URL, nowMs: Int64) -> [(manifest: Manifest, folder: URL)] {
-        let fm = FileManager.default
-        let inbox = inboxURL(in: root)
-        guard let dirs = try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil) else { return [] }
-        var out: [(Manifest, URL)] = []
-        for dir in dirs {
-            guard let data = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")),
-                  let m = parseManifest(data), m.id == dir.lastPathComponent,
-                  nowMs - m.createdAtMs < maxAgeMs else {
-                // An unfinished write is left for a minute; anything else unreadable goes.
-                let created = (try? dir.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
-                if Date().timeIntervalSince(created) > 60 { try? fm.removeItem(at: dir) }
-                continue
-            }
-            out.append((m, dir))
+    /// Writes (or replaces) the shared session; a no-op when it is already this one.
+    @discardableResult
+    static func save(_ s: ShareSession) -> Bool {
+        if load() == s { return true }
+        guard let data = try? JSONEncoder().encode(s) else { return false }
+        SecItemDelete(query() as CFDictionary)
+        var q = query()
+        q[kSecValueData as String] = data
+        // Readable while the phone is unlocked after a restart (the share sheet runs then), never
+        // restored to another device.
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func clear() {
+        SecItemDelete(query() as CFDictionary)
+    }
+}
+
+/// The share inbox and the chat list on the portal, with the app's cookies or the shared session's
+/// Bearer token (the extension).
+struct ShareInboxAPI {
+    struct HTTPError: Error, Equatable { let status: Int; let code: String? }
+
+    let baseURL: URL
+    /// Nil: the app's cookie session (URLSession.shared).
+    let bearer: String?
+    var session: URLSession = .shared
+
+    init(baseURL: URL, bearer: String? = nil, session: URLSession = .shared) {
+        self.baseURL = baseURL
+        self.bearer = bearer
+        self.session = session
+    }
+
+    /// The extension's client: no cookies, the shared session's token.
+    init(shared s: ShareSession) {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpShouldSetCookies = false
+        c.httpCookieAcceptPolicy = .never
+        c.timeoutIntervalForRequest = 30
+        self.init(baseURL: URL(string: s.portal) ?? URL(string: "https://edgecoder.io")!, bearer: s.token, session: URLSession(configuration: c))
+    }
+
+    private func call(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+        var req = URLRequest(url: baseURL.appending(path: path))
+        req.httpMethod = method
+        req.timeoutInterval = 30
+        if let bearer {
+            req.httpShouldHandleCookies = false
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        } else {
+            req.httpShouldHandleCookies = true
         }
-        return out.sorted { $0.0.createdAtMs < $1.0.createdAtMs }
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+        }
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw HTTPError(status: 0, code: nil) }
+        guard (200...299).contains(http.statusCode) else {
+            let code = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw HTTPError(status: http.statusCode, code: code)
+        }
+        return data
+    }
+
+    func recentChats() async throws -> [ShareHandoff.ChatSummary] {
+        let data = try await call("/portal/api/conversations/index")
+        guard let chats = ShareHandoff.recentChats(indexJSON: data) else { throw HTTPError(status: 0, code: "bad_answer") }
+        return chats
+    }
+
+    func post(_ item: ShareHandoff.NewItem) async throws {
+        _ = try await call("/portal/api/share-inbox", method: "POST", body: try JSONEncoder().encode(item))
+    }
+
+    func list() async throws -> [ShareHandoff.Item] {
+        try JSONDecoder().decode(ShareHandoff.ItemList.self, from: await call("/portal/api/share-inbox")).items
+    }
+
+    func delete(id: String) async throws {
+        _ = try await call("/portal/api/share-inbox/\(id)", method: "DELETE")
     }
 }

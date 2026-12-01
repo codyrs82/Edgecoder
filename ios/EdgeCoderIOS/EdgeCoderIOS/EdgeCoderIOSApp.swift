@@ -9,7 +9,7 @@ struct EdgeCoderIOSApp: App {
     @StateObject private var conversationStore: ConversationStore
     /// Chat sync with your account (the desktop's Chat and Code history; chats made here go up).
     @StateObject private var conversationSync: ConversationSync
-    /// Files shared to EdgeCoder from other apps (the share extension), and its list of your chats.
+    /// Files shared to EdgeCoder from other apps (the share extension), from the portal's share inbox.
     @StateObject private var shareInbox: ShareInbox
     @StateObject private var chatRouter = ChatRouter(
         modelManager: SwarmRuntimeController.shared.modelManager,
@@ -38,7 +38,7 @@ struct EdgeCoderIOSApp: App {
             ChatE2EClient.shared.onChange = { [weak sync] in Task { await sync?.flush() } }
         }
         _conversationSync = StateObject(wrappedValue: sync)
-        _shareInbox = StateObject(wrappedValue: ShareInbox(store: store, sync: sync))
+        _shareInbox = StateObject(wrappedValue: ShareInbox())
         // Register background tasks for BLE mesh and inference
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: "io.edgecoder.ble-mesh",
@@ -67,7 +67,7 @@ struct EdgeCoderIOSApp: App {
                 .environmentObject(conversationSync)
                 .environmentObject(shareInbox)
                 .onOpenURL { url in
-                    // The share extension opens edgecoder://share once your files are waiting.
+                    // edgecoder://share: look for files shared to EdgeCoder now.
                     if url.scheme == ShareHandoff.openURL.scheme, url.host == ShareHandoff.openURL.host { shareInbox.check() }
                 }
                 .environmentObject(chatRouter)
