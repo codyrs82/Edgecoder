@@ -1,0 +1,35 @@
+{
+ "generatedBy": "node scripts/gen-oss-licenses.mjs",
+ "lockfiles": {
+  "ios/EdgeCoderIOS/EdgeCoderIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved": {
+   "sha256": "a2bba8c305383df9e5cd377a39c0c4455d213d107d45b2d68a1340a164dea8af",
+   "packagesSha256": "4229b14e9068cf0d9a55bb456f83f494536ab0ee8b7a2f9054a03182e3e57c00"
+  }
+ },
+ "packages": [
+  {
+   "name": "llama.cpp (llama, ggml)",
+   "version": "b6102",
+   "license": "MIT",
+   "repository": "https://github.com/ggml-org/llama.cpp",
+   "ecosystem": "swift",
+   "texts": [
+    "56da75134ea9"
+   ]
+  },
+  {
+   "name": "swift-llama-cpp",
+   "version": "1.2.0",
+   "license": "MIT",
+   "repository": "https://github.com/pgorzelany/swift-llama-cpp",
+   "ecosystem": "swift",
+   "texts": [
+    "fdc03a2932c6"
+   ]
+  }
+ ],
+ "texts": {
+  "56da75134ea9": "MIT License\n\nCopyright (c) 2023-2024 The ggml authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+  "fdc03a2932c6": "MIT License\n\nCopyright (c) 2025 Piotr Gorzelany\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
+ }
+}
