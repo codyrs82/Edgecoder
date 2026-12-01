@@ -193,11 +193,11 @@ describe.skipIf(!PG_URL)("withdrawals consume the credit balance (Postgres)", ()
         const sv = await s.solvencyMsat();
         return sv.outstandingMsat - ((await s.receivedPurchaseMsat()) - (await s.payoutsOutflowMsat()) + sv.grantedMsat);
       };
-      expect(await s.solvencyMsat()).toEqual({ outstandingMsat: 0, grantedMsat: 0 });
+      expect(await s.solvencyMsat()).toEqual({ outstandingMsat: 0, grantedMsat: 0, planGrantedMsat: 0 });
       await s.persistCreditTransaction(earn("acct-a", 9_500));
       await s.persistCreditTransaction({ txId: randomUUID(), accountId: "network:fee_pool", type: "earn", credits: 0, reason: "purchase_fee:i", timestampMs: 1, msat: 500_000 });
       await s.persistCreditTransaction({ txId: randomUUID(), accountId: "acct-b", type: "earn", credits: 100, reason: "faucet", timestampMs: 1 });
-      expect(await s.solvencyMsat()).toEqual({ outstandingMsat: 9_500_000 + 500_000 + 100_000, grantedMsat: 100_000 });
+      expect(await s.solvencyMsat()).toEqual({ outstandingMsat: 9_500_000 + 500_000 + 100_000, grantedMsat: 100_000, planGrantedMsat: 0 });
       const before = await gap();
       const p = payout("acct-a", 2_000_000);
       expect((await s.reservePayout(p, big)).ok).toBe(true);

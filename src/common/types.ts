@@ -268,6 +268,10 @@ export interface CreditTransaction {
    * Payouts are made against the sum of earn msat, never against credits × today's price.
    */
   msat?: number;
+  /** Plans (src/db/plan-ledger.ts): "plan" allowance or "bought" cSats; absent = bought. */
+  bucket?: "plan" | "bought";
+  /** Plan grant rows: when what is left of them lapses (one period of rollover). */
+  expiresAtMs?: number;
 }
 
 /** A Lightning payment from the coordinator's node to an account's wallet (worker or infrastructure host). */

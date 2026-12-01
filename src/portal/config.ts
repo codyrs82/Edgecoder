@@ -164,6 +164,10 @@ export const portalConfigSchema = z.object({
   CLOUD_WORKSPACES_FIX_RERUN: envEnum(["on", "off"]).default("on"),
   /** The least balance (cSats) an account needs for a workspace. */
   CLOUD_WORKSPACES_MIN_BALANCE_CSATS: envInt(100, { min: 0, max: 10_000_000 }),
+  // Plans (src/portal/plans/, docs/plans-design.md): monthly and annual cSat tiers bought with Lightning.
+  PLANS_ENABLED: envEnum(["on", "off"]).default("off"),
+  /** JSON replacing the default plan catalog (src/portal/plans/logic.ts DEFAULT_PLAN_CATALOG); invalid: the default, with a warning. */
+  PLANS_CATALOG_JSON: optStr,
   // #39: read by chatCapacityOptionsFromEnv (src/portal/chat-capacity.ts); declared here so a bad value stops startup.
   PORTAL_CHAT_CAPACITY_TIMEOUT_MS: envInt(2_000, { min: 100, max: 30_000 }),
   PORTAL_CHAT_CAPACITY_TTL_MS: envInt(15_000, { min: 0, max: 600_000 }),

@@ -325,5 +325,12 @@ export function createPortalMailer(cfg: PortalMailerConfig, log: { warn: (msg: s
     return sendResendEmail(input.email, `Two-factor authentication ${input.enabled ? "on" : "off"} for your EdgeCoder account`, html, "two_factor_changed_email");
   }
 
-  return { sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sendHostRequestAdminEmail, sendHostApprovedEmail, sendVerificationEmail, sendWalletSendMfaCodeEmail, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendPayoutDestinationCodeEmail, sendWithdrawCodeEmail, sendPayoutCallbackChangedEmail, sendPayoutCallbackCodeEmail, sendPayoutDestinationConfirmEmail, sendPayoutDestinationAddedEmail, sendWithdrawalReceiptEmail, sendAccountLockedEmail, sendTwoFactorChangedEmail };
+  /** Plans: the renewal reminder (src/portal/plans/service.ts), one short line and a link to the Plans page. */
+  async function sendPlanReminderEmail(input: { email: string; subject: string; line: string }): Promise<boolean> {
+    const link = `${cfg.portalPublicUrl}/portal/settings/plans`;
+    const html = `<p>${escapeHtml(input.line)}</p><p><a href="${link}">${link}</a></p>`;
+    return sendResendEmail(input.email, input.subject, html, "plan_reminder_email");
+  }
+
+  return { sendPlanReminderEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sendHostRequestAdminEmail, sendHostApprovedEmail, sendVerificationEmail, sendWalletSendMfaCodeEmail, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendPayoutDestinationCodeEmail, sendWithdrawCodeEmail, sendPayoutCallbackChangedEmail, sendPayoutCallbackCodeEmail, sendPayoutDestinationConfirmEmail, sendPayoutDestinationAddedEmail, sendWithdrawalReceiptEmail, sendAccountLockedEmail, sendTwoFactorChangedEmail };
 }

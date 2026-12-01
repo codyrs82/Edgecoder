@@ -37,12 +37,16 @@ function fakePool() {
           if (sql === "BEGIN") { pending = []; return { rows: [], rowCount: 0 }; }
           if (sql === "COMMIT") { committed.push(...pending); pending = []; end(); return { rows: [], rowCount: 0 }; }
           if (sql === "ROLLBACK") { pending = []; end(); return { rows: [], rowCount: 0 }; }
+          // Plans (src/db/plan-ledger.ts): the draw is sent with the COMMIT; no plan rows here, so it draws nothing.
+          if (sql.includes("plan_draw:") && sql.trimEnd().endsWith("COMMIT")) { committed.push(...pending); pending = []; end(); return { rows: [], rowCount: 0 }; }
           if (sql.includes("pg_advisory_xact_lock")) {
-            // #108: two-key form, credit namespace first.
-            if (!sql.includes("pg_advisory_xact_lock($1, hashtext($2))") || params[0] !== CREDIT_LOCK_NAMESPACE) {
+            // #108: two-key form, credit namespace first. The lock is sent with the plan expiry as one
+            // simple query, the account inlined: pg_advisory_xact_lock(<ns>, hashtext('<account>')).
+            const inline = /pg_advisory_xact_lock\((\d+), hashtext\('((?:[^']|'')*)'\)\)/.exec(sql);
+            if (!inline || Number(inline[1]) !== CREDIT_LOCK_NAMESPACE) {
               throw new Error(`unexpected lock: ${sql} ${JSON.stringify(params)}`);
             }
-            const key = String(params[1]);
+            const key = inline[2].replace(/''/g, "'");
             while (locks.has(key)) await locks.get(key);
             lockKey = key;
             locks.set(key, new Promise<void>((r) => { release = r; }));
