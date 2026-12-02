@@ -30,6 +30,9 @@ import type { BotSecrets } from "./secrets.js";
 import type { ClaimedRun, CloudBotStore } from "./store.js";
 import { nextScheduledRun, scheduleText, utcDayStart, type CloudBot, type CloudRun, type CloudRunStatus } from "./types.js";
 
+/** The smallest ceiling a model call is given (inference.ts): less left than this is a spent budget. */
+export const MIN_CALL_CSATS = 0.01;
+
 export interface CloudInference {
   /** A chat backend for one run on the bot's compute ("auto": own machines with a tool model first, then the network). */
   open(input: { userId: string; compute: string; signal: AbortSignal; maxCSats: () => number }): Promise<{ backend: ChatBackend; where: string } | { error: string; code?: string }>;
@@ -283,7 +286,8 @@ export class CloudBotRunner {
       await this.d.store.finishRun(run.id, { status: "done", endedAtMs: this.now(), cSats: 0, summary: "Nothing new" });
       return;
     }
-    if (spentBefore >= limits.budgetCSatsPerDay) {
+    // Less than the smallest call's ceiling left counts as spent (a failover shadow whose desktop spent the day).
+    if (limits.budgetCSatsPerDay - spentBefore < MIN_CALL_CSATS) {
       await this.say(bot.userId, bot.id, run.id, `Today's budget (${limits.budgetCSatsPerDay} cSats) is spent, so I didn't run. It resets at 00:00 UTC; raise it in my settings to go on now.`, { status: "budget" });
       await this.d.store.finishRun(run.id, { status: "budget", endedAtMs: this.now(), cSats: 0, summary: "Daily budget spent" });
       return;
@@ -297,7 +301,7 @@ export class CloudBotRunner {
     let where: string | null = null;
     let stop: StopRun | null = null;
     const budgetLeft = () => Math.min(limits.budgetCSatsPerRun - spent, limits.budgetCSatsPerDay - spentBefore - spent);
-    const overBudget = () => (budgetLeft() <= 0 ? `This run's budget is spent (${limits.budgetCSatsPerRun} cSats a run, ${limits.budgetCSatsPerDay} a day).` : null);
+    const overBudget = () => (budgetLeft() < MIN_CALL_CSATS ? `This run's budget is spent (${limits.budgetCSatsPerRun} cSats a run, ${limits.budgetCSatsPerDay} a day).` : null);
     const halt = (s: StopRun) => {
       stop ??= s;
       ac.abort();

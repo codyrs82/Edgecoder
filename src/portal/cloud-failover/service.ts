@@ -114,6 +114,18 @@ export interface FailoverIo {
   sendCommand(agentId: string, body: Record<string, unknown>): Promise<{ status: number; body: any }>;
 }
 
+/**
+ * A shadow's daily budget: the desktop bit's (at most the cloud default), less what the desktop
+ * reported spending today, so the Mac and its shadow together stay within the one budget. The day
+ * boundaries differ (the Mac's local midnight, the cloud's UTC), so it is the Mac's last report's
+ * figure; never below 0.001 (the limits must be positive: the runner then says the day is spent).
+ */
+export function shadowDayBudget(bot: Pick<RemoteBotSummary, "budgetCSatsPerDay" | "spentTodayCSats">): number {
+  const cap = Math.min(DEFAULT_LIMITS.budgetCSatsPerDay, bot.budgetCSatsPerDay && bot.budgetCSatsPerDay > 0 ? bot.budgetCSatsPerDay : DEFAULT_LIMITS.budgetCSatsPerDay);
+  const spent = Number.isFinite(bot.spentTodayCSats) && bot.spentTodayCSats > 0 ? bot.spentTodayCSats : 0;
+  return Math.max(0.001, Number((cap - spent).toFixed(6)));
+}
+
 /** Fixed per account, machine and bot: the same shadow every time. */
 export function shadowBotId(userId: string, agentId: string, botId: string): string {
   return `cfo_${createHash("sha256").update(`failover\n${userId}\n${agentId}\n${botId}`).digest("hex").slice(0, 16)}`;
@@ -306,7 +318,7 @@ export class CloudFailover {
       github: repo ? { repo, triggers: [] } : null,
       limits: {
         ...DEFAULT_LIMITS,
-        budgetCSatsPerDay: Math.min(DEFAULT_LIMITS.budgetCSatsPerDay, bot.budgetCSatsPerDay && bot.budgetCSatsPerDay > 0 ? bot.budgetCSatsPerDay : DEFAULT_LIMITS.budgetCSatsPerDay),
+        budgetCSatsPerDay: shadowDayBudget(bot),
         maxRunsPerDay: Math.min(DEFAULT_LIMITS.maxRunsPerDay, bot.maxRunsPerDay > 0 ? bot.maxRunsPerDay : DEFAULT_LIMITS.maxRunsPerDay),
       },
       failover: { agentId: m.agentId, botId: bot.id, machineName: m.machineName, ...(existing?.config.failover?.seededThroughMs ? { seededThroughMs: existing.config.failover.seededThroughMs } : {}) },

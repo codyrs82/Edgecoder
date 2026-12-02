@@ -14,7 +14,7 @@ import { modelCallsTools } from "../../web-tool/model-support.js";
 import { webAvailability, type WebToolCall } from "../../web-tool/tools.js";
 import type { ChatCapacityDirectory } from "../chat-capacity.js";
 import { accountIdFor, computeLabel, networkTargetFor, portalCoordinatorTransport, portalNetworkDeps, type ChatCompute } from "../routes/compute.js";
-import type { CloudInference, CloudWeb } from "./runner.js";
+import { MIN_CALL_CSATS, type CloudInference, type CloudWeb } from "./runner.js";
 
 export interface PortalCloudDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -56,7 +56,7 @@ export function portalCloudInference(deps: PortalCloudDeps): CloudInference {
           ...networkTargetFor(c),
           source: "cloud-bot",
           // Your own machines are free; elsewhere each call may spend at most what the run has left.
-          ...(c.target === "mine" ? {} : { routing: { ...(c.target === "auto" ? { job: "agentic" as const, needsTools: true } : {}), maxCSats: Math.max(0.01, maxCSats()) } }),
+          ...(c.target === "mine" ? {} : { routing: { ...(c.target === "auto" ? { job: "agentic" as const, needsTools: true } : {}), maxCSats: Math.max(MIN_CALL_CSATS, maxCSats()) } }),
           ...(choice ? { coordinatorChoice: choice } : {}),
         })(req, signal);
       return { backend, where: computeLabel(c) };

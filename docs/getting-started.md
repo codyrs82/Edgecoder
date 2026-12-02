@@ -141,7 +141,7 @@ disappears on mainnet.
 
 - **Fund with Bitcoin** (on-chain): shown as "Coming soon" until it is turned on
   (`ONCHAIN_ENABLED`).
-- Bits have a daily budget, so a bit never spends more than you allow.
+- Bits have a daily budget (00:00 UTC to 00:00 UTC) and each run a quarter of it (at least 25 cSats), so a bit never spends more than you allow.
 
 The step's buttons:
 
