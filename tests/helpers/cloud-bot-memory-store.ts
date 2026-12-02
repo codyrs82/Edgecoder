@@ -169,8 +169,9 @@ export class MemoryCloudBotStore implements CloudBotStore {
     return r ? this.runView(r) : null;
   }
   async usageSince(botId: string, sinceMs: number) {
-    const rs = this.runs.filter((r) => r.botId === botId && r.createdAtMs >= sinceMs && r.status !== "cancelled");
-    return { cSats: rs.reduce((a, r) => a + r.cSats, 0), ownRuns: rs.filter((r) => r.trigger !== "message").length, runs: rs.length };
+    const all = this.runs.filter((r) => r.botId === botId && r.createdAtMs >= sinceMs);
+    const rs = all.filter((r) => r.status !== "cancelled");
+    return { cSats: all.reduce((a, r) => a + r.cSats, 0), ownRuns: rs.filter((r) => r.trigger !== "message").length, runs: rs.length };
   }
   async claimDueSchedules(nowMs: number, limit: number, next: (bot: CloudBot) => number | null) {
     const due = [...this.bots.values()].filter((b) => !b.paused && b.nextRunAtMs !== null && b.nextRunAtMs <= nowMs).slice(0, limit);
