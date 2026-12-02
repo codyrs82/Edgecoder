@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/set-release-signing-key.sh — create the Ed25519 (minisign) key that signs agent
-# releases, store the private half as a GitHub Actions secret, and pin the public half in the
+# releases, store the private half as a secret in the agent-release environment (EC-02), and pin the public half in the
 # installers, the updater and the docs.
 #
 #   bash scripts/set-release-signing-key.sh                    # first key (AGENT_RELEASE_SIGNING_KEY)
@@ -76,7 +76,7 @@ else
       echo "--pubkey <its public key>; to replace it, delete the secret first."
       exit 1
     fi
-  elif gh secret list --repo "$REPO" | awk '{print $1}' | grep -qx "$SECRET" && [ "$MODE" != rotate ]; then
+  elif gh secret list --repo "$REPO" --env "$NEXT_ENV" | awk '{print $1}' | grep -qx "$SECRET" && [ "$MODE" != rotate ]; then
     echo "$SECRET is already set on $REPO. Use --stage to rotate it without breaking installs, or"
     echo "--rotate to replace it at once (installers pinning the old key will reject newer releases)."
     exit 1
@@ -94,7 +94,7 @@ else
   if [ "$MODE" = stage ]; then
     field secretKeyPem | gh secret set "$NEXT_SECRET" --env "$NEXT_ENV" --repo "$REPO"
   else
-    field secretKeyPem | gh secret set "$SECRET" --repo "$REPO"
+    field secretKeyPem | gh secret set "$SECRET" --env "$NEXT_ENV" --repo "$REPO"
   fi
   if [ -n "$BACKUP" ]; then
     (umask 077 && field secretKeyPem > "$BACKUP")

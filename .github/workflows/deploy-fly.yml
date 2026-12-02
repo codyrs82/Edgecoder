@@ -11,7 +11,8 @@ name: Deploy to Fly.io
 #   1. edgecoder-ci finished with conclusion `success` for a push to main (or this
 #      workflow was dispatched by hand from main), and
 #   2. the newest completed scale-nonroot run on main is green (#90, the #31 blocker).
-# The `production` environment must exist and hold the FLY_API_TOKEN secret.
+# The `agent-release` environment must hold the FLY_API_TOKEN secret (EC-02: deploy and signing
+# secrets live only in that environment, never at the repo level).
 #
 # #33: one matrix job per real deploy/fly/*.toml. There is no separate coordinator
 # app (fly.seed-node.toml runs EDGE_RUNTIME_MODE=all-in-one, so the seed *is* the
@@ -60,7 +61,7 @@ jobs:
     # off unless vars.DEPLOY_ENABLED == 'true'; main only
     if: ${{ vars.DEPLOY_ENABLED == 'true' && (github.ref == 'refs/heads/main' || github.event.workflow_run.head_branch == 'main') }}
     runs-on: ubuntu-latest
-    environment: production
+    environment: agent-release
     timeout-minutes: 20
     concurrency: { group: "fly-${{ matrix.app }}", cancel-in-progress: false }
     strategy:
@@ -74,7 +75,7 @@ jobs:
           - { app: anchor-proxy, config: deploy/fly/fly.anchor-proxy.toml, smoke: "https://edgecoder-anchor-proxy.fly.dev/health" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { ref: "${{ github.event.workflow_run.head_sha || github.sha }}" }
+        with: { ref: "${{ github.event.workflow_run.head_sha || github.sha }}", persist-credentials: false }
       - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
       - run: flyctl deploy --config ${{ matrix.config }} --remote-only --wait-timeout 600
         env: { FLY_API_TOKEN: "${{ secrets.FLY_API_TOKEN }}" }

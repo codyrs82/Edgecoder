@@ -408,7 +408,7 @@ is in `fly.portal.toml` as `off`, and `FLY_WORKSPACES_TOKEN` is set by the owner
 | --- | --- |
 | `deploy/fly/fly.workspaces.toml` (new) | The `edgecoder-workspaces` app: no `[http_service]` autoscaling, machines created by the portal through the Machines API. |
 | `deploy/docker/Dockerfile.workspace` (+ `.dockerignore`) (new) | The image above. |
-| `.github/workflows/deploy-workspaces.yml` (new) | Build and push the image to `registry.fly.io/edgecoder-workspaces` (tags `git-<sha>` and `latest`). Needs the repository secret `FLY_WORKSPACES_TOKEN` (no GitHub environment): `fly tokens create deploy -a edgecoder-workspaces -x 8760h \| gh secret set FLY_WORKSPACES_TOKEN -R codyrs82/Edgecoder`. Without it the job stops with a notice. |
+| `.github/workflows/deploy-workspaces.yml` (new) | Build and push the image to `registry.fly.io/edgecoder-workspaces` (tags `git-<sha>` and `latest`). Needs the secret `FLY_WORKSPACES_TOKEN` in the `agent-release` environment: `fly tokens create deploy -a edgecoder-workspaces -x 8760h \| gh secret set FLY_WORKSPACES_TOKEN --env agent-release -R codyrs82/Edgecoder`. Without it the job stops with a notice. |
 | `deploy/fly/fly.portal.toml` | `CLOUD_FAILOVER_ENABLED`, `CLOUD_WORKSPACES_APP`; secret `FLY_WORKSPACES_TOKEN` (a deploy token for that app only) through `fly secrets`. |
 | `PortalStore.migrate()` (new table `portal_cloud_workspaces`) | id, user_id, session key, Fly machine id, state, lease, created, last-used and cost. Plus `USER_DELETE_PLAN`. |
 | `PortalStore.migrate()` (data migration) | Seal `portal_github_tokens.access_token` with `PORTAL_BOT_SECRETS_KEY`. |

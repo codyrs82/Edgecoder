@@ -8,10 +8,11 @@ name: Build cloud workspace image
 # this run prints in its summary; a new image then reaches workspaces only when that secret changes.
 #
 # Runs on main when the workspace's code or image changes, or by hand from main. It uses the
-# repository secret FLY_WORKSPACES_TOKEN (a deploy token for the edgecoder-workspaces app only); no
-# GitHub environment. Without that secret the job says so and stops without failing.
+# secret FLY_WORKSPACES_TOKEN (a deploy token for the edgecoder-workspaces app only), which lives in
+# the agent-release environment, not at the repo level (EC-02). Without that secret the job says so
+# and stops without failing.
 # One-time setup:
-#   fly tokens create deploy -a edgecoder-workspaces -x 8760h | gh secret set FLY_WORKSPACES_TOKEN -R codyrs82/Edgecoder
+#   fly tokens create deploy -a edgecoder-workspaces -x 8760h | gh secret set FLY_WORKSPACES_TOKEN --env agent-release -R codyrs82/Edgecoder
 on:
   push:
     branches: [main]
@@ -35,6 +36,7 @@ concurrency:
 jobs:
   build:
     if: ${{ github.ref == 'refs/heads/main' }}
+    environment: agent-release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -52,6 +54,8 @@ jobs:
           fi
       - if: steps.token.outputs.ok == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - if: steps.token.outputs.ok == 'true'
         uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
       # Fly Machines run linux/amd64; the runner builds natively, so no remote builder.

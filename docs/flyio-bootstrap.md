@@ -53,8 +53,8 @@ records to create. Passkeys are bound to that host (`PASSKEY_RP_ID`), so pick it
 ## CI deploys
 
 `.github/workflows/deploy-fly.yml` deploys the four configs after green CI on `main`, gated on the
-repository variable `DEPLOY_ENABLED=true` and a `FLY_API_TOKEN` secret in the `production`
-environment (#31). Its smoke URLs assume the default `edgecoder-*` app names.
+repository variable `DEPLOY_ENABLED=true` and a `FLY_API_TOKEN` secret in the `agent-release`
+environment (#31, EC-02). Its smoke URLs assume the default `edgecoder-*` app names.
 
 ## Access control verification
 
