@@ -184,6 +184,7 @@ targets:
       - path: EdgeCoderIOS/Chat/ShareInbox.swift
       # Chat model picker: portal models + your machines' models, sections and the compute choice.
       - path: EdgeCoderIOS/Chat/ModelPickerModels.swift
+      - path: EdgeCoderIOS/Chat/CommunityModels.swift
       # PR4 side drawer: drawer state, data sources, Chat | Code mode.
       - path: EdgeCoderIOS/Shared/SideDrawer.swift
       # ReplyFollow (ReplyFollowTests) lives with the shared UI pieces.

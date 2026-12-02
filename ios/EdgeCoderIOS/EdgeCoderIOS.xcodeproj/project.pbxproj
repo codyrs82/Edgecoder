@@ -101,6 +101,7 @@
 		78335723CC75738D3ADB081D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AC2F277CCD3AC0F03C5B6459 /* PrivacyInfo.xcprivacy */; };
 		78E45BE396FAC8AE2559C6C5 /* ChatAttachmentReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B8ACEF0647BFEE07CA06A58 /* ChatAttachmentReader.swift */; };
 		7976858264D606A00095577C /* ChatE2EClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3C631D73B563F8544DFE62 /* ChatE2EClient.swift */; };
+		79CAB45C196D30FBF520582D /* CommunityModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92E704FB2C90EE43452F36D4 /* CommunityModels.swift */; };
 		7A124B047CC2AA07DB1D0C56 /* NetworkModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B99B7461C5CAB9383A1C8A8 /* NetworkModels.swift */; };
 		7E27AF95032404B7332765D8 /* ShareHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = A72DDF6B2AEC7F50DE2C6339 /* ShareHandoff.swift */; };
 		7E423092ADCA6E6D683CC0BB /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC9A2FF9401D82989E5176F5 /* SessionStore.swift */; };
@@ -833,6 +834,7 @@
 				185992B9806925366D3A4258 /* CodeFixture.swift in Sources */,
 				D8EA570371F2E6B6C62C2D07 /* CodeModeTests.swift in Sources */,
 				8C041FCB83758B522D4D65E5 /* CodeModels.swift in Sources */,
+				79CAB45C196D30FBF520582D /* CommunityModels.swift in Sources */,
 				D9DB91BEB546E1C7E589E6A6 /* ConversationStore.swift in Sources */,
 				0C27EBFD8E3D2F6688028516 /* ConversationSync.swift in Sources */,
 				5819D8BED14524519BF8CBCC /* ConversationSyncLogic.swift in Sources */,
