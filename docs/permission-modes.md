@@ -50,7 +50,7 @@ The decision is made in one place, `src/apps/ide/permission-policy.ts` (`decideT
 | Runs without asking | Still asks | Refused |
 | --- | --- | --- |
 | Reads (above) | Installs: `npm install/i/ci/add`, `pnpm add`, `yarn add`, `pip install`, `brew …`, `apt …`, `cargo install`, `npx <anything but a known dev tool>` | `sudo`, `su`, `doas` |
-| Edits inside the project (not protected paths or secrets) | Network: `curl`, `wget`, `ssh`, `scp`, `rsync`, `gh`, `git fetch/pull/clone` (`git fetch` / `git pull` and the `git_pull` tool can be always-allowed, below) | `rm -rf /`, `~`, `$HOME`, `.`, `*`, `..`, `--no-preserve-root` |
+| Edits inside the project (not protected paths or secrets) | Network: `curl`, `wget`, `ssh`, `scp`, `rsync`, `git fetch/pull/clone` (`git fetch` / `git pull` and the `git_pull` tool can be always-allowed, below) | `rm -rf /`, `~`, `$HOME`, `.`, `*`, `..`, `--no-preserve-root` |
 | Tests, lint, typecheck, build, format: `npm test …`, `npm run test/lint/build/typecheck/check/format…`, `yarn/pnpm/bun` the same, `vitest`, `jest`, `pytest`, `python -m pytest`, `tsc`, `eslint`, `prettier`, `svelte-check`, `ruff`, `mypy`, `cargo test/build/check/clippy/fmt`, `go test/build/vet`, `make` / `make test/build/lint/check`, `npx vitest/tsc/eslint/…` | `git push` (every mode) | Download-and-run: `curl` or `wget` output piped into a shell (`sh`, `bash`, …) or into `python`, `node`, `ruby`, `perl` |
 | `git status/diff/log/show`, `git stash list/show`, `git add`, `git commit` on the session's work branch (not `main`/`master`), the `git_commit` tool likewise; switching or creating a local branch (`git switch`, `git checkout <branch>`, `checkout -b`), a plain `git rebase` / `git merge` onto a ref, `git stash` / `apply` / `pop` | Deletes: `rm` of project files (only build output such as `dist`, `build`, `coverage`, `node_modules`, `.next`, `target` runs), `git clean`, `git reset --hard`, history rewrites | Writing secrets: a redirect or copy to `.env*` or another secrets file, a command or file containing an API key or token |
 | Deleting build output inside the project (`rm -rf dist`) | Anything touching a path outside the project, or a protected path | `mkfs`, `dd of=/dev/…`, a fork bomb |
@@ -60,6 +60,14 @@ The decision is made in one place, `src/apps/ide/permission-policy.ts` (`decideT
 | | Shell syntax that can't be checked (`$(…)`, backticks, subshells, a background `&`); a here-doc is read as the command's input | |
 
 A command chained with `&&`, `;` or `|` takes the strictest verdict of its parts.
+
+### GitHub CLI (`gh`)
+
+`gh` works with your GitHub login, so it is judged by what it does:
+
+- **Reads run without asking** in every mode except Plan: `gh auth status`, `gh pr view/list/status/checks/diff`, `gh issue view/list`, `gh run view/list/watch`, `gh repo view`, `gh release view/list`, `gh search …`, and `gh api` GET requests.
+- **Everyday writes ask, and you can always-allow them**: `gh pr create/comment/edit/review/checkout/close`, `gh issue create/comment/edit/close`, `gh run rerun/cancel/download`, `gh workflow run`.
+- **Everything else asks every time**: `gh pr merge`, releases, repo, secret and settings changes, `gh api` writes and GraphQL, and anything that prints your token.
 
 ### Sandboxed commands
 
