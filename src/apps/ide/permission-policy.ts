@@ -50,6 +50,7 @@ export type Category =
   | "script" // a package.json script that isn't a test/lint/build one
   | "git" // other local git commands (checkout, merge, ...)
   | "git-sync" // a plain git fetch / git pull from a named remote (asks, but may be always-allowed)
+  | "github" // gh writes: PRs, comments, merges, issues, releases, workflow runs
   | "unlisted" // a program Auto doesn't know
   | "network"
   | "push"
@@ -69,7 +70,7 @@ export interface CommandClass {
 }
 
 /** Classes an "always allow" rule may cover. */
-const REMEMBERABLE = new Set<Category>(["read", "dev", "git-local", "build-clean", "install", "docker", "script", "git", "git-sync", "unlisted"]);
+const REMEMBERABLE = new Set<Category>(["read", "dev", "git-local", "build-clean", "install", "docker", "script", "git", "git-sync", "github", "unlisted"]);
 
 export function rememberable(c: CommandClass): boolean {
   return c.action !== "refuse" && REMEMBERABLE.has(c.category);
@@ -217,35 +218,53 @@ const GH_READ: Record<string, RegExp> = {
   secret: /^list$/,
   org: /^list$/,
 };
-/** `gh` writes that may be always-allowed: comments, PRs and issues, re-runs. Merges, releases, repo,
- *  secret and settings changes, deletes and `gh api` writes keep asking every time. */
-const GH_WRITE_REMEMBERABLE: Record<string, RegExp> = {
-  pr: /^(create|comment|edit|ready|review|checkout|close|reopen)$/,
-  issue: /^(create|comment|edit|close|reopen)$/,
-  run: /^(rerun|download|cancel)$/,
-  workflow: /^run$/,
-  label: /^create$/,
-  gist: /^create$/,
+/**
+ * `gh` commands that keep asking in every mode but Full access: account and repository settings,
+ * secrets and keys, signing in or out (deletes are caught by name, below).
+ */
+const GH_ACCOUNT: Record<string, RegExp> = {
+  auth: /.*/,
+  secret: /.*/,
+  variable: /.*/,
+  "ssh-key": /.*/,
+  "gpg-key": /.*/,
+  repo: /^(archive|unarchive|rename|edit|deploy-key|set-default)$/,
+  ruleset: /.*/,
+  config: /^set$/,
+  alias: /^(set|import)$/,
 };
 /** `gh api` options that send data (so the request is not a plain GET). */
 const GH_API_WRITE_FLAG = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF].+/;
+/** `gh api` paths that change secrets, keys, hooks, access or protection. */
+const GH_API_ACCOUNT_PATH = /(^|\/)(secrets|variables|keys|hooks|collaborators|invitations|environments|protection|permissions|rulesets|installations|members|memberships|teams)(\/|$|\?)/;
 
-/** gh reaches GitHub with the user's login: reads run, everyday writes ask (and may be always-allowed). */
+/**
+ * gh works on GitHub with the user's login. Reads run in every mode; writes (PRs, comments, merges,
+ * issues, releases, workflow runs, `gh api` writes) are ordinary coding work: they run in Auto and
+ * can be always-allowed elsewhere. Deletes, account and repository settings, secrets and keys, and
+ * anything that prints the token keep asking.
+ */
 function classifyGh(args: string[]): CommandClass {
   const words = args.filter((a) => !a.startsWith("-"));
   const [group = "", verb = ""] = words;
-  if (args.some((a) => a === "--show-token" || a === "-t") && group === "auth") return ask("secret", "prints the GitHub token");
-  if (group === "auth" && verb === "token") return ask("secret", "prints the GitHub token");
+  if (group === "auth" && (verb === "token" || args.includes("--show-token") || args.includes("-t"))) return ask("secret", "prints the GitHub token");
   if (group === "api") {
     const at = args.findIndex((a) => a === "-X" || a === "--method" || a.startsWith("--method=") || /^-X.+/.test(a));
     const method = at < 0 ? "GET" : (args[at].includes("=") ? args[at].split("=")[1] : /^-X.+/.test(args[at]) ? args[at].slice(2) : args[at + 1] ?? "").toUpperCase();
     const sends = args.some((a) => GH_API_WRITE_FLAG.test(a));
-    if (method === "GET" && !sends && verb !== "graphql") return run("read", "gh api GET only reads GitHub");
-    return ask("push", "gh api sends a change to GitHub");
+    if (method === "GET" && !sends && !words.includes("graphql")) return run("read", "gh api GET only reads GitHub");
+    if (method === "DELETE") return ask("delete", "gh api DELETE deletes on GitHub");
+    const methodValue = at >= 0 && (args[at] === "-X" || args[at] === "--method") ? at + 1 : -1;
+    const endpoint = args.slice(args.indexOf("api") + 1).find((a, i) => !a.startsWith("-") && args.indexOf("api") + 1 + i !== methodValue && !/^[A-Za-z_]+=/.test(a)) ?? "";
+    if (GH_API_ACCOUNT_PATH.test(endpoint)) return ask("push", "gh api changes secrets, keys, access or protection");
+    return run("github", "gh api sends a change to GitHub");
   }
-  if (GH_READ[group]?.test(verb) || (group === "status" || group === "search")) return run("read", `gh ${group}${verb ? ` ${verb}` : ""} only reads GitHub`);
-  if (GH_WRITE_REMEMBERABLE[group]?.test(verb)) return ask("git", `gh ${group} ${verb} changes GitHub`);
-  return ask("push", `gh ${group}${verb ? ` ${verb}` : ""} changes GitHub`);
+  const what = `gh ${group}${verb ? ` ${verb}` : ""}`;
+  if (GH_READ[group]?.test(verb) || group === "status" || group === "search") return run("read", `${what} only reads GitHub`);
+  if (/delete/.test(verb)) return ask("delete", `${what} deletes on GitHub`);
+  if (GH_ACCOUNT[group]?.test(verb)) return ask("push", `${what} changes account or repository settings`);
+  if (group === "extension") return ask("install", `${what} installs a gh extension`);
+  return run("github", `${what} changes GitHub (ordinary coding work)`);
 }
 const DOCKER_BINS = new Set(["docker", "docker-compose", "podman", "kubectl", "helm", "minikube", "kind", "colima", "nerdctl"]);
 const PRIVILEGE_BINS = new Set(["sudo", "su", "doas", "pkexec", "runas"]);
