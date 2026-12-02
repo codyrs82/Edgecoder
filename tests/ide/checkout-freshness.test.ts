@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  autoUpdateEnabled, checkFreshness, CheckoutError, enterTurn, fastForward, forgetFreshness, inGitWorkTree, peekFreshness, prepareTurnCheckout, setAutoUpdate, settleGitWork, turnsIn, updateBlocker,
+} from "../../src/apps/ide/checkout-freshness.js";
 
 // These suites drive real git (fetch, bundles, clones); Windows CI runners are several times slower at it.
 if (process.platform === "win32") vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
-  autoUpdateEnabled, checkFreshness, CheckoutError, enterTurn, fastForward, forgetFreshness, inGitWorkTree, peekFreshness, prepareTurnCheckout, setAutoUpdate, settleGitWork, turnsIn, updateBlocker,
-} from "../../src/apps/ide/checkout-freshness.js";
 
 // Every repository here is a temp folder: a bare "origin", the checkout under test, and a second
 // clone that pushes new commits so the checkout falls behind.
