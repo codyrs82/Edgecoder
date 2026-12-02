@@ -35,6 +35,8 @@ export const ideProviderConfigSchema = z.object({
   IDE_NATIVE_TOOLS: envFlag({ off: ["0"] }),
   /** `0` leaves the workstream briefing (open PRs, recent merges, other chats) out of Code turns. */
   EDGECODER_BRIEFING: envFlag({ off: ["0"] }),
+  /** The cloud vision model that describes images for models that can't see them (describe-images.ts). */
+  EDGECODER_VISION_MODEL: str(),
   /** Comma-separated command prefixes the agent may run without asking. */
   IDE_SHELL_ALLOW: str(),
   IDE_SHELL_AUTO_APPROVE: envFlag({ on: ["1"] }),
