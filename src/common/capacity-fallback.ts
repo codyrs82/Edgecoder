@@ -32,9 +32,12 @@ const messageOf = (err: unknown): string => (err instanceof Error ? err.message 
  */
 export function isNoCapacityError(err: unknown): boolean {
   const m = messageOf(err);
-  if (/not enough csats|insufficient|price ceiling|budget/i.test(m)) return false;
-  return /\bno_capacity\b|^Every machine that runs .+ is busy|^No machine on the network has .+ right now|\bno_agent_has_model\b/i.test(m.replace(/^Error contacting model:\s*/i, "").trim());
+  if (NOT_CAPACITY_RE.test(m)) return false;
+  return NO_CAPACITY_RE.test(m.replace(/^Error contacting model:\s*/i, "").trim());
 }
+const NOT_CAPACITY_RE = /not enough csats|insufficient|price ceiling|budget/i;
+const NO_CAPACITY_RE = /\bno_capacity\b|^Every machine that runs .+ is busy|^No machine on the network has .+ right now|\bno_agent_has_model\b/i;
+const HOST_GLITCH_RE = /XML syntax error|unexpected EOF|failed to parse.*tool|error parsing tool call|invalid tool call|tool call.*(?:malformed|unterminated)|unexpected end of JSON input/i;
 
 /**
  * The host's engine failed on the model's own output (a truncated or malformed tool call): Ollama's
@@ -42,8 +45,7 @@ export function isNoCapacityError(err: unknown): boolean {
  * Another try (possibly on another host) usually works.
  */
 export function isHostGlitch(err: unknown): boolean {
-  const m = messageOf(err);
-  return /XML syntax error|unexpected EOF|failed to parse.*tool|error parsing tool call|invalid tool call|tool call.*(?:malformed|unterminated)|unexpected end of JSON input/i.test(m);
+  return HOST_GLITCH_RE.test(messageOf(err));
 }
 
 /**
@@ -71,4 +73,38 @@ export function capacityFallbackFor(modelId: string | undefined, opts: { network
 /** The line a substitution leaves in a run's activity: "<model> had no capacity; used <fallback>". */
 export function capacityFallbackNote(from: string, to: string): string {
   return `${from} had no capacity; used ${to}`;
+}
+
+const re = (r: RegExp) => `new RegExp(${JSON.stringify(r.source)}, ${JSON.stringify(r.flags)})`;
+
+/**
+ * The same rules for the web pages' plain JS (pages/chat.ts, pages/code-session.ts), with the
+ * fallback model read from the catalog when the page is built:
+ * CAPACITY_FALLBACK_MODEL; isNoCapacity(message); isHostGlitch(message); capacityFailureOf(reply)
+ * (a reply's trailing "Error contacting model: …" when the fallback can help, else null); and
+ * capacityFallbackFor(modelId, fallback?) (the fallback for a turn on that model id, else ""; `fallback`
+ * overrides the page's, e.g. the one a Mac's session summary names).
+ */
+export function capacityFallbackBrowserLib(fallback = defaultFallbackModel()): string {
+  return `
+    var CAPACITY_FALLBACK_MODEL = ${JSON.stringify(fallback ?? "").replace(/</g, "\\u003c")};
+    var NOT_CAPACITY_RE = ${re(NOT_CAPACITY_RE)}, NO_CAPACITY_RE = ${re(NO_CAPACITY_RE)}, HOST_GLITCH_RE = ${re(HOST_GLITCH_RE)};
+    function isNoCapacity(message) {
+      var m = String(message || "").replace(/^Error contacting model:\\s*/i, "").trim();
+      return !!m && !NOT_CAPACITY_RE.test(m) && NO_CAPACITY_RE.test(m);
+    }
+    function isHostGlitch(message) { return HOST_GLITCH_RE.test(String(message || "")); }
+    function capacityFailureOf(reply) {
+      var m = /Error contacting model: ([^\\n]*)(?:\\n\\n\\([^\\n]*\\)\\s*)?\\s*$/.exec(String(reply || ""));
+      var e = m ? m[1].trim() : "";
+      return e && (isNoCapacity(e) || isHostGlitch(e)) ? e : null;
+    }
+    function capacityFallbackFor(modelId, fallback) {
+      var id = String(modelId || "").trim(), fb = fallback || CAPACITY_FALLBACK_MODEL;
+      if (!fb || id.indexOf("network/") !== 0) return "";
+      var rest = id.slice(8), at = rest.lastIndexOf("@"), model = at > 0 ? rest.slice(0, at) : rest;
+      var norm = function(s) { return s.trim().toLowerCase().replace(/:latest$/, ""); };
+      return model && model !== "auto" && norm(model) !== norm(fb) ? fb : "";
+    }
+`;
 }

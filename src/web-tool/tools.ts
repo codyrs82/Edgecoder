@@ -208,6 +208,11 @@ export class DisclaimerFilter {
     return this.out(rest);
   }
 
+  /** A call that broke off and is tried again (agent-loop.ts retract): its held, unsent text goes. */
+  discard(): void {
+    this.buf = "";
+  }
+
   private keep(sentence: string): string {
     return this.active() && isNoAccessDisclaimer(sentence) ? "" : sentence;
   }

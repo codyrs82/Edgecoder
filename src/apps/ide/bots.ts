@@ -47,6 +47,7 @@ import { z } from "zod";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { announcesWork, backendChat, makeToolRunner, runAgentLoop, toolSchemas, type AgentLoopDeps, type ApprovalAnswer, type ChatFn, type ToolRunnerDeps, type ToolSchema } from "./agent-loop.js";
 import { capacityFallbackFor, defaultFallbackModel } from "../../common/capacity-fallback.js";
+import { retractEvents, retractText } from "../../common/stream-retract.js";
 import { ATTACHMENT_BODY_LIMIT, AttachmentError, attachedLine, attachmentsSchema, describeSavedImages, imageNote, saveAttachments, savedAttachmentsText, type AttachmentInput, type SavedAttachment } from "./attachments.js";
 import { describedImageText, type ImageDescriber } from "./describe-images.js";
 import { READ_TOOLS, TENTACLE_TOOLS, TOOL_DEFINITIONS, WEB_TOOLS, type IdeStreamEvent, type ToolName } from "./tool-types.js";
@@ -2241,6 +2242,10 @@ export class BotManager {
         last.content += event.content;
         if (last.content.length > MAX_REPLY_TEXT + REPLY_SLACK) last.content = trimReplyText(last.content);
       } else events.push({ ...event });
+    } else if (event.type === "retract") {
+      // A call that broke off and is tried again: its text leaves the reply.
+      act.reply.content = retractText(act.reply.content, event.chars);
+      retractEvents(events as Array<{ type: string; content?: unknown }>, event.chars);
     } else if (event.type === "done") {
       return;
     } else if (events.length < MAX_EVENTS_PER_REPLY) {
@@ -2781,8 +2786,9 @@ export type BotChatFn = ChatFn & { escalate?: () => boolean; summarize?: (text: 
 /**
  * The model a bit's calls fall back to when its chosen network model has no capacity
  * (capacity-fallback.ts), or undefined: only a pinned network model ("model" policy, or Network
- * only with a model and no class limit), never Auto, This computer only / free machines only, your
- * own machines, a reservation or a frontier model, and not when the pin already is the fallback.
+ * only with a model, class-limited or not: the fallback runs on whatever class serves it), never
+ * Auto, This computer only / free machines only, your own machines, a reservation or a frontier
+ * model, and not when the pin already is the fallback.
  */
 export function botCapacityFallback(compute: BotCompute | undefined, fallback = defaultFallbackModel()): { from: string; model: string } | undefined {
   if (!compute?.model || !fallback) return undefined;
@@ -2793,7 +2799,6 @@ export function botCapacityFallback(compute: BotCompute | undefined, fallback = 
     return to ? { from: r.model, model: to } : undefined;
   }
   if (compute.policy === "network_only") {
-    if (compute.computeClass) return undefined;
     const r = routeFromModelId(compute.model);
     if (!r || (r.placement !== "network" && r.placement !== "local")) return undefined;
     const to = capacityFallbackFor(`network/${r.model}`, { fallback });

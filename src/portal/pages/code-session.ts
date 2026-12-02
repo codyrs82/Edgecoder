@@ -156,6 +156,30 @@ export const CODE_SESSION_JS = String.raw`
         : '<button type="button" class="primary sm" data-approve="' + escapeHtml(p.callId) + '">Keep going</button><button type="button" class="sm danger" data-deny="' + escapeHtml(p.callId) + '">Stop</button><span class="on-mac">Switching to a cheaper model is on the Mac.</span>';
       return '<div class="ask-card" role="group" aria-label="Keep going?"><div class="ask-q">Keep going?</div><div class="ask-tool">' + escapeHtml(p.detail) + '</div><div class="ask-choices">' + choices + "</div></div>";
     }
+    /*
+     * The last reply failed because its network model had no capacity (or its machine broke off
+     * twice): "Try with <fallback>" sends that message again on the default cloud model, for that
+     * turn only (the session keeps its model; src/common/capacity-fallback.ts). A Mac whose app
+     * predates it (no turnModel in the summary) gets a line saying to update it.
+     */
+    function fallbackOffer() {
+      if (!cs.snap || isActive() || !canDrive() || typeof capacityFallbackFor !== "function") return null;
+      var list = allMessages(), last = list[list.length - 1];
+      if (!last || last.role !== "assistant" || last.undone) return null;
+      var err = capacityFailureOf(last.content);
+      // The Mac names its fallback (newer Macs); the page's own catalog otherwise.
+      var to = err ? capacityFallbackFor(cs.snap.session.model, cs.snap.session.fallbackModel) : "";
+      // A failure on the fallback itself (an earlier "Try with") isn't offered again.
+      if (!to || err.indexOf(to) >= 0) return null;
+      for (var i = list.length - 2; i >= 0; i--) if (list[i].role === "user") return { model: to, text: list[i].content || "", newer: cs.snap.session.turnModel === true };
+      return null;
+    }
+    function fallbackHtml() {
+      var o = fallbackOffer();
+      if (!o) return "";
+      if (!o.newer) return '<div class="ask-card" role="note"><span class="on-mac">Update the EdgeCoder app on this Mac to try ' + escapeHtml(o.model) + " from here.</span></div>";
+      return '<div class="ask-card" role="group" aria-label="' + escapeHtml("Try with " + o.model) + '"><div class="ask-choices"><button type="button" class="primary sm" data-try-fallback>' + escapeHtml("Try with " + o.model) + '</button><span class="on-mac">This message only; the session keeps its model.</span></div></div>';
+    }
     function planHtml() {
       return '<div class="ask-card plan" role="group" aria-label="Approve this plan"><div class="ask-q">Approve this plan?</div><div class="muted u-fs-12">It starts making changes in the mode you pick.</div><div class="ask-choices">' +
         '<button type="button" class="sm" data-plan="ask">Approve, ask first</button><button type="button" class="primary sm" data-plan="auto-edits">Approve, accept edits</button></div></div>';
@@ -267,6 +291,7 @@ export const CODE_SESSION_JS = String.raw`
       });
       snap.pending.forEach(function(p) { html += approvalHtml(p); });
       if (awaitingPlan() && canDrive()) html += planHtml();
+      html += fallbackHtml();
       live.innerHTML = html;
       var total = snap.session.messages || 0;
       document.getElementById("csOlder").hidden = cs.more === null ? !(total > list.length) : !cs.more;
@@ -427,9 +452,13 @@ export const CODE_SESSION_JS = String.raw`
         if (d.open && d.getAttribute("data-turn")) loadChanges(d.getAttribute("data-turn"), d);
       }, true);
       thread.addEventListener("click", function(e) {
-        var t = e.target.closest && e.target.closest("[data-approve],[data-allow-session],[data-deny],[data-plan],[data-unqueue]");
+        var t = e.target.closest && e.target.closest("[data-approve],[data-allow-session],[data-deny],[data-plan],[data-unqueue],[data-try-fallback]");
         if (!t || cs.busy) return;
-        if (t.hasAttribute("data-approve")) act("Allowed", "approve", { callId: t.getAttribute("data-approve"), approved: true });
+        if (t.hasAttribute("data-try-fallback")) {
+          // The Mac sends its own full copy of the message (again); the text here is only a stand-in.
+          var o = fallbackOffer();
+          if (o && o.newer) act("", "message", { text: (o.text || "Try again").slice(0, 32000), model: "network/" + o.model, again: true }).then(function(ok) { if (ok) { cs.first = true; paint(); } });
+        } else if (t.hasAttribute("data-approve")) act("Allowed", "approve", { callId: t.getAttribute("data-approve"), approved: true });
         else if (t.hasAttribute("data-allow-session")) act("Allowed for this session", "approve", { callId: t.getAttribute("data-allow-session"), approved: true, scope: "session" });
         else if (t.hasAttribute("data-deny")) act("Denied", "approve", { callId: t.getAttribute("data-deny"), approved: false });
         else if (t.hasAttribute("data-plan")) act("Plan approved", "plan", { mode: t.getAttribute("data-plan") === "auto-edits" ? "auto-edits" : "ask" });

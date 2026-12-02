@@ -154,6 +154,13 @@ const mode = z.enum(["ask", "auto-edits", "plan", "auto", "full"]);
 export const codeClientSchema = z.enum(["web", "iphone"]);
 export type CodeClient = z.infer<typeof codeClientSchema>;
 const model = z.string().min(1).max(200);
+/**
+ * A message's per-turn model (the failure card's "Try with <fallback>", capacity-fallback.ts): a
+ * network model id only ("network/<model>[@<class>]"), for that turn; the session keeps its own.
+ * Newer Macs only (the session summary says `turnModel: true`); older Macs refuse the field.
+ */
+export const CODE_TURN_MODEL_RE = /^network\/[A-Za-z0-9._:/-]{1,180}(?:@(?:any|cpu|apple|gpu|gpu\.dc))?$/;
+export const codeTurnModelSchema = z.string().max(200).regex(CODE_TURN_MODEL_RE, "a network model id");
 
 /** Every action of code-remote.ts, with its arguments (never `requestedBy`: the frame names it). */
 export const CODE_CONTROL_ACTIONS = ["projects", "sessions", "snapshot", "changes", "messages", "create", "message", "approve", "cancel", "undo", "plan", "settings", "unqueue", "stop_task", "update_checkout", "restore_changes", "run_step"] as const;
@@ -189,7 +196,9 @@ export const codeControlRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("messages"), args: z.object({ sessionId, beforeId: z.string().uuid().optional(), limit: z.number().int().min(1).max(MAX_PAGE_MESSAGES).optional() }).strict() }).strict(),
   z.object({ action: z.literal("create"), args: z.object({ projectId: projectIdSchema, title: z.string().max(120).optional(), model: model.optional(), mode: mode.optional() }).strict() }).strict(),
   // `attachments`: images from the web (newer Macs only; the session summary says `images: true`).
-  z.object({ action: z.literal("message"), args: z.object({ sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional() }).strict() }).strict(),
+  // `model`: this turn only on that network model; `again`: the session's last message again, in full
+  // as the Mac keeps it (`text` is what the client showed). Newer Macs only (the session summary says `turnModel: true`).
+  z.object({ action: z.literal("message"), args: z.object({ sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional(), model: codeTurnModelSchema.optional(), again: z.literal(true).optional() }).strict() }).strict(),
   // `scope: "session"`: "Allow for this session" (newer Macs only, `remoteModes: true`).
   z.object({ action: z.literal("approve"), args: z.object({ sessionId, callId: z.string().min(1).max(200), approved: z.boolean(), scope: z.enum(["once", "session"]).optional(), via: codeClientSchema.optional() }).strict() }).strict(),
   z.object({ action: z.literal("cancel"), args: z.object({ sessionId }).strict() }).strict(),

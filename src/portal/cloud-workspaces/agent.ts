@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { backendChat, runAgentLoop, type ChatMessage, type ToolSchema } from "../../apps/ide/agent-loop.js";
 import type { IdeStreamEvent, ToolName } from "../../apps/ide/tool-types.js";
 import { toolSteps, type RemoteToolStep } from "../../common/bot-relay.js";
+import { retractText } from "../../common/stream-retract.js";
 import type { ChatBackend } from "../../inference-api/types.js";
 import { shellNetwork } from "../../workspace/packages.js";
 import { editPolicy, FULL_ACCESS_NOTE, type SessionMode } from "./logic.js";
@@ -161,7 +162,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
         if (e.type === "text") {
           if (/^(\n\n)?Error contacting model: /.test(e.content)) failed = e.content.replace(/^\n\n/, "").replace(/^Error contacting model: /, "");
           else text += e.content;
-        }
+        } else if (e.type === "retract") text = retractText(text, e.chars);
       },
       isCancelled: () => t.signal.aborted,
       runTool,

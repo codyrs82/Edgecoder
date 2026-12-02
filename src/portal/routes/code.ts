@@ -551,6 +551,12 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       const session = Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === a.sessionId) : undefined;
       if (session && session.tasks !== true) return reply.code(409).send({ error: "update_mac", message: "Update the EdgeCoder app on this Mac to stop tasks from here." });
     }
+    // A per-turn model ("Try with <fallback>"): older Macs refuse the field, so it never reaches them.
+    if (parsed.data.action === "message" && ((parsed.data.args as { model?: string; again?: true }).model || (parsed.data.args as { again?: true }).again)) {
+      const a = parsed.data.args as { sessionId: string };
+      const session = Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === a.sessionId) : undefined;
+      if (session && session.turnModel !== true) return reply.code(409).send({ error: "update_mac", message: "Update the EdgeCoder app on this Mac to try another model from here." });
+    }
     if (parsed.data.action === "update_checkout" || parsed.data.action === "restore_changes") {
       const a = parsed.data.args as { sessionId: string };
       const session = Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === a.sessionId) : undefined;

@@ -28,6 +28,7 @@
 import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
 import { runAgentLoop, type ToolSchema } from "./agent-loop.js";
+import { retractText } from "../../common/stream-retract.js";
 import { agentStepCeiling, HELPER_MAX_STEPS } from "./progress-guard.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { ProjectFs } from "./project-fs.js";
@@ -1092,6 +1093,7 @@ export class TentacleManager {
           isCancelled: () => t.abort.signal.aborted,
           sendEvent: (e: IdeStreamEvent) => {
             if (e.type === "text") text += e.content;
+            else if (e.type === "retract") text = retractText(text, e.chars);
           },
           runTool: async (tool, args) => {
             if (!toolNames.includes(tool)) return `[Error]: ${tool} isn't available to a tentacle`;

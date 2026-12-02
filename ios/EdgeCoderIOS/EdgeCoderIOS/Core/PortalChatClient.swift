@@ -104,6 +104,9 @@ struct PortalWebUsage: Codable, Equatable {
 /// One event of the chat stream.
 enum PortalChatEvent: Equatable {
     case content(String)
+    /// A model call broke off after some text and is tried again: drop the last `chars` UTF-16 units
+    /// of the reply shown so far (src/common/stream-retract.ts; JavaScript string lengths).
+    case retract(Int)
     /// A note for the "Thinking..." line (e.g. "Answering with EdgeCoder's own model (free, slower)...").
     case status(String)
     case warning(String)
@@ -153,8 +156,21 @@ enum PortalChatParser {
                              compute: (obj["compute"] as? String) ?? (usage?["where"] as? String), calls: calls,
                              web: PortalWebUsage.parse(obj["web"])))
         }
+        if let n = (obj["retract"] as? NSNumber)?.intValue, n > 0 { out.append(.retract(n)) }
         if let c = obj["content"] as? String, !c.isEmpty { out.append(.content(c)) }
         return out
+    }
+
+    /// `text` without its last `chars` UTF-16 units (a `retract` event), never splitting a character.
+    static func retracting(_ text: String, chars: Int) -> String {
+        var left = max(0, chars)
+        var end = text.endIndex
+        while left > 0, end > text.startIndex {
+            let prev = text.index(before: end)
+            left -= text.utf16.distance(from: prev, to: end)
+            end = prev
+        }
+        return String(text[..<end])
     }
 
     /// The error of a non-2xx answer (`{ error, code }`, or the raw text).

@@ -322,7 +322,7 @@ export interface AgentLoopDeps {
    * Rewrites the answer's text as it streams (web: drops "I have no real-time access" sentences once
    * results were given, DisclaimerFilter). end() is called when the loop finishes.
    */
-  textFilter?: { push(text: string): string; end(): string };
+  textFilter?: { push(text: string): string; end(): string; /** Drop held text (a call that broke off; see retract). */ discard?(): void };
   /**
    * The per-reply cost check of a paid lead (cost-guard.ts makeCostCheck), asked before each model
    * call after the first: go on, stop the turn with a note, or go on with a cheaper model's calls.
@@ -548,8 +548,12 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
     d.sendEvent({ type: "status", message: `Compacted the conversation ${why} (${r.summarized ? "summarized" : "shortened"} ${Math.max(r.dropped, before - messages.length) || "older"} messages; recent ones and file paths kept).` });
     d.sendEvent({ type: "compacted", before: beforeTokens, after: afterTokens, savedTokens: Math.max(0, beforeTokens - afterTokens), summarized: r.summarized });
   };
-  /** One model call: compacts first when needed, compacts and retries once on context_too_long, retries transient failures. */
-  const callModel = async (withTools: boolean, onDelta?: (t: string) => void): Promise<ChatResult> => {
+  /**
+   * One model call: compacts first when needed, compacts and retries once on context_too_long, retries transient failures.
+   * `onRestart`: a call that broke off after some text streamed is about to be tried again (a host
+   * glitch, or the unattended fallback): the caller drops that text (retract) before the retry streams.
+   */
+  const callModel = async (withTools: boolean, onDelta?: (t: string) => void, onRestart?: () => void): Promise<ChatResult> => {
     let compactedForError = false;
     let transient = 0;
     let glitches = 0;
@@ -589,6 +593,7 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
           d.sendEvent({ type: "status", message: `The machine's reply broke off (${((err as Error).message ?? String(err)).split("\n")[0].slice(0, 120)}); trying again…` });
           await pause(delays[0] ?? 0, d.isCancelled);
           if (d.isCancelled()) throw err;
+          if (streamed) onRestart?.();
           continue;
         }
         // Unattended: no capacity for the chosen model (or its host failed twice): this call, once, on the fallback.
@@ -597,6 +602,7 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
           fellBack = true;
           const note = isNoCapacityError(err) ? capacityFallbackNote(fb.from, fb.model) : `${fb.from} failed twice on its own output; used ${fb.model}`;
           d.sendEvent({ type: "status", message: `${note}.`, fallback: note });
+          if (streamed) onRestart?.();
           try {
             const r = await fb.chat(withTools ? { messages, tools } : { messages }, onDelta);
             return r;
@@ -661,11 +667,29 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
     emitted = true;
     needBreak = false;
     const out = d.textFilter ? d.textFilter.push(piece) : piece;
-    if (out) d.sendEvent({ type: "text", content: out });
+    if (out) {
+      d.sendEvent({ type: "text", content: out });
+      sentChars += out.length;
+    }
   };
   const flushText = () => {
     const rest = d.textFilter?.end();
-    if (rest) d.sendEvent({ type: "text", content: rest });
+    if (rest) {
+      d.sendEvent({ type: "text", content: rest });
+      sentChars += rest.length;
+    }
+  };
+  /** Reply text sent so far (JavaScript length), and the line state, at the start of a model call (retract). */
+  let sentChars = 0;
+  const streamMark = () => ({ chars: sentChars, emitted, needBreak });
+  /** Drops the text sent since `mark` (a call that broke off and is tried again): one retract event, the line state put back. */
+  const retractTo = (mark: { chars: number; emitted: boolean; needBreak: boolean }) => {
+    const n = sentChars - mark.chars;
+    d.textFilter?.discard?.();
+    if (n > 0) d.sendEvent({ type: "retract", chars: n });
+    sentChars = mark.chars;
+    emitted = mark.emitted;
+    needBreak = mark.needBreak;
   };
 
   /** Extra text on the latest message (the last tool result), so every backend's turn order stays valid. */
@@ -831,9 +855,14 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
       }
       let reply: ChatResult;
       // Tool calls written as text are held back from the screen while they stream, then run.
-      const filter = new TextToolCallFilter(known);
+      let filter = new TextToolCallFilter(known);
+      const mark = streamMark();
       try {
-        reply = await callModel(true, (t) => say(filter.push(t)));
+        reply = await callModel(true, (t) => say(filter.push(t)), () => {
+          // The retry starts the reply over: a fresh filter, and the broken call's text off the screen.
+          filter = new TextToolCallFilter(known);
+          retractTo(mark);
+        });
         say(filter.end());
       } catch (err) {
         say(filter.end());

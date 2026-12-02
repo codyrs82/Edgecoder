@@ -22,7 +22,7 @@
   import { FAILURE_LINE, failureDetail, failureKind, splitModelError } from "../lib/failures";
   import { neededCSatsIn, requestBuy, suggestedTopUpSats } from "../lib/buy-csats";
   import { FRONTIER_KEYS_SECTION, modelUnavailable, requestSettings, unavailableLine } from "../lib/model-unavailable";
-  import { fallbackChoice, fallbackModel, isNoCapacity, loadFallbackModel } from "../lib/capacity-fallback";
+  import { fallbackChoice, fallbackModel, isHostGlitch, isNoCapacity, loadFallbackModel } from "../lib/capacity-fallback";
 
   interface Props {
     role: "user" | "assistant";
@@ -94,7 +94,7 @@
   /** The chosen model can't run here (no key, no machine serves it): its own card with the fixes. */
   let unavailable = $derived(failed.error ? modelUnavailable(failed.error, model) : null);
   /** No capacity for the chosen network model: "Try with <fallback>" on that turn. */
-  let noCapacity = $derived(!!failed.error && isNoCapacity(failed.error));
+  let noCapacity = $derived(!!failed.error && (isNoCapacity(failed.error) || isHostGlitch(failed.error)));
   let tryChoice = $derived(noCapacity && onTryFallback ? fallbackChoice(model, $fallbackModel) : undefined);
   $effect(() => {
     if (noCapacity && onTryFallback) void loadFallbackModel();

@@ -5,6 +5,7 @@ import { CLIENT_SAFE_MARKDOWN_JS } from "../../src/portal/pages/safe-markdown.js
 import { CODE_COMMON_JS } from "../../src/portal/pages/code-common.js";
 import { CODE_SESSION_JS } from "../../src/portal/pages/code-session.js";
 import { sleekClientJs } from "../../src/portal/pages/sleek.js";
+import { capacityFallbackBrowserLib } from "../../src/common/capacity-fallback.js";
 
 /*
  * A coding reply on the web Code page reads like other coding agents: the model's notes and steps
@@ -90,5 +91,40 @@ describe("the web Code page: the thread scrolls like a chat", () => {
   it("leaves a reader who scrolled up where they are", () => {
     expect(act({})).toBe("stay");
     expect(act({ newRun: true })).toBe("stay");
+  });
+});
+
+describe("the web Code page: Try with <fallback> after a no-capacity failure", () => {
+  function page(session: Record<string, unknown>, last: string, running = false) {
+    const c = ctx();
+    vm.runInContext(capacityFallbackBrowserLib("glm-5.3"), c);
+    c.snapshot = {
+      session: { model: "network/qwen3-coder:30b@gpu", mode: "ask", running, ...session },
+      running: running ? { turnId: "t", text: "", steps: [] } : null,
+      pending: [], queue: [],
+      tail: [{ id: "u", role: "user", content: "Fix it", at: 1 }, { id: "a", role: "assistant", content: last, at: 2 }],
+    };
+    vm.runInContext('cs.snap = snapshot; cs.machine = { controls: "on", online: true };', c);
+    return vm.runInContext("fallbackHtml()", c) as string;
+  }
+  const BUSY = "Error contacting model: Every machine that runs qwen3-coder:30b is busy.";
+
+  it("a newer Mac: the button, named after the Mac's fallback", () => {
+    const html = page({ turnModel: true, fallbackModel: "kimi-k3" }, BUSY);
+    expect(html).toContain("data-try-fallback");
+    expect(html).toContain("Try with kimi-k3");
+  });
+
+  it("an older Mac: a line saying to update it, no button", () => {
+    const html = page({}, BUSY);
+    expect(html).not.toContain("data-try-fallback");
+    expect(html).toContain("Update the EdgeCoder app on this Mac to try glm-5.3 from here.");
+  });
+
+  it("nothing for a running turn, another failure, Auto, or a failure on the fallback itself", () => {
+    expect(page({ turnModel: true }, BUSY, true)).toBe("");
+    expect(page({ turnModel: true }, "Error contacting model: Not enough cSats")).toBe("");
+    expect(page({ turnModel: true, model: "auto" }, BUSY)).toBe("");
+    expect(page({ turnModel: true }, "Error contacting model: Every machine that runs glm-5.3 is busy.")).toBe("");
   });
 });

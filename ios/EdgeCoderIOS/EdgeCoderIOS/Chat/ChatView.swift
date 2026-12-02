@@ -611,6 +611,8 @@ struct ChatView: View {
                 case .content(let c):
                     streamingContent += c
                     streamStatus = ""
+                case .retract(let n):
+                    streamingContent = PortalChatParser.retracting(streamingContent, chars: n)
                 case .status(let s):
                     // "Searching the web…", "Reading example.com…" may come between parts of an answer too.
                     streamStatus = s

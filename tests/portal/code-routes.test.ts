@@ -30,7 +30,7 @@ const snapshot = (controls: "on" | "view", name: string) => ({
   projects: [{ projectId: PROJECT, name: "Edgecoder", parent: "Code", branch: "main" }, { projectId: "fedcba9876543210", name: "Notes", parent: "Docs" }],
   sessions: [
     { id: SESSION, title: "Fix the tests", projectId: PROJECT, projectName: "Edgecoder", branch: "main", model: "m", mode: "ask", origin: "remote", published: true, running: true, pending: 2, queued: 0, messages: 4, cSats: 1, createdAt: 1, updatedAt: NOW - 5 },
-    { id: NEWER, title: "Idle one", projectId: PROJECT, projectName: "Edgecoder", branch: null, model: "m", mode: "full", origin: "desktop", published: true, running: false, pending: 0, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 7, remoteModes: true },
+    { id: NEWER, title: "Idle one", projectId: PROJECT, projectName: "Edgecoder", branch: null, model: "m", mode: "full", origin: "desktop", published: true, running: false, pending: 0, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 7, remoteModes: true, turnModel: true },
   ],
 });
 
@@ -274,6 +274,21 @@ describe("portal code API", () => {
     }
     // A confirm is only ever `true`.
     expect((await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: as("u1"), payload: { action: "settings", sessionId: NEWER, mode: "full", confirmFull: "yes" } })).statusCode).toBe(400);
+  });
+
+  it("a per-turn model (\"Try with <fallback>\"): passed through to a newer Mac; an older one gets update_mac, nothing sent", async () => {
+    const args = { text: "again", model: "network/glm-5.3", again: true };
+    seen.length = 0;
+    const old = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: as("u1"), payload: { action: "message", sessionId: SESSION, ...args } });
+    expect(old.statusCode).toBe(409);
+    expect(old.json()).toMatchObject({ error: "update_mac" });
+    expect(seen.filter((s) => s.url.endsWith("/code-commands"))).toEqual([]);
+    const r = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: as("u1"), payload: { action: "message", sessionId: NEWER, ...args } });
+    expect(r.statusCode).toBe(202);
+    const sent = seen.filter((s) => s.url.endsWith("/code-commands"));
+    expect(sent[0].body).toEqual({ accountId: "acct-u1", action: "message", args: { sessionId: NEWER, ...args } });
+    // Only a network model id.
+    expect((await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: as("u1"), payload: { action: "message", sessionId: NEWER, text: "x", model: "frontier/anthropic/claude-opus-5-5" } })).statusCode).toBe(400);
   });
 
   it("400 bad_request for an unknown action, a bad argument, or a field the action doesn't name", async () => {
