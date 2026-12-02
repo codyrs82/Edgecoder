@@ -2,8 +2,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordSessionCheckpoint, restoreSessionCheckpoint, sessionCheckpointStatus, sessionRefKey, SESSION_REF_PREFIX } from "../../src/apps/ide/session-checkpoints.js";
+
+// These suites drive real git (fetch, bundles, clones); Windows CI runners are several times slower at it.
+if (process.platform === "win32") vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dir: string;
 let root: string;
