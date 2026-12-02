@@ -16,7 +16,7 @@
 
     What it trusts, and how (docs/install.md, "How the installer verifies what it installs"):
       - Node.js: the official nodejs.org zip of $NodeVersion, checked against a pinned SHA-256.
-      - EdgeCoder: SHA256SUMS must carry a valid minisign (Ed25519) signature by $ReleasePubKey
+      - EdgeCoder: SHA256SUMS must carry a valid minisign (Ed25519) signature by $ReleasePubKey (or $ReleasePubKeyNext during a key rotation)
         for this exact tag, then the tarball must match it. Checked by verify-release.js (below)
         in the pinned Node; the same code is in install.sh.
       - Ollama: the official GitHub release zip of $OllamaVersion, checked against a pinned SHA-256.
@@ -34,18 +34,22 @@ $Repo           = if ($env:EDGECODER_REPO) { $env:EDGECODER_REPO } else { 'codyr
 $InstallDir     = if ($env:EDGECODER_INSTALL_DIR) { $env:EDGECODER_INSTALL_DIR } else { "$env:ProgramFiles\EdgeCoder\app" }
 $NodeDir        = "$env:ProgramFiles\EdgeCoder\node"
 $OllamaDir      = "$env:ProgramFiles\Ollama"
-# Changing these cannot weaken verification: every release is still checked against $ReleasePubKey.
+# Changing these cannot weaken verification: every release is still checked against $ReleasePubKeys.
 $ReleaseBaseUrl = if ($env:EDGECODER_RELEASE_BASE_URL) { $env:EDGECODER_RELEASE_BASE_URL } else { "https://github.com/$Repo/releases/download" }
 $ReleaseApiUrl  = if ($env:EDGECODER_RELEASE_API_URL) { $env:EDGECODER_RELEASE_API_URL } else { "https://api.github.com/repos/$Repo/releases?per_page=100" }
 
 # ------------------------------------------------------------- trust anchors ----
-# The minisign public key that signs agent releases (scripts/set-release-signing-key.sh writes
-# this line; the same key is in deploy/install.sh and docs/install.md).
+# The minisign public keys that sign agent releases (scripts/set-release-signing-key.sh writes
+# these lines; the same keys are in deploy/install.sh, src/install/release-key.ts and
+# docs/install.md). $ReleasePubKey is the current key; $ReleasePubKeyNext is set only during a key
+# rotation and is empty otherwise. A release signed by either is accepted.
 $ReleasePubKey = 'RWSpn4RH5/e5O8Qd9rasofZ9OVjMNPlvimRunFeWb0LEMylKCiS9kwgI' # release-pubkey
-# Test-only override (tests/install): it replaces the key above. Never set it.
+$ReleasePubKeyNext = 'RWQNSr4ExXw4Gr1dW7VGnjM0uzxX42NZycpZeMVKgMcb8q5OCqojis9C' # release-pubkey-next
+$ReleasePubKeys = (@($ReleasePubKey, $ReleasePubKeyNext) | Where-Object { $_ }) -join ','
+# Test-only override (tests/install): it replaces the keys above. Never set it.
 if ($env:EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY) {
     Write-Warning 'EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY is set: releases are checked against a TEST key, not EdgeCoder''s. Do not use this outside tests.'
-    $ReleasePubKey = $env:EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY
+    $ReleasePubKeys = $env:EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY
 }
 $NodeVersion   = '22.23.4'
 $NodeSha256    = 'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20'   # node-v22.23.4-win-x64.zip
@@ -122,18 +126,21 @@ if (-not (Have 'docker')) {
 # Runs in the pinned Node; deploy/install.sh embeds the same text (tests/install checks it).
 $VerifyJs = @'
 // ---- BEGIN verify-release.js ----
-// usage: node verify-release.js PUBKEY SHA256SUMS SHA256SUMS.minisig TARBALL TAG
+// usage: node verify-release.js PUBKEYS SHA256SUMS SHA256SUMS.minisig TARBALL TAG
+// PUBKEYS: the trusted minisign public keys, comma-separated (two during a key rotation).
 const crypto = require("crypto"), fs = require("fs"), path = require("path");
-const [pub, sumsPath, sigPath, file, tag] = process.argv.slice(2);
+const [pubs, sumsPath, sigPath, file, tag] = process.argv.slice(2);
 const fail = (m) => { console.error("verify: " + m + "; not installing it"); process.exit(1); };
-const pk = Buffer.from(pub || "", "base64");
-if (pk.length !== 42 || pk.toString("latin1", 0, 2) !== "Ed") fail("no valid release public key is pinned in this installer");
-const key = crypto.createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pk.subarray(10)]), format: "der", type: "spki" });
+const pks = String(pubs || "").split(",").filter((s) => s !== "").map((s) => Buffer.from(s, "base64"));
+if (pks.length === 0 || pks.some((pk) => pk.length !== 42 || pk.toString("latin1", 0, 2) !== "Ed")) fail("no valid release public key is pinned in this installer");
 const lines = fs.readFileSync(sigPath, "utf8").split("\n").map((l) => l.replace(/\r$/, ""));
 if (lines.length < 4 || !lines[2].startsWith("trusted comment: ")) fail("malformed signature file");
 const sig = Buffer.from(lines[1], "base64");
 if (sig.length !== 74 || sig.toString("latin1", 0, 2) !== "ED") fail("unsupported signature algorithm");
-if (!sig.subarray(2, 10).equals(pk.subarray(2, 10))) fail("SHA256SUMS is signed by a different key");
+// The signature names its key ID; only a pinned key with that ID can verify it.
+const pk = pks.find((k) => k.subarray(2, 10).equals(sig.subarray(2, 10)));
+if (!pk) fail("SHA256SUMS is signed by a different key");
+const key = crypto.createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pk.subarray(10)]), format: "der", type: "spki" });
 const sums = fs.readFileSync(sumsPath);
 if (!crypto.verify(null, crypto.createHash("blake2b512").update(sums).digest(), key, sig.subarray(10))) fail("BAD SIGNATURE on SHA256SUMS");
 const comment = lines[2].slice("trusted comment: ".length);
@@ -200,7 +207,7 @@ if ($FromSource) {
     Fetch "$ReleaseBaseUrl/$Tag/SHA256SUMS" "$tmp\SHA256SUMS"
     Fetch "$ReleaseBaseUrl/$Tag/SHA256SUMS.minisig" "$tmp\SHA256SUMS.minisig"
     [IO.File]::WriteAllText("$tmp\verify-release.js", $VerifyJs)
-    & $Node "$tmp\verify-release.js" $ReleasePubKey "$tmp\SHA256SUMS" "$tmp\SHA256SUMS.minisig" "$tmp\$asset" $Tag
+    & $Node "$tmp\verify-release.js" $ReleasePubKeys "$tmp\SHA256SUMS" "$tmp\SHA256SUMS.minisig" "$tmp\$asset" $Tag
     if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $tmp; throw 'release verification failed' }
     # Only a verified tarball is unpacked (tar.exe ships with Windows 10 1803 and later).
     New-Item -ItemType Directory -Path "$tmp\x" | Out-Null

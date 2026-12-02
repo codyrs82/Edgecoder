@@ -4,7 +4,8 @@
 /*
  * The release check of deploy/install.sh (its embedded verify-release.js), ported line for line so
  * `edgecoder-install update` accepts exactly the releases the installer accepts:
- *   1. SHA256SUMS carries a valid minisign Ed25519 signature (prehashed, "ED") by the pinned key;
+ *   1. SHA256SUMS carries a valid minisign Ed25519 signature (prehashed, "ED") by a pinned key
+ *      (the current one, or the next one during a key rotation);
  *   2. the trusted comment is signed too, and names this exact tag ("tag:agent-v1.2.3"), so a
  *      validly signed older release cannot be passed off under a newer tag;
  *   3. the tarball's SHA-256 is the one SHA256SUMS lists for its file name.
@@ -38,17 +39,21 @@ export function sha256File(path: string): string {
 
 /**
  * Check `file` against SHA256SUMS (`sums`) and its minisign signature (`sigText`) for `tag`, with
- * `pubkey` (base64 minisign public key). Pure apart from reading `file`.
+ * `pubkeys`: the trusted base64 minisign public keys (an array, or one string with the keys
+ * comma-separated, as the installer's verifier takes them). The signature's key ID picks the key;
+ * a signature by any other key is refused. Pure apart from reading `file`.
  */
-export function verifyRelease(pubkey: string, sums: Buffer, sigText: string, file: string, tag: string): VerifyResult {
-  const pk = Buffer.from(pubkey || "", "base64");
-  if (pk.length !== 42 || pk.toString("latin1", 0, 2) !== "Ed") return fail("no valid release public key is pinned in this installer");
-  const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pk.subarray(10)]), format: "der", type: "spki" });
+export function verifyRelease(pubkeys: string | readonly string[], sums: Buffer, sigText: string, file: string, tag: string): VerifyResult {
+  const list = typeof pubkeys === "string" ? pubkeys.split(",") : [...pubkeys];
+  const pks = list.filter((s) => s !== "").map((s) => Buffer.from(s, "base64"));
+  if (pks.length === 0 || pks.some((pk) => pk.length !== 42 || pk.toString("latin1", 0, 2) !== "Ed")) return fail("no valid release public key is pinned in this installer");
   const lines = sigText.split("\n").map((l) => l.replace(/\r$/, ""));
   if (lines.length < 4 || !lines[2].startsWith("trusted comment: ")) return fail("malformed signature file");
   const sig = Buffer.from(lines[1], "base64");
   if (sig.length !== 74 || sig.toString("latin1", 0, 2) !== "ED") return fail("unsupported signature algorithm");
-  if (!sig.subarray(2, 10).equals(pk.subarray(2, 10))) return fail("SHA256SUMS is signed by a different key");
+  const pk = pks.find((k) => k.subarray(2, 10).equals(sig.subarray(2, 10)));
+  if (!pk) return fail("SHA256SUMS is signed by a different key");
+  const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pk.subarray(10)]), format: "der", type: "spki" });
   if (!verify(null, createHash("blake2b512").update(sums).digest(), key, sig.subarray(10))) return fail("BAD SIGNATURE on SHA256SUMS");
   const comment = lines[2].slice("trusted comment: ".length);
   if (!verify(null, Buffer.concat([sig.subarray(10), Buffer.from(comment, "utf8")]), key, Buffer.from(lines[3], "base64"))) return fail("BAD SIGNATURE on the trusted comment");
