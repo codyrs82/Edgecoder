@@ -18,7 +18,7 @@
 #   - Node.js: the official nodejs.org tarball of NODE_VERSION, checked against the SHA-256
 #     pinned below, unpacked into /opt/edgecoder/node.
 #   - EdgeCoder: the release's SHA256SUMS must carry a valid minisign (Ed25519) signature by
-#     RELEASE_PUBKEY below, for this exact tag; then the tarball must match its SHA256SUMS line.
+#     a key pinned below (RELEASE_PUBKEY, or RELEASE_PUBKEY_NEXT during a key rotation), for this exact tag; then the tarball must match its SHA256SUMS line.
 #     The check runs in the pinned Node (verify-release.js below): no extra tools needed.
 #   - Ollama: the official GitHub release archive of OLLAMA_VERSION, checked against a pinned SHA-256.
 #   - Docker (Linux): the distribution's own signed package (docker.io / moby-engine), or instructions.
@@ -30,19 +30,24 @@ REPO="${EDGECODER_REPO:-codyrs82/Edgecoder}"
 INSTALL_DIR="${EDGECODER_INSTALL_DIR:-/opt/edgecoder/app}"
 NODE_DIR="${EDGECODER_NODE_DIR:-/opt/edgecoder/node}"
 # Where releases are fetched from. Changing these cannot weaken verification: every release is
-# still checked against RELEASE_PUBKEY.
+# still checked against the pinned keys.
 RELEASE_BASE_URL="${EDGECODER_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}"
 RELEASE_API_URL="${EDGECODER_RELEASE_API_URL:-https://api.github.com/repos/$REPO/releases?per_page=100}"
 
 # ------------------------------------------------------------- trust anchors ----
-# The minisign public key that signs agent releases (scripts/set-release-signing-key.sh
-# writes this line; the same key is in deploy/install.ps1 and docs/install.md).
+# The minisign public keys that sign agent releases (scripts/set-release-signing-key.sh writes
+# these lines; the same keys are in deploy/install.ps1, src/install/release-key.ts and
+# docs/install.md). RELEASE_PUBKEY is the current key. RELEASE_PUBKEY_NEXT is set only during a
+# key rotation (docs/install.md, "Rotating the release key") and is empty otherwise. A release
+# signed by either one is accepted; the signature's key ID picks which.
 RELEASE_PUBKEY="RWSpn4RH5/e5O8Qd9rasofZ9OVjMNPlvimRunFeWb0LEMylKCiS9kwgI" # release-pubkey
+RELEASE_PUBKEY_NEXT="RWQNSr4ExXw4Gr1dW7VGnjM0uzxX42NZycpZeMVKgMcb8q5OCqojis9C" # release-pubkey-next
+RELEASE_PUBKEYS="$RELEASE_PUBKEY${RELEASE_PUBKEY_NEXT:+,$RELEASE_PUBKEY_NEXT}"
 # The only override, for the installer's own tests (tests/install, tests/install-dryrun). It
-# replaces the key above, so whoever sets it decides what gets installed as root. Never set it.
+# replaces the keys above, so whoever sets it decides what gets installed as root. Never set it.
 if [ -n "${EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY:-}" ]; then
   echo "WARNING: EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY is set: releases are checked against a TEST key, not EdgeCoder's. Do not use this outside tests." >&2
-  RELEASE_PUBKEY="$EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY"
+  RELEASE_PUBKEYS="$EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY"
 fi
 
 NODE_VERSION=22.23.4
@@ -248,23 +253,26 @@ latest_tag() {
 }
 
 # Runs in the pinned Node; deploy/install.ps1 embeds the same text (tests/install checks it).
-# Exit 0 only when SHA256SUMS carries a valid signature by the pinned key whose trusted comment
+# Exit 0 only when SHA256SUMS carries a valid signature by a pinned key whose trusted comment
 # names this tag, and the tarball matches its SHA256SUMS line.
 write_verifier() {
   cat > "$1" <<'VERIFY_JS'
 // ---- BEGIN verify-release.js ----
-// usage: node verify-release.js PUBKEY SHA256SUMS SHA256SUMS.minisig TARBALL TAG
+// usage: node verify-release.js PUBKEYS SHA256SUMS SHA256SUMS.minisig TARBALL TAG
+// PUBKEYS: the trusted minisign public keys, comma-separated (two during a key rotation).
 const crypto = require("crypto"), fs = require("fs"), path = require("path");
-const [pub, sumsPath, sigPath, file, tag] = process.argv.slice(2);
+const [pubs, sumsPath, sigPath, file, tag] = process.argv.slice(2);
 const fail = (m) => { console.error("verify: " + m + "; not installing it"); process.exit(1); };
-const pk = Buffer.from(pub || "", "base64");
-if (pk.length !== 42 || pk.toString("latin1", 0, 2) !== "Ed") fail("no valid release public key is pinned in this installer");
-const key = crypto.createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pk.subarray(10)]), format: "der", type: "spki" });
+const pks = String(pubs || "").split(",").filter((s) => s !== "").map((s) => Buffer.from(s, "base64"));
+if (pks.length === 0 || pks.some((pk) => pk.length !== 42 || pk.toString("latin1", 0, 2) !== "Ed")) fail("no valid release public key is pinned in this installer");
 const lines = fs.readFileSync(sigPath, "utf8").split("\n").map((l) => l.replace(/\r$/, ""));
 if (lines.length < 4 || !lines[2].startsWith("trusted comment: ")) fail("malformed signature file");
 const sig = Buffer.from(lines[1], "base64");
 if (sig.length !== 74 || sig.toString("latin1", 0, 2) !== "ED") fail("unsupported signature algorithm");
-if (!sig.subarray(2, 10).equals(pk.subarray(2, 10))) fail("SHA256SUMS is signed by a different key");
+// The signature names its key ID; only a pinned key with that ID can verify it.
+const pk = pks.find((k) => k.subarray(2, 10).equals(sig.subarray(2, 10)));
+if (!pk) fail("SHA256SUMS is signed by a different key");
+const key = crypto.createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pk.subarray(10)]), format: "der", type: "spki" });
 const sums = fs.readFileSync(sumsPath);
 if (!crypto.verify(null, crypto.createHash("blake2b512").update(sums).digest(), key, sig.subarray(10))) fail("BAD SIGNATURE on SHA256SUMS");
 const comment = lines[2].slice("trusted comment: ".length);
@@ -293,7 +301,7 @@ install_release() {
   fetch "$RELEASE_BASE_URL/$tag/SHA256SUMS" "$tmp/SHA256SUMS" || { rm -rf "$tmp"; die "download failed: SHA256SUMS for $tag"; }
   fetch "$RELEASE_BASE_URL/$tag/SHA256SUMS.minisig" "$tmp/SHA256SUMS.minisig" || { rm -rf "$tmp"; die "download failed: SHA256SUMS.minisig for $tag"; }
   write_verifier "$tmp/verify-release.js"
-  "$NODE" "$tmp/verify-release.js" "$RELEASE_PUBKEY" "$tmp/SHA256SUMS" "$tmp/SHA256SUMS.minisig" "$tmp/$asset" "$tag" \
+  "$NODE" "$tmp/verify-release.js" "$RELEASE_PUBKEYS" "$tmp/SHA256SUMS" "$tmp/SHA256SUMS.minisig" "$tmp/$asset" "$tag" \
     || { rm -rf "$tmp"; die "release verification failed"; }
   # Only a verified tarball is unpacked.
   mkdir "$tmp/x"

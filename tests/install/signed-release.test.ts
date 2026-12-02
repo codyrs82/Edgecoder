@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs release tooling, no type declarations
 import { keygen, signMinisign, verifyMinisign } from "../../scripts/release/minisign.mjs";
 // @ts-expect-error plain .mjs release tooling, no type declarations
-import { extractVerifier, pinnedPublicKey } from "../../scripts/release/verify-with-installer.mjs";
+import { extractVerifier, pinnedNextPublicKey, pinnedPublicKey, pinnedPublicKeys } from "../../scripts/release/verify-with-installer.mjs";
 
 /*
  * deploy/install.sh installs only a release whose SHA256SUMS is signed by the pinned key and whose
@@ -53,11 +53,11 @@ function makeRelease(name: string, opts: { signer?: typeof key; comment?: string
 }
 
 /** Source install.sh and run install_release against `base`, installing into a fresh dir. */
-function install(base: string, env: Record<string, string> = {}) {
+function install(base: string, env: Record<string, string> = {}, script = join(root, "deploy/install.sh")) {
   const installDir = join(work, `installed-${Math.random().toString(36).slice(2)}`);
   const r = spawnSync(
     "bash",
-    ["-c", `set -euo pipefail; source "$1"; TARGET=${TARGET}; NODE="$2"; FROM_SOURCE=0; install_release ${TAG}`, "_", join(root, "deploy/install.sh"), process.execPath],
+    ["-c", `set -euo pipefail; source "$1"; TARGET=${TARGET}; NODE="$2"; FROM_SOURCE=0; install_release ${TAG}`, "_", script, process.execPath],
     {
       encoding: "utf8",
       env: {
@@ -124,6 +124,40 @@ describe.skipIf(!posix)("install.sh: signed releases only", () => {
     expect(r.status).not.toBe(0);
     if (pinnedPublicKey(installSh) === "UNSET") expect(r.out).toMatch(/no valid release public key is pinned/);
     else expect(r.out).toMatch(/signed by a different key/);
+  });
+
+  it("trusts the current and the next pinned key, and only those (no environment variable adds one)", () => {
+    // A copy of install.sh with throwaway keys pinned where the real ones are, run without the
+    // test override: what a host runs during a key rotation.
+    const next = keygen();
+    const script = join(work, "install-rotation.sh");
+    writeFileSync(
+      script,
+      installSh
+        .replace(/^RELEASE_PUBKEY="[^"]*" # release-pubkey$/m, `RELEASE_PUBKEY="${key.publicKey}" # release-pubkey`)
+        .replace(/^RELEASE_PUBKEY_NEXT="[^"]*" # release-pubkey-next$/m, `RELEASE_PUBKEY_NEXT="${next.publicKey}" # release-pubkey-next`)
+    );
+    const noOverride = { EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY: "" };
+    const old = install(makeRelease("rot-old"), noOverride, script);
+    expect(old.status, old.out).toBe(0);
+    expect(old.out).not.toMatch(/INSECURE_TEST_ONLY/);
+    const neu = install(makeRelease("rot-new", { signer: next }), noOverride, script);
+    expect(neu.status, neu.out).toBe(0);
+    expect(existsSync(join(neu.installDir, "dist", "install", "cli.js"))).toBe(true);
+    // Same-named variables in the environment are overwritten by the script, not appended.
+    const sneaky = { ...noOverride, RELEASE_PUBKEYS: other.publicKey, RELEASE_PUBKEY_NEXT: other.publicKey, RELEASE_PUBKEY: other.publicKey };
+    const bad = install(makeRelease("rot-other", { signer: other }), sneaky, script);
+    expect(bad.status).not.toBe(0);
+    expect(bad.out).toMatch(/signed by a different key/);
+    expect(existsSync(bad.installDir)).toBe(false);
+  });
+
+  it("the trusted list is exactly the pinned keys", () => {
+    const r = spawnSync("bash", ["-c", `source "$1"; printf '%s' "$RELEASE_PUBKEYS"`, "_", join(root, "deploy/install.sh")], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", TMPDIR: work, EDGECODER_INSTALL_LIB: "1", RELEASE_PUBKEYS: "x", RELEASE_PUBKEY_NEXT: "y" }
+    });
+    expect(r.stdout).toBe(pinnedPublicKeys(installSh).join(","));
   });
 
   it("a missing release aborts", () => {
@@ -203,18 +237,27 @@ describe("installers: pinned and verified dependencies, no piped scripts", () =>
     expect(installSh).toMatch(/^NVIDIA_REPO_FINGERPRINT=[0-9A-F]{40}$/m);
   });
 
-  it("the pinned public key is the same in install.sh, install.ps1 and docs/install.md", () => {
+  it("the pinned public keys are the same in install.sh, install.ps1 and docs/install.md", () => {
     const pub = pinnedPublicKey(installSh);
+    const next = pinnedNextPublicKey(installSh);
     expect(installPs1).toContain(`$ReleasePubKey = '${pub}' # release-pubkey`);
+    expect(installPs1).toContain(`$ReleasePubKeyNext = '${next}' # release-pubkey-next`);
+    // install.ps1 passes both to its verifier; the override replaces them, never adds to them.
+    expect(installPs1).toContain("$ReleasePubKeys = (@($ReleasePubKey, $ReleasePubKeyNext) | Where-Object { $_ }) -join ','");
+    expect(installPs1).toContain("$ReleasePubKeys = $env:EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY");
+    expect(installPs1).toContain('verify-release.js" $ReleasePubKeys ');
+    expect(installSh).toContain('"$NODE" "$tmp/verify-release.js" "$RELEASE_PUBKEYS" ');
     const doc = readFileSync(join(root, "docs/install.md"), "utf8");
     expect(doc).toMatch(/<!-- release-pubkey -->[\s\S]*<!-- \/release-pubkey -->/);
+    expect(doc).toMatch(/<!-- release-pubkey-next -->[\s\S]*<!-- \/release-pubkey-next -->/);
     if (pub !== "UNSET") expect(doc).toContain(pub);
+    if (next) expect(doc).toContain(next);
     // The test override is the only way around the pinned key, and it says so.
     expect(installSh.match(/EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY/g)!.length).toBeGreaterThan(0);
     expect(installSh).not.toMatch(/RELEASE_PUBKEY="\$\{EDGECODER_/);
   });
 
-  it("set-release-signing-key.sh pins a new key in all four places", () => {
+  it("set-release-signing-key.sh pins the current and next keys in all four places (--stage, then --promote)", () => {
     const script = readFileSync(join(root, "scripts/set-release-signing-key.sh"), "utf8");
     const pinJs = /<<'NODE'\n([\s\S]*?)\nNODE\n/.exec(script)![1];
     const copy = join(work, "pin-root");
@@ -224,16 +267,38 @@ describe("installers: pinned and verified dependencies, no piped scripts", () =>
       // install.ps1 is checked out with CRLF (.gitattributes) on every OS.
       writeFileSync(join(copy, rel), rel.endsWith(".ps1") ? text.replace(/\r?\n/g, "\r\n") : text);
     }
+    const pin = (cur: string, next: string) => {
+      const r = spawnSync(process.execPath, ["-", copy, cur, next], { input: pinJs, encoding: "utf8" });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const read = (rel: string) => readFileSync(join(copy, rel), "utf8");
     const k = keygen();
-    const r = spawnSync(process.execPath, ["-", copy, k.publicKey, k.keyId], { input: pinJs, encoding: "utf8" });
-    expect(r.status, r.stderr).toBe(0);
-    const sh = readFileSync(join(copy, "deploy/install.sh"), "utf8");
-    expect(pinnedPublicKey(sh)).toBe(k.publicKey);
-    expect(readFileSync(join(copy, "deploy/install.ps1"), "utf8")).toContain(`$ReleasePubKey = '${k.publicKey}' # release-pubkey\r\n`);
-    expect(readFileSync(join(copy, "src/install/release-key.ts"), "utf8")).toContain(`export const RELEASE_PUBKEY = "${k.publicKey}"; // release-pubkey\n`);
-    expect(readFileSync(join(copy, "docs/install.md"), "utf8")).toContain(`untrusted comment: minisign public key ${k.keyId}\n${k.publicKey}`);
-    // The script never writes the private key anywhere but the secret (and an explicit --backup).
-    expect(script).toMatch(/field secretKeyPem \| gh secret set "\$SECRET"/);
-    expect(script.match(/secretKeyPem/g)).toHaveLength(2);
+    const n = keygen();
+    // Staged: both keys everywhere.
+    pin(k.publicKey, n.publicKey);
+    expect(pinnedPublicKeys(read("deploy/install.sh"))).toEqual([k.publicKey, n.publicKey]);
+    expect(read("deploy/install.ps1")).toContain(`$ReleasePubKey = '${k.publicKey}' # release-pubkey\r\n`);
+    expect(read("deploy/install.ps1")).toContain(`$ReleasePubKeyNext = '${n.publicKey}' # release-pubkey-next\r\n`);
+    expect(read("src/install/release-key.ts")).toContain(`export const RELEASE_PUBKEY = "${k.publicKey}"; // release-pubkey\n`);
+    expect(read("src/install/release-key.ts")).toContain(`export const RELEASE_PUBKEY_NEXT: string = "${n.publicKey}"; // release-pubkey-next\n`);
+    expect(read("docs/install.md")).toContain(`untrusted comment: minisign public key ${k.keyId}\n${k.publicKey}`);
+    expect(read("docs/install.md")).toContain(`untrusted comment: minisign public key ${n.keyId}\n${n.publicKey}`);
+    // Promoted: the next key is the only one.
+    pin(n.publicKey, "");
+    expect(pinnedPublicKeys(read("deploy/install.sh"))).toEqual([n.publicKey]);
+    expect(read("deploy/install.ps1")).toContain(`$ReleasePubKey = '${n.publicKey}' # release-pubkey\r\n`);
+    expect(read("deploy/install.ps1")).toContain(`$ReleasePubKeyNext = '' # release-pubkey-next\r\n`);
+    expect(read("src/install/release-key.ts")).toContain(`export const RELEASE_PUBKEY_NEXT: string = ""; // release-pubkey-next\n`);
+    for (const rel of ["deploy/install.sh", "deploy/install.ps1", "src/install/release-key.ts", "docs/install.md"]) expect(read(rel)).not.toContain(k.publicKey);
+    expect(read("docs/install.md")).toMatch(/<!-- release-pubkey-next -->\nNone: no key rotation is in progress\.\n<!-- \/release-pubkey-next -->/);
+    // Two keys with one key ID are refused.
+    expect(spawnSync(process.execPath, ["-", copy, k.publicKey, k.publicKey], { input: pinJs, encoding: "utf8" }).status).not.toBe(0);
+    // The script never writes a private key anywhere but the secret (and an explicit --backup);
+    // the NEXT key goes to the agent-release environment.
+    expect(script).toMatch(/field secretKeyPem \| gh secret set "\$SECRET" --repo/);
+    expect(script).toMatch(/field secretKeyPem \| gh secret set "\$NEXT_SECRET" --env "\$NEXT_ENV" --repo/);
+    expect(script).toMatch(/^NEXT_SECRET=AGENT_RELEASE_SIGNING_KEY_NEXT$/m);
+    expect(script).toMatch(/^NEXT_ENV=agent-release$/m);
+    expect(script.match(/secretKeyPem/g)).toHaveLength(3);
   });
 });

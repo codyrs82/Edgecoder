@@ -58,7 +58,7 @@ Every download is checked before anything from it runs or is unpacked:
 | What | From | Checked against |
 | --- | --- | --- |
 | Node.js 22.23.4 | `nodejs.org/dist/v22.23.4/` official tarball / zip | SHA-256 pinned in the script, per OS and arch |
-| EdgeCoder agent | GitHub release `agent-vX`: `edgecoder-agent-agent-vX-<os>-<arch>.tar.gz` | `SHA256SUMS`, whose minisign signature must verify with the release key below **and** name this tag |
+| EdgeCoder agent | GitHub release `agent-vX`: `edgecoder-agent-agent-vX-<os>-<arch>.tar.gz` | `SHA256SUMS`, whose minisign signature must verify with a release key below **and** name this tag |
 | Ollama 0.40.7 | `github.com/ollama/ollama/releases/download/v0.40.7/` official archive | SHA-256 pinned in the script |
 | Docker (Linux) | the distribution's `docker.io` / `moby-engine` package | the distribution's own apt/dnf package signatures |
 | NVIDIA container toolkit | NVIDIA's apt repository | repo key fingerprint `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0`, pinned |
@@ -85,6 +85,9 @@ workflow checks the result with the installer's own verifier and pinned key befo
 
 ### Release public key
 
+A release signed by either key below is accepted. The next key is set only while the signing key
+is being rotated (below).
+
 <!-- release-pubkey -->
 ```
 untrusted comment: minisign public key 3BB9F7E747849FA9
@@ -93,6 +96,38 @@ RWSpn4RH5/e5O8Qd9rasofZ9OVjMNPlvimRunFeWb0LEMylKCiS9kwgI
 
 Key ID: `3BB9F7E747849FA9`
 <!-- /release-pubkey -->
+
+Next key:
+
+<!-- release-pubkey-next -->
+```
+untrusted comment: minisign public key 1A387CC504BE4A0D
+RWQNSr4ExXw4Gr1dW7VGnjM0uzxX42NZycpZeMVKgMcb8q5OCqojis9C
+```
+
+Key ID: `1A387CC504BE4A0D`
+<!-- /release-pubkey-next -->
+
+### Rotating the release key
+
+Hosts check updates against the keys pinned in the version they run, so a new key has to reach
+them before any release is signed with it. A rotation takes two agent releases:
+
+1. **Stage.** `bash scripts/set-release-signing-key.sh --stage` creates a key, stores it as the
+   `AGENT_RELEASE_SIGNING_KEY_NEXT` secret of the `agent-release` environment, and pins its public
+   half as the next key in `deploy/install.sh`, `deploy/install.ps1`, `src/install/release-key.ts`
+   and this page. If that secret already exists, `--stage --pubkey <its public key>` pins it
+   without making a new one. Releases are still signed with `AGENT_RELEASE_SIGNING_KEY`. Merge it
+   and ship an agent release, then wait until installs have updated to it.
+2. **Promote.** `bash scripts/set-release-signing-key.sh --promote` makes the next key the only
+   pinned key. In the same PR, switch `.github/workflows/agent-release.yml` to sign with
+   `AGENT_RELEASE_SIGNING_KEY_NEXT`. Once that release ships, delete the old repository secret
+   (`gh secret delete AGENT_RELEASE_SIGNING_KEY`).
+
+The signature names its key ID, and the verifier uses the pinned key with that ID; a signature by
+any other key, or a release with no signature, is refused. No flag or environment variable adds a
+trusted key. `--rotate` replaces the key in one step instead; installs from before it reject every
+newer release and must be reinstalled, so keep it for a lost or leaked key.
 
 ### Verifying a release by hand
 
@@ -103,7 +138,7 @@ With [minisign](https://jedisct1.github.io/minisign/) (`brew install minisign`,
 TAG=agent-v1.0.0; T=linux-x64     # or linux-arm64, darwin-arm64, darwin-x64, win-x64
 BASE=https://github.com/codyrs82/Edgecoder/releases/download/$TAG
 curl -fsSLO "$BASE/SHA256SUMS" -O "$BASE/SHA256SUMS.minisig" -O "$BASE/edgecoder-agent-$TAG-$T.tar.gz"
-minisign -Vm SHA256SUMS -P <release public key above>   # prints the trusted comment: tag:agent-v1.0.0 ...
+minisign -Vm SHA256SUMS -P <release public key above>  # during a rotation, the key whose ID the .minisig names   # prints the trusted comment: tag:agent-v1.0.0 ...
 sha256sum -c SHA256SUMS --ignore-missing                  # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
@@ -112,7 +147,7 @@ scripts/release/minisign.mjs verify SHA256SUMS <public key>` in a checkout does 
 
 ### Testing the installer
 
-`EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY` replaces the pinned key. It exists only for
+`EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY` replaces the pinned keys. It exists only for
 `tests/install/signed-release.test.ts` and `tests/install-dryrun/run.sh`, which sign fixture
 releases with a throwaway key; the installer prints a warning when it is set. **Never set it on
 a real host**: whoever chooses that key chooses what the installer runs as root.
@@ -351,7 +386,7 @@ announces it (the **nudge**, below), the host runs `edgecoder-install update`, w
    newer than the installed one (it never downgrades);
 2. downloads its tarball, `SHA256SUMS` and `SHA256SUMS.minisig` over HTTPS into a root-only (0700)
    staging directory beside `/opt/edgecoder/app`, and checks them exactly as `install.sh` does,
-   against the release key pinned in the installed app (`src/install/release-key.ts`, the same key
+   against the release keys pinned in the installed app (`src/install/release-key.ts`, the same keys
    as in "Release public key" below; never one downloaded with the release). Nothing is unpacked
    before that check passes;
 3. asks the new version's `plan --keep-config` whether it would run the same agents; if not (a new

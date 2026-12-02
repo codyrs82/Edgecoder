@@ -30,7 +30,7 @@
 import type { BinFs } from "./binaries.js";
 import { nonRootWritable } from "./binaries.js";
 import { parseEnvFile } from "./engine.js";
-import { RELEASE_PUBKEY } from "./release-key.js";
+import { RELEASE_PUBKEYS } from "./release-key.js";
 import { verifyRelease, type VerifyResult } from "./release-verify.js";
 import { AUTO_UPDATE_ENV_FILE, autoUpdateSetting } from "./update-schedule.js";
 
@@ -219,7 +219,7 @@ export interface UpdateOptions {
   jitterSec?: number;
   idleTimeoutMs?: number;
   healthTimeoutMs?: number;
-  /** Tests only: a key other than the pinned one. The CLI never sets it. */
+  /** Tests only: a key other than the pinned ones. The CLI never sets it. */
   pubkey?: string;
   apiUrl?: string;
   baseUrl?: string;
@@ -449,7 +449,7 @@ export async function runUpdate(opts: UpdateOptions, p: UpdatePaths, deps: Updat
       const sums = await deps.fetchBytes(`${releaseBase}/SHA256SUMS`, 64 << 10);
       const sig = (await deps.fetchBytes(`${releaseBase}/SHA256SUMS.minisig`, 4 << 10)).toString("utf8");
       await deps.fetchToFile(`${releaseBase}/${asset}`, join(stage, asset), MAX_TARBALL_BYTES);
-      verified = verifyRelease(opts.pubkey ?? RELEASE_PUBKEY, sums, sig, join(stage, asset), latest);
+      verified = verifyRelease(opts.pubkey ?? RELEASE_PUBKEYS, sums, sig, join(stage, asset), latest);
     } catch (e) {
       return save({ ...base, result: "failed", message: `download of ${latest} failed: ${(e as Error).message}`, code: 1 });
     }
