@@ -95,6 +95,8 @@ export function networkBackend(deps: NetworkDeps, target: { model: string; compu
       const routing = target.model === "auto" ? { routing: target.routing ?? req.hints } : namedModelCeiling(target.routing, req.hints);
       const cacheKey = networkCacheKey(deps, target, req);
       const origin = req.origin ?? target.origin;
+      // The call's price ceiling: the most its reserve (and so its charge) can be.
+      const ceiling = (routing.routing as { maxCSats?: unknown } | undefined)?.maxCSats;
       for await (const p of streamNetworkCompletion(deps, { ...target, ...routing, computeClass: target.computeClass ?? "any", messages: req.messages, tools: req.tools, maxTokens: req.maxTokens, temperature: req.temperature, ...(req.redirected ? { redirected: true } : {}), ...(cacheKey ? { cacheKey } : {}), ...(origin ? { origin } : {}) }, signal)) {
         if (p.delta) yield { delta: p.delta };
         if (p.toolCalls?.length) yield { toolCalls: p.toolCalls };
@@ -102,7 +104,10 @@ export function networkBackend(deps: NetworkDeps, target: { model: string; compu
           // reasoning_only: the call's max_tokens ended inside the model's reasoning (src/cloud-host/backend.ts): the request, not the machine.
           // A deadline: said as such (info.code), so a non-streamed reply can return what was sent (routes.ts).
           if (p.error) throw new ChatBackendError(`The machine running ${target.model} reported: ${p.error}`, /\breasoning_only\b/.test(p.error) ? 400 : 502, undefined, DEADLINE_ERROR.test(p.error) ? { code: DEADLINE_ERROR_CODE } : undefined);
-          yield { done: true, ...(p.finishReason === "length" ? { stopReason: "length" as const } : {}), ...(p.routed ? { where: p.routed } : {}), ...(p.creditsSpent !== undefined ? { cSatsSpent: p.creditsSpent } : {}), ...(p.promptTokens !== undefined ? { promptTokens: p.promptTokens } : {}), ...(p.outputTokens !== undefined ? { outputTokens: p.outputTokens } : {}), ...(p.served ? { served: p.served } : {}) };
+          // No cost on the reply (the coordinator answered before the call's result priced it): a
+          // budgeted caller counts the ceiling it set, never 0, so its budget still holds.
+          const cSats = p.creditsSpent ?? (typeof ceiling === "number" && Number.isFinite(ceiling) && ceiling >= 0 ? ceiling : undefined);
+          yield { done: true, ...(p.finishReason === "length" ? { stopReason: "length" as const } : {}), ...(p.routed ? { where: p.routed } : {}), ...(cSats !== undefined ? { cSatsSpent: cSats } : {}), ...(p.promptTokens !== undefined ? { promptTokens: p.promptTokens } : {}), ...(p.outputTokens !== undefined ? { outputTokens: p.outputTokens } : {}), ...(p.served ? { served: p.served } : {}) };
         }
       }
     } catch (err) {

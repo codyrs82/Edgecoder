@@ -297,7 +297,8 @@ describe("Network only: a bot's model calls", () => {
     const bot = m.create({ name: "Harry", projectRoot: dir(), budgetCSatsPerDay: 100, compute: { policy: "network_only", computeClass: "gpu" } });
     m.runNow(bot.id);
     await m.idle(bot.id);
-    expect(seen[0]).toMatchObject({ allowanceCSats: 100, budgetCSats: 100, computeClass: "gpu" });
+    // The call gets what the run may spend (a quarter of the day, runBudgetCSats), the day stays the budget.
+    expect(seen[0]).toMatchObject({ allowanceCSats: 25, budgetCSats: 100, computeClass: "gpu" });
     expect(seen[0].model).toBeUndefined();
     expect(m.history(bot.id)[0]).toMatchObject({ status: "done", where: "Network GPU · best fit" });
   });

@@ -448,8 +448,11 @@ export class PgCloudBotStore implements CloudBotStore {
 
   async usageSince(botId: string, sinceMs: number) {
     const r = await this.pool.query(
-      `SELECT COALESCE(SUM(cost_csats), 0) AS c, COUNT(*) FILTER (WHERE trigger <> 'message') AS own, COUNT(*) AS runs
-       FROM portal_cloud_bot_runs WHERE bot_id = $1 AND created_at_ms >= $2 AND status <> 'cancelled'`,
+      // Every run's cost counts, a stopped (cancelled) one's too: what it spent was charged. Only the run counts leave those out.
+      `SELECT COALESCE(SUM(cost_csats), 0) AS c,
+              COUNT(*) FILTER (WHERE trigger <> 'message' AND status <> 'cancelled') AS own,
+              COUNT(*) FILTER (WHERE status <> 'cancelled') AS runs
+       FROM portal_cloud_bot_runs WHERE bot_id = $1 AND created_at_ms >= $2`,
       [botId, sinceMs],
     );
     return { cSats: Number(r.rows[0]?.c ?? 0), ownRuns: n(r.rows[0]?.own), runs: n(r.rows[0]?.runs) };

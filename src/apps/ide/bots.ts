@@ -212,6 +212,17 @@ const MAX_QUEUED_EVENTS = 10;
 /** Everything a bot may be allowed, the web tool included ("Search the web": web_search and read_page, on for new bots). */
 const ALL_TOOLS = [...TOOL_DEFINITIONS.map((t) => t.name), ...WEB_TOOLS] as [ToolName, ...ToolName[]];
 export const DEFAULT_BUDGET_CSATS_PER_DAY = 100;
+/** The least one run of a bit with a daily budget may spend (cloud bits' DEFAULT_LIMITS.budgetCSatsPerRun). */
+export const MIN_RUN_BUDGET_CSATS = 25;
+/**
+ * What one run may spend: a quarter of the daily budget, at least MIN_RUN_BUDGET_CSATS and never
+ * more than the day (null: no daily budget, no run budget). Without it one hourly check-in could
+ * spend the whole day's budget in a dozen model calls (Dec 2026: ~60 cSats a run on a 100 a day bit).
+ */
+export function runBudgetCSats(budgetCSatsPerDay: number | null): number | null {
+  if (budgetCSatsPerDay == null) return null;
+  return Math.min(budgetCSatsPerDay, Math.max(MIN_RUN_BUDGET_CSATS, budgetCSatsPerDay / 4));
+}
 /** A bot with a job and no schedule checks in this often (minutes) unless set otherwise. */
 export const DEFAULT_HEARTBEAT_MINUTES = 30;
 /** Runs a bot may start on its own a day (start, schedule, check-ins, follow-ups, GitHub). */
@@ -630,7 +641,7 @@ export interface BotRunContext {
   remember: (note: string) => void;
   /** Ask for another run in `minutes` to continue (the follow_up tool). */
   followUp: (minutes: number, reason: string) => void;
-  /** cSats left in today's budget (null: no limit); the network never gets more than this. */
+  /** cSats left in today's budget and this run's (null: no limit); the network never gets more than this. */
   budgetLeft: () => number | null;
   /** Asks the owner before the run uses their frontier key (bot-frontier.ts). */
   frontier?: BotFrontierHooks;
@@ -674,6 +685,12 @@ function writePrivate(file: string, text: string): void {
   } catch {
     // best effort (Windows)
   }
+}
+
+/** 00:00 UTC of `ms`'s day (the budget's day, as cloud bits count it: portal/cloud-bots/types.ts utcDayStart). */
+function utcDayStart(ms: number): number {
+  const d = new Date(ms);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }
 
 function startOfDay(ms: number): number {
@@ -911,7 +928,7 @@ export interface WebBotInput extends Omit<BotInput, "projectRoot" | "allowedTool
 interface ActiveRun {
   run: BotRun;
   abort: AbortController;
-  cancelReason?: "cancelled" | "budget";
+  cancelReason?: "cancelled" | "budget" | "run_budget";
   /** `webGuard`: asked only because a web page was read this run (a mode change alone doesn't release it). */
   pending: Map<string, PendingCall & { finish: (approved: ApprovalAnswer, how?: "timeout" | "cancelled") => void; frontier?: (choice: FrontierChoice) => void; webGuard?: boolean }>;
   reply: BotMessage;
@@ -1359,7 +1376,7 @@ export class BotManager {
     const hold = this.autoHold(bot, now);
     if (hold) {
       if (hold === "budget" || hold === "run_cap" || hold === "csats") {
-        // Try again after the usual wait (the budget and the run count reset at midnight).
+        // Try again after the usual wait (the budget resets at 00:00 UTC, the run count at local midnight).
         bot.nextRunAtMs = now + heartbeatInterval(bot.heartbeatMinutes ?? DEFAULT_HEARTBEAT_MINUTES, 0);
         if (hold !== "csats") this.noteHold(bot, hold, "a check-in", now);
         this.save();
@@ -2000,13 +2017,29 @@ export class BotManager {
     return bot;
   }
 
+  /**
+   * What its runs spent since 00:00 UTC: the budget's day is the cloud bits' (and the failover
+   * shadow's) UTC day, so a run just after local midnight doesn't get a fresh budget the cloud
+   * side doesn't know about.
+   */
   spentToday(id: string): number {
-    const t0 = startOfDay(this.now());
+    const t0 = utcDayStart(this.now());
     return (this.runs.get(id) ?? []).filter((r) => r.startedAtMs >= t0).reduce((s, r) => s + (r.cSats || 0), 0);
   }
 
   private overBudget(bot: BotConfig): boolean {
     return bot.budgetCSatsPerDay != null && this.spentToday(bot.id) >= bot.budgetCSatsPerDay;
+  }
+
+  /** A run that spent today's budget, or its own (runBudgetCSats), stops. */
+  private stopIfOverBudget(id: string, act: ActiveRun): void {
+    const bot = this.bots.find((b) => b.id === id);
+    if (!bot || act.cancelReason) return;
+    const perRun = runBudgetCSats(bot.budgetCSatsPerDay);
+    const reason = this.overBudget(bot) ? "budget" : perRun != null && act.run.cSats >= perRun ? "run_budget" : undefined;
+    if (!reason) return;
+    act.cancelReason = reason;
+    this.abortRun(act);
   }
 
   view(bot: BotConfig): BotView {
@@ -2211,20 +2244,12 @@ export class BotManager {
     if (event.type === "web") {
       // Web searches and page reads count toward the bot's daily budget like model calls.
       act.run.cSats = Number((act.run.cSats + (Number.isFinite(event.addedCSats) ? event.addedCSats : 0)).toFixed(6));
-      const bot = this.bots.find((b) => b.id === id);
-      if (bot && this.overBudget(bot) && !act.cancelReason) {
-        act.cancelReason = "budget";
-        this.abortRun(act);
-      }
+      this.stopIfOverBudget(id, act);
     } else if (event.type === "usage") {
       act.run.cSats = Number((act.run.cSats + (Number.isFinite(event.cSats) ? event.cSats : 0)).toFixed(6));
       if (typeof event.usd === "number" && Number.isFinite(event.usd)) act.run.frontierUsd = Number(((act.run.frontierUsd ?? 0) + event.usd).toFixed(6));
       if (event.where) act.run.where = event.where;
-      const bot = this.bots.find((b) => b.id === id);
-      if (bot && this.overBudget(bot) && !act.cancelReason) {
-        act.cancelReason = "budget";
-        this.abortRun(act);
-      }
+      this.stopIfOverBudget(id, act);
     } else if (event.type === "status") {
       act.activity = event.message;
       if (COMPUTE_STATUS.test(event.message) && event.message.includes(FALLBACK_NOTE)) act.run.note = FALLBACK_NOTE;
@@ -2355,7 +2380,8 @@ export class BotManager {
         },
         budgetLeft: () => {
           const cap = (this.bots.find((b) => b.id === id) ?? bot).budgetCSatsPerDay;
-          return cap == null ? null : Math.max(0, cap - this.spentToday(id));
+          const perRun = runBudgetCSats(cap);
+          return cap == null || perRun == null ? null : Math.max(0, Math.min(cap - this.spentToday(id), perRun - act.run.cSats));
         },
         frontier,
         warn: (w) => {
@@ -2375,6 +2401,9 @@ export class BotManager {
     if (act.cancelReason === "budget") {
       run.status = "budget";
       run.summary = `Stopped: today's budget (${bot.budgetCSatsPerDay} cSats) is spent.`;
+    } else if (act.cancelReason === "run_budget") {
+      run.status = "budget";
+      run.summary = `Stopped: this run's budget (${runBudgetCSats(bot.budgetCSatsPerDay)} cSats) is spent.`;
     } else if (act.cancelReason === "cancelled") {
       run.status = "cancelled";
       run.summary = "Stopped by you.";
