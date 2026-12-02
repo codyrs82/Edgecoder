@@ -15,6 +15,8 @@
   import { chooseCloudSessionRepo, cloudSessionCommand, getCloudSnapshot, pullCodeCloudBranch } from "../lib/api";
   import { cloudBranchUrl, cloudErrorText, cloudStatusText, cloudWorkBranch, localCheckoutFor, normalizeRepo, type CloudSessionSummary, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { loadRecentProjects, projectName, projectRemote, tildePath } from "../lib/projects";
+  import JumpToLatest from "./JumpToLatest.svelte";
+  import { createFollower, type FollowState } from "../lib/follow-bottom";
 
   interface Props {
     session: CloudSessionSummary;
@@ -98,12 +100,28 @@
       if (alive && id === session.sessionId) schedule(id);
     }, working || local.length ? 2_500 : 8_000);
   }
+  // Scroll (follow-bottom.ts): opens at the latest messages and follows new ones only while the
+  // reader is at the bottom; "Jump to latest" shows when they scrolled up.
+  let follow = $state<FollowState>({ atBottom: true, unseen: false });
+  const follower = createFollower((s) => (follow = s));
+  // App's session list is polled (a fresh `session` object every 15 s): only a different session
+  // starts over. Reading `session.sessionId` in the effect would rerun it on every poll, clear the
+  // transcript ("Loading the session…") and drop the reader back at the top.
+  const sessionId = $derived(session.sessionId);
   $effect(() => {
-    const id = session.sessionId;
+    const id = sessionId;
     snap = null;
     local = [];
     pullNote = null;
+    follower.reset();
     void load(id).then(() => schedule(id));
+  });
+  // New snapshot content (not every poll: a poll that brings nothing new leaves the view alone):
+  // followed at the bottom, else marked unseen for Jump to latest.
+  const contentKey = $derived(`${messages.length}|${messages.at(-1)?.id ?? ""}|${messages.at(-1)?.content.length ?? 0}|${messages.at(-1)?.steps?.length ?? 0}|${snap?.running?.text ?? ""}`);
+  $effect(() => {
+    void contentKey;
+    follower.contentChanged();
   });
   onDestroy(() => {
     alive = false;
@@ -117,6 +135,7 @@
     sendError = null;
     draft = "";
     local = [...local, { id: `local-${Date.now()}`, role: "user", content: text, at: Date.now() }];
+    follower.reset();
     try {
       await cloudSessionCommand("message", { sessionId: session.sessionId, text });
       await load(session.sessionId);
@@ -216,7 +235,8 @@
   </div>
   {#if pullNote}<p class="cs-note" class:bad={!pullNote.ok} role={pullNote.ok ? "status" : "alert"}>{pullNote.text}</p>{/if}
 
-  <div class="cs-thread" aria-live="polite">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="cs-thread" aria-live="polite" use:follower.action tabindex="0" role="region" aria-label="Conversation">
     {#if !snap && !loadError}
       <p class="cs-empty">Loading the session…</p>
     {:else if messages.length === 0}
@@ -241,6 +261,7 @@
     {#if snap?.running}
       <p class="cs-event working">{snap.running.text || "Working in the cloud…"}</p>
     {/if}
+    <JumpToLatest visible={!follow.atBottom && messages.length > 0} unseen={follow.unseen} onJump={follower.jump} />
   </div>
 
   {#each snap?.pending ?? [] as p (p.callId)}

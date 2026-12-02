@@ -69,3 +69,26 @@ describe("the web Code page: a reply's work folds into one line", () => {
     expect(html).toContain('<div class="work-latest" role="status" aria-live="polite">Let me re-read c.swift:</div>');
   });
 });
+
+describe("the web Code page: the thread scrolls like a chat", () => {
+  const act = (m: Record<string, unknown>) => {
+    const c = ctx();
+    c.m = { first: false, keepOffset: false, atBottom: false, newRun: false, kick: 0, ...m };
+    return vm.runInContext("codeScrollAction(m)", c) as string;
+  };
+  it("opens at the latest output; older messages loaded above keep the reader's place", () => {
+    expect(act({ first: true })).toBe("bottom");
+    expect(act({ keepOffset: true, atBottom: true })).toBe("keep");
+  });
+  it("follows a running turn's output while the reader is at the bottom, however long it gets", () => {
+    expect(act({ atBottom: true, newRun: true })).toBe("bottom");
+    // Later redraws of the same turn (new steps, "Updated to origin/main …", more text) keep following.
+    expect(act({ atBottom: true })).toBe("bottom");
+    // A turn just sent from here is followed even if the composer's growth left the view a bit above.
+    expect(act({ newRun: true, kick: 4 })).toBe("bottom");
+  });
+  it("leaves a reader who scrolled up where they are", () => {
+    expect(act({})).toBe("stay");
+    expect(act({ newRun: true })).toBe("stay");
+  });
+});

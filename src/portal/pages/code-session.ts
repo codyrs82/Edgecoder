@@ -230,6 +230,19 @@ export const CODE_SESSION_JS = String.raw`
       if (cs.imgs) cs.imgs.setEnabled(imgs && !cs.busy, drive && !imgs ? "Update the EdgeCoder app on this Mac to send it images." : "");
       document.getElementById("csWorking").textContent = cs.busy ? "Sending…" : sessionStatus() === "running" ? "Working…" : sessionStatus() === "waiting" ? "Waiting for your approval" : "";
     }
+    /*
+     * Where the thread goes after a redraw, like a chat: opening it shows the latest output; older
+     * messages loaded above keep the reader's place ("keep"); new output is followed while the reader
+     * was at the bottom (before the redraw), and also when a turn they just sent starts; a reader who
+     * scrolled up is left where they are ("stay"). (The reply-start anchor used before stopped
+     * following a long turn's output for a reader who sat at the bottom.)
+     */
+    function codeScrollAction(m) {
+      if (m.first) return "bottom";
+      if (m.keepOffset) return "keep";
+      if (m.atBottom || (m.newRun && m.kick > 0)) return "bottom";
+      return "stay";
+    }
     function renderThread() {
       var box = document.getElementById("csMessages"), live = document.getElementById("csLive"), scroll = document.getElementById("csScroll");
       var atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120;
@@ -257,18 +270,12 @@ export const CODE_SESSION_JS = String.raw`
       live.innerHTML = html;
       var total = snap.session.messages || 0;
       document.getElementById("csOlder").hidden = cs.more === null ? !(total > list.length) : !cs.more;
-      // Reading pace (pages/sleek.ts): a new turn scrolls once to its start, then follows only while that start stays in view.
       if (!cs.follow) cs.follow = streamScroller(scroll, document.querySelector("#codeSession .composer-inner"));
       var runId = snap.running ? String(snap.running.turnId || "run") : null;
-      if (cs.first) cs.follow.toBottom();
-      else if (cs.keepOffset) scroll.scrollTop = scroll.scrollHeight - before + scroll.scrollTop;
-      else if (runId && runId !== cs.followRun) {
-        cs.followRun = runId;
-        if (atBottom || cs.kick > 0) cs.follow.start(function() { return document.querySelector("#csLive .cmsg.running"); });
-        else cs.follow.sync();
-      } else if (runId) cs.follow.tick();
-      else if (cs.followRun) { cs.followRun = null; cs.follow.tick(); cs.follow.end(); }
-      else if (atBottom) cs.follow.toBottom();
+      var act = codeScrollAction({ first: cs.first, keepOffset: cs.keepOffset, atBottom: atBottom, newRun: !!runId && runId !== cs.followRun, kick: cs.kick });
+      cs.followRun = runId;
+      if (act === "bottom") cs.follow.toBottom();
+      else if (act === "keep") scroll.scrollTop = scroll.scrollHeight - before + scroll.scrollTop;
       else cs.follow.sync();
       cs.keepOffset = false;
       cs.first = false;
