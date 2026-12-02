@@ -118,7 +118,7 @@ async function http(method, url, { headers = {}, body } = {}) {
 
 /** A portal client: "web" sends the session as a cookie, "app" as Bearer (the desktop app's way). */
 function portalClient(portal, token, style) {
-  const headers = style === "web" ? { cookie: `edgecoder_portal_session=${token}`, origin: portal } : { authorization: `Bearer ${token}`, "user-agent": "EdgeCoder-Desktop-Smoke" };
+  const headers = style === "web" ? { cookie: `__Host-edgecoder_portal_session=${token}`, origin: portal } : { authorization: `Bearer ${token}`, "user-agent": "EdgeCoder-Desktop-Smoke" };
   return (method, path, body) => http(method, `${portal}${path}`, { headers, body });
 }
 
