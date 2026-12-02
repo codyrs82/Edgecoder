@@ -11,12 +11,11 @@ export const WALLET_ACTIVITY_LIB = `
     const ORIGIN_KIND = { chat: "Chat", code: "Code", "cloud-code": "Code in the cloud", bit: "Bit", api: "API key", helper: "Helper" };
     const WL_CATEGORY_LABELS = { cpu: "CPU", apple: "Apple silicon", gpu: "GPU", "gpu.dc": "Datacenter GPU", cloud: "Cloud hosted", workspace: "Cloud workspace time", web: "Web tools", other: "Other" };
     const BASIS_TEXT = { tokens: "by tokens", power_floor: "power floor (time on the machine)", per_second: "per second" };
-    /** What spent it, as the row's first words: the chat's title, "Encrypted chat", or its kind. */
+    /** What spent it, as the row's first words: the chat's title, "Encrypted chat", or its kind (never a machine's name). */
     function originTitle(o) {
       if (!o) return "";
       if (o.encrypted) return o.kind === "helper" ? "Helper of Encrypted chat" : "Encrypted chat";
       if (o.kind === "helper") return (o.title || "Helper") + " · Helper of " + (o.parentTitle || "a session");
-      if (o.kind === "code") return (o.title ? o.title + " · " : "") + "Code" + (o.machine ? " on " + o.machine : "");
       return o.title || ORIGIN_KIND[o.kind] || "";
     }
     function itemTitle(it) { return ITEM_TITLES[it.kind] || activityText(it); }
@@ -38,23 +37,72 @@ export const WALLET_ACTIVITY_LIB = `
       if (it.status === "in_progress") return "in progress (set aside " + fmtNum(it.setAsideCSats || it.cSats, 3) + ")";
       return (it.type === "earn" ? "+" : "−") + fmtNum(Math.abs(Number(it.cSats) || 0), 3);
     }
-    /** The expanded detail: [label, value] pairs (only what is known). */
+    /** "Cloud (hosted API)", "Datacenter GPU (gpu.dc40)": the hardware once, without its class repeated. */
+    function computeText(it) {
+      const hw = it.where && it.where.hardware ? String(it.where.hardware).replace(/ \\(([^()]*)\\)$/, (m, t) => (t === it.computeClass ? "" : m)) : "";
+      return hw || categoryLabel(it.computeClass);
+    }
+    function originKindText(o) { return o ? ORIGIN_KIND[o.kind] || "" : ""; }
+    /** The expanded detail: [label, value] pairs (only what is known); the same rows on desktop and iPhone. */
     function itemDetail(it) {
       const d = [];
       const o = it.origin;
-      if (o) d.push(["Used by", originTitle(o) + (o.kind && o.kind !== "helper" && o.title ? " (" + (ORIGIN_KIND[o.kind] || o.kind) + ")" : "")]);
-      if (it.setAsideCSats !== undefined) d.push(["Set aside", fmtNum(it.setAsideCSats, 3) + " cSats"]);
-      if (it.extraCSats) d.push(["Taken past it", fmtNum(it.extraCSats, 3) + " cSats"]);
-      if (it.returnedCSats !== undefined) d.push(["Returned", fmtNum(it.returnedCSats, 3) + " cSats"]);
+      if (o) { d.push(["Used by", originTitle(o)]); const k = originKindText(o); if (k && k !== originTitle(o)) d.push(["Kind", k]); }
       if (it.model) d.push(["Model", it.model]);
-      if (it.computeClass) d.push(["Compute", categoryLabel(it.computeClass)]);
-      if (it.where) d.push(["Ran on", it.where.label + (it.where.hardware && !it.where.own ? " · " + it.where.hardware : "") + (it.where.city || it.where.region ? " · " + (it.where.city || it.where.region) : "")]);
+      if (it.computeClass || (it.where && it.where.hardware)) d.push(["Compute", computeText(it)]);
+      if (it.where) d.push(["Ran on", it.where.own ? "Your machine" : it.where.label + (it.where.city || it.where.region ? " · " + (it.where.city || it.where.region) : "")]);
       if (it.promptTokens !== undefined || it.outputTokens !== undefined) d.push(["Tokens", fmtNum(it.promptTokens || 0, 0) + " in · " + fmtNum(it.outputTokens || 0, 0) + " out" + (it.cachedPromptTokens ? " · " + fmtNum(it.cachedPromptTokens, 0) + " cached" : "")]);
-      if (it.durationMs) d.push(["Time", fmtNum(it.durationMs / 1000, 1) + " s"]);
+      if (it.durationMs) d.push(["Time", it.durationMs < 60000 ? fmtNum(it.durationMs / 1000, 1) + " s" : fmtNum(it.durationMs / 60000, 1) + " min"]);
       if (it.basis) d.push(["Priced", BASIS_TEXT[it.basis] || it.basis]);
-      if (it.routing) d.push(["Auto", it.routing]);
-      if (it.minutes) d.push(["Running time", fmtNum(it.minutes, 1) + " min"]);
+      if (it.routing) d.push(["Auto", it.routingWhy || "Picked automatically"]);
+      if (it.setAsideCSats !== undefined) d.push(["Set aside", fmtNum(it.setAsideCSats, 3) + " cSats"]);
+      if (it.extraCSats) d.push(["Taken past the set-aside", fmtNum(it.extraCSats, 3) + " cSats"]);
+      if (it.returnedCSats !== undefined) d.push(["Returned", fmtNum(it.returnedCSats, 3) + " cSats"]);
+      if (it.minutes) d.push(["Minutes", fmtNum(it.minutes, 1)]);
       if (it.coordinator) d.push(["Coordinator", it.coordinator]);
+      if (it.failed) d.push(["Result", "Failed"]);
+      return d;
+    }
+    /* A run: one chat turn, Code turn or Bit run's model calls folded into one row (docs/wallet-activity.md). */
+    const RUN_GAP_MS = 120000;
+    function runKey(it) {
+      if (it.kind !== "model_call" || it.type !== "spend" || it.status === "in_progress" || !it.origin) return null;
+      return it.origin.kind + ":" + (it.origin.id || it.origin.title || "");
+    }
+    /** Items (newest first) as rows: a model call joins its origin's run when it began within 2 minutes of the run's earliest call. */
+    function foldRuns(items) {
+      const open = new Map();
+      const rows = [];
+      for (const it of items) {
+        const k = runKey(it);
+        const r = k ? open.get(k) : null;
+        if (r && r.atMs - it.atMs <= RUN_GAP_MS) { r.items.push(it); r.atMs = it.atMs; continue; }
+        if (k) { const nr = { key: k, origin: it.origin, items: [it], atMs: it.atMs }; open.set(k, nr); rows.push({ run: nr }); }
+        else rows.push({ item: it });
+      }
+      return rows.map((x) => (x.run ? (x.run.items.length > 1 ? { run: x.run, atMs: x.run.atMs } : { item: x.run.items[0], atMs: x.run.atMs }) : { item: x.item, atMs: x.item.atMs })).sort((a, b) => b.atMs - a.atMs);
+    }
+    function runCSats(r) { return r.items.reduce((n, it) => n + (Number(it.cSats) || 0), 0); }
+    function runTitle(r) { return originTitle(r.origin) || "Model calls"; }
+    /** "12 model calls · deepseek-v4 · Bit". */
+    function runSecondary(r) {
+      const models = [...new Set(r.items.map((it) => it.model).filter(Boolean))];
+      const parts = [r.items.length + " model calls"];
+      if (models.length === 1) parts.push(models[0]); else if (models.length > 1) parts.push(models.length + " models");
+      const k = originKindText(r.origin);
+      if (k && k !== runTitle(r)) parts.push(k);
+      return parts.join(" · ");
+    }
+    function runAmount(r) { return "−" + fmtNum(runCSats(r), 3); }
+    /** The run's totals, shown above its calls. */
+    function runDetail(r) {
+      const sum = (f) => r.items.reduce((n, it) => n + (Number(it[f]) || 0), 0);
+      const has = (f) => r.items.some((it) => it[f] !== undefined);
+      const d = [["Calls", String(r.items.length)]];
+      if (has("promptTokens") || has("outputTokens")) d.push(["Tokens", fmtNum(sum("promptTokens"), 0) + " in · " + fmtNum(sum("outputTokens"), 0) + " out"]);
+      if (has("setAsideCSats")) d.push(["Set aside", fmtNum(sum("setAsideCSats"), 3) + " cSats"]);
+      if (has("returnedCSats")) d.push(["Returned", fmtNum(sum("returnedCSats"), 3) + " cSats"]);
+      d.push(["Net", fmtNum(runCSats(r), 3) + " cSats"]);
       return d;
     }
     /** Items grouped by what spent them (newest group first): "BTIG proposal · 12 calls · 48.3 cSats". */
@@ -105,14 +153,23 @@ export const WALLET_ACTIVITY_LIB = `
 /** The page's Activity, Usage and Plan budget rendering (runs inside WALLET_SCRIPT: $, state, call, fmtTime). */
 export const WALLET_ACTIVITY_RENDER = `
     /* ── Activity: one row per thing, details on expand (docs/wallet-activity.md) ── */
+    function detailList(pairs) { return pairs.map((p) => "<dt>" + escapeHtml(p[0]) + "</dt><dd>" + escapeHtml(p[1]) + "</dd>").join(""); }
+    function itemDetailHtml(it) {
+      const det = detailList(itemDetail(it));
+      return (det ? "<dl>" + det + "</dl>" : "<span class='muted'>No more detail.</span>") + (it.routing ? "<details class='wl-why'><summary>Why</summary>" + escapeHtml(it.routing) + "</details>" : "");
+    }
+    function activityRow(i, time, title, sec, amount, pos, detail) {
+      return "<tr class='wl-act' tabindex='0' aria-expanded='false' data-act='" + i + "'><td>" + escapeHtml(fmtTime(time)) + "</td><td>" + escapeHtml(title) + (sec ? "<span class='sec'>" + escapeHtml(sec) + "</span>" : "") +
+        "</td><td class='num" + (pos ? " pos" : "") + "'>" + escapeHtml(amount) + "</td></tr>" +
+        "<tr class='wl-act-detail' hidden data-det='" + i + "'><td></td><td colspan='2'>" + detail + "</td></tr>";
+    }
+    /** One row per thing; a run's many model calls are one row whose detail lists the calls. */
     function activityRows(items) {
-      return items.map((it, i) => {
-        const earn = it.type === "earn";
-        const sec = itemSecondary(it);
-        const det = itemDetail(it).map((p) => "<dt>" + escapeHtml(p[0]) + "</dt><dd>" + escapeHtml(p[1]) + "</dd>").join("");
-        return "<tr class='wl-act' tabindex='0' aria-expanded='false' data-act='" + i + "'><td>" + escapeHtml(fmtTime(it.atMs)) + "</td><td>" + escapeHtml(itemTitle(it)) + (sec ? "<span class='sec'>" + escapeHtml(sec) + "</span>" : "") +
-          "</td><td class='num" + (earn ? " pos" : "") + "'>" + escapeHtml(itemAmount(it)) + "</td></tr>" +
-          "<tr class='wl-act-detail' hidden data-det='" + i + "'><td></td><td colspan='2'>" + (det ? "<dl>" + det + "</dl>" : "<span class='muted'>No more detail.</span>") + "</td></tr>";
+      return foldRuns(items).map((x, i) => {
+        if (x.item) return activityRow(i, x.item.atMs, itemTitle(x.item), itemSecondary(x.item), itemAmount(x.item), x.item.type === "earn", itemDetailHtml(x.item));
+        const r = x.run;
+        const calls = r.items.map((it) => "<details class='wl-call'><summary>" + escapeHtml(fmtTime(it.atMs) + " · " + (it.model || "Model call") + " · " + itemAmount(it)) + "</summary>" + itemDetailHtml(it) + "</details>").join("");
+        return activityRow(i, r.atMs, runTitle(r), runSecondary(r), runAmount(r), false, "<dl>" + detailList(runDetail(r)) + "</dl><div class='wl-calls'>" + calls + "</div>");
       }).join("");
     }
     function renderActivity() {
@@ -193,5 +250,9 @@ export const WALLET_ACTIVITY_CSS = `
     .wl-act-detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
     .wl-act-detail dt { color: var(--muted); }
     .wl-act-detail dd { margin: 0; overflow-wrap: anywhere; }
+    .wl-why, .wl-call { margin-top: 4px; }
+    .wl-why summary, .wl-call summary { cursor: pointer; color: var(--text-secondary); }
+    .wl-calls { margin-top: 6px; border-top: 1px solid var(--card-border); padding-top: 4px; }
+    .wl-call dl { margin: 4px 0 6px 14px; }
     .wl-group-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); font-weight: 400; }
 `;

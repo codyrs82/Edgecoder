@@ -688,7 +688,13 @@ struct WalletView: View {
                         .accessibilityElement(children: .combine)
                     }
                 } else {
-                    ForEach(rows) { item in activityRow(item) }
+                    // A run's many model calls (one chat turn, Code turn or Bit run) are one row; its expand lists the calls.
+                    ForEach(WalletActivity.foldRuns(rows)) { row in
+                        switch row {
+                        case .item(let item): activityRow(item)
+                        case .run(let run): runRow(run)
+                        }
+                    }
                 }
             } else {
                 // An older portal: the ledger rows as they are.
@@ -712,6 +718,76 @@ struct WalletView: View {
 
     private var emptyActivity: some View {
         Text(purchasePolicy.canBuyInApp ? "Nothing yet. Buy cSats or connect a machine to get started." : "Nothing yet.").font(.footnote).foregroundColor(Theme.textSecondary)
+    }
+
+    /// Label/value rows, then the full Auto line behind "Why" (same on the web and desktop).
+    private func detailPanel(_ details: [(String, String)], why: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            detailRows(details)
+            if let why {
+                DisclosureGroup {
+                    Text(why).font(.caption2).foregroundColor(Theme.textSecondary).frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Text("Why").font(.caption).foregroundColor(Theme.textSecondary)
+                }
+                .tint(Theme.textSecondary)
+            }
+        }
+        .padding(10)
+        .background(Theme.bgBase).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func detailRows(_ details: [(String, String)]) -> some View {
+        ForEach(Array(details.enumerated()), id: \.offset) { _, d in
+            HStack(alignment: .firstTextBaseline) {
+                Text(d.0).font(.caption).foregroundColor(Theme.textSecondary)
+                Spacer()
+                Text(d.1).font(.caption).foregroundColor(Theme.textPrimary).multilineTextAlignment(.trailing)
+            }
+        }
+    }
+
+    /// A run row: "Harry" / "12 model calls · deepseek-v4 · Bit", the sum, the first call's time; the
+    /// expand shows the run's totals, then each call (its own detail behind a disclosure).
+    private func runRow(_ run: WalletActivityRun) -> some View {
+        let open = expanded.contains(run.key)
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if open { expanded.remove(run.key) } else { expanded.insert(run.key) }
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(WalletActivity.runTitle(run)).font(.subheadline).foregroundColor(Theme.textPrimary).lineLimit(1)
+                        Text([WalletFormat.time(run.atMs), WalletActivity.runSecondary(run)].joined(separator: " · "))
+                            .font(.caption).foregroundColor(Theme.textMuted).lineLimit(1)
+                    }
+                    Spacer()
+                    Text(WalletActivity.runAmount(run)).font(.subheadline).monospacedDigit().foregroundColor(Theme.textPrimary)
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2).foregroundColor(Theme.textMuted).accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(open ? "Hides the calls" : "Shows the calls")
+            if open {
+                VStack(alignment: .leading, spacing: 3) {
+                    detailRows(WalletActivity.runDetails(run))
+                    Divider().padding(.vertical, 2)
+                    ForEach(run.items) { call in
+                        DisclosureGroup {
+                            detailPanel(WalletActivity.details(call), why: call.routing)
+                        } label: {
+                            Text([WalletFormat.time(call.atMs), call.model ?? "Model call", WalletActivity.amount(call)].joined(separator: " · "))
+                                .font(.caption).foregroundColor(Theme.textPrimary).lineLimit(1)
+                        }
+                        .tint(Theme.textSecondary)
+                    }
+                }
+                .padding(10)
+                .background(Theme.bgBase).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
     }
 
     private func activityRow(_ item: WalletActivityItem) -> some View {
@@ -742,19 +818,7 @@ struct WalletView: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityHint(details.isEmpty ? "" : (open ? "Hides the details" : "Shows the details"))
-            if open {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(details.enumerated()), id: \.offset) { _, d in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(d.0).font(.caption).foregroundColor(Theme.textSecondary)
-                            Spacer()
-                            Text(d.1).font(.caption).foregroundColor(Theme.textPrimary).multilineTextAlignment(.trailing)
-                        }
-                    }
-                }
-                .padding(10)
-                .background(Theme.bgBase).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
+            if open { detailPanel(details, why: item.routing) }
         }
     }
 

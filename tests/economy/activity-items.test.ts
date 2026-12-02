@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityItems, spendByCategory, IN_PROGRESS_MAX_MS, type LedgerRow } from "../../src/economy/activity-items.js";
+import { activityItems, routingWhy, spendByCategory, IN_PROGRESS_MAX_MS, type LedgerRow } from "../../src/economy/activity-items.js";
 import type { UsageRecord } from "../../src/economy/usage.js";
 import { paidWebUsageRecord } from "../../src/web-tool/basis.js";
 
@@ -132,5 +132,22 @@ describe("spendByCategory", () => {
 
   it("is empty with nothing spent", () => {
     expect(spendByCategory({ history: [], usage: [], sinceMs: 0, nowMs: NOW })).toMatchObject({ totalCSats: 0, categories: [] });
+  });
+});
+
+describe("routingWhy", () => {
+  it("says an Auto routing line in a few words", () => {
+    const long = "routed to deepseek-v4.1-flash on cloud because agentic · complexity high (0.55): plan, prove, ~17416 prompt tokens · client hint · complex: session affinity: prompt cached on last turn's machine (wait 1 s < re-read 9 s elsewhere) (cloud overflow: no machine ≥ 14B has a free slot that finishes within 120.0 s)";
+    expect(routingWhy(long)).toBe("Picked for agent work; no machine free");
+    expect(routingWhy("routed to qwen3.5:9b on gpu because chat · complexity low (0.1) · simple: fastest that fits (est. 2 s vs 5 s)")).toBe("Picked for chat; fastest");
+    expect(routingWhy("re-placed: nobody picked it up within 30 s")).toBe("Moved; no machine picked it up");
+    expect(routingWhy("something new")).toBe("Picked automatically");
+  });
+
+  it("is on the item next to the full line", () => {
+    const history = [row({ txId: "t1", type: "spend", credits: 2, reason: "inference_reserve", relatedTaskId: "inf-r" })];
+    const [item] = activityItems({ history, usage: [usage({ id: "inf-r", routing: "routed to x on gpu because chat · complexity low (0.1) · simple: cheapest that fits (est. 1 vs 2 cSats)" })], nowMs: NOW });
+    expect(item).toMatchObject({ routingWhy: "Picked for chat; cheapest" });
+    expect(item!.routing).toContain("cheapest that fits");
   });
 });

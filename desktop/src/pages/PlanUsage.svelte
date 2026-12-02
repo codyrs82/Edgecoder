@@ -22,7 +22,7 @@
   import { callsForCSats, FUND_EXAMPLE_CLASS, INSTALL_LINKS, testNetworkNote } from "../lib/onboarding";
   import { addressQr, invoiceQr, QR_DARK, QR_LIGHT, QR_QUIET } from "../lib/qr";
   import { countdown, fmtMsat, fmtNum, fmtSats, fmtUsd, networkInfo, pct, purchasePreview, routingFeeNote } from "../lib/wallet-format";
-  import { activityList, categoryLabel, groupByOrigin, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle, planCard, planCoverage, usagePeriodStart, type WalletSpendView } from "../lib/wallet-activity";
+  import { activityList, categoryLabel, foldRuns, groupByOrigin, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle, planCard, planCoverage, runAmount, runDetails, runSecondary, runTitle, usagePeriodStart, type ActivityItem, type WalletSpendView } from "../lib/wallet-activity";
 
   type Invoice = { intentId: string; invoice: string; amountSats: number; cSats: number; feeSats: number; network: string; expiresInSeconds: number };
 
@@ -138,6 +138,8 @@
   }
   // The Activity list (docs/wallet-activity.md): one item per thing, else the older ledger rows.
   let activity = $derived(activityList(local?.account?.items ?? wallet?.items ?? null, local?.account?.recent ?? []));
+  // A run's many model calls (one chat turn, Code turn or Bit run) are one row; its expand lists the calls.
+  let activityRows = $derived(foldRuns(activity));
   let expanded = $state<string | null>(null);
   const GROUP_KEY = "edgecoder-wallet-group-by-chat";
   let groupByChat = $state((() => { try { return localStorage.getItem(GROUP_KEY) === "1"; } catch { return false; } })());
@@ -788,22 +790,50 @@
             </tbody>
           </table>
         {:else}
+          {#snippet itemDetail(it: ActivityItem)}
+            <dl class="wl-act-detail">
+              {#each itemDetails(it) as [k, v] (k)}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}
+            </dl>
+            {#if it.routing}<details class="wl-why"><summary>Why</summary><p>{it.routing}</p></details>{/if}
+          {/snippet}
           <ul class="wl-act" data-testid="wallet-activity">
-            {#each activity as it (it.id)}
-              {@const sub = itemSecondary(it)}
-              {@const open = expanded === it.id}
-              <li>
-                <button type="button" class="wl-act-row" aria-expanded={open} onclick={() => (expanded = open ? null : it.id)}>
-                  <span class="t"><span class="name">{itemTitle(it)}</span>{#if sub}<span class="sub">{sub}</span>{/if}</span>
-                  <span class="sp-muted when">{when(it.atMs)}</span>
-                  <span class="num" class:wl-pos={it.type === "earn" && it.status !== "in_progress"}>{itemAmount(it)}</span>
-                </button>
-                {#if open}
-                  <dl class="wl-act-detail">
-                    {#each itemDetails(it) as [k, v] (k)}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}
-                  </dl>
-                {/if}
-              </li>
+            {#each activityRows as row ("run" in row ? row.run.key : row.item.id)}
+              {#if "run" in row}
+                {@const r = row.run}
+                {@const open = expanded === r.key}
+                <li>
+                  <button type="button" class="wl-act-row" aria-expanded={open} onclick={() => (expanded = open ? null : r.key)}>
+                    <span class="t"><span class="name">{runTitle(r)}</span><span class="sub">{runSecondary(r)}</span></span>
+                    <span class="sp-muted when">{when(r.atMs)}</span>
+                    <span class="num">{runAmount(r)}</span>
+                  </button>
+                  {#if open}
+                    <dl class="wl-act-detail">
+                      {#each runDetails(r) as [k, v] (k)}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}
+                    </dl>
+                    <div class="wl-calls">
+                      {#each r.items as it (it.id)}
+                        <details class="wl-call">
+                          <summary>{when(it.atMs)} · {it.model ?? "Model call"} · {itemAmount(it)}</summary>
+                          {@render itemDetail(it)}
+                        </details>
+                      {/each}
+                    </div>
+                  {/if}
+                </li>
+              {:else}
+                {@const it = row.item}
+                {@const sub = itemSecondary(it)}
+                {@const open = expanded === it.id}
+                <li>
+                  <button type="button" class="wl-act-row" aria-expanded={open} onclick={() => (expanded = open ? null : it.id)}>
+                    <span class="t"><span class="name">{itemTitle(it)}</span>{#if sub}<span class="sub">{sub}</span>{/if}</span>
+                    <span class="sp-muted when">{when(it.atMs)}</span>
+                    <span class="num" class:wl-pos={it.type === "earn" && it.status !== "in_progress"}>{itemAmount(it)}</span>
+                  </button>
+                  {#if open}{@render itemDetail(it)}{/if}
+                </li>
+              {/if}
             {/each}
           </ul>
         {/if}
@@ -852,6 +882,12 @@
   .wl-act-detail div { display: contents; }
   .wl-act-detail dt { color: var(--text-secondary); }
   .wl-act-detail dd { margin: 0; overflow-wrap: anywhere; }
+  .wl-why, .wl-calls { margin: 0 10px 10px; font-size: 12px; }
+  .wl-why summary, .wl-call summary { cursor: pointer; color: var(--text-secondary); }
+  .wl-why p { margin: 4px 0 0; overflow-wrap: anywhere; }
+  .wl-calls { border-top: 1px solid var(--border); padding-top: 4px; }
+  .wl-call { padding: 3px 0; }
+  .wl-call .wl-act-detail, .wl-call .wl-why { margin: 4px 0 6px 14px; }
   .wl-fund-methods { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
   .wl-fund { display: inline-flex; align-items: center; gap: 6px; height: var(--control-md, 28px); padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12.5px; font-weight: 600; }
   .wl-fund.active { border-color: var(--brand, var(--accent)); }

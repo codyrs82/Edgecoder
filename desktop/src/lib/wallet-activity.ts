@@ -38,6 +38,8 @@ export interface ActivityItem {
   durationMs?: number;
   basis?: "tokens" | "power_floor" | "per_second";
   routing?: string;
+  /** Auto in a few words ("Picked for agent work; no machine free"); the full line is `routing`. */
+  routingWhy?: string;
   minutes?: number;
   coordinator?: string;
   bucket?: "plan";
@@ -71,13 +73,13 @@ export function itemTitle(it: ActivityItem): string {
   return activityText({ reason: it.reason, coordinator: it.coordinator });
 }
 
-/** What spent it: "BTIG proposal", "Encrypted chat", "Code on Cody's Mac", "Helper of BTIG proposal". */
+/** What spent it: "BTIG proposal", "Encrypted chat", "Code", "Helper of BTIG proposal" (never a machine's name). */
 export function originName(o: SpendOriginView | undefined): string {
   if (!o) return "";
   if (o.encrypted && o.kind !== "helper") return "Encrypted chat";
   switch (o.kind) {
     case "chat": return o.title ?? "Chat";
-    case "code": return o.title ?? (o.machine ? `Code on ${o.machine}` : "Code");
+    case "code": return o.title ?? "Code";
     case "cloud-code": return o.title ?? "Code in the cloud";
     case "bit": return o.title ?? "Bit";
     case "api": return o.title ? `API key ${o.title}` : "API key";
@@ -89,11 +91,10 @@ export function originName(o: SpendOriginView | undefined): string {
   return "";
 }
 
-/** "Chat", "Code on Cody's Mac", "Code in the cloud", "Bit", "API key", "Helper". */
+/** "Chat", "Code", "Code in the cloud", "Bit", "API key", "Helper". */
 export function originKindLabel(o: SpendOriginView | undefined): string {
   if (!o) return "";
-  if (o.kind === "code") return o.machine ? `Code on ${o.machine}` : "Code";
-  return ({ chat: "Chat", "cloud-code": "Code in the cloud", bit: "Bit", api: "API key", helper: "Helper" } as Record<string, string>)[o.kind] ?? "";
+  return ({ chat: "Chat", code: "Code", "cloud-code": "Code in the cloud", bit: "Bit", api: "API key", helper: "Helper" } as Record<string, string>)[o.kind] ?? "";
 }
 
 const shorten = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -117,10 +118,16 @@ export function itemAmount(it: ActivityItem): string {
   return `${it.type === "earn" ? "+" : "−"}${fmtNum(Math.abs(it.cSats), 3)}`;
 }
 
-const BASIS: Record<string, string> = { tokens: "by tokens", power_floor: "power floor", per_second: "per second" };
+const BASIS: Record<string, string> = { tokens: "by tokens", power_floor: "power floor (time on the machine)", per_second: "per second" };
 const secs = (ms: number) => (ms < 60_000 ? `${fmtNum(ms / 1000, 1)} s` : `${fmtNum(ms / 60_000, 1)} min`);
 
-/** The expand's lines, as [label, value]. */
+/** "Cloud (hosted API)", "Datacenter GPU (gpu.dc40)": the hardware once, without its class repeated. */
+export function computeText(it: Pick<ActivityItem, "computeClass" | "where">): string {
+  const hw = it.where?.hardware ? it.where.hardware.replace(/ \(([^()]*)\)$/, (m, t: string) => (t === it.computeClass ? "" : m)) : "";
+  return hw || categoryLabel(it.computeClass ?? "");
+}
+
+/** The expand's lines, as [label, value]; the same rows on the web and iPhone. The full Auto line is `it.routing` ("Why"). */
 export function itemDetails(it: ActivityItem): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   if (it.origin) {
@@ -129,20 +136,87 @@ export function itemDetails(it: ActivityItem): Array<[string, string]> {
     if (kind && kind !== originName(it.origin)) out.push(["Kind", kind]);
   }
   if (it.model) out.push(["Model", it.model]);
-  const where = [it.computeClass ? classLabel(it.computeClass) : "", it.where ? (it.where.own ? "your machine" : it.where.label) : "", it.where?.city ?? it.where?.region ?? ""].filter(Boolean).join(" · ");
-  if (where) out.push(["Ran on", where]);
-  if (it.where?.hardware) out.push(["Hardware", it.where.hardware]);
+  if (it.computeClass || it.where?.hardware) out.push(["Compute", computeText(it)]);
+  if (it.where) {
+    const place = it.where.city ?? it.where.region;
+    out.push(["Ran on", it.where.own ? "Your machine" : `${it.where.label}${place ? ` · ${place}` : ""}`]);
+  }
   if (it.promptTokens !== undefined || it.outputTokens !== undefined) {
     out.push(["Tokens", `${fmtNum(it.promptTokens ?? 0, 0)} in · ${fmtNum(it.outputTokens ?? 0, 0)} out${it.cachedPromptTokens ? ` · ${fmtNum(it.cachedPromptTokens, 0)} cached` : ""}`]);
   }
   if (it.durationMs) out.push(["Time", secs(it.durationMs)]);
   if (it.basis) out.push(["Priced", BASIS[it.basis] ?? it.basis]);
-  if (it.routing) out.push(["Auto", it.routing]);
-  if (it.minutes !== undefined) out.push(["Minutes", fmtNum(it.minutes, 1)]);
+  if (it.routing) out.push(["Auto", it.routingWhy ?? "Picked automatically"]);
   if (it.setAsideCSats !== undefined) out.push(["Set aside", `${fmtNum(it.setAsideCSats, 3)} cSats`]);
-  if (it.extraCSats) out.push(["Taken at settle", `${fmtNum(it.extraCSats, 3)} cSats`]);
+  if (it.extraCSats) out.push(["Taken past the set-aside", `${fmtNum(it.extraCSats, 3)} cSats`]);
   if (it.returnedCSats !== undefined) out.push(["Returned", `${fmtNum(it.returnedCSats, 3)} cSats`]);
+  if (it.minutes) out.push(["Minutes", fmtNum(it.minutes, 1)]);
+  if (it.coordinator) out.push(["Coordinator", it.coordinator]);
+  if (it.failed) out.push(["Result", "Failed"]);
   if (it.kind === "entry" && !out.length) out.push(["Entry", reasonText(it.reason)]);
+  return out;
+}
+
+/** One chat turn, Code turn or Bit run's model calls, folded into one Activity row (newest call first). */
+export interface ActivityRun { key: string; origin: SpendOriginView; items: ActivityItem[]; atMs: number }
+export type ActivityRow = { item: ActivityItem; atMs: number } | { run: ActivityRun; atMs: number };
+
+/** A call joins its origin's run when it began within this long of the run's earliest call. */
+export const RUN_GAP_MS = 120_000;
+
+function runKey(it: ActivityItem): string | null {
+  if (it.kind !== "model_call" || it.type !== "spend" || it.status === "in_progress" || !it.origin) return null;
+  return `${it.origin.kind}:${it.origin.id ?? it.origin.title ?? ""}`;
+}
+
+/** Items (newest first) as rows: a run of 2+ model calls from one chat, session or Bit is one row dated by its first call. */
+export function foldRuns(items: ActivityItem[]): ActivityRow[] {
+  const open = new Map<string, ActivityRun>();
+  const rows: Array<{ item: ActivityItem } | { run: ActivityRun }> = [];
+  for (const it of items) {
+    const k = runKey(it);
+    const r = k ? open.get(k) : undefined;
+    if (r && r.atMs - it.atMs <= RUN_GAP_MS) {
+      r.items.push(it);
+      r.atMs = it.atMs;
+      continue;
+    }
+    if (k) {
+      const nr: ActivityRun = { key: `run:${it.id}`, origin: it.origin!, items: [it], atMs: it.atMs };
+      open.set(k, nr);
+      rows.push({ run: nr });
+    } else rows.push({ item: it });
+  }
+  return rows
+    .map((x): ActivityRow => ("run" in x ? (x.run.items.length > 1 ? { run: x.run, atMs: x.run.atMs } : { item: x.run.items[0]!, atMs: x.run.atMs }) : { item: x.item, atMs: x.item.atMs }))
+    .sort((a, b) => b.atMs - a.atMs);
+}
+
+const runCSats = (r: ActivityRun) => r.items.reduce((n, it) => n + it.cSats, 0);
+export const runTitle = (r: ActivityRun) => originName(r.origin) || "Model calls";
+
+/** "12 model calls · deepseek-v4 · Bit". */
+export function runSecondary(r: ActivityRun): string {
+  const models = [...new Set(r.items.map((it) => it.model).filter((m): m is string => !!m))];
+  const parts = [`${r.items.length} model calls`];
+  if (models.length === 1) parts.push(models[0]!);
+  else if (models.length > 1) parts.push(`${models.length} models`);
+  const kind = originKindLabel(r.origin);
+  if (kind && kind !== runTitle(r)) parts.push(kind);
+  return parts.join(" · ");
+}
+
+export const runAmount = (r: ActivityRun) => `−${fmtNum(runCSats(r), 3)}`;
+
+/** The run's totals, shown above its calls. */
+export function runDetails(r: ActivityRun): Array<[string, string]> {
+  const sum = (f: "promptTokens" | "outputTokens" | "setAsideCSats" | "returnedCSats") => r.items.reduce((n, it) => n + (it[f] ?? 0), 0);
+  const has = (f: "promptTokens" | "outputTokens" | "setAsideCSats" | "returnedCSats") => r.items.some((it) => it[f] !== undefined);
+  const out: Array<[string, string]> = [["Calls", String(r.items.length)]];
+  if (has("promptTokens") || has("outputTokens")) out.push(["Tokens", `${fmtNum(sum("promptTokens"), 0)} in · ${fmtNum(sum("outputTokens"), 0)} out`]);
+  if (has("setAsideCSats")) out.push(["Set aside", `${fmtNum(sum("setAsideCSats"), 3)} cSats`]);
+  if (has("returnedCSats")) out.push(["Returned", `${fmtNum(sum("returnedCSats"), 3)} cSats`]);
+  out.push(["Net", `${fmtNum(runCSats(r), 3)} cSats`]);
   return out;
 }
 

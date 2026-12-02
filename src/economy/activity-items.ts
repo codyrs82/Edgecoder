@@ -62,8 +62,10 @@ export interface ActivityItem {
   cachedPromptTokens?: number;
   durationMs?: number;
   basis?: "tokens" | "power_floor" | "per_second";
-  /** Auto: "routed to <model> on <class> because <reason>". */
+  /** Auto: "routed to <model> on <class> because <reason>" (the full line, for a "Why" disclosure). */
   routing?: string;
+  /** Auto, in a few words: "Picked for agent work; no machine free" (routingWhy). */
+  routingWhy?: string;
   /** The request failed (nothing or part of it was charged). */
   failed?: boolean;
   /** cloud_workspace: running minutes charged in it. */
@@ -111,7 +113,38 @@ function usageDetail(u: UsageRecord): Partial<ActivityItem> {
     ...(u.durationMs > 0 ? { durationMs: Math.round(u.durationMs) } : {}),
     ...(u.basis ? { basis: u.basis } : {}),
     ...(u.routing ? { routing: u.routing } : {}),
+    ...(u.routing && routingWhy(u.routing) ? { routingWhy: routingWhy(u.routing) } : {}),
   };
+}
+
+const JOB_WORDS: Record<string, string> = {
+  agentic: "agent work", chat: "chat", "code edit": "code edits", "code review": "code review", tests: "tests", refactor: "refactoring",
+  summarize: "a summary", extract: "extraction", classify: "sorting", "long context": "a long prompt",
+};
+
+/**
+ * An Auto routing line in a few words for the Activity detail: what the call was picked for and the
+ * deciding reason ("Picked for agent work; no machine free"). The full line stays behind "Why".
+ */
+export function routingWhy(routing: string): string | undefined {
+  const line = String(routing ?? "");
+  if (!line) return undefined;
+  if (line.includes("re-placed")) return /cloud overflow/.test(line) ? "Moved to the cloud; no machine could start it" : "Moved; no machine picked it up";
+  const because = line.indexOf(" because ");
+  const why = because >= 0 ? line.slice(because + 9) : line;
+  const job = /^([a-z ]+?) · complexity/.exec(why)?.[1];
+  const forWhat = job && JOB_WORDS[job] ? `Picked for ${JOB_WORDS[job]}` : "Picked automatically";
+  const reason =
+    /cloud overflow/.test(why) ? "no machine free" :
+    /spilled:/.test(why) ? "bigger models busy" :
+    /nothing ≥ \d/.test(why) ? "nothing bigger available" :
+    /session affinity: (prompt cached|the best fit is last turn)/.test(why) ? "same machine as last turn" :
+    /most capable that fits/.test(why) ? "most capable" :
+    /fastest that fits/.test(why) ? "fastest" :
+    /cheapest that fits/.test(why) ? "cheapest" :
+    /most reliable that fits/.test(why) ? "most reliable" :
+    /the only (model that fits|available model)/.test(why) ? "only fit" : "";
+  return reason ? `${forWhat}; ${reason}` : forWhat;
 }
 
 export interface ActivityItemsInput {
