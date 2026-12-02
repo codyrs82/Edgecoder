@@ -195,13 +195,30 @@ describe("Activity and Usage (docs/wallet-activity.md)", () => {
 
   it("the page's row helpers: one short line, net amount, details, groups, plan coverage", async () => {
     const { WALLET_ACTIVITY_LIB } = await import("../../src/portal/pages/wallet-activity-script.js");
-    const f = new Function(`const fmtNum = (n, d) => Number(n).toFixed(d === undefined ? 2 : d).replace(/\\.?0+$/, ""); const activityText = (t) => "row:" + t.reason; ${WALLET_ACTIVITY_LIB}; return { itemTitle, itemSecondary, itemAmount, itemDetail, groupItems, groupLine, planCoverage, fmtHours, usagePeriodStart, originTitle };`)();
+    const f = new Function(`const fmtNum = (n, d) => Number(n).toFixed(d === undefined ? 2 : d).replace(/\\.?0+$/, ""); const activityText = (t) => "row:" + t.reason; ${WALLET_ACTIVITY_LIB}; return { itemTitle, itemSecondary, itemAmount, itemDetail, groupItems, groupLine, planCoverage, fmtHours, usagePeriodStart, originTitle, foldRuns, runTitle, runSecondary, runAmount, runDetail };`)();
     const call = { kind: "model_call", type: "spend", cSats: 9.421, setAsideCSats: 36.449, returnedCSats: 27.028, model: "qwen3.5:27b", computeClass: "gpu", origin: { kind: "chat", id: "c-1", title: "BTIG proposal" }, basis: "tokens", promptTokens: 1200, outputTokens: 300, atMs: 5 };
     expect(f.itemTitle(call)).toBe("Model call");
     expect(f.itemSecondary(call)).toBe("BTIG proposal · qwen3.5:27b · GPU");
     expect(f.itemAmount(call)).toBe("−9.421");
     expect(f.itemAmount({ ...call, status: "in_progress" })).toBe("in progress (set aside 36.449)");
-    expect(f.itemDetail(call).map((d: string[]) => d[0])).toEqual(["Used by", "Set aside", "Returned", "Model", "Compute", "Tokens", "Priced"]);
+    expect(f.itemDetail(call).map((d: string[]) => d[0])).toEqual(["Used by", "Kind", "Model", "Compute", "Tokens", "Priced", "Set aside", "Returned"]);
+    // The hardware once ("Cloud (hosted API)", not "Cloud hosted · Cloud (hosted API) (cloud)"); Auto in a few words, the full line behind "Why".
+    const cloud = { ...call, computeClass: "cloud", where: { label: "cloud-•••1a", own: false, hardware: "Cloud (hosted API) (cloud)" }, routing: "routed to x on cloud because agentic · … (cloud overflow: …)", routingWhy: "Picked for agent work; no machine free" };
+    const cd = Object.fromEntries(f.itemDetail(cloud));
+    expect(cd["Compute"]).toBe("Cloud (hosted API)");
+    expect(cd["Auto"]).toBe("Picked for agent work; no machine free");
+    expect(Object.fromEntries(f.itemDetail({ ...call, where: { label: "lin", own: false, hardware: "Datacenter GPU (gpu.dc40)" } }))["Compute"]).toBe("Datacenter GPU (gpu.dc40)");
+    expect(f.originTitle({ kind: "code", title: "Refactor", machine: "Cody's Mac" })).toBe("Refactor");
+    // A Bit run's calls fold into one row: title, "12 model calls · model · Bit", sum, time of the first call.
+    const bitCall = (i: number) => ({ ...call, id: "b" + i, cSats: 1.5, atMs: 100_000 - i * 5_000, model: "deepseek-v4", origin: { kind: "bit", id: "bit-h", title: "Harry" } });
+    const rows = f.foldRuns([bitCall(0), call, bitCall(1), bitCall(2), { ...bitCall(3), atMs: 100_000 - 3 * 5_000 - 200_000 }]);
+    expect(rows).toHaveLength(3);
+    expect(f.runTitle(rows[0].run)).toBe("Harry");
+    expect(f.runSecondary(rows[0].run)).toBe("3 model calls · deepseek-v4 · Bit");
+    expect(f.runAmount(rows[0].run)).toBe("−4.5");
+    expect(rows[0].atMs).toBe(90_000);
+    expect(f.runDetail(rows[0].run).map((d: string[]) => d[0])).toEqual(["Calls", "Tokens", "Set aside", "Returned", "Net"]);
+    expect(rows[2].item.id).toBe("b3");
     expect(f.itemSecondary({ ...call, origin: { kind: "chat", encrypted: true } })).toBe("Encrypted chat · qwen3.5:27b · GPU");
     expect(f.originTitle({ kind: "helper", title: "write tests", parentTitle: "BTIG proposal" })).toBe("write tests · Helper of BTIG proposal");
     expect(f.itemTitle({ kind: "entry", reason: "credit_purchase" })).toBe("row:credit_purchase");

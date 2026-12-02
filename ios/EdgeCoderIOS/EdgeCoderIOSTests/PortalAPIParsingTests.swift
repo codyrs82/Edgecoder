@@ -257,8 +257,12 @@ final class PortalAPIParsingTests: XCTestCase {
         let d = Dictionary(uniqueKeysWithValues: WalletActivity.details(call))
         XCTAssertEqual(d["Set aside"], "36.449 cSats")
         XCTAssertEqual(d["Returned"], "27.028 cSats")
-        XCTAssertEqual(d["Ran on"], "lin-•••3f2a (Chicago)")
-        XCTAssertEqual(d["Priced"], "By tokens")
+        XCTAssertEqual(d["Ran on"], "lin-•••3f2a · Chicago")
+        XCTAssertEqual(d["Compute"], "GPU (gpu.a16)")
+        XCTAssertEqual(d["Priced"], "by tokens")
+        XCTAssertEqual(d["Tokens"], "1,200 in · 300 out · 800 cached")
+        // The same rows and order as the web and desktop.
+        XCTAssertEqual(WalletActivity.details(call).map(\.0), ["Used by", "Kind", "Model", "Compute", "Ran on", "Tokens", "Time", "Priced", "Set aside", "Returned"])
         XCTAssertNotNil(d["Tokens"]?.range(of: "cached"))
         XCTAssertEqual(WalletActivity.title(o.activity![2]), "Web search")
     }
@@ -275,10 +279,45 @@ final class PortalAPIParsingTests: XCTestCase {
         let helper = o.activity![1]
         XCTAssertEqual(WalletActivity.amount(helper), "in progress (set aside 36.45)")
         // An encrypted chat's helper shows no task name and no chat title.
-        XCTAssertEqual(WalletActivity.originTitle(helper.origin), "Helper")
-        XCTAssertEqual(WalletActivity.kindLabel(helper.origin), "Helper of Encrypted chat")
+        XCTAssertEqual(WalletActivity.originTitle(helper.origin), "Helper of Encrypted chat")
+        XCTAssertEqual(WalletActivity.kindLabel(helper.origin), "Helper")
         XCTAssertEqual(WalletActivity.originTitle(.init(kind: "chat", id: "x", title: nil, machine: nil, parentId: nil, parentTitle: nil, encrypted: true)), "Encrypted chat")
-        XCTAssertEqual(WalletActivity.kindLabel(.init(kind: "code", id: "s", title: "T", machine: "Mac Studio", parentId: nil, parentTitle: nil, encrypted: nil)), "Code on Mac Studio")
+        // Never a machine's name.
+        XCTAssertEqual(WalletActivity.kindLabel(.init(kind: "code", id: "s", title: "T", machine: "Mac Studio", parentId: nil, parentTitle: nil, encrypted: nil)), "Code")
+        XCTAssertEqual(WalletActivity.originTitle(.init(kind: "code", id: "s", title: nil, machine: "Mac Studio", parentId: nil, parentTitle: nil, encrypted: nil)), "Code")
+    }
+
+    private func bitCall(_ i: Int, atMs: Double? = nil, extra: String = "") throws -> WalletActivityItem {
+        let json = """
+        {"id":"task:b\(i)","kind":"model_call","type":"spend","cSats":1.5,"reason":"inference_reserve","atMs":\(atMs ?? Double(100_000 - i * 5_000)),"rows":2,
+         "setAsideCSats":2,"returnedCSats":0.5,"origin":{"kind":"bit","id":"bit-h","title":"Harry"},"model":"deepseek-v4","computeClass":"cloud",
+         "where":{"label":"cld-1a","own":false,"hardware":"Cloud (hosted API) (cloud)"},"promptTokens":1000,"outputTokens":100,
+         "routing":"routed to deepseek-v4 on cloud because agentic (cloud overflow: no machine free)","routingWhy":"Picked for agent work; no machine free"\(extra)}
+        """
+        return try JSONDecoder().decode(WalletActivityItem.self, from: Data(json.utf8))
+    }
+
+    func testRunsFoldABitsModelCalls() throws {
+        let o = try JSONDecoder().decode(WalletOverview.self, from: Data(activityJSON.utf8))
+        let chat = o.activity![0]
+        let items = [try bitCall(0), try bitCall(1), try bitCall(2), try bitCall(3, atMs: -200_000)] + [chat]
+        let rows = WalletActivity.foldRuns(items)
+        XCTAssertEqual(rows.count, 3)
+        guard case .run(let run) = rows[1] else { return XCTFail("the Bit's calls are one row") }
+        XCTAssertEqual(WalletActivity.runTitle(run), "Harry")
+        XCTAssertEqual(WalletActivity.runSecondary(run), "3 model calls · deepseek-v4 · Bit")
+        XCTAssertEqual(WalletActivity.runAmount(run), "−4.5")
+        XCTAssertEqual(run.atMs, 90_000, "dated by its first call")
+        XCTAssertEqual(run.items.map(\.id), ["task:b0", "task:b1", "task:b2"])
+        XCTAssertEqual(WalletActivity.runDetails(run).map(\.0), ["Calls", "Tokens", "Set aside", "Returned", "Net"])
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: WalletActivity.runDetails(run))["Tokens"], "3,000 in · 300 out")
+        // A cloud call names its hardware once, and Auto in a few words.
+        let d = Dictionary(uniqueKeysWithValues: WalletActivity.details(run.items[0]))
+        XCTAssertEqual(d["Compute"], "Cloud (hosted API)")
+        XCTAssertEqual(d["Auto"], "Picked for agent work; no machine free")
+        // A running call stays its own row.
+        let mixed = WalletActivity.foldRuns([try bitCall(0, extra: #","status":"in_progress""#), try bitCall(1)])
+        XCTAssertEqual(mixed.count, 2)
     }
 
     func testGroupingAndEarningsFilter() throws {

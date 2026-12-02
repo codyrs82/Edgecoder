@@ -81,6 +81,8 @@ struct WalletActivityItem: Decodable, Identifiable, Equatable {
     let durationMs: Double?
     let basis: String?
     let routing: String?
+    /// Auto in a few words ("Picked for agent work; no machine free"); the full line is `routing` ("Why").
+    let routingWhy: String?
     let minutes: Double?
     let coordinator: String?
     let bucket: String?
@@ -89,7 +91,7 @@ struct WalletActivityItem: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, kind, type, cSats, reason, atMs, rows, status, taskId, setAsideCSats, extraCSats, returnedCSats, failed, origin, model, computeClass
         case whereRan = "where"
-        case promptTokens, outputTokens, cachedPromptTokens, durationMs, basis, routing, minutes, coordinator, bucket, expiresAtMs
+        case promptTokens, outputTokens, cachedPromptTokens, durationMs, basis, routing, routingWhy, minutes, coordinator, bucket, expiresAtMs
     }
 
     var inProgress: Bool { status == "in_progress" }
@@ -198,6 +200,33 @@ struct WalletPlanCard: Equatable {
     }
 }
 
+/// One chat turn, Code turn or Bit run's model calls folded into one Activity row (newest call first;
+/// `atMs` is the first call's).
+struct WalletActivityRun: Equatable {
+    let key: String
+    let origin: WalletActivityItem.Origin
+    var items: [WalletActivityItem]
+    var atMs: Double
+}
+
+/// A row of the Activity list: one item, or a run of model calls.
+enum WalletActivityRow: Identifiable, Equatable {
+    case item(WalletActivityItem)
+    case run(WalletActivityRun)
+    var id: String {
+        switch self {
+        case .item(let i): return i.id
+        case .run(let r): return r.key
+        }
+    }
+    var atMs: Double {
+        switch self {
+        case .item(let i): return i.atMs
+        case .run(let r): return r.atMs
+        }
+    }
+}
+
 /// A group of Activity items spent by one chat, session, Bit or key.
 struct WalletActivityGroup: Identifiable, Equatable {
     let id: String
@@ -229,24 +258,29 @@ enum WalletActivity {
         }
     }
 
-    /// "BTIG proposal", "Encrypted chat", or the kind when there is no title.
+    /// "BTIG proposal", "Encrypted chat", "Fix tests · Helper of BTIG proposal", or the kind when there is
+    /// no title. Never a machine's name (the same words on the web and desktop).
     static func originTitle(_ o: WalletActivityItem.Origin?) -> String? {
         guard let o else { return nil }
-        if o.kind == "helper" { return o.encrypted == true ? "Helper" : (o.title ?? "Helper") }
+        if o.kind == "helper" {
+            let parent = o.encrypted == true ? "Encrypted chat" : (o.parentTitle ?? "a session")
+            if let t = o.title, o.encrypted != true { return "\(t) · Helper of \(parent)" }
+            return "Helper of \(parent)"
+        }
         if o.encrypted == true { return "Encrypted chat" }
         return o.title ?? kindLabel(o)
     }
 
-    /// "Chat", "Code on Cody's Mac", "Code in the cloud", "Bit", "API key", "Helper of BTIG proposal".
+    /// "Chat", "Code", "Code in the cloud", "Bit", "API key", "Helper".
     static func kindLabel(_ o: WalletActivityItem.Origin?) -> String? {
         guard let o else { return nil }
         switch o.kind {
         case "chat": return "Chat"
-        case "code": return o.machine.map { "Code on \($0)" } ?? "Code"
+        case "code": return "Code"
         case "cloud-code": return "Code in the cloud"
         case "bit": return "Bit"
         case "api": return "API key"
-        case "helper": return "Helper of \(o.encrypted == true ? "Encrypted chat" : (o.parentTitle ?? "a session"))"
+        case "helper": return "Helper"
         default: return nil
         }
     }
@@ -270,39 +304,116 @@ enum WalletActivity {
 
     static func basisText(_ b: String?) -> String? {
         switch b {
-        case "tokens": return "By tokens"
-        case "power_floor": return "Power floor (per second of the machine)"
-        case "per_second": return "Per second"
-        default: return nil
+        case "tokens": return "by tokens"
+        case "power_floor": return "power floor (time on the machine)"
+        case "per_second": return "per second"
+        default: return b
         }
     }
 
-    /// The expanded detail rows (label, value), only those known.
+    /// "Cloud (hosted API)", "Datacenter GPU (gpu.dc40)": the hardware once, without its class repeated.
+    static func computeText(_ i: WalletActivityItem) -> String? {
+        if var hw = i.whereRan?.hardware, !hw.isEmpty {
+            if let c = i.computeClass, hw.hasSuffix(" (\(c))") { hw = String(hw.dropLast(c.count + 3)) }
+            return hw
+        }
+        return classLabel(i.computeClass)
+    }
+
+    private static func cSatsText(_ n: Double) -> String { "\(WalletFormat.num(n, digits: 3)) cSats" }
+    private static func tokens(_ n: Int) -> String { n.formatted(.number.grouping(.automatic)) }
+
+    /// The expanded detail rows (label, value), only those known; the same rows and order as the web and
+    /// desktop. The full Auto line (`routing`) goes behind a "Why" disclosure.
     static func details(_ i: WalletActivityItem) -> [(String, String)] {
         var d: [(String, String)] = []
         if let o = i.origin {
-            if let t = originTitle(o) { d.append(("Used by", t)) }
-            if let k = kindLabel(o), k != originTitle(o) { d.append(("Kind", k)) }
+            let t = originTitle(o)
+            if let t { d.append(("Used by", t)) }
+            if let k = kindLabel(o), k != t { d.append(("Kind", k)) }
         }
-        if let s = i.setAsideCSats, i.kind == "model_call" || i.kind == "code_job" { d.append(("Set aside", "\(WalletFormat.num(s, digits: 3)) cSats")) }
-        if let e = i.extraCSats { d.append(("Taken past the set-aside", "\(WalletFormat.num(e, digits: 3)) cSats")) }
-        if let r = i.returnedCSats { d.append(("Returned", "\(WalletFormat.num(r, digits: 3)) cSats")) }
         if let m = i.model { d.append(("Model", m)) }
-        if let c = classLabel(i.computeClass) { d.append(("Compute", i.whereRan?.hardware.map { "\(c) · \($0)" } ?? c)) }
+        if let c = computeText(i) { d.append(("Compute", c)) }
         if let w = i.whereRan {
-            let place = [w.city ?? w.region].compactMap { $0 }.joined()
-            d.append(("Ran on", w.own == true ? "Your machine" : (place.isEmpty ? w.label : "\(w.label) (\(place))")))
+            let place = w.city ?? w.region
+            d.append(("Ran on", w.own == true ? "Your machine" : (place.map { "\(w.label) · \($0)" } ?? w.label)))
         }
         if i.promptTokens != nil || i.outputTokens != nil {
-            var t = "\(i.promptTokens.map { $0.formatted() } ?? "–") in / \(i.outputTokens.map { $0.formatted() } ?? "–") out"
-            if let c = i.cachedPromptTokens, c > 0 { t += " (\(c.formatted()) cached)" }
+            var t = "\(tokens(i.promptTokens ?? 0)) in · \(tokens(i.outputTokens ?? 0)) out"
+            if let c = i.cachedPromptTokens, c > 0 { t += " · \(tokens(c)) cached" }
             d.append(("Tokens", t))
         }
-        if let ms = i.durationMs, ms > 0 { d.append(("Duration", ms < 60_000 ? "\(WalletFormat.num(ms / 1000, digits: 1)) s" : "\(WalletFormat.num(ms / 60_000, digits: 1)) min")) }
+        if let ms = i.durationMs, ms > 0 { d.append(("Time", ms < 60_000 ? "\(WalletFormat.num(ms / 1000, digits: 1)) s" : "\(WalletFormat.num(ms / 60_000, digits: 1)) min")) }
         if let b = basisText(i.basis) { d.append(("Priced", b)) }
-        if let r = i.routing { d.append(("Auto", r)) }
-        if let m = i.minutes { d.append(("Minutes", WalletFormat.num(m, digits: 1))) }
+        if i.routing != nil { d.append(("Auto", i.routingWhy ?? "Picked automatically")) }
+        if let s = i.setAsideCSats { d.append(("Set aside", cSatsText(s))) }
+        if let e = i.extraCSats, e > 0 { d.append(("Taken past the set-aside", cSatsText(e))) }
+        if let r = i.returnedCSats { d.append(("Returned", cSatsText(r))) }
+        if let m = i.minutes, m > 0 { d.append(("Minutes", WalletFormat.num(m, digits: 1))) }
+        if let c = i.coordinator { d.append(("Coordinator", c)) }
         if i.failed == true { d.append(("Result", "Failed")) }
+        return d
+    }
+
+    // MARK: Runs: one chat turn, Code turn or Bit run's model calls as one row (docs/wallet-activity.md)
+
+    /// A call joins its origin's run when it began within this long of the run's earliest call.
+    static let runGapMs: Double = 120_000
+
+    private static func runKey(_ i: WalletActivityItem) -> String? {
+        guard i.kind == "model_call", i.type == "spend", !i.inProgress, let o = i.origin else { return nil }
+        return "\(o.kind):\(o.id ?? o.title ?? "")"
+    }
+
+    /// Items (newest first) as rows: a run of 2+ model calls from one chat, session or Bit is one row dated by its first call.
+    static func foldRuns(_ items: [WalletActivityItem]) -> [WalletActivityRow] {
+        var runs: [WalletActivityRun] = []
+        var open: [String: Int] = [:]
+        var slots: [(item: WalletActivityItem?, run: Int?)] = []
+        for i in items {
+            guard let k = runKey(i), let o = i.origin else { slots.append((i, nil)); continue }
+            if let idx = open[k], runs[idx].atMs - i.atMs <= runGapMs {
+                runs[idx].items.append(i)
+                runs[idx].atMs = i.atMs
+                continue
+            }
+            runs.append(WalletActivityRun(key: "run:\(i.id)", origin: o, items: [i], atMs: i.atMs))
+            open[k] = runs.count - 1
+            slots.append((nil, runs.count - 1))
+        }
+        let rows: [WalletActivityRow] = slots.map { s in
+            if let i = s.item { return .item(i) }
+            let r = runs[s.run!]
+            return r.items.count > 1 ? .run(r) : .item(r.items[0])
+        }
+        return rows.enumerated().sorted { $0.element.atMs > $1.element.atMs || ($0.element.atMs == $1.element.atMs && $0.offset < $1.offset) }.map(\.element)
+    }
+
+    static func runTitle(_ r: WalletActivityRun) -> String { originTitle(r.origin) ?? "Model calls" }
+
+    /// "12 model calls · deepseek-v4 · Bit".
+    static func runSecondary(_ r: WalletActivityRun) -> String {
+        var models: [String] = []
+        for m in r.items.compactMap(\.model) where !models.contains(m) { models.append(m) }
+        var parts = ["\(r.items.count) model calls"]
+        if models.count == 1 { parts.append(models[0]) } else if models.count > 1 { parts.append("\(models.count) models") }
+        if let k = kindLabel(r.origin), k != runTitle(r) { parts.append(k) }
+        return parts.joined(separator: " · ")
+    }
+
+    static func runCSats(_ r: WalletActivityRun) -> Double { r.items.reduce(0) { $0 + $1.cSats } }
+    static func runAmount(_ r: WalletActivityRun) -> String { "−\(WalletFormat.num(runCSats(r), digits: 3))" }
+
+    /// The run's totals, shown above its calls.
+    static func runDetails(_ r: WalletActivityRun) -> [(String, String)] {
+        var d: [(String, String)] = [("Calls", "\(r.items.count)")]
+        if r.items.contains(where: { $0.promptTokens != nil || $0.outputTokens != nil }) {
+            let p = r.items.reduce(0) { $0 + ($1.promptTokens ?? 0) }, o = r.items.reduce(0) { $0 + ($1.outputTokens ?? 0) }
+            d.append(("Tokens", "\(tokens(p)) in · \(tokens(o)) out"))
+        }
+        if r.items.contains(where: { $0.setAsideCSats != nil }) { d.append(("Set aside", cSatsText(r.items.reduce(0) { $0 + ($1.setAsideCSats ?? 0) }))) }
+        if r.items.contains(where: { $0.returnedCSats != nil }) { d.append(("Returned", cSatsText(r.items.reduce(0) { $0 + ($1.returnedCSats ?? 0) }))) }
+        d.append(("Net", cSatsText(runCSats(r))))
         return d
     }
 

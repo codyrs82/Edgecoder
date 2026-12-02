@@ -141,11 +141,14 @@ setInterval(async () => {
   for (const [id, u] of usagePending) if (now - u.atMs > 86_400_000) usagePending.delete(id);
 }, 30_000).unref?.();
 
+const ACTIVITY_LIMIT = 100;
+
 /** The Activity list's items; without usage records (a database error) the rows still collapse. */
 async function activityItemsFor(accountId: string, history: LedgerRow[], coordinatorFor: (taskId: string) => string | undefined): Promise<ActivityItem[]> {
-  const since = usageWindowStart(history);
+  // 100 items: the apps fold a run's many model calls into one row, so 40 calls could be a few rows.
+  const since = usageWindowStart(history, ACTIVITY_LIMIT);
   const usage = pgStore ? await pgStore.listUsage(accountId, since, 2_000).catch(() => []) : memoryUsage.forAccount(accountId, since);
-  return activityItems({ history, usage, coordinatorFor });
+  return activityItems({ history, usage, coordinatorFor, limit: ACTIVITY_LIMIT });
 }
 
 export function registerAccountRoutes(app: CoordinatorApp): void {

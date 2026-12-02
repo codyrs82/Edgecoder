@@ -31,7 +31,7 @@ const items = [
     setAsideCSats: 36.449, returnedCSats: 27.028, origin: { kind: "chat", id: "c1", title: "BTIG proposal" }, model: "qwen3.5:27b", computeClass: "gpu",
     where: { label: "lin-•••3f2a", own: false, city: "Chicago" }, promptTokens: 1200, outputTokens: 340, basis: "tokens",
   },
-  { id: "tx:w1", kind: "web_search", type: "spend", cSats: 0.5, reason: "tool:web_search", atMs: Date.now() - 50_000, rows: 1, origin: { kind: "chat", id: "c1", encrypted: true } },
+  { id: "tx:w1", kind: "web_search", type: "spend", cSats: 0.5, reason: "tool:web_search", atMs: Date.now() - 70_000, rows: 1, origin: { kind: "chat", id: "c1", encrypted: true } },
 ];
 
 function overview(extra: Record<string, unknown> = {}) {
@@ -67,6 +67,32 @@ describe("Wallet: Activity, Usage, plan budget", () => {
     expect(list.textContent).toContain("1,200 in · 340 out");
     expect(screen.queryByText("Where your sats go")).toBeNull();
     expect(screen.queryByText(/Bitcoin mainnet/)).toBeNull();
+  });
+
+  it("a Bit run's model calls are one row; its expand shows the totals, the calls and each call's detail", async () => {
+    const bitCall = (i: number) => ({
+      id: `task:b${i}`, kind: "model_call", type: "spend", cSats: 3.236, reason: "inference_reserve", atMs: Date.now() - 120_000 + i * 4_000, rows: 2, taskId: `b${i}`,
+      setAsideCSats: 5, returnedCSats: 1.764, origin: { kind: "bit", id: "bit-h", title: "Harry" }, model: "deepseek-v4.1-flash", computeClass: "cloud",
+      where: { label: "cld-•••1a", own: false, hardware: "Cloud (hosted API) (cloud)" }, promptTokens: 1000, outputTokens: 100,
+      routing: "routed to deepseek-v4.1-flash on cloud because agentic · complexity high (0.55) (cloud overflow: no machine ≥ 14B has a free slot)", routingWhy: "Picked for agent work; no machine free",
+    });
+    const run = Array.from({ length: 12 }, (_, i) => bitCall(11 - i));
+    api.getWalletOverview.mockResolvedValue(overview({ items: run }));
+    render(PlanUsage);
+    const list = await screen.findByTestId("wallet-activity");
+    const rows = within(list).getAllByRole("button");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain("Harry");
+    expect(rows[0]!.textContent).toContain("12 model calls · deepseek-v4.1-flash · Bit");
+    expect(rows[0]!.textContent).toContain("−38.832");
+    await fireEvent.click(rows[0]!);
+    expect(list.textContent).toContain("12,000 in · 1,200 out");
+    expect(list.textContent).toContain("Net");
+    expect(list.querySelectorAll("details.wl-call")).toHaveLength(12);
+    expect(list.textContent).toContain("Cloud (hosted API)");
+    expect(list.textContent).not.toContain("Cloud (hosted API) (cloud)");
+    expect(list.textContent).toContain("Picked for agent work; no machine free");
+    expect(list.querySelector("details.wl-why summary")?.textContent).toBe("Why");
   });
 
   it("usage by class as percentages, and the plan budget only with plan cSats", async () => {

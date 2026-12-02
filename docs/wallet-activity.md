@@ -17,7 +17,7 @@ past it taken at settle (`inference_reserve` again) and the unused part returned
 | `web_search` / `page_read` | one `tool:web_search` / `tool:read_page` row | "Web search" / "Page read" |
 | `entry` | any other ledger row (purchases, earnings, payouts, plan grants) | as before |
 
-Each item (newest first, 40) carries what the account's own usage record says about it:
+Each item (newest first, 100) carries what the account's own usage record says about it:
 
 ```
 { id, kind, type: "spend"|"earn", cSats (net, ≥ 0), reason, atMs, rows, taskId?,
@@ -25,9 +25,33 @@ Each item (newest first, 40) carries what the account's own usage record says ab
   origin?: { kind, id?, title?, machine?, parentId?, parentTitle?, encrypted? },
   model?, computeClass?, where?: { label, own, hardware?, region?, city? },
   promptTokens?, outputTokens?, cachedPromptTokens?, durationMs?,
-  basis?: "tokens"|"power_floor"|"per_second", routing?, minutes?,
+  basis?: "tokens"|"power_floor"|"per_second", routing?, routingWhy?, minutes?,
   coordinator?, bucket?, expiresAtMs? }
 ```
+
+`routing` is an Auto call's full routing line; `routingWhy` is the same in a few words ("Picked for
+agent work; no machine free", `routingWhy()` in `src/economy/activity-items.ts`). The apps show
+`routingWhy` as the "Auto" detail and keep the full line behind a "Why" disclosure.
+
+### Runs: many model calls, one row
+
+A Bit run, a chat turn or a Code turn can make a dozen model calls in a minute. The apps fold them
+into one row (web `foldRuns` in `src/portal/pages/wallet-activity-script.ts`, desktop
+`desktop/src/lib/wallet-activity.ts`, iOS `WalletActivity.foldRuns`; the same rule everywhere):
+
+- Only settled `model_call` spends with an `origin` fold. Running calls, earnings, web tools and
+  other rows stay their own rows.
+- A call joins its origin's run (same `origin.kind` and `origin.id`, else title) when it began
+  within 2 minutes of the run's earliest call, so other rows in between don't split a run.
+- A run of two or more calls is one row: the origin's name ("Harry"), "12 model calls · model ·
+  Bit", the sum, dated by its first call. Its expand shows the run's totals (calls, tokens in and
+  out, set aside, returned, net) above the calls; each call opens to its own detail.
+
+"Group by chat" is separate: it sums every item by origin across the list.
+
+Detail rows are the same on all three: Used by, Kind, Model, Compute (the hardware once, e.g.
+"Cloud (hosted API)"), Ran on, Tokens, Time, Priced, Auto, Set aside, Taken past the set-aside,
+Returned, Minutes, Coordinator, Result. No row names a machine.
 
 `/account/summary` returns them as `items` (beside the older `recent` rows, kept for shipped apps);
 `GET /portal/api/wallet/overview` passes them on as `items` (null from older coordinators: the apps

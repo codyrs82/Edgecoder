@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  activityList, categoryLabel, chatSpendFields, groupByOrigin, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle,
+  activityList, categoryLabel, chatSpendFields, foldRuns, groupByOrigin, runAmount, runDetails, runSecondary, runTitle, groupLine, hoursText, itemAmount, itemDetails, itemSecondary, itemTitle,
   originName, parsePlanState, planCard, planCoverage, usagePeriodStart, type ActivityItem,
 } from "../src/lib/wallet-activity";
 
@@ -34,7 +34,8 @@ describe("Activity rows", () => {
     const d = Object.fromEntries(itemDetails(call()));
     expect(d["Used by"]).toBe("BTIG proposal");
     expect(d["Kind"]).toBe("Chat");
-    expect(d["Ran on"]).toBe("GPU · lin-•••3f2a · Chicago");
+    expect(d["Ran on"]).toBe("lin-•••3f2a · Chicago");
+    expect(d["Compute"]).toBe("GPU");
     expect(d["Tokens"]).toBe("1,200 in · 340 out · 800 cached");
     expect(d["Priced"]).toBe("by tokens");
     expect(d["Set aside"]).toBe("36.449 cSats");
@@ -50,9 +51,10 @@ describe("Activity rows", () => {
     expect(originName({ kind: "helper", encrypted: true, title: "fix tests", parentTitle: "leak" })).toBe("Helper of Encrypted chat");
   });
 
-  it("helpers name their session; Code names the machine", () => {
+  it("helpers name their session; Code never names a machine", () => {
     expect(originName({ kind: "helper", title: "Fix the tests", parentTitle: "Refactor" })).toBe("Fix the tests · Helper of Refactor");
-    expect(originName({ kind: "code", machine: "Cody's Mac" })).toBe("Code on Cody's Mac");
+    expect(originName({ kind: "code", machine: "Cody's Mac" })).toBe("Code");
+    expect(originName({ kind: "code", title: "Refactor", machine: "Cody's Mac" })).toBe("Refactor");
     expect(originName({ kind: "api", title: "ci" })).toBe("API key ci");
   });
 
@@ -61,6 +63,42 @@ describe("Activity rows", () => {
     expect(list).toHaveLength(1);
     expect(list[0]!.cSats).toBe(0.5);
     expect(activityList([call()], [])).toHaveLength(1);
+  });
+});
+
+describe("Detail rows", () => {
+  it("the same rows and order as the web and iPhone", () => {
+    expect(itemDetails(call()).map(([k]) => k)).toEqual(["Used by", "Kind", "Model", "Compute", "Ran on", "Tokens", "Time", "Priced", "Set aside", "Returned"]);
+  });
+
+  it("a cloud call says its hardware once; Auto in a few words", () => {
+    const d = Object.fromEntries(itemDetails(call({ computeClass: "cloud", where: { label: "cld-•••1a", own: false, hardware: "Cloud (hosted API) (cloud)" }, routing: "routed to x on cloud because agentic · …", routingWhy: "Picked for agent work; no machine free" })));
+    expect(d["Compute"]).toBe("Cloud (hosted API)");
+    expect(d["Auto"]).toBe("Picked for agent work; no machine free");
+    expect(Object.fromEntries(itemDetails(call({ where: { label: "x", own: false, hardware: "Datacenter GPU (gpu.dc40)" } })))["Compute"]).toBe("Datacenter GPU (gpu.dc40)");
+    expect(Object.fromEntries(itemDetails(call({ routing: "routed to x" })))["Auto"]).toBe("Picked automatically");
+  });
+});
+
+describe("Runs", () => {
+  const bit = (i: number, over: Partial<ActivityItem> = {}) => call({ id: `b${i}`, cSats: 1.5, atMs: 100_000 - i * 5_000, model: "deepseek-v4", origin: { kind: "bit", id: "bit-h", title: "Harry" }, ...over });
+
+  it("folds a Bit run's calls into one row: sum, first call's time, the calls inside", () => {
+    const rows = foldRuns([bit(0), call({ atMs: 50 }), bit(1), bit(2), bit(3, { atMs: -200_000 })]);
+    expect(rows).toHaveLength(3);
+    const r = (rows[0] as { run: Parameters<typeof runTitle>[0] }).run;
+    expect(runTitle(r)).toBe("Harry");
+    expect(runSecondary(r)).toBe("3 model calls · deepseek-v4 · Bit");
+    expect(runAmount(r)).toBe("−4.5");
+    expect(rows[0]!.atMs).toBe(90_000);
+    expect(r.items.map((i) => i.id)).toEqual(["b0", "b1", "b2"]);
+    expect(runDetails(r).map(([k]) => k)).toEqual(["Calls", "Tokens", "Set aside", "Returned", "Net"]);
+    expect("item" in rows[2]! && rows[2].item.id).toBe("b3");
+  });
+
+  it("a lone call, a running call and an earning stay their own rows", () => {
+    const rows = foldRuns([bit(0, { status: "in_progress" }), bit(1), bit(2, { type: "earn" })]);
+    expect(rows.every((r) => "item" in r)).toBe(true);
   });
 });
 
