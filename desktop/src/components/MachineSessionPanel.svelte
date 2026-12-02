@@ -6,7 +6,7 @@
   import { onDestroy } from "svelte";
   import { Laptop, Square } from "@lucide/svelte";
   import MarkdownRenderer from "./MarkdownRenderer.svelte";
-  import { machineCommandResult } from "../lib/api";
+  import { codeStepUpWithCode, machineCommandResult } from "../lib/api";
   import { parseCloudSnapshot, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { machineLine, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
 
@@ -25,6 +25,10 @@
   let local = $state<CloudTailItem[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
+  /** The portal asked this app's session to confirm it's you first (step_up_required): then `retry`. */
+  let stepUp = $state<{ methods: string[]; message: string; retry: () => Promise<void> } | null>(null);
+  let stepUpCode = $state("");
+  let stepUpBusy = $state(false);
 
   const canSend = $derived(machine.controls === "on" || !machine.online);
   const working = $derived(!!snap?.running || (snap?.session.queued ?? 0) > 0);
@@ -51,6 +55,29 @@
     }
     if (e.status === 0) return "Can't reach EdgeCoder right now. Check your connection.";
     return e.message || "That didn't go through. Try again.";
+  }
+  /** True when the error asks for a step-up: the confirm form shows, and `retry` runs after it. */
+  function askedStepUp(err: unknown, retry: () => Promise<void>): boolean {
+    const e = (err ?? {}) as { code?: string; message?: string; methods?: string[] };
+    if (e.code !== "step_up_required") return false;
+    stepUp = { methods: e.methods ?? [], message: e.message || "Confirm it's you to send commands to your Mac.", retry };
+    stepUpCode = "";
+    return true;
+  }
+  async function confirmStepUp() {
+    const s = stepUp;
+    if (!s || !stepUpCode.trim() || stepUpBusy) return;
+    stepUpBusy = true;
+    try {
+      await codeStepUpWithCode(stepUpCode.trim());
+      stepUp = null;
+      stepUpCode = "";
+      await s.retry();
+    } catch (err) {
+      const e = (err ?? {}) as { code?: string };
+      sendError = e.code === "two_factor_rate_limited" ? "Too many wrong codes. Wait 15 minutes and try again." : e.code === "two_factor_code_invalid" ? "That code is not right." : errorText(err);
+    }
+    stepUpBusy = false;
   }
 
   async function load(agentId: string, id: string) {
@@ -94,7 +121,7 @@
       await load(session.agentId, session.sessionId);
       schedule(session.agentId, session.sessionId);
     } catch (err) {
-      sendError = errorText(err);
+      if (!askedStepUp(err, send)) sendError = errorText(err);
       draft = text;
       local = local.filter((m) => m.content !== text);
     }
@@ -106,7 +133,7 @@
       await machineCommandResult(session.agentId, "approve", { sessionId: session.sessionId, callId, approved });
       await load(session.agentId, session.sessionId);
     } catch (err) {
-      sendError = errorText(err);
+      if (!askedStepUp(err, () => answer(callId, approved))) sendError = errorText(err);
     }
   }
 
@@ -176,6 +203,19 @@
 
   {#if loadError}<p class="ms-error" role="alert">{loadError}</p>{/if}
   {#if sendError}<p class="ms-error" role="alert">{sendError}</p>{/if}
+  {#if stepUp}
+    <form class="ms-stepup" data-testid="machine-session-step-up" onsubmit={(e) => { e.preventDefault(); void confirmStepUp(); }}>
+      <p class="ms-note">{stepUp.message}</p>
+      {#if stepUp.methods.includes("totp")}
+        <label class="visually-hidden" for="machine-session-step-up">Authenticator code</label>
+        <input id="machine-session-step-up" autocomplete="one-time-code" placeholder="Authenticator or recovery code" bind:value={stepUpCode} />
+        <button class="btn" type="submit" disabled={stepUpBusy || !stepUpCode.trim()}>Confirm</button>
+      {:else}
+        <p class="ms-note">The desktop app confirms with an authenticator app: add one in Settings, Profile on the web.</p>
+      {/if}
+      <button type="button" onclick={() => (stepUp = null)}>Cancel</button>
+    </form>
+  {/if}
   {#if canSend}
     <form class="ms-composer" onsubmit={(e) => { e.preventDefault(); void send(); }}>
       <label class="visually-hidden" for="machine-session-input">Message the session</label>
@@ -209,6 +249,8 @@
   .ms-approval button { padding: 4px 10px; border: 0.5px solid var(--border-strong); border-radius: 7px; background: var(--bg-base); color: var(--text-primary); font-size: 12px; cursor: pointer; white-space: nowrap; }
   .ms-approval button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .ms-error { color: var(--danger); font-size: 12px; margin: 0 18px; }
+  .ms-stepup { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 18px; }
+  .ms-stepup .ms-note { flex-basis: 100%; margin: 0; }
   .ms-composer { display: flex; gap: 8px; padding: 10px 18px; align-items: flex-end; max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
   .ms-composer textarea { flex: 1; resize: vertical; min-height: 40px; font: inherit; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

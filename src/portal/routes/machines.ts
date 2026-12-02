@@ -41,6 +41,8 @@ export interface MachineRoutesDeps {
   githubToken?: (userId: string) => Promise<string | null>;
   /** The newest agent release version (agent-release.ts), or null when unknown. */
   latestAgentVersion?: () => string | null;
+  /** The step-up before Full access and Mac commands (code-step-up.ts), for the code and bot routes. */
+  codeStepUp?: import("../code-step-up.js").CodeStepUpGate | null;
 }
 
 interface CoordinatorMachine {

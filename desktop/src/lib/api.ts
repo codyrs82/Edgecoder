@@ -2451,10 +2451,19 @@ async function portalCode<T>(method: string, path: string, body?: unknown): Prom
   } catch {
     throw Object.assign(new Error("portal unreachable"), { status: 0 });
   }
-  const json = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string };
-  if (!res.ok) throw Object.assign(new Error(json.message || json.error || `HTTP ${res.status}`), { status: res.status, code: json.error, message: json.message ?? json.error ?? `HTTP ${res.status}` });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string; methods?: unknown };
+  if (!res.ok) {
+    // step_up_required (src/portal/code-step-up.ts) names the second factors the account has.
+    const methods = Array.isArray(json.methods) ? json.methods.map(String) : undefined;
+    throw Object.assign(new Error(json.message || json.error || `HTTP ${res.status}`), { status: res.status, code: json.error, message: json.message ?? json.error ?? `HTTP ${res.status}`, ...(methods ? { methods } : {}) });
+  }
   return json;
 }
+/**
+ * A step-up for this app's own portal session with an authenticator (or recovery) code: Full access
+ * and commands to another Mac need one made in the last few minutes (src/portal/code-step-up.ts).
+ */
+export const codeStepUpWithCode = (code: string) => portalCode<{ ok: boolean }>("POST", "/portal/api/security/2fa/verify", { code });
 const CLOUD_CODE = "/portal/api/code/cloud";
 /** The account's machines and the virtual Cloud machine (GET /portal/api/code/machines). */
 export const listCodeMachines = () => portalCode<{ machines: unknown[]; cloudSessions?: boolean }>("GET", "/portal/api/code/machines");

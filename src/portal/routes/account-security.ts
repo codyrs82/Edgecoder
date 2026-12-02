@@ -315,6 +315,7 @@ export function registerAccountSecurityRoutes(app: FastifyInstance, d: AccountSe
     const sessionHash = sessionHashOf(req);
     const r = await a.security.verifyCode(a.user.userId, parsed.data.code, sessionHash);
     if (!r.ok) return codeError(reply, r.error);
+    req.log.info({ userId: a.user.userId, factor: r.via, session: sessionHash?.slice(0, 16) ?? null }, "two_factor_step_up");
     const status = a.security.status(await a.security.load(a.user.userId), 0, sessionHash ?? undefined);
     return reply.send({ ok: true, via: r.via, stepUpActiveUntilMs: status.stepUpActiveUntilMs });
   });
@@ -333,7 +334,8 @@ export function registerAccountSecurityRoutes(app: FastifyInstance, d: AccountSe
     const r = await passkeyAssertion(d.passkey, a.store).verify(a.user, req.body);
     if (!r.ok) return reply.code(r.status).send({ error: r.error });
     const sessionHash = sessionHashOf(req);
-    if (sessionHash) await a.security.grantStepUp(a.user.userId, sessionHash);
+    if (sessionHash) await a.security.grantStepUp(a.user.userId, sessionHash, "passkey");
+    req.log.info({ userId: a.user.userId, factor: "passkey", session: sessionHash?.slice(0, 16) ?? null }, "two_factor_step_up");
     return reply.send({ ok: true, via: "passkey" });
   });
 

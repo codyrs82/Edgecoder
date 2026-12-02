@@ -867,7 +867,8 @@ enum CodeError: Error, Equatable, LocalizedError {
         case "unauthorized", "not_signed_in": return .signedOut
         case "unknown_command", "expired": return .expired
         // Before the HTTP status: the portal answers update_mac with 409, which isn't "offline".
-        case "confirm_full", "not_owner", "update_mac": return .refused(code: code, message: message)
+        // step_up_required (403): Full access and Mac commands need a recent passkey or authenticator step-up.
+        case "confirm_full", "not_owner", "update_mac", "step_up_required": return .refused(code: code, message: message)
         default: break
         }
         switch status {
@@ -921,6 +922,7 @@ enum CodeError: Error, Equatable, LocalizedError {
             case "confirm_full": return "Full access needs a confirmation. Pick it again and confirm."
             case "not_owner": return "Only the session's owner can do that."
             case "update_mac": return "Update the EdgeCoder app on this Mac to change to Auto or Full access, or allow calls for the session, from here."
+            case "step_up_required": return "Full access and commands to your Mac need you to confirm it's you, which the iPhone app can't do yet. Use the web or the desktop app."
             case "checkpoint_gone": return "That turn's changes are gone (the desktop app restarted)."
             case "no_such_turn": return "That turn isn't in this session."
             case "provider_unreachable": return "The EdgeCoder desktop app on that computer isn't answering. Make sure it's open and try again."

@@ -57,7 +57,8 @@ export type AccountSecurityState = {
     totp?: { secretEnc: string; enabledAtMs: number; lastUsedStep?: number };
     pendingTotp?: { secretEnc: string; createdAtMs: number };
     recovery?: Array<{ hash: string; usedAtMs?: number }>;
-    stepUps?: Array<{ sessionHash: string; expiresAtMs: number }>;
+    /** grantedAtMs and factor: newer rows (code-step-up.ts asks for a step-up younger than its own limit). */
+    stepUps?: Array<{ sessionHash: string; expiresAtMs: number; grantedAtMs?: number; factor?: SecondFactorMethod }>;
     failures?: { count: number; sinceMs: number };
     /** First time this account was seen as a system admin without 2FA (the grace period starts here). */
     adminGraceStartedAtMs?: number;
@@ -267,24 +268,40 @@ export class AccountSecurity {
         return { write: true, result: { ok: false as const, error: "two_factor_code_invalid" as const } };
       }
       tf.failures = undefined;
-      if (sessionHash) this.addStepUp(s, sessionHash, now);
+      if (sessionHash) this.addStepUp(s, sessionHash, now, via);
       return { write: true, result: { ok: true as const, via } };
     });
   }
 
-  private addStepUp(s: AccountSecurityState, sessionHash: string, now: number): void {
+  private addStepUp(s: AccountSecurityState, sessionHash: string, now: number, factor: SecondFactorMethod): void {
     const live = (s.twoFactor.stepUps ?? []).filter((x) => x.expiresAtMs > now && x.sessionHash !== sessionHash);
-    live.push({ sessionHash, expiresAtMs: now + this.cfg.stepUpTtlMs });
+    live.push({ sessionHash, expiresAtMs: now + this.cfg.stepUpTtlMs, grantedAtMs: now, factor });
     s.twoFactor.stepUps = live.slice(-MAX_STEP_UPS);
   }
 
   /** A passkey assertion was verified for this account in this session (routes/account-security.ts). */
-  async grantStepUp(userId: string, sessionHash: string): Promise<void> {
+  async grantStepUp(userId: string, sessionHash: string, factor: SecondFactorMethod = "passkey"): Promise<void> {
     const now = this.now();
     await this.update(userId, (s) => {
-      this.addStepUp(s, sessionHash, now);
+      this.addStepUp(s, sessionHash, now, factor);
       return { write: true, result: undefined };
     });
+  }
+
+  /**
+   * This session's step-up, when it was made at most `maxAgeMs` ago by the server clock (and has
+   * not expired): when it was made and with which factor. Another session's step-up never counts.
+   */
+  async freshStepUp(userId: string, sessionHash: string | null, maxAgeMs: number): Promise<{ grantedAtMs: number; factor: SecondFactorMethod | null } | null> {
+    if (!sessionHash) return null;
+    const state = await this.load(userId);
+    const now = this.now();
+    const s = (state.twoFactor.stepUps ?? []).find((x) => x.sessionHash === sessionHash);
+    if (!s || s.expiresAtMs <= now) return null;
+    // Rows from before grantedAtMs was kept: made a full step-up lifetime before they expire.
+    const grantedAtMs = typeof s.grantedAtMs === "number" ? s.grantedAtMs : s.expiresAtMs - this.cfg.stepUpTtlMs;
+    if (grantedAtMs > now || now - grantedAtMs > maxAgeMs) return null;
+    return { grantedAtMs, factor: s.factor ?? null };
   }
 
   /** Turning TOTP off needs a valid code (or recovery code); the codes go with it. */

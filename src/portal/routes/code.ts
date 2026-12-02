@@ -24,6 +24,9 @@
  * is a CFNetwork client) is added here for the Mac's transcript note and the audit; a client's own
  * `via` is dropped. Auto / Full access and "Allow for this session" go only to a Mac whose session
  * summary says `remoteModes: true` (older Macs would refuse the whole command).
+ *
+ * Full access (any session) and the commands that make a Mac do something need a fresh step-up in
+ * this session (code-step-up.ts): 403 { error: "step_up_required" } without one.
  */
 
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -37,6 +40,7 @@ import type { CodeFailover, CodeMachineLike } from "../cloud-workspaces/code-fai
 import { CLOUD_SESSIONS_AGENT_ID } from "../cloud-workspaces/logic.js";
 import type { LocalSteps } from "../cloud-bots/local-steps.js";
 import { appRelayFor, hostAgentsOf, isAppAgentId, type AppMachine, type AppRelay } from "../app-relay.js";
+import { asksFullAccess, macCodeCommandNeedsStepUp, type CodeStepUpGate, type StepUpScope } from "../code-step-up.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -52,6 +56,8 @@ export interface CodeRoutesDeps {
   githubToken?: (userId: string) => Promise<string | null>;
   /** Tests: GitHub's API without the network. */
   githubFetch?: typeof fetch;
+  /** The step-up before Full access and Mac commands (code-step-up.ts); absent: not checked (tests of other things). */
+  codeStepUp?: CodeStepUpGate | null;
 }
 
 /** A repository the New session picker offers (the account's GitHub connection can read it). */
@@ -354,6 +360,13 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     }
     return user.userId;
   }
+  /** False (and the 403 sent) when this session has no fresh step-up for `scope`. */
+  async function steppedUp(req: unknown, reply: FastifyReply, userId: string, scope: StepUpScope, action: string, agentId: string | null): Promise<boolean> {
+    if (!deps.codeStepUp) return true;
+    const g = await deps.codeStepUp.check(req as never, { userId }, { scope, action, agentId });
+    if (!g.ok) void reply.code(g.status).send(g.body);
+    return g.ok;
+  }
 
   app.get("/portal/api/code/machines", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (req, reply) => {
     const userId = await signedIn(req, reply);
@@ -391,6 +404,7 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       .safeParse(req.body ?? {});
     if (!b.success) return reply.code(400).send({ error: "bad_request" });
     if (!deps.codeFailover) return reply.code(404).send({ error: "cloud_sessions_off" });
+    if (b.data.mode === "full" && !(await steppedUp(req, reply, userId, "full_access", "create", CLOUD_SESSIONS_AGENT_ID))) return reply;
     const r = await deps.codeFailover.createCloudSession(userId, { ...b.data, via: codeClientOf(req.headers as Record<string, unknown>) });
     return reply.code(r.status).send(r.body);
   });
@@ -507,6 +521,8 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     for (const k of ACCOUNT_FIELDS) delete args[k];
     const parsed = codeControlRequestSchema.safeParse({ action, args });
     if (!parsed.success) return reply.code(400).send({ error: "bad_request", message: parsed.error.issues[0] ? `${parsed.error.issues[0].path.join(".")}: ${parsed.error.issues[0].message}`.slice(0, 300) : undefined });
+    // Full access, wherever the session runs (a Mac, or the cloud while it's away, or a cloud session).
+    if (asksFullAccess(parsed.data.action, parsed.data.args) && !(await steppedUp(req, reply, userId, "full_access", parsed.data.action, p.data.agentId))) return reply;
     // Sessions started in the cloud belong to no machine: the cloud answers everything about them.
     if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
       const view = deps.codeFailover ? await deps.codeFailover.cloudView(userId) : null;
@@ -550,6 +566,8 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       }
       if (newer) sendArgs = { ...a, via: codeClientOf(req.headers as Record<string, unknown>) };
     }
+    // Past this point the command goes to the Mac itself (cloud runs answered above).
+    if (macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args) && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
     const r = await sendCommand(p.data.agentId, { accountId, action: parsed.data.action, args: sendArgs });
     if (r.status === 200 && typeof r.body?.commandId === "string") return reply.code(202).send({ commandId: r.body.commandId });
     if (r.status === 400) return reply.code(400).send({ error: "bad_request", message: r.body?.detail ?? r.body?.message });
