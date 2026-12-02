@@ -597,6 +597,8 @@
           (progress) => {
             streamProgress = progress;
           },
+          undefined,
+          (chars) => (streamingContent = streamingContent.slice(0, Math.max(0, streamingContent.length - chars))),
         );
       } else {
         // Agent mode: tools for reading, editing and searching the project and running commands.

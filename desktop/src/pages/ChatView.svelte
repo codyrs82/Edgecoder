@@ -542,6 +542,7 @@
                 onTasks: (tasks, now) => setTasks(parseTasks(tasks, now)),
               }
             : undefined,
+          (chars) => (streamingContent = streamingContent.slice(0, Math.max(0, streamingContent.length - chars))),
         );
       } else {
         await streamLocalChat(inlineText);

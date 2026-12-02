@@ -10,6 +10,7 @@ import { CLIENT_SAFE_MARKDOWN_JS } from "./safe-markdown.js";
 import { CODE_COMMON_JS } from "./code-common.js";
 import { CODE_LIST_JS } from "./code-list.js";
 import { CODE_SESSION_JS } from "./code-session.js";
+import { capacityFallbackBrowserLib } from "../../common/capacity-fallback.js";
 import { BG_TASKS_CSS, BG_TASKS_JS, bgTasksHtml } from "./background-tasks.js";
 import { CODE_DIFF_JS } from "./code-diff.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
@@ -196,6 +197,7 @@ ${IMAGE_ATTACH_CSS}      @media (max-width:700px) {
     ${IMAGE_ATTACH_JS}
     ${CODE_LIST_JS}
     ${BG_TASKS_JS}
+    ${capacityFallbackBrowserLib()}
     ${CODE_SESSION_JS}
     (async function() {
       try { await requireAuth(); } catch (_e) { return; }

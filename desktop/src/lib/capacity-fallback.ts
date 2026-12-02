@@ -15,6 +15,11 @@ export function isNoCapacity(error: string | undefined): boolean {
   return /\bno_capacity\b|^Every machine that runs .+ is busy|^No machine on the network has .+ right now|\bno_agent_has_model\b/i.test(e);
 }
 
+/** The host's engine broke on the model's own output twice (one retry already ran): the fallback may help too. */
+export function isHostGlitch(error: string | undefined): boolean {
+  return /XML syntax error|unexpected EOF|failed to parse.*tool|error parsing tool call|invalid tool call|tool call.*(?:malformed|unterminated)|unexpected end of JSON input/i.test(error ?? "");
+}
+
 /** The default cloud model in the network's list: the lowest cloud rank. */
 export function fallbackModelOf(models: Array<{ model: string; cloudRank?: number }> | undefined): string | undefined {
   const cloud = (models ?? []).filter((m) => typeof m.cloudRank === "number").sort((a, b) => a.cloudRank! - b.cloudRank!);

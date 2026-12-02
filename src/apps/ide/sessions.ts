@@ -17,6 +17,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { retractEvents, retractText } from "../../common/stream-retract.js";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -771,6 +772,11 @@ export class SessionHub {
   /** One of a turn's agent events: kept on the running turn (text, files, usage) and sent to every client. */
   private turnEvent(s: SessionData, r: Running, e: IdeStreamEvent): void {
     if (e.type === "text") r.text += e.content;
+    // A call that broke off and is tried again: its text leaves the turn (and so the snapshots the web and iPhone read).
+    if (e.type === "retract") {
+      r.text = retractText(r.text, e.chars);
+      retractEvents(r.events as Array<{ type: string; content?: unknown }>, e.chars);
+    }
     if (e.type === "file_change" && !r.changed.includes(e.path)) r.changed.push(e.path);
     if (e.type === "usage") {
       const cSats = Number.isFinite(e.cSats) ? e.cSats : 0;
@@ -783,7 +789,7 @@ export class SessionHub {
     }
     if (e.type === "status" && e.message.startsWith("Auto: ")) r.usage = { ...r.usage, cSats: r.usage?.cSats ?? 0, where: e.message.slice(6) };
     // The context meter's per-call size is live only (not kept in the transcript).
-    if (e.type !== "done" && e.type !== "context") r.events.push(storable(e));
+    if (e.type !== "done" && e.type !== "context" && e.type !== "retract") r.events.push(storable(e));
     this.emit(s.id, { type: "agent", turnId: r.turnId, event: e });
   }
 

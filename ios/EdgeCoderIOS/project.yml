@@ -206,6 +206,8 @@ targets:
       # Background tasks: the "N running tasks" link and sheet (decoding and labels).
       - path: EdgeCoderIOS/Shared/BackgroundTasks.swift
       - path: EdgeCoderIOS/Code/CodeAPI.swift
+      # "Try with <fallback>" on a Code session that had no capacity.
+      - path: EdgeCoderIOS/Code/CodeCapacityFallback.swift
       - path: EdgeCoderIOS/Code/CodeCloud.swift
       - path: EdgeCoderIOS/Code/CodeFixture.swift
       - path: EdgeCoderIOS/Code/CodeDrawerSource.swift

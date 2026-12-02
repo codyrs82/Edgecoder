@@ -122,7 +122,15 @@ describe("bits: which compute falls back", () => {
     expect(botCapacityFallback({ policy: "network_only", model: "qwen3-coder:30b" })).toEqual({ from: "qwen3-coder:30b", model: FB });
   });
 
-  it("never local only, free machines only, Auto, a model on this computer or your machines, a class limit, or the fallback itself", () => {
+  it("a Network-only bit limited to a class falls back too (to the same model, any class)", () => {
+    expect(botCapacityFallback({ policy: "network_only", model: "qwen3-coder:30b", computeClass: "gpu" })).toEqual({ from: "qwen3-coder:30b", model: FB });
+    expect(botCapacityFallback({ policy: "network_only", model: "network/qwen3-coder:30b@apple", computeClass: "apple" })).toEqual({ from: "qwen3-coder:30b", model: FB });
+    // Still not when its model already is the fallback, or with no model (the network picks one).
+    expect(botCapacityFallback({ policy: "network_only", model: FB, computeClass: "gpu" })).toBeUndefined();
+    expect(botCapacityFallback({ policy: "network_only", computeClass: "gpu" })).toBeUndefined();
+  });
+
+  it("never local only, free machines only, Auto, a model on this computer or your machines, or the fallback itself", () => {
     expect(botCapacityFallback({ policy: "local_only", model: "qwen3-coder:30b" })).toBeUndefined();
     expect(botCapacityFallback({ policy: "mine_only", model: "qwen3-coder:30b" })).toBeUndefined();
     expect(botCapacityFallback({ policy: "auto" })).toBeUndefined();
@@ -130,7 +138,6 @@ describe("bits: which compute falls back", () => {
     expect(botCapacityFallback({ policy: "model", model: "qwen3-coder:30b" })).toBeUndefined();
     expect(botCapacityFallback({ policy: "model", model: "mine/qwen3-coder:30b" })).toBeUndefined();
     expect(botCapacityFallback({ policy: "model", model: "frontier/anthropic/claude-opus-5-5" })).toBeUndefined();
-    expect(botCapacityFallback({ policy: "network_only", model: "qwen3-coder:30b", computeClass: "gpu" })).toBeUndefined();
     expect(botCapacityFallback({ policy: "model", model: `network/${FB}` })).toBeUndefined();
   });
 

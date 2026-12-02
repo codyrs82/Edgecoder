@@ -79,6 +79,12 @@ describe("ChatMessage: Try with <fallback>", () => {
     expect(onTryFallback).toHaveBeenCalledWith("network/deepseek-v4.1-flash");
   });
 
+  it("offers it after a host glitch that failed its retry too", async () => {
+    const onTryFallback = vi.fn();
+    render(ChatMessage, { role: "assistant", content: "Let me look.\n\nError contacting model: The machine running m reported: XML syntax error on line 3: unexpected EOF", model: PIN, onTryFallback });
+    expect(await screen.findByRole("button", { name: "Try with deepseek-v4.1-flash" })).toBeTruthy();
+  });
+
   it("not for Auto, a frontier model, or another kind of failure", async () => {
     render(ChatMessage, { role: "assistant", content: RAW, model: "auto", onTryFallback: vi.fn() });
     render(ChatMessage, { role: "assistant", content: RAW, model: "frontier/anthropic/claude-opus-5-5", onTryFallback: vi.fn() });

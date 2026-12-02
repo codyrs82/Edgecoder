@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { backendChat, runAgentLoop, type ChatMessage } from "../../apps/ide/agent-loop.js";
 import { capacityFallbackBackend } from "../../inference-api/backends.js";
 import { capacityFallbackFor } from "../../common/capacity-fallback.js";
+import { retractText } from "../../common/stream-retract.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { IdeStreamEvent, ToolName } from "../../apps/ide/tool-types.js";
 import type { ChatBackend } from "../../inference-api/types.js";
@@ -426,7 +427,7 @@ export class CloudBotRunner {
           if (e.type === "text") {
             if (/^(\n\n)?Error contacting model: /.test(e.content)) failedText = e.content.replace(/^\n\n/, "").replace(/^Error contacting model: /, "");
             else text += e.content;
-          }
+          } else if (e.type === "retract") text = retractText(text, e.chars);
         },
         isCancelled: () => ac.signal.aborted,
         runTool,

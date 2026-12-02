@@ -688,6 +688,8 @@ export async function streamPortalChat(
    * sends status lines ("Searching the web…") and the web tool's total with the numbered sources.
    */
   web?: { onStatus?: (message: string) => void; onWeb?: (event: Record<string, unknown>) => void; onWebOff?: (off: { reason: string; message: string }) => void; onTasks?: (tasks: unknown, now: unknown) => void },
+  /** A model call broke off after some text and is tried again: drop the last `chars` characters shown (src/common/stream-retract.ts). */
+  onRetract?: (chars: number) => void,
 ): Promise<void> {
   const streamStart = Date.now();
   let tokenCount = 0;
@@ -743,6 +745,7 @@ export async function streamPortalChat(
         if (Array.isArray(chunk.tasks)) web?.onTasks?.(chunk.tasks, chunk.now);
         if (chunk.webOff && typeof chunk.webOff === "object") web?.onWebOff?.({ reason: String(chunk.webOff.reason ?? ""), message: String(chunk.webOff.message ?? "") });
 
+        if (typeof chunk.retract === "number" && chunk.retract > 0) onRetract?.(chunk.retract);
         if (chunk.content) {
           tokenCount++;
           onChunk(chunk.content);
@@ -1668,7 +1671,7 @@ export const confirmBlePair = (pairId: string, accept: boolean, name?: string) =
 export const listBleNearby = () => fsCall<{ peers: BleNearbyDevice[]; available: boolean }>("GET", "/v1/ide/bluetooth/nearby");
 
 export interface IdeStreamEvent {
-  type: "text" | "status" | "tool_call" | "tool_result" | "diff" | "shell_request" | "shell_output" | "plan" | "turn" | "file_change" | "usage" | "web" | "web_off" | "context" | "compacted" | "cost_note" | "checkout" | "done";
+  type: "text" | "retract" | "status" | "tool_call" | "tool_result" | "diff" | "shell_request" | "shell_output" | "plan" | "turn" | "file_change" | "usage" | "web" | "web_off" | "context" | "compacted" | "cost_note" | "checkout" | "done";
   [key: string]: unknown;
 }
 

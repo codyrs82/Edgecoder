@@ -10,7 +10,7 @@ import { NOTICES } from "../../common/legal-notices.js";
 import { SERVED_BROWSER_LIB } from "./served.js";
 import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript } from "./quote-selection.js";
 import { CHAT_FAILURES_BROWSER_LIB } from "../../common/chat-failures.js";
-import { defaultFallbackModel } from "../../common/capacity-fallback.js";
+import { capacityFallbackBrowserLib } from "../../common/capacity-fallback.js";
 import { WEB_TOGGLE_CSS, WEB_TOGGLE_SCRIPT } from "./web-toggle.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
 import { COMMUNITY_ASK_CSS, COMMUNITY_ASK_JS } from "./community-ask.js";
@@ -198,12 +198,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
     // failureKind, FAILURE_LINE, BUY_CSATS_URL: the desktop app's wording (src/common/chat-failures.ts).
     ${CHAT_FAILURES_BROWSER_LIB}
     // No capacity for the chosen network model: "Try with <the default cloud model>" for that reply (src/common/capacity-fallback.ts).
-    var CAPACITY_FALLBACK_MODEL = ${JSON.stringify(defaultFallbackModel() ?? "").replace(/</g, "\\u003c")};
-    function isNoCapacity(message) {
-      var m = String(message || "").replace(/^Error contacting model:\\s*/i, "").trim();
-      if (!m || /not enough csats|insufficient|price ceiling|budget/i.test(m)) return false;
-      return /\\bno_capacity\\b|^Every machine that runs .+ is busy|^No machine on the network has .+ right now|\\bno_agent_has_model\\b/i.test(m);
-    }
+    ${capacityFallbackBrowserLib()}
 
     /** Plain words for the server's error codes and the browser's network errors. */
     function chatErrorText(message) {
@@ -307,7 +302,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
         actions.appendChild(buy);
       }
       var fbFrom = opts.compute || selectedCompute;
-      if (opts.retryText && CAPACITY_FALLBACK_MODEL && (opts.code === "no_capacity" || isNoCapacity(message)) && fbFrom && fbFrom.target === "network" && fbFrom.model && fbFrom.model !== CAPACITY_FALLBACK_MODEL) {
+      if (opts.retryText && CAPACITY_FALLBACK_MODEL && (opts.code === "no_capacity" || isNoCapacity(message) || isHostGlitch(message)) && fbFrom && fbFrom.target === "network" && fbFrom.model && fbFrom.model !== CAPACITY_FALLBACK_MODEL) {
         var tryFb = document.createElement("button");
         tryFb.type = "button";
         tryFb.className = "primary";
@@ -714,6 +709,11 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
                   doneWeb = parsed.web || null;
                   if (typeof parsed.cSatsSpent === "number" && parsed.cSatsSpent > 0) loadTopTicker();
                   if (parsed.web) refreshWebStatus();
+                }
+                // A model call broke off after some text and is tried again: that text goes (src/common/stream-retract.ts).
+                if (typeof parsed.retract === "number" && parsed.retract > 0) {
+                  fullContent = fullContent.slice(0, Math.max(0, fullContent.length - parsed.retract));
+                  assistantBody.innerHTML = fullContent ? renderMarkdown(fullContent) : "";
                 }
                 if (parsed.content) {
                   fullContent += parsed.content;
