@@ -597,29 +597,57 @@ describe("gh (GitHub CLI)", () => {
     expect(classifyCommand(command, { root, branch: "feat/x" })).toMatchObject({ action: "run", category: "read" });
   });
 
-  it.each(["gh pr create --fill", "gh pr comment 1 --body hi", "gh issue create -t x -b y", "gh run rerun 123", "gh pr checkout 5"])(
-    "everyday writes ask and can be always-allowed: %s",
-    (command) => {
-      const c = classifyCommand(command, { root, branch: "feat/x" });
-      expect(c.action).toBe("ask");
-      expect(rememberable(c)).toBe(true);
-    },
-  );
+  it.each([
+    "gh pr create --fill",
+    "gh pr comment 1 --body hi",
+    "gh pr merge 1 --squash --delete-branch",
+    "gh pr merge 1 --squash --admin",
+    "gh pr review 1 --approve",
+    "gh issue create -t x -b y",
+    "gh issue close 3",
+    "gh run rerun 123",
+    "gh workflow run ci.yml",
+    "gh release create v1 --generate-notes",
+    "gh pr checkout 5",
+    "gh api repos/o/r/issues -f title=x",
+    "gh api -X PATCH repos/o/r/pulls/1 -f state=closed",
+    "gh api graphql -f query=x",
+  ])("writes run in Auto and can be always-allowed in the other modes: %s", (command) => {
+    const c = classifyCommand(command, { root, branch: "feat/x" });
+    expect(c).toMatchObject({ action: "run", category: "github" });
+    expect(rememberable(c)).toBe(true);
+  });
 
   it.each([
-    "gh pr merge 1 --squash --admin",
-    "gh release create v1",
     "gh repo delete o/r --yes",
-    "gh secret set X",
+    "gh release delete v1",
+    "gh run delete 5",
     "gh api -X DELETE repos/o/r",
-    "gh api repos/o/r/issues -f title=x",
-    "gh api graphql -f query=x",
+    "gh secret set X",
+    "gh variable set X",
+    "gh repo edit --visibility public",
+    "gh repo rename new",
+    "gh ssh-key add k.pub",
+    "gh api -X PUT repos/o/r/branches/main/protection --input p.json",
+    "gh api repos/o/r/actions/secrets/X -f encrypted_value=x",
     "gh auth token",
     "gh auth status --show-token",
     "gh auth login",
-  ])("merges, releases, settings, secrets and api writes ask every time: %s", (command) => {
+    "gh auth logout",
+  ])("deletes, settings, secrets, keys, sign-in and the token ask every time: %s", (command) => {
     const c = classifyCommand(command, { root, branch: "feat/x" });
     expect(c.action).toBe("ask");
     expect(rememberable(c)).toBe(false);
+  });
+
+  it("installing a gh extension asks like any install", () => {
+    expect(classifyCommand("gh extension install o/gh-x", { root, branch: "feat/x" })).toMatchObject({ action: "ask", category: "install" });
+  });
+
+  it("Auto runs gh writes; Manual asks for them", () => {
+    const auto = decideToolCall("run_shell", { command: "gh pr create --fill" }, { mode: "auto", root, branch: () => "feat/x" } as never);
+    const manual = decideToolCall("run_shell", { command: "gh pr create --fill" }, { mode: "ask", root, branch: () => "feat/x" } as never);
+    expect(auto.action).toBe("run");
+    expect(manual.action).toBe("ask");
   });
 });

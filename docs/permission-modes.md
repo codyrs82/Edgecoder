@@ -63,11 +63,11 @@ A command chained with `&&`, `;` or `|` takes the strictest verdict of its parts
 
 ### GitHub CLI (`gh`)
 
-`gh` works with your GitHub login, so it is judged by what it does:
+`gh` works with your GitHub login. Working with GitHub is ordinary coding work, so:
 
 - **Reads run without asking** in every mode except Plan: `gh auth status`, `gh pr view/list/status/checks/diff`, `gh issue view/list`, `gh run view/list/watch`, `gh repo view`, `gh release view/list`, `gh search …`, and `gh api` GET requests.
-- **Everyday writes ask, and you can always-allow them**: `gh pr create/comment/edit/review/checkout/close`, `gh issue create/comment/edit/close`, `gh run rerun/cancel/download`, `gh workflow run`.
-- **Everything else asks every time**: `gh pr merge`, releases, repo, secret and settings changes, `gh api` writes and GraphQL, and anything that prints your token.
+- **Writes run without asking in Auto**, and you can always-allow them in Manual and Accept edits: `gh pr create/comment/edit/review/merge/checkout/close`, `gh issue create/comment/edit/close`, `gh release create`, `gh run rerun/cancel`, `gh workflow run`, and other `gh api` writes.
+- **These ask every time**: deletes (`gh repo delete`, `gh release delete`, `gh api -X DELETE`, …), secrets, variables, SSH and GPG keys, repository settings (`gh repo edit/rename/archive`), `gh api` calls to secrets, keys, hooks, access or branch protection, signing in or out, and anything that prints your token. Installing a gh extension asks like any install.
 
 ### Sandboxed commands
 
