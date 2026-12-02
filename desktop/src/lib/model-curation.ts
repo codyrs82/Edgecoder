@@ -28,7 +28,7 @@ export const CURATED_MODEL_NAMES: readonly string[] = [
   // DeepSeek
   "deepseek-r1", "deepseek-v3", "deepseek-v3.1", "deepseek-v3.2", "deepseek-v4", "deepseek-v4.1", "deepseek-v4.1-flash", "deepseek-coder", "deepseek-coder-v2",
   // GLM (Z.ai)
-  "glm4", "glm-4.5", "glm-4.6", "glm-4.7", "glm-5", "glm-5.3",
+  "glm4", "glm-4.5", "glm-4.6", "glm-4.7", "glm-5", "glm-5.3", "glm-5.3-flash",
   // Llama (Meta)
   "llama2", "llama3", "llama3.1", "llama3.2", "llama3.2-vision", "llama3.3", "llama4", "codellama",
   // Gemma (Google)
