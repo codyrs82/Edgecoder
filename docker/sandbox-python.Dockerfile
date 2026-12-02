@@ -1,4 +1,4 @@
-FROM python:3.12-slim@sha256:6b25cbe6577518889d553cdd5a5da97d259348d8f6e45b527dd731caaba27a07
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 RUN useradd -m -s /bin/sh sandbox
 USER sandbox
 WORKDIR /home/sandbox
