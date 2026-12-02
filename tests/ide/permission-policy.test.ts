@@ -577,3 +577,49 @@ describe("Full access", () => {
     expect(seen).toEqual([["run_shell", true], ["git_push", true], ["open_pull_request", true], ["write_file", true]]);
   });
 });
+
+describe("gh (GitHub CLI)", () => {
+  it.each([
+    "gh auth status 2>&1 | head -20",
+    "gh pr view 794 --json state,mergeable",
+    "gh pr list --state open",
+    "gh pr checks 794",
+    "gh pr diff 794",
+    "gh run list --limit 5",
+    "gh run view 123 --log-failed",
+    "gh issue list",
+    "gh repo view",
+    "gh release list",
+    "gh search prs is:open",
+    "gh api repos/o/r/pulls",
+    "gh api -X GET repos/o/r/actions/runs",
+  ])("reads without asking in Auto and Manual: %s", (command) => {
+    expect(classifyCommand(command, { root, branch: "feat/x" })).toMatchObject({ action: "run", category: "read" });
+  });
+
+  it.each(["gh pr create --fill", "gh pr comment 1 --body hi", "gh issue create -t x -b y", "gh run rerun 123", "gh pr checkout 5"])(
+    "everyday writes ask and can be always-allowed: %s",
+    (command) => {
+      const c = classifyCommand(command, { root, branch: "feat/x" });
+      expect(c.action).toBe("ask");
+      expect(rememberable(c)).toBe(true);
+    },
+  );
+
+  it.each([
+    "gh pr merge 1 --squash --admin",
+    "gh release create v1",
+    "gh repo delete o/r --yes",
+    "gh secret set X",
+    "gh api -X DELETE repos/o/r",
+    "gh api repos/o/r/issues -f title=x",
+    "gh api graphql -f query=x",
+    "gh auth token",
+    "gh auth status --show-token",
+    "gh auth login",
+  ])("merges, releases, settings, secrets and api writes ask every time: %s", (command) => {
+    const c = classifyCommand(command, { root, branch: "feat/x" });
+    expect(c.action).toBe("ask");
+    expect(rememberable(c)).toBe(false);
+  });
+});

@@ -195,7 +195,58 @@ function unwrapVersionManager(argv: string[]): { inner: string[]; mayDownload: s
   }
   return null;
 }
-const NETWORK_BINS = new Set(["curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "netcat", "telnet", "ftp", "http", "https", "aria2c", "gh", "httpie", "xh"]);
+const NETWORK_BINS = new Set(["curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "netcat", "telnet", "ftp", "http", "https", "aria2c", "httpie", "xh"]);
+
+/** `gh <group> <verb>` pairs that only read GitHub (gh is judged by classifyGh, not as plain network). */
+const GH_READ: Record<string, RegExp> = {
+  auth: /^status$/,
+  pr: /^(view|list|status|checks|diff)$/,
+  issue: /^(view|list|status)$/,
+  run: /^(view|list|watch)$/,
+  workflow: /^(view|list)$/,
+  repo: /^(view|list)$/,
+  release: /^(view|list)$/,
+  label: /^list$/,
+  cache: /^list$/,
+  search: /.*/,
+  status: /.*/,
+  gist: /^(view|list)$/,
+  ruleset: /^(view|list|check)$/,
+  project: /^(view|list|field-list|item-list)$/,
+  variable: /^(list|get)$/,
+  secret: /^list$/,
+  org: /^list$/,
+};
+/** `gh` writes that may be always-allowed: comments, PRs and issues, re-runs. Merges, releases, repo,
+ *  secret and settings changes, deletes and `gh api` writes keep asking every time. */
+const GH_WRITE_REMEMBERABLE: Record<string, RegExp> = {
+  pr: /^(create|comment|edit|ready|review|checkout|close|reopen)$/,
+  issue: /^(create|comment|edit|close|reopen)$/,
+  run: /^(rerun|download|cancel)$/,
+  workflow: /^run$/,
+  label: /^create$/,
+  gist: /^create$/,
+};
+/** `gh api` options that send data (so the request is not a plain GET). */
+const GH_API_WRITE_FLAG = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF].+/;
+
+/** gh reaches GitHub with the user's login: reads run, everyday writes ask (and may be always-allowed). */
+function classifyGh(args: string[]): CommandClass {
+  const words = args.filter((a) => !a.startsWith("-"));
+  const [group = "", verb = ""] = words;
+  if (args.some((a) => a === "--show-token" || a === "-t") && group === "auth") return ask("secret", "prints the GitHub token");
+  if (group === "auth" && verb === "token") return ask("secret", "prints the GitHub token");
+  if (group === "api") {
+    const at = args.findIndex((a) => a === "-X" || a === "--method" || a.startsWith("--method=") || /^-X.+/.test(a));
+    const method = at < 0 ? "GET" : (args[at].includes("=") ? args[at].split("=")[1] : /^-X.+/.test(args[at]) ? args[at].slice(2) : args[at + 1] ?? "").toUpperCase();
+    const sends = args.some((a) => GH_API_WRITE_FLAG.test(a));
+    if (method === "GET" && !sends && verb !== "graphql") return run("read", "gh api GET only reads GitHub");
+    return ask("push", "gh api sends a change to GitHub");
+  }
+  if (GH_READ[group]?.test(verb) || (group === "status" || group === "search")) return run("read", `gh ${group}${verb ? ` ${verb}` : ""} only reads GitHub`);
+  if (GH_WRITE_REMEMBERABLE[group]?.test(verb)) return ask("git", `gh ${group} ${verb} changes GitHub`);
+  return ask("push", `gh ${group}${verb ? ` ${verb}` : ""} changes GitHub`);
+}
 const DOCKER_BINS = new Set(["docker", "docker-compose", "podman", "kubectl", "helm", "minikube", "kind", "colima", "nerdctl"]);
 const PRIVILEGE_BINS = new Set(["sudo", "su", "doas", "pkexec", "runas"]);
 /** Programs that change or remove things a checkpoint can't restore. */
@@ -382,6 +433,7 @@ function classifySegment(argvIn: string[], ctx: CommandContext): CommandClass {
     if (name === "mv" && args.filter((a) => !a.startsWith("-")).every((a) => !escapes(a, ctx.root) && !protectedArg(a, ctx.root))) return ask("unlisted", "mv moves files a checkpoint can't restore");
     return ask("destructive", `${name} changes things a checkpoint can't restore`);
   }
+  if (name === "gh") return classifyGh(args);
   if (NETWORK_BINS.has(name)) return ask("network", `${name} reaches the network`);
   if (DOCKER_BINS.has(name)) return ask("docker", `${name} runs containers`);
   if (INTERPRETERS.test(name) && args.some((a) => INLINE_FLAGS.has(a) || /^-[a-zA-Z]*c$/.test(a))) return ask("inline", `${name} runs code given inline`);
