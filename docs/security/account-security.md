@@ -74,11 +74,13 @@ or an authenticator / recovery code, whether or not 2FA is otherwise on (src/por
 | What | Route |
 | --- | --- |
 | Switching a Code session to Full access (`full`), on a Mac or in the cloud | `POST /portal/api/code/:agentId/commands` (`settings` or `create` with `mode: "full"`), `POST /portal/api/code/cloud/sessions` with `mode: "full"` |
-| Code session commands that go to a Mac: `create`, `message`, `approve` (allowing), `plan`, `undo`, `update_checkout`, `restore_changes` | `POST /portal/api/code/:agentId/commands` |
-| Desktop bit commands that go to a Mac: `message`, `check_now`, `resume`, `update_settings`, `approve` (allowing), `approve_frontier` | `POST /portal/api/bots/:agentId/:botId/commands` |
+| Commands to a Mac session that is in Full access: `message`, `approve` (allowing), `plan`, `undo`, `update_checkout`, `restore_changes` | `POST /portal/api/code/:agentId/commands` |
 
-Reads and listings, Stop, denials, the other modes (Manual, Accept edits, Plan, Auto) and anything
-the cloud answers (cloud sessions, and a Mac's session or bit while the cloud carries it) need none.
+Sessions in the other modes (Manual, Accept edits, Plan, Auto) take messages and approvals without
+it: the Mac still asks before anything risky there. The session's mode comes from the Mac's latest
+snapshot. Desktop bits never run in Full access, so their commands need none. Reads and listings,
+Stop, denials and anything the cloud answers (cloud sessions, and a Mac's session or bit while the
+cloud carries it) need none either.
 Without the step-up the portal answers `403 { error: "step_up_required", scope, methods, message }`.
 The step-up is stored server-side with the account's 2FA state, keyed by the sha256 of the session
 token, so one made in another session (another browser, phone or desktop) does not count. An account

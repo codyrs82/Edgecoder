@@ -567,7 +567,10 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       if (newer) sendArgs = { ...a, via: codeClientOf(req.headers as Record<string, unknown>) };
     }
     // Past this point the command goes to the Mac itself (cloud runs answered above).
-    if (macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args) && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
+    // Only a session in Full access needs it (the limited modes still ask on the Mac before anything risky).
+    const target = (parsed.data.args as { sessionId?: unknown }).sessionId;
+    const targetMode = typeof target === "string" && Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === target)?.mode : undefined;
+    if (macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args, typeof targetMode === "string" ? targetMode : undefined) && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
     const r = await sendCommand(p.data.agentId, { accountId, action: parsed.data.action, args: sendArgs });
     if (r.status === 200 && typeof r.body?.commandId === "string") return reply.code(202).send({ commandId: r.body.commandId });
     if (r.status === 400) return reply.code(400).send({ error: "bad_request", message: r.body?.detail ?? r.body?.message });

@@ -48,7 +48,7 @@ import { resolvedBitAvatar, withoutPathsNote } from "../../common/bit-avatars.js
 import type { CloudFailover } from "../cloud-failover/service.js";
 import { leaseKey, runnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import { pickRunner } from "../run-routing.js";
-import { macBitCommandNeedsStepUp, type CodeStepUpGate } from "../code-step-up.js";
+import type { CodeStepUpGate } from "../code-step-up.js";
 import { BOT_CONTROL_ACTIONS, botControlRequestSchema, botIdSchema, botRequestIdSchema, remoteBotCreateSchema, webBotId, type BotsSnapshot, type RemoteBotCreate, type RemoteBotSummary } from "../../common/bot-relay.js";
 
 /** A new bot from the web that no machine has made yet (stored per account: PendingBotStore). */
@@ -634,11 +634,7 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
         if (a) return reply.code(a.status).send(a.body);
       }
     }
-    // Past this point the command goes to the Mac itself: what makes it do something needs a fresh step-up.
-    if (deps.codeStepUp && macBitCommandNeedsStepUp(parsed.data.action, parsed.data.args)) {
-      const g = await deps.codeStepUp.check(req, user, { scope: "mac_bit_command", action: parsed.data.action, agentId: p.data.agentId });
-      if (!g.ok) return reply.code(g.status).send(g.body);
-    }
+    // No step-up: bits never run in Full access (code-step-up.ts).
     const accountId = `acct-${user.userId}`;
     const r = await sendCommand(p.data.agentId, { accountId, botId: p.data.botId, ...parsed.data });
     if (r.status !== 200) return reply.code(r.status).send({ error: r.body?.error ?? "command_failed", message: r.body?.message });
