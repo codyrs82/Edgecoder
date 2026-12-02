@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/set-apple-signing-secrets.sh — load the Apple Developer ID signing and notarization
 # secrets into GitHub Actions for the desktop release workflow, without the values ever being
-# printed, written to a file in the repo, or kept in shell history.
+# printed, written to a file in the repo, or kept in shell history. They go into the agent-release
+# environment, never the repo level, so only release jobs can read them (EC-02).
 #
 #   bash scripts/set-apple-signing-secrets.sh ~/Documents/Certificates.p12
 #
@@ -37,12 +38,12 @@ printf '%s\n' "$SUBJECTS" | grep -q "Developer ID Application" || { echo "$P12 d
 OTHERS="$(printf '%s\n' "$SUBJECTS" | grep -v "Developer ID Application" | grep -v "Developer ID Certification Authority" | grep -v "Apple Root CA" || true)"
 [ -z "$OTHERS" ] || { echo "$P12 also contains other certificates:"; printf '%s\n' "$OTHERS"; echo "Export only the Developer ID Application certificate (select just that row)."; exit 1; }
 
-base64 -i "$P12" | gh secret set APPLE_CERTIFICATE --repo "$REPO"
-printf '%s' "$P12_PASSWORD"   | gh secret set APPLE_CERTIFICATE_PASSWORD --repo "$REPO"
-printf '%s' "$IDENTITY"       | gh secret set APPLE_SIGNING_IDENTITY --repo "$REPO"
-printf '%s' "$APPLE_ID"       | gh secret set APPLE_ID --repo "$REPO"
-printf '%s' "$APPLE_PASSWORD" | gh secret set APPLE_PASSWORD --repo "$REPO"
-printf '%s' "$TEAM_ID"        | gh secret set APPLE_TEAM_ID --repo "$REPO"
+base64 -i "$P12" | gh secret set APPLE_CERTIFICATE --env agent-release --repo "$REPO"
+printf '%s' "$P12_PASSWORD"   | gh secret set APPLE_CERTIFICATE_PASSWORD --env agent-release --repo "$REPO"
+printf '%s' "$IDENTITY"       | gh secret set APPLE_SIGNING_IDENTITY --env agent-release --repo "$REPO"
+printf '%s' "$APPLE_ID"       | gh secret set APPLE_ID --env agent-release --repo "$REPO"
+printf '%s' "$APPLE_PASSWORD" | gh secret set APPLE_PASSWORD --env agent-release --repo "$REPO"
+printf '%s' "$TEAM_ID"        | gh secret set APPLE_TEAM_ID --env agent-release --repo "$REPO"
 unset P12_PASSWORD APPLE_PASSWORD
 
 echo "Done: six APPLE_* secrets set on $REPO. The next desktop release is signed and notarized."

@@ -57,7 +57,7 @@ describe("Fly deploy config (#33)", () => {
       expect(body, name).toMatch(/needs:\s*\[?\s*gate/);
       expect(body, name).toMatch(/vars\.DEPLOY_ENABLED == 'true'/);
       expect(body, name).toMatch(/refs\/heads\/main|head_branch == 'main'/);
-      expect(body, name).toMatch(/environment:\s*production/);
+      expect(body, name).toMatch(/environment:\s*agent-release/);
     }
     expect(j.get("gate")).toMatch(/vars\.DEPLOY_ENABLED == 'true'/);
   });

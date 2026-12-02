@@ -75,6 +75,8 @@ jobs:
   publish:
     name: Sign and publish
     needs: build
+    # Only a version tag push or a dispatch from main reaches the signing key (EC-02).
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/agent-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: agent-release

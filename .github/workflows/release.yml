@@ -112,8 +112,10 @@ jobs:
     name: Publish GitHub Release
     needs: [build-macos, build-linux-deb, build-windows-msi]
     runs-on: ubuntu-latest
-    # The only job that writes to the repo or sees the signing key; gate it with required reviewers.
-    environment: release
+    # The only job that writes to the repo or sees the signing key; gated by the agent-release
+    # environment's required reviewers and its tag rule (EC-02).
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: agent-release
     permissions:
       contents: write
     steps:

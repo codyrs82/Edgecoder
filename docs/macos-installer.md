@@ -39,7 +39,8 @@ GitHub Actions secrets exist:
 
 Steps: join the Apple Developer Program, create a Developer ID Application certificate in Xcode or
 on developer.apple.com, export it with its private key as .p12, then add the six secrets with
-`gh secret set NAME` (never paste them into a file in the repo). The next release tag builds a
+`gh secret set NAME --env agent-release` (never paste them into a file in the repo; only the
+`agent-release` environment holds them). The next release tag builds a
 signed, notarized app; the build log says "Developer ID signing and notarization on".
 
 ### Signing the bundled agent
