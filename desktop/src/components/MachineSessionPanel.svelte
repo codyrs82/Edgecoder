@@ -9,6 +9,8 @@
   import { codeStepUpWithCode, machineCommandResult } from "../lib/api";
   import { parseCloudSnapshot, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { machineLine, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
+  import JumpToLatest from "./JumpToLatest.svelte";
+  import { createFollower, type FollowState } from "../lib/follow-bottom";
 
   interface Props {
     machine: RemoteCodeMachine;
@@ -97,12 +99,29 @@
       if (alive && id === session.sessionId) schedule(agentId, id);
     }, working || local.length ? 3_000 : 10_000);
   }
+  // Scroll (follow-bottom.ts): opens at the latest messages and follows new ones only while the
+  // reader is at the bottom; "Jump to latest" shows when they scrolled up.
+  let follow = $state<FollowState>({ atBottom: true, unseen: false });
+  const follower = createFollower((s) => (follow = s));
+  // App's machine list is polled (a fresh `session` object every 15 s): only a different session
+  // starts over. Reading `session.*` in the effect would rerun it on every poll, clear the transcript
+  // ("Loading the session…") and drop the reader back at the top.
+  const agentId = $derived(session.agentId);
+  const sessionId = $derived(session.sessionId);
   $effect(() => {
-    const agentId = session.agentId;
-    const id = session.sessionId;
+    const a = agentId;
+    const id = sessionId;
     snap = null;
     local = [];
-    void load(agentId, id).then(() => schedule(agentId, id));
+    follower.reset();
+    void load(a, id).then(() => schedule(a, id));
+  });
+  // New snapshot content (not every poll: a poll that brings nothing new leaves the view alone):
+  // followed at the bottom, else marked unseen for Jump to latest.
+  const contentKey = $derived(`${messages.length}|${messages.at(-1)?.id ?? ""}|${messages.at(-1)?.content.length ?? 0}|${messages.at(-1)?.steps?.length ?? 0}|${snap?.running?.text ?? ""}`);
+  $effect(() => {
+    void contentKey;
+    follower.contentChanged();
   });
   onDestroy(() => {
     alive = false;
@@ -116,6 +135,7 @@
     sendError = null;
     draft = "";
     local = [...local, { id: `local-${Date.now()}`, role: "user", content: text, at: Date.now() }];
+    follower.reset();
     try {
       await machineCommandResult(session.agentId, "message", { sessionId: session.sessionId, text });
       await load(session.agentId, session.sessionId);
@@ -163,7 +183,8 @@
     {/if}
   </header>
 
-  <div class="ms-thread" aria-live="polite">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="ms-thread" aria-live="polite" use:follower.action tabindex="0" role="region" aria-label="Conversation">
     {#if !snap && !loadError}
       <p class="ms-empty">Loading the session…</p>
     {:else if messages.length === 0 && snap}
@@ -187,6 +208,7 @@
     {#if snap?.running}
       <p class="ms-event">{snap.running.text || "Working…"}</p>
     {/if}
+    <JumpToLatest visible={!follow.atBottom && messages.length > 0} unseen={follow.unseen} onJump={follower.jump} />
   </div>
 
   {#each snap?.pending ?? [] as p (p.callId)}
