@@ -84,6 +84,9 @@ struct CodeSessionView: View {
                         if snapshot.awaitingPlanApproval && canDrive {
                             planCard
                         }
+                        if canDrive, let offer = CodeCapacityFallback.offer(messages: all, session: snapshot.session, active: status.isActive) {
+                            fallbackCard(offer)
+                        }
                     } else if let loadError {
                         CodeErrorBanner(text: loadError) { Task { await refresh() } }
                             .padding(16)
@@ -317,6 +320,37 @@ struct CodeSessionView: View {
         .padding(12)
         .background(Theme.bgElevated)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+
+    /// The last reply had no capacity on its network model: that message again on the default cloud model, this turn only.
+    private func fallbackCard(_ offer: CodeCapacityFallback.Offer) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if offer.macTakesIt {
+                Button(offer.buttonTitle) {
+                    Task {
+                        if await act({ try await store.api.sendAgain(agentId: agentId, sessionId: sessionId, text: offer.text, model: offer.model) }) {
+                            follow.replyStarted()
+                            scrollToEndTick += 1
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy)
+                Text("This message only; the session keeps its model.")
+                    .font(.footnote)
+                    .foregroundColor(Theme.textSecondary)
+            } else {
+                Text(offer.updateLine)
+                    .font(.callout)
+                    .foregroundColor(Theme.textSecondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.bgSurface)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.borderStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 16)
     }
 

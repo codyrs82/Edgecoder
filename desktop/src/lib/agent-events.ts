@@ -43,6 +43,13 @@ export function applyAgentEvent(turn: AgentTurn, event: IdeStreamEvent): { turn:
   switch (event.type) {
     case "text":
       return { turn: { ...turn, text: turn.text + String(event.content ?? ""), ...(turn.activity ? { activity: undefined } : {}) }, filesChanged: false };
+    // A model call broke off after some text and is tried again: that text goes (src/common/stream-retract.ts).
+    case "retract": {
+      const n = Number(event.chars);
+      if (!Number.isFinite(n) || n <= 0) return { turn, filesChanged: false };
+      const text = turn.text.slice(0, Math.max(0, turn.text.length - Math.floor(n)));
+      return { turn: { ...turn, text, toolEvents: turn.toolEvents.map((e) => (typeof e.text_at === "number" && e.text_at > text.length ? { ...e, text_at: text.length } : e)) }, filesChanged: false };
+    }
     case "tool_call":
       return {
         turn: {

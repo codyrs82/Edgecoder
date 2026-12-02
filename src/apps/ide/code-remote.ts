@@ -40,7 +40,8 @@ import {
   MAX_PAGE_MESSAGES, MAX_RESULT_BYTES, MAX_SNAPSHOT_BYTES, PAGE_MESSAGE_CHARS, SNAPSHOT_MESSAGE_CHARS, SNAPSHOT_TAIL_MESSAGES,
   capMessage, toolCallDetail, toolSteps, type RemoteToolStep,
 } from "../../common/bot-relay.js";
-import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, codeTaskIdSchema, type CodeImage } from "../../common/code-relay.js";
+import { defaultFallbackModel } from "../../common/capacity-fallback.js";
+import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, codeTaskIdSchema, codeTurnModelSchema, type CodeImage } from "../../common/code-relay.js";
 import type { BackgroundTask } from "../../common/background-tasks.js";
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
 import type { CheckpointStore } from "./checkpoints.js";
@@ -88,6 +89,10 @@ export interface RemoteSessionSummary {
   runningTasks?: number;
   /** This Mac takes "update_checkout" and "restore_changes"; older Macs leave it out. */
   checkoutActions?: true;
+  /** This Mac takes a per-turn `model` and `again` with "message" (the failure card's "Try with <fallback>"); older Macs leave it out. */
+  turnModel?: true;
+  /** The model that card offers: the default cloud model in this Mac's catalog (capacity-fallback.ts). */
+  fallbackModel?: string;
   /**
    * The checkout is behind its remote branch (checkout-freshness.ts, last check): how far, the branch
    * it's compared with ("origin/main"), and why Update can't run now (unset: it can).
@@ -219,6 +224,11 @@ function summaryOf(hub: SessionHub, s: SessionData, salt: string): RemoteSession
     remoteModes: true,
     tasks: true,
     checkoutActions: true,
+    turnModel: true,
+    ...(() => {
+      const fallbackModel = defaultFallbackModel();
+      return fallbackModel ? { fallbackModel } : {};
+    })(),
     ...checkoutSummary(s, sessionBundles),
     ...(() => {
       const n = snap.tasks.filter((t) => t.state === "running").length;
@@ -380,7 +390,7 @@ export const codeRemoteCommandSchema = z.discriminatedUnion("action", [
   z.object({ requestedBy: account, action: z.literal("messages"), sessionId, beforeId: z.string().uuid().optional(), limit: z.number().int().min(1).max(MAX_PAGE_MESSAGES).optional() }).strict(),
   // No projectId: the session gets a scratch folder of its own (new-project.ts createScratchProject).
   z.object({ requestedBy: account, action: z.literal("create"), projectId: z.string().regex(/^[0-9a-f]{16}$/).optional(), title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.default("ask") }).strict(),
-  z.object({ requestedBy: account, action: z.literal("message"), sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional() }).strict(),
+  z.object({ requestedBy: account, action: z.literal("message"), sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional(), model: codeTurnModelSchema.optional(), again: z.literal(true).optional() }).strict(),
   z.object({ requestedBy: account, action: z.literal("approve"), sessionId, callId: z.string().min(1).max(200), approved: z.boolean(), scope: z.enum(["once", "session"]).optional(), via: via.optional() }).strict(),
   z.object({ requestedBy: account, action: z.literal("cancel"), sessionId }).strict(),
   z.object({ requestedBy: account, action: z.literal("undo"), sessionId, turnId: turnId.optional() }).strict(),
@@ -468,7 +478,10 @@ export function runCodeRemoteCommand(hub: SessionHub, cmd: CodeRemoteCommand, de
         return { status: "done", data: fitList(page.map((m) => messageOf(m, root, pendingIds, PAGE_MESSAGE_CHARS)), { more: older.length > page.length, total: all.length }) };
       }
       case "message": {
-        const r = hub.send(s.id, cmd.attachments?.length ? withImages(cmd.text, root, cmd.attachments) : cmd.text, client);
+        // `again` ("Try with <fallback>"): the last message in full (the client's copy may be cut short or
+        // have its paths scrubbed). `model`: this turn only on that network model; the session keeps its own (sessions.ts send).
+        const last = cmd.again ? [...s.transcript].reverse().find((e) => e.role === "user" && !!e.content?.trim())?.content : undefined;
+        const r = hub.send(s.id, last ?? (cmd.attachments?.length ? withImages(cmd.text, root, cmd.attachments) : cmd.text), client, cmd.model ? { model: cmd.model } : {});
         return { status: "done", data: { turnId: r.turnId, ...(r.queued ? { queuedId: r.queued.id } : {}) } };
       }
       case "approve": {

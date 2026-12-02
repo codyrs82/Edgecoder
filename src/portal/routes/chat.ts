@@ -3,6 +3,7 @@
 
 import { portalChatOrigin } from "../wallet-activity.js";
 import { writeSseHead } from "../../common/sse.js";
+import { retractText } from "../../common/stream-retract.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { coordinatorRequest } from "../coordinator-request.js";
@@ -635,6 +636,10 @@ export function registerChatApiRoutes(
         }
         fullContent += e.content;
         out.send({ content: e.content });
+      } else if (e.type === "retract") {
+        // A call that broke off and is tried again: its text leaves the reply here and on the page.
+        fullContent = retractText(fullContent, e.chars);
+        out.send({ retract: e.chars });
       } else if (e.type === "status") {
         out.send({ status: e.message });
       } else if (e.type === "web") {

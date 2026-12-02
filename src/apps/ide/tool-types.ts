@@ -127,6 +127,8 @@ export interface StatusRoute {
 
 export type IdeStreamEvent =
   | { type: "text"; content: string }
+  /** The last `chars` characters of the reply text so far came from a call that broke off and is being tried again: drop them (src/common/stream-retract.ts). */
+  | { type: "retract"; chars: number }
   /** `note`: why compute went where it did, for the run details ("Auto → … (tools needed; …)"). */
   /** `route`: what Auto decided for the model call that follows (where, why, the step's complexity). */
   | { type: "status"; message: string; note?: string; route?: StatusRoute; /** A call ran on the fallback model (capacity-fallback.ts): "<model> had no capacity; used <fallback>". */ fallback?: string }

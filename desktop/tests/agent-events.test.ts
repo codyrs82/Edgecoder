@@ -5,6 +5,18 @@ import { detectLanguage, joinPath, parentDir } from "../src/lib/editor-store";
 const empty: AgentTurn = { text: "", toolEvents: [] };
 
 describe("applyAgentEvent", () => {
+  it("retract: a call that broke off and is retried takes its text back (src/common/stream-retract.ts)", () => {
+    let t = applyAgentEvent(empty, { type: "text", content: "Reading." }).turn;
+    t = applyAgentEvent(t, { type: "tool_call", id: "c", tool: "read_file", args: {}, requires_approval: false }).turn;
+    t = applyAgentEvent(t, { type: "text", content: "\n\nHalf an ans" }).turn;
+    t = applyAgentEvent(t, { type: "retract", chars: "\n\nHalf an ans".length }).turn;
+    t = applyAgentEvent(t, { type: "text", content: "\n\nThe answer." }).turn;
+    expect(t.text).toBe("Reading.\n\nThe answer.");
+    expect(t.toolEvents[0].text_at).toBe("Reading.".length);
+    // Nonsense amounts change nothing.
+    expect(applyAgentEvent(t, { type: "retract", chars: -3 }).turn.text).toBe(t.text);
+    expect(applyAgentEvent({ ...empty, text: "ab" }, { type: "retract", chars: 9 }).turn.text).toBe("");
+  });
   it("keeps a call's rules and the web-page guard mark for its approval card", () => {
     const e = { type: "tool_call", id: "c", tool: "run_shell", args: { command: "x | head" }, requires_approval: true, allow_rule: "x:*", allow_rules: ["x:*", "y:*"], web_guard: true } as Parameters<typeof applyAgentEvent>[1];
     expect(applyAgentEvent(empty, e).turn.toolEvents[0]).toMatchObject({ allow_rule: "x:*", allow_rules: ["x:*", "y:*"], web_guard: true });

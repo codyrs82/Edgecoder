@@ -435,6 +435,10 @@ export class Repl {
       case "text":
         this.out(clean(ev.content));
         break;
+      // Printed text can't be taken back: say the reply starts over (the saved transcript has only the retry).
+      case "retract":
+        this.line(this.st.dim("  (the reply above broke off; it starts over below)"));
+        break;
       case "status":
         this.line(st.dim(`  ${clean(ev.message)}`));
         break;

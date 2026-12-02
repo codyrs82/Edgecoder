@@ -52,6 +52,17 @@ struct CodeAPI {
         _ = try await backend.run(agentId: agentId, action: "message", args: ["sessionId": .string(sessionId), "text": .string(text)])
     }
 
+    /// "Try with <fallback>": the session's last message again (the Mac sends its own full copy),
+    /// this turn only on `model` (a network model); the session keeps its own. Newer Macs only.
+    func sendAgain(agentId: String, sessionId: String, text: String, model: String) async throws {
+        _ = try await backend.run(agentId: agentId, action: "message", args: Self.againArgs(sessionId: sessionId, text: text, model: model))
+    }
+
+    static func againArgs(sessionId: String, text: String, model: String) -> [String: CodeJSON] {
+        let shown = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32_000))
+        return ["sessionId": .string(sessionId), "text": .string(shown.isEmpty ? "Try again" : shown), "model": .string("network/\(model)"), "again": .bool(true)]
+    }
+
     /// `forSession`: "Allow for this session" (newer Macs): later calls of the same kind run without
     /// asking until the session ends. A plain answer sends no scope.
     func approve(agentId: String, sessionId: String, callId: String, approved: Bool, forSession: Bool = false) async throws {

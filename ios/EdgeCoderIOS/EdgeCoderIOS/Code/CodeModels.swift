@@ -507,8 +507,12 @@ struct CodeSessionInfo: Decodable, Equatable {
     let checkout: CodeCheckoutInfo?
     /// Files of the session's saved changes that the Mac's folder lost ("Restore session changes").
     let lostFiles: Int
+    /// This Mac takes a per-turn model with a message ("Try with <fallback>", CodeCapacityFallback).
+    let turnModel: Bool
+    /// The model that offer names: the default cloud model in the Mac's catalog (newer Macs).
+    let fallbackModel: String?
 
-    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles }
+    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles, turnModel, fallbackModel }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, "")
@@ -531,6 +535,8 @@ struct CodeSessionInfo: Decodable, Equatable {
         checkoutActions = c.lenient(.checkoutActions, false)
         checkout = c.lenient(.checkout)
         lostFiles = max(0, c.lenient(.lostFiles, 0))
+        turnModel = c.lenient(.turnModel, false)
+        fallbackModel = c.lenient(.fallbackModel)
     }
 
     /// "421 commits behind origin/main", or nil when the checkout is current.
