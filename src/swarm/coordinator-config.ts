@@ -391,6 +391,10 @@ export const coordinatorConfigSchema = z.object({
   ZCASH_PRICE_SOURCES_JSON: z.string().optional(),
   ZCASH_TOPUP_MAX_USD: envInt(1_000, { min: 1, max: 100_000 }),
   LOCAL_MODEL_PROVIDER: z.enum(["edgecoder-local", "ollama-local"], { message: "must be edgecoder-local or ollama-local" }).default("edgecoder-local"),
+  // Community models (site-docs/guide/community-models.md): refuse a named community model for an
+  // account that hasn't allowed them, and keep them out of Auto. On by default; false lifts both
+  // (the /inference/models `curated` flag stays). The test suite turns it off for fixtures with made-up model names.
+  COMMUNITY_MODELS_ENFORCE: envBool(true),
   // Security research tier (docs/security-research-tier.md). RESTRICTED_MODELS_JSON is the operator's
   // list of restricted model tags, {"<tag>": "security_research"}; empty by default. A restricted model
   // is listed and served only to entitled accounts, only on their own or leased machines.

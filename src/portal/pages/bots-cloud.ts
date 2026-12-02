@@ -51,10 +51,20 @@ export const CLOUD_BOTS_PAGE_JS = String.raw`
           if (!o.compute || (o.group !== "mine" && o.group !== "network")) return;
           if (o.group === "network" && o.compute.computeClass && o.compute.computeClass !== "any") return;
           var v = (o.group === "mine" ? "mine:" : "network:") + o.compute.model;
-          if (!opts.some(function(x) { return x[0] === v; })) opts.push([v, o.label + (o.detail ? " · " + o.detail : "")]);
+          if (!opts.some(function(x) { return x[0] === v; })) opts.push([v, o.label + (o.community ? " · Community" : "") + (o.detail ? " · " + o.detail : ""), o.community === true]);
         });
         if (selected && !opts.some(function(x) { return x[0] === selected; })) opts.push([selected, selected.replace(/^mine:/, "My machines · ").replace(/^network:/, "Network · ")]);
-        sel.innerHTML = opts.map(function(o) { return '<option value="' + escapeHtml(o[0]) + '"' + (o[0] === selected ? " selected" : "") + ">" + escapeHtml(o[1]) + "</option>"; }).join("");
+        sel.innerHTML = opts.map(function(o) { return '<option value="' + escapeHtml(o[0]) + '"' + (o[2] ? ' data-community="1"' : "") + (o[0] === selected ? " selected" : "") + ">" + escapeHtml(o[1]) + "</option>"; }).join("");
+        sel.dataset.prev = sel.value;
+      }
+      // A community model (a host added it, EdgeCoder hasn't reviewed it) asks first while the account's setting is off.
+      if (!sel.dataset.communityAsk) {
+        sel.dataset.communityAsk = "1";
+        sel.addEventListener("change", async function() {
+          var opt = sel.options[sel.selectedIndex];
+          if (opt && opt.dataset.community && !(await askCommunityModel(sel.value.replace(/^network:/, "")))) { sel.value = sel.dataset.prev || "auto"; return; }
+          sel.dataset.prev = sel.value;
+        });
       }
       fill(computeOptionsCache || []);
       if (computeOptionsCache) return;

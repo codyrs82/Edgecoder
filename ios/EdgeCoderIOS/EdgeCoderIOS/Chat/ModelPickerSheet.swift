@@ -15,6 +15,11 @@ struct ModelPickerSheet: View {
     @State private var loaded = false
     @State private var machinesFailed = false
     @State private var modelsFailed = false
+    /// The account's "Allow community models" (nil until read).
+    @State private var allowCommunity: Bool?
+    /// A community model picked while the setting is off: the prompt shows.
+    @State private var communityAsk: PortalSwarmModel?
+    @State private var communityError: String?
 
     var body: some View {
         NavigationView {
@@ -176,15 +181,29 @@ struct ModelPickerSheet: View {
                             let available = model.available
                             Button {
                                 if available {
-                                    selectedModel = model.model
-                                    isPresented = false
+                                    if CommunityModels.needsAsk(model, allowed: allowCommunity) {
+                                        communityAsk = model
+                                    } else {
+                                        selectedModel = model.model
+                                        isPresented = false
+                                    }
                                 }
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(model.model)
-                                            .font(.subheadline)
-                                            .foregroundColor(available ? Theme.textPrimary : Theme.textMuted)
+                                        HStack(spacing: 6) {
+                                            Text(model.model)
+                                                .font(.subheadline)
+                                                .foregroundColor(available ? Theme.textPrimary : Theme.textMuted)
+                                            if model.isCommunity {
+                                                Text("Community")
+                                                    .font(.caption2)
+                                                    .foregroundColor(Theme.textMuted)
+                                                    .padding(.horizontal, 6)
+                                                    .overlay(Capsule().stroke(Theme.textMuted.opacity(0.5), lineWidth: 0.5))
+                                                    .accessibilityLabel("Community model")
+                                            }
+                                        }
                                         HStack(spacing: 8) {
                                             Text("\(String(format: "%.1f", model.paramSize))B")
                                                 .font(.caption)
@@ -244,6 +263,31 @@ struct ModelPickerSheet: View {
             }
             .refreshable { await loadRemote() }
             .task { await loadRemote() }
+            .alert(communityAsk?.model ?? "", isPresented: Binding(get: { communityAsk != nil }, set: { if !$0 { communityAsk = nil } }), presenting: communityAsk) { model in
+                Button(CommunityModels.allowButton) { Task { await allowAndPick(model) } }
+                Button("Cancel", role: .cancel) { communityAsk = nil }
+            } message: { _ in
+                Text(CommunityModels.prompt)
+            }
+            .alert("Couldn't change the setting", isPresented: Binding(get: { communityError != nil }, set: { if !$0 { communityError = nil } })) {
+                Button("OK", role: .cancel) { communityError = nil }
+            } message: {
+                Text(communityError ?? "")
+            }
+        }
+    }
+
+    /// "Allow community models": turn the setting on for the account, then select the model.
+    private func allowAndPick(_ model: PortalSwarmModel) async {
+        communityAsk = nil
+        do {
+            allowCommunity = try await CommunityModels.set(true)
+            if allowCommunity == true {
+                selectedModel = model.model
+                isPresented = false
+            }
+        } catch {
+            communityError = "Check your connection and try again."
         }
     }
 
@@ -259,9 +303,11 @@ struct ModelPickerSheet: View {
         async let models: PortalModelsResponse = api.request(baseURL: portal, path: "/portal/api/models")
         // Machine names only; the rows still show without them.
         async let bots: BotsListResponse? = try? api.request(baseURL: portal, path: "/portal/api/bots") as BotsListResponse
+        async let community: Bool? = CommunityModels.load()
         let m: MachinesListResponse? = try? await machines
         let n: PortalModelsResponse? = try? await models
         let b = await bots
+        if let c = await community { allowCommunity = c }
         machinesFailed = m == nil
         modelsFailed = n == nil
         // Keep what loaded before when a retry fails.

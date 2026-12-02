@@ -219,6 +219,11 @@ struct SettingsView: View {
             Text("In chat, the model searches the web when a question needs fresh information (news, prices, versions, a specific page) and cites its sources. Each search costs a little cSats. Turn it off for one chat from the Web menu under the message box. Saved on this iPhone.")
                 .font(.caption)
                 .foregroundColor(Theme.textMuted)
+
+            // One setting on the account, the same on the web and every Mac (site-docs/guide/community-models.md).
+            if sessionStore.user != nil {
+                CommunityModelsToggle()
+            }
         }
     }
 

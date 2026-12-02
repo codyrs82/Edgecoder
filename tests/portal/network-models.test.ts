@@ -137,7 +137,7 @@ describe("GET /portal/api/models", () => {
   it("swarmModelsFromInference tolerates junk and counts a listed cloud model as online", () => {
     expect(swarmModelsFromInference(undefined)).toEqual([]);
     expect(swarmModelsFromInference([null, 3, { model: "" }, { model: "glm-5.3", agents: 0, classes: ["cloud"], cloudRank: 2 }])).toEqual([
-      { model: "glm-5.3", paramSize: 744, agentCount: 1, classes: ["cloud"], cloud: true, label: "Cloud" },
+      { model: "glm-5.3", paramSize: 744, agentCount: 1, classes: ["cloud"], cloud: true, label: "Cloud", curated: true },
     ]);
   });
 });

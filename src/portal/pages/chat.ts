@@ -12,6 +12,7 @@ import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript 
 import { CHAT_FAILURES_BROWSER_LIB } from "../../common/chat-failures.js";
 import { WEB_TOGGLE_CSS, WEB_TOGGLE_SCRIPT } from "./web-toggle.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
+import { COMMUNITY_ASK_CSS, COMMUNITY_ASK_JS } from "./community-ask.js";
 import { CONV_MENU_JS } from "./conv-menu.js";
 import { BG_TASKS_CSS, BG_TASKS_JS, bgTasksHtml } from "./background-tasks.js";
 
@@ -115,7 +116,7 @@ app.get("/portal/chat", async (_req, reply) => {
       .chat-empty { padding:18vh 0 40px; text-align:center; }
       .chat-empty-icon { display:inline-flex; width:52px; height:52px; border-radius:50%; background:var(--bg-surface); border:1px solid color-mix(in srgb, var(--text) 10%, transparent); align-items:center; justify-content:center; color:var(--brand-2); margin-bottom:14px; }
       .chat-empty .chat-empty-title { margin:0 0 6px; font-size:22px; color:var(--text); }
-${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .stream-indicator { width:100%; max-width:780px; margin:0 auto; display:flex; align-items:center; gap:8px; padding:4px 24px; color:var(--brand-2); font-size:13px; }
+${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMUNITY_ASK_CSS}      .stream-indicator { width:100%; max-width:780px; margin:0 auto; display:flex; align-items:center; gap:8px; padding:4px 24px; color:var(--brand-2); font-size:13px; }
     </style>
     <div class="chat-layout floating-view">
       <!-- Conversations (New chat, Search, recent chats) live in the shell's sidebar. -->
@@ -791,10 +792,10 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .
       }
       updateModelLabel();
     }
-    function optionHtml(key, name, meta, selected) {
+    function optionHtml(key, name, meta, selected, community) {
       return '<button type="button" role="option" tabindex="-1" class="model-option" data-key="' + escapeHtml(key) + '" aria-selected="' + (selected ? "true" : "false") + '">' +
         '<svg class="opt-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>' +
-        '<span class="opt-text"><span class="opt-name">' + escapeHtml(name) + '</span>' + (meta ? '<span class="opt-meta">' + escapeHtml(meta) + '</span>' : '') + '</span></button>';
+        '<span class="opt-text"><span class="opt-name">' + escapeHtml(name) + (community ? '<span class="community-tag" title="Added by a host; not reviewed by EdgeCoder">Community</span>' : '') + '</span>' + (meta ? '<span class="opt-meta">' + escapeHtml(meta) + '</span>' : '') + '</span></button>';
     }
     var optionByKey = {};
     function renderModelDropdown() {
@@ -806,8 +807,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .
       for (var i = 0; i < computeOptions.length; i++) {
         var o = computeOptions[i];
         var key = computeKey(o.compute);
-        optionByKey[key] = { compute: Object.assign({}, o.compute, { label: o.label }) };
-        if (match(o.label + " " + o.detail) && groups[o.group]) groups[o.group].push(optionHtml(key, o.label, o.detail, key === cur));
+        optionByKey[key] = { compute: Object.assign({}, o.compute, { label: o.label }), community: o.community === true };
+        if (match(o.label + " " + o.detail + (o.community ? " community" : "")) && groups[o.group]) groups[o.group].push(optionHtml(key, o.label, o.detail, key === cur, o.community === true));
       }
       var dflt = [];
       if (match("auto default edgecoder best fit")) dflt.push(optionHtml("auto", "Auto", "Network best fit (the coordinator picks model and machine); free default chat when it can't", cur === "auto"));
@@ -830,7 +831,8 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .
     async function refreshModels() {
       var results = await Promise.all([
         api("/portal/api/compute/options").catch(function() { return { options: [] }; }),
-        api("/portal/api/models").catch(function() { return { local: [], swarm: [] }; })
+        api("/portal/api/models").catch(function() { return { local: [], swarm: [] }; }),
+        communityAllowed(true)
       ]);
       computeOptions = results[0].options || [];
       portalModels = results[1] || { local: [], swarm: [] };
@@ -856,9 +858,11 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .
       trigger.classList.remove("open"); trigger.setAttribute("aria-expanded", "false");
       if (restoreFocus) trigger.focus();
     }
-    function chooseOption(key) {
+    async function chooseOption(key) {
       var o = optionByKey[key];
       if (!o) return;
+      // A community model (a host added it, EdgeCoder hasn't reviewed it) asks first while the account's setting is off.
+      if (o.community && !(await askCommunityModel(o.compute && o.compute.model || ""))) return;
       selectedCompute = o.compute || null;
       selectedModel = o.compute ? null : (o.model || null);
       updateModelLabel();
@@ -892,6 +896,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}      .
     // Event listeners
     document.getElementById("newChatBtn").addEventListener("click", createNewChat);
     ${IMAGE_ATTACH_JS}
+    ${COMMUNITY_ASK_JS}
     var CHAT_NO_IMAGES = "This model can't read images.";
     var chatImgs = imageAttach({ input: document.getElementById("chatInput"), drop: document.getElementById("chatInputRow"), tray: document.getElementById("chatImgs"), button: document.getElementById("chatAttach"), file: document.getElementById("chatFile"),
       onChange: function(list) { document.getElementById("chatImgNote").textContent = list.length ? CHAT_NO_IMAGES + " They stay here and aren't sent." : ""; } });

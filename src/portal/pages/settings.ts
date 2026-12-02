@@ -11,6 +11,7 @@ import { registerSettingsNetworkPage } from "./settings-network.js";
 import { registerSettingsWorldPage } from "./settings-world.js";
 import { LEGACY_SETTINGS_REDIRECTS, SETTINGS_HELPERS_SCRIPT, redirectKeepingQuery, settingRow, settingsPage } from "./settings-shell.js";
 import { CSP_NONCE } from "../csp-nonce.js";
+import { DOCS_SITE_URL } from "./urls.js";
 import { WEB_AUTO_KEY } from "./web-toggle.js";
 
 /**
@@ -42,6 +43,16 @@ const GENERAL = section(
         { keywords: "web search internet browse automatic sources citations" }
       )
   ) +
+    // "Allow community models": one account setting (routes/community-models.ts, COMMUNITY_MODELS_SCRIPT, site-docs/guide/community-models.md).
+    group("Models") +
+    card(
+      settingRow(
+        "Allow community models",
+        `<span id="communityModelsDesc">Models hosts added that EdgeCoder hasn't reviewed. <a href="${DOCS_SITE_URL}/guide/community-models" target="_blank" rel="noreferrer">More</a></span>`,
+        `<label class="check" for="communityModelsToggle"><input id="communityModelsToggle" type="checkbox" role="switch" aria-label="Allow community models" aria-describedby="communityModelsDesc communityModelsStatus" disabled /></label><span class="set-desc" id="communityModelsStatus" role="status" aria-live="polite">Loading…</span>`,
+        { keywords: "models community curated host uploaded ollama hugging face reviewed allow" }
+      )
+    ) +
     // Cloud failover (docs/cloud-workspaces.md): shown once the server has it on (CLOUD_FAILOVER_SCRIPT).
     `<div id="cloudFailoverGroup" class="hidden">` +
     group("Bits") +
@@ -229,6 +240,52 @@ export const CHAT_SHARING_SCRIPT = `
 `;
 
 /**
+ * General > Models > Allow community models (routes/community-models.ts): reads GET
+ * /me/community-models on load and PUTs on change; disabled until the saved value is known, and a
+ * failed save puts it back. Uses call() and showToast() from the settings shell. Exported for tests.
+ */
+export const COMMUNITY_MODELS_SCRIPT = `
+    (function() {
+      const box = document.getElementById("communityModelsToggle");
+      const status = document.getElementById("communityModelsStatus");
+      if (!box || !status) return;
+      let saved = false;
+      let busy = false;
+      async function safeCall(path, options) {
+        try { return await call(path, options); } catch (e) { return { ok: false, status: 0, json: {} }; }
+      }
+      async function load() {
+        const r = await safeCall("/me/community-models");
+        if (!r.ok) { box.disabled = true; status.textContent = "Could not load this setting. Reload to try again."; return; }
+        saved = r.json.allowCommunityModels === true;
+        box.checked = saved;
+        box.disabled = false;
+        status.textContent = saved ? "On" : "Off";
+      }
+      box.addEventListener("change", async function() {
+        if (busy) { box.checked = !box.checked; return; }
+        const want = box.checked;
+        busy = true;
+        box.setAttribute("aria-busy", "true");
+        status.textContent = "Saving…";
+        const r = await safeCall("/me/community-models", { method: "PUT", body: JSON.stringify({ allowCommunityModels: want }) });
+        busy = false;
+        box.removeAttribute("aria-busy");
+        if (r.ok) {
+          saved = r.json.allowCommunityModels === true;
+          box.checked = saved;
+          status.textContent = saved ? "On" : "Off";
+        } else {
+          box.checked = saved;
+          status.textContent = "Could not save. Still " + (saved ? "on" : "off") + ".";
+          showToast("Could not save the setting: " + String((r.json && r.json.error) || r.status), true);
+        }
+      });
+      load();
+    })();
+`;
+
+/**
  * General > Bits > Continue in the cloud (routes/bots.ts GET/PUT /portal/api/cloud-failover):
  * the group shows only when the server has failover on; the switch stays disabled until the saved
  * value is known, and a failed save puts it back. Uses call() and showToast(). Exported for tests.
@@ -335,7 +392,7 @@ const DELETE_ACCOUNT_SCRIPT = `
     })();
 `;
 
-const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + CLOUD_FAILOVER_SCRIPT + DELETE_ACCOUNT_SCRIPT + `
+const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + COMMUNITY_MODELS_SCRIPT + CLOUD_FAILOVER_SCRIPT + DELETE_ACCOUNT_SCRIPT + `
     function b64urlToArrayBuffer(base64url) {
       const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
       const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);

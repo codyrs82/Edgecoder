@@ -36,6 +36,26 @@ final class ModelPickerTests: XCTestCase {
                 {"agentId":"agent-mac","machineName":"Studio Mac","online":true,"canCreate":true}]}
     """#
 
+    /// Community models (site-docs/guide/community-models.md): the server marks each row; the
+    /// picker tags community rows and asks first while the account's setting is off.
+    func testCommunityModelsAreMarkedAndAskFirst() throws {
+        let r: PortalModelsResponse = try decode(#"""
+        {"swarm":[{"model":"eriktonon/qwen3-coder-uncensored:latest","paramSize":30,"agentCount":1,"curated":false},
+                  {"model":"qwen3-coder:30b","paramSize":30,"agentCount":2,"curated":true},
+                  {"model":"older-portal:7b","paramSize":7,"agentCount":1}]}
+        """#)
+        let rows = r.swarm ?? []
+        XCTAssertEqual(rows.map(\.isCommunity), [true, false, false])
+        XCTAssertTrue(CommunityModels.needsAsk(rows[0], allowed: false))
+        XCTAssertTrue(CommunityModels.needsAsk(rows[0], allowed: nil))
+        XCTAssertFalse(CommunityModels.needsAsk(rows[0], allowed: true))
+        XCTAssertFalse(CommunityModels.needsAsk(rows[1], allowed: false))
+        // The portal's setting body round-trips; off by default on the server.
+        let s: CommunityModelsSetting = try decode(#"{"allowCommunityModels":false,"updatedAtMs":null}"#)
+        XCTAssertFalse(s.allowCommunityModels)
+        XCTAssertEqual(CommunityModels.prompt, "This model was added by a host and isn't reviewed by EdgeCoder.")
+    }
+
     func testDecodesPortalModels() throws {
         let r: PortalModelsResponse = try decode(modelsJSON)
         XCTAssertEqual(r.local?.first?.name, "qwen2.5-coder:1.5b")

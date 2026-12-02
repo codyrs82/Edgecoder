@@ -8,6 +8,7 @@ import { dnsLabelConflicts } from "../dns-manager.js";
 import { moduleLogger } from "../../common/logger.js";
 import { QUIET_ROUTE, logQuietRouteRefusals } from "../quiet-routes.js";
 import { installRawBodyCapture } from "../../security/request-signing.js";
+import { registerCommunityModelsInternalRoute } from "./community-models.js";
 import { enrollCoordinatorCredential, type CoordinatorCaller, type CoordinatorCredentialStore } from "../coordinator-credentials.js";
 
 export { QUIET_ROUTE };
@@ -30,6 +31,8 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
   const signedCoordinatorOf = deps.signedCoordinatorOf ?? (() => null);
   // Coordinator signatures cover the exact body bytes (src/security/service-request-signing.ts).
   installRawBodyCapture(internal);
+  // GET /internal/community-models/:accountId: whether an account allows community models (routes/community-models.ts).
+  registerCommunityModelsInternalRoute(internal, { store });
   /**
    * The calling coordinator's node id. A signed coordinator is the one whose key signed the request
    * (coordinator-credentials.ts). With the deprecated shared token: x-coordinator-node-id plus its

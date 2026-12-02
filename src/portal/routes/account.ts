@@ -12,6 +12,7 @@ import { dnsLabelConflicts } from "../dns-manager.js";
 import { rejectedAttemptsForOwner } from "../rejected-attempts.js";
 import { moduleLogger } from "../../common/logger.js";
 import { registerChatSharingRoutes } from "./chat-sharing.js";
+import { registerCommunityModelsRoutes } from "./community-models.js";
 import { registerChatE2ERoutes } from "./chat-e2e.js";
 import { askEveryCoordinator, getCoordinatorJson } from "../coordinator-fanout.js";
 import { regionForCountry, regionFromRequestHeaders } from "../platform-coordinators.js";
@@ -154,6 +155,8 @@ export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus,
 
   // Opt-in to share chat context to improve EdgeCoder (GET/PUT /me/chat-sharing).
   registerChatSharingRoutes(app, { store, getCurrentUser });
+  // "Allow community models" (GET/PUT /me/community-models, routes/community-models.ts, site-docs/guide/community-models.md).
+  registerCommunityModelsRoutes(app, { store, getCurrentUser });
   // End-to-end encrypted chat sync: devices and wrapped keys (GET/PUT /me/chat-e2e, routes/chat-e2e.ts, docs/chat-e2e.md).
   registerChatE2ERoutes(app, { store, getCurrentUser });
 

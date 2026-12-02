@@ -26,6 +26,7 @@
 
 import { catalogEntryForTag } from "../model/catalog.js";
 import { cloudModelSpec } from "../cloud-host/catalog.js";
+import { isCuratedModel } from "../common/model-curation.js";
 import { supportsTools } from "../model/tool-support.js";
 import type { ChatRequest } from "./types.js";
 import { isFrontierModelId } from "./frontier-models.js";
@@ -74,7 +75,7 @@ export interface RouteInputs {
   /** Active reservations: the models their machines have. */
   leases: Array<{ id: string; computeClass: string; models: string[] }>;
   /** Network models and the classes that have them (and, when known, the price per million tokens). */
-  networkModels: Array<{ model: string; classes: string[]; cSatsPerMTokens?: { input: number; output: number } }>;
+  networkModels: Array<{ model: string; classes: string[]; cSatsPerMTokens?: { input: number; output: number }; curated?: boolean }>;
   /** cSats per second for each class's base tier. */
   classPrice: Record<string, number>;
   /** Your cSat balance, when known (undefined: not connected or not reported). */
@@ -286,7 +287,8 @@ export function rankRoutes(w: Workload, inp: RouteInputs): Route[] {
   // An agent step (tools) only goes to a model that calls tools, wherever it runs.
   const usable = (models: string[]) => (w.needsTools ? models.filter(callsTools) : models);
   for (const l of inp.leases) {
-    const model = bestModel(usable(l.models), w);
+    // A reserved machine is someone else's: Auto leaves its community models out, as on the network.
+    const model = bestModel(usable(l.models.filter((m) => isCuratedModel(m))), w);
     if (model) out.push({ placement: "reserved", model, reservationId: l.id, computeClass: l.computeClass, cSatsPerSecond: 0, reason: `your reserved ${l.computeClass} machine (already paid) · ${model}${fits("your reserved machine")}` });
   }
   const local = bestModel(usable(inp.localModels), w);
@@ -321,7 +323,8 @@ export function networkRoutes(w: Workload, inp: RouteInputs, only?: string): Rou
     if (!only && w.heavy && cls === "cpu") continue;
     const price = inp.classPrice[cls];
     if (price === undefined) continue;
-    const model = bestModel(usable(inp.networkModels.filter((m) => m.classes.includes(cls)).map((m) => m.model)), w);
+    // Auto never picks a community model (a host added it; src/common/model-curation.ts): only a named choice runs one.
+    const model = bestModel(usable(inp.networkModels.filter((m) => m.classes.includes(cls) && (typeof m.curated === "boolean" ? m.curated : isCuratedModel(m.model))).map((m) => m.model)), w);
     if (!model) continue;
     // Same token price on every class: the faster one finishes sooner for the same cSats.
     const cost = 1 / (CLASS_SPEED[cls] ?? 1);
@@ -811,7 +814,7 @@ export function routeInputsFrom(input: {
   localModels: string[];
   selfAgentId?: string;
   machines?: Array<{ agentId: string; online: boolean; models: string[]; computeClass?: string }>;
-  networkModels?: Array<{ model: string; classes: string[]; cSatsPerMTokens?: { input: number; output: number } }>;
+  networkModels?: Array<{ model: string; classes: string[]; cSatsPerMTokens?: { input: number; output: number }; curated?: boolean }>;
   balanceCSats?: number;
   classes?: Record<string, { cSatsPerSecondBaseTier: number; agents?: number }>;
   leases?: Array<{ id: string; computeClass: string; status: string; endMs: number; models: string[] }>;

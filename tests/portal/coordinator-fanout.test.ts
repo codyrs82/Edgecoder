@@ -136,8 +136,9 @@ describe("coordinator fan-out helpers", () => {
       { models: [{ model: "m", agents: 2, freeSlots: 1, classes: ["gpu.dc", "gpu"], agentsByClass: { "gpu.dc": 2 }, contextWindow: 16_384 }, { model: "n", agents: 1, classes: ["cpu"] }], classes: { gpu: { agents: 2, cSatsPerSecondBaseTier: 9 } } }
     ]);
     expect(merged.models).toEqual([
-      { model: "m", agents: 3, idleAgents: 1, freeSlots: 3, classes: ["gpu", "gpu.dc"], agentsByClass: { gpu: 1, "gpu.dc": 2 }, contextWindow: 16_384 },
-      { model: "n", agents: 1, classes: ["cpu"] }
+      // "m" and "n" are no official names: community models (curated false, src/common/model-curation.ts).
+      { model: "m", agents: 3, idleAgents: 1, freeSlots: 3, classes: ["gpu", "gpu.dc"], agentsByClass: { gpu: 1, "gpu.dc": 2 }, contextWindow: 16_384, curated: false },
+      { model: "n", agents: 1, classes: ["cpu"], curated: false }
     ]);
     // The first coordinator's price; machine counts add up.
     expect(merged.classes.gpu).toEqual({ agents: 3, cSatsPerSecondBaseTier: 3 });

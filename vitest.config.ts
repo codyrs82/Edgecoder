@@ -15,6 +15,9 @@ export default defineConfig({
     // run via `npm run test:integration` / `npm run test:e2e`, not in unit CI.
     exclude: ["dist/**", "node_modules/**", "tests/e2e/**"],
     testTimeout: 15_000,
+    // Coordinator fixtures use made-up model names ("m:7b", "openmodel:1b"), which are community
+    // models (src/common/model-curation.ts). The gate is off here; tests/swarm/community-models.test.ts turns it on.
+    env: { COMMUNITY_MODELS_ENFORCE: "false" },
     // #17: coverage. Off unless `--coverage` is passed (`npm run test:coverage`), so `npm test`
     // neither loads nor needs the provider package (@vitest/coverage-v8, same version as vitest).
     coverage: {
