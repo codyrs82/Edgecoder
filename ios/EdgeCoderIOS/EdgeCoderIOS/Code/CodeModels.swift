@@ -252,7 +252,7 @@ struct CodeSessionSummary: Decodable, Identifiable, Equatable {
     init(sessionId: String, projectId: String, title: String, status: CodeSessionStatus = .idle, updatedAtMs: Double = 0, pendingApprovals: Int = 0, startedFrom: String = "phone", mode: String? = nil) {
         self.sessionId = sessionId
         self.projectId = projectId
-        self.title = title
+        self.title = FilesNote.sessionTitle(title)
         self.status = status
         self.updatedAtMs = updatedAtMs
         self.pendingApprovals = pendingApprovals
@@ -264,8 +264,8 @@ struct CodeSessionSummary: Decodable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sessionId = try c.decode(String.self, forKey: .sessionId)
         projectId = c.lenient(.projectId, "")
-        let t: String = c.lenient(.title, "")
-        title = t.isEmpty ? "Untitled session" : t
+        // Never the run's "(Files used so far …)" note (FilesNote).
+        title = FilesNote.sessionTitle(c.lenient(.title, ""))
         status = c.lenient(.status, .idle)
         updatedAtMs = c.lenient(.updatedAtMs, 0)
         pendingApprovals = c.lenient(.pendingApprovals, 0)
@@ -512,8 +512,7 @@ struct CodeSessionInfo: Decodable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, "")
-        let t: String = c.lenient(.title, "")
-        title = t.isEmpty ? "Untitled session" : t
+        title = FilesNote.sessionTitle(c.lenient(.title, ""))
         projectId = c.lenient(.projectId, "")
         projectName = c.lenient(.projectName, "")
         branch = c.lenient(.branch)

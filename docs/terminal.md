@@ -167,6 +167,22 @@ The agent loop runs in the **IDE provider**, the same local server the desktop a
 Over SSH the terminal is all you need. The REPL works without colours (`NO_COLOR`) and without a
 TTY: lines are read from stdin, and prompts are printed as plain text.
 
+## Signing in (your sessions on the web and your phone)
+
+`edgecoder login` signs this terminal in to your account: it shows a short code and
+`https://edgecoder.io/portal/cli`; open that page while signed in on the web, type the code and
+approve. The terminal saves a token in `~/.edgecoder/cli-auth.json` (readable only by you). It
+only lets this terminal list its sessions on your account and receive messages for them; it can't
+open your wallet, settings or anything else. `edgecoder logout` revokes it. `--portal <url>` (or
+`EDGECODER_PORTAL_URL`) picks another portal.
+
+While `edgecoder code` runs, signed in, its sessions show on the web, in the app and on your
+iPhone, and messages sent to them there reach the terminal, even with no desktop app running.
+One computer syncs once: when the desktop app is signed in on the same provider, the app syncs
+the sessions and the terminal steps aside; when the app signs out, the terminal takes over again.
+Several terminals and computers on one account all sync at once. `EDGECODER_TERMINAL_SYNC=0`
+turns it off.
+
 ## Sessions
 
 A session is a shared object owned by the provider (`src/apps/ide/sessions.ts`). It holds:

@@ -18,6 +18,7 @@ struct ChatTabView: View {
     @EnvironmentObject private var shareInbox: ShareInbox
     @EnvironmentObject private var accountBits: AccountBitsStore
     @EnvironmentObject private var bitsRouter: BitsRouter
+    @EnvironmentObject private var conversationStore: ConversationStore
     @Environment(\.selectAppTab) private var selectAppTab
 
     @AppStorage(WorkspaceMode.storageKey) private var mode: WorkspaceMode = WorkspaceMode.defaultValue
@@ -129,8 +130,19 @@ struct ChatTabView: View {
             if !showing && !drawer.isPersistent && UIAccessibility.isVoiceOverRunning { menuButtonFocused = true }
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView()
+            SettingsView(appLists: syncCheckLists)
                 .environmentObject(sessionStore)
+        }
+    }
+
+    /// Settings' Sync check: what the drawer lists now (the bits, the Code sessions and the chats).
+    /// A list that hasn't loaded yet loads first, the way the drawer would.
+    private var syncCheckLists: @MainActor () async -> SyncCheckLists {
+        { [accountBits, codeStore, chatSource, conversationStore] in
+            if accountBits.rows.isEmpty { await accountBits.refresh() }
+            if !codeStore.loaded { await codeStore.refresh() }
+            let chats = SyncCheck.appChats(chatSource.conversations) { conversationStore.record($0) != nil }
+            return SyncCheck.appLists(bits: accountBits.rows, machines: codeStore.machines, chats: chats)
         }
     }
 

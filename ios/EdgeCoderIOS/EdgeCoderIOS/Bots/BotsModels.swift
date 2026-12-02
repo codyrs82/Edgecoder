@@ -670,24 +670,11 @@ enum BotsFormat {
     /// The Bits avatars (src/common/bit-avatars.ts BIT_AVATAR_IDS), drawn from Assets.xcassets/Bits/bit-<id>.
     static let bitAvatarIds: Set<String> = ["coin", "bolt", "stack", "chain", "miner", "node", "pill", "vault", "moon", "key", "hash", "jar"]
 
-    /// A bit's line without the run's "(Files used so far …)" note: the text before it, trimmed.
-    /// The portal strips it too; this keeps an older portal's or a cached line clean.
-    static func withoutFilesNote(_ text: String) -> String {
-        guard let r = text.range(of: "Files used so far", options: .caseInsensitive) else {
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        var head = text[..<r.lowerBound]
-        while let last = head.last, last.isWhitespace { head = head.dropLast() }
-        if head.last == "(" { head = head.dropLast() }
-        return head.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    /// A bit's line without the run's "(Files used so far …)" note (FilesNote.strip).
+    static func withoutFilesNote(_ text: String) -> String { FilesNote.strip(text) }
 
-    /// `withoutFilesNote`, nil when nothing is left.
-    static func cleanLine(_ text: String?) -> String? {
-        guard let text else { return nil }
-        let s = withoutFilesNote(text)
-        return s.isEmpty ? nil : s
-    }
+    /// `withoutFilesNote`, nil when nothing is left (FilesNote.clean).
+    static func cleanLine(_ text: String?) -> String? { FilesNote.clean(text) }
 
     /// Plain words for a bot command refusal from the portal or coordinator.
     static func commandError(_ code: String?, message: String? = nil) -> String {

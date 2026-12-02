@@ -64,8 +64,8 @@ final class CodeDrawerSource: DrawerDataSource {
                 let key = name.lowercased()
                 let row = DrawerRow(
                     id: rowId(agentId: m.agentId, sessionId: s.sessionId),
-                    title: s.title,
-                    subtitle: m.online ? s.statusLine : m.awayText,
+                    title: FilesNote.sessionTitle(s.title),
+                    subtitle: FilesNote.clean(m.online ? s.statusLine : m.awayText),
                     date: s.updatedAtMs > 0 ? s.updatedAt : nil
                 )
                 groups[key, default: (name, [])].rows.append((s.updatedAtMs, row))

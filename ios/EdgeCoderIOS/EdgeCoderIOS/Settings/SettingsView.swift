@@ -16,6 +16,8 @@ struct SettingsView: View {
     /// End-to-end encryption shows on TestFlight builds (sets the same flag the launch argument sets).
     @AppStorage(ChatE2EFeature.devFlag) private var e2ePreview = false
     @State private var isBetaBuild = false
+    /// What this app lists in its drawers, for the Sync check (nil: the check is off).
+    var appLists: (@MainActor () async -> SyncCheckLists)? = nil
 
     var body: some View {
         NavigationStack {
@@ -104,6 +106,12 @@ struct SettingsView: View {
                 }
 
                 Divider().overlay(Theme.border)
+
+                if appLists != nil {
+                    SyncCheckSection(appLists: appLists)
+
+                    Divider().overlay(Theme.border)
+                }
 
                 Button(role: .destructive) {
                     confirmDelete = true
