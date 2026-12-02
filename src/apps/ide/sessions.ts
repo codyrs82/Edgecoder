@@ -263,6 +263,11 @@ export interface QueuedMessage {
   /** The client that sent it, and that client's authenticated account (remote attach); unset = this computer's own. */
   clientId?: string;
   accountId?: string;
+  /**
+   * This message's turn only runs on this model id (the failure card's "Try with <fallback>",
+   * capacity-fallback.ts); the session's own model stays as it is.
+   */
+  model?: string;
 }
 
 export interface SessionSnapshot {
@@ -348,6 +353,8 @@ interface Running {
   external?: boolean;
   /** The transcript entries of the messages that started it (their images are described first). */
   entryIds?: string[];
+  /** This turn's model when it isn't the session's (QueuedMessage.model). */
+  model?: string;
 }
 
 interface Live {
@@ -382,6 +389,12 @@ export function modelIdOf(s: Pick<SessionData, "model" | "compute">): string {
   if (c.target === "mine") return `mine/${s.model}`;
   if (c.target === "reserved") return `reserved/${c.reservationId ?? ""}/${s.model}`;
   return `network/${s.model}${c.computeClass && c.computeClass !== "any" ? `@${c.computeClass}` : ""}`;
+}
+
+/** The session as one turn sees it on another model (a shallow copy: same transcript, same id). */
+export function withTurnModel(s: SessionData, id: string): SessionData {
+  const p = parseModelId(id);
+  return { ...s, model: p.model, compute: p.compute };
 }
 
 /** A model id from a picker or `--model` as the session keeps it. */
@@ -706,12 +719,12 @@ export class SessionHub {
    * A message from any attached client. With no turn running it starts one; while one runs it
    * waits in the queue (in order, labelled with its client) and starts the next turn.
    */
-  send(id: string, text: string, client: ClientRef): { turnId: string | null; queued?: QueuedMessage } {
+  send(id: string, text: string, client: ClientRef, opts: { model?: string } = {}): { turnId: string | null; queued?: QueuedMessage } {
     this.need(id);
     const l = this.liveOf(id);
     if (!text.trim()) throw new SessionError("invalid", "The message is empty.");
     // A provider key pasted into a message goes nowhere: not to the model, the events or the disk.
-    const q: QueuedMessage = { id: randomUUID(), text: redactApiKeys(text), by: client.kind, ...(client.label ? { label: client.label } : {}), at: Date.now(), clientId: client.clientId, ...(client.accountId ? { accountId: client.accountId } : {}) };
+    const q: QueuedMessage = { id: randomUUID(), text: redactApiKeys(text), by: client.kind, ...(client.label ? { label: client.label } : {}), at: Date.now(), clientId: client.clientId, ...(client.accountId ? { accountId: client.accountId } : {}), ...(opts.model?.trim().startsWith("network/") ? { model: opts.model.trim() } : {}) };
     if (l.running || l.queue.length) {
       l.queue.push(q);
       this.emit(id, { type: "queued", entry: q, queue: plain(l.queue) });
@@ -748,7 +761,8 @@ export class SessionHub {
     // A batch with a remote message runs under the remote rules (decide), whoever sent the first one.
     const kind: ClientKind = msgs.some((q) => q.by === "remote") ? "remote" : first?.by ?? "api";
     const by: ClientRef = { clientId: first?.clientId ?? "unknown", kind, ...(first?.label ? { label: first.label } : {}), ...(first?.accountId ? { accountId: first.accountId } : {}) };
-    const running: Running = { turnId, by, abort: new AbortController(), text: "", events: [], changed: [], done: Promise.resolve(), entryIds: msgs.map((q) => q.id) };
+    const model = msgs.find((q) => q.model)?.model;
+    const running: Running = { turnId, by, abort: new AbortController(), text: "", events: [], changed: [], done: Promise.resolve(), entryIds: msgs.map((q) => q.id), ...(model ? { model } : {}) };
     l.running = running;
     running.done = this.runTurn(s, l, running);
     return turnId;
@@ -774,10 +788,13 @@ export class SessionHub {
   }
 
   private async runTurn(s: SessionData, l: Live, r: Running): Promise<void> {
+    // A turn on another model ("Try with <fallback>"): this turn's model calls use it; the session
+    // (its transcript, spend and saved model) stays the same object, its model unchanged.
+    const lead: SessionData = r.model && r.model !== modelIdOf(s) ? withTurnModel(s, r.model) : s;
     // A paid lead asks before a reply spends past the threshold (cost-guard.ts): Keep going or Stop
     // from any client (Switch is the desktop chat's; a session's model is changed between turns).
-    const paidLead = isPaidLead(modelIdOf(s), s.compute.target);
-    const frontierLead = s.compute.target === "frontier";
+    const paidLead = isPaidLead(modelIdOf(lead), lead.compute.target);
+    const frontierLead = lead.compute.target === "frontier";
     const meter = paidLead ? new ReplyCostMeter(frontierLead ? "usd" : "cSats", frontierLead ? replyAskUsd() : replyAskCSats()) : null;
     const sendEvent = (e: IdeStreamEvent) => {
       meter?.observe(e);
@@ -796,7 +813,7 @@ export class SessionHub {
       const exec = this.env.executor(s);
       // A paid lead (frontier key, network or cloud model): past the token budget, older messages
       // become one summary the session keeps, so later turns stop resending them (context-budget.ts).
-      const paid = isPaidLead(modelIdOf(s), s.compute.target);
+      const paid = isPaidLead(modelIdOf(lead), lead.compute.target);
       const budget = compactPaidTokens();
       if (paid && estimateTokens(sessionHistory(s.transcript).messages) > budget * PRE_TURN_SHARE) {
         sendEvent({ type: "status", message: "Summarizing earlier messages to save tokens…" });
@@ -819,7 +836,7 @@ export class SessionHub {
         autoRerun: rerun && s.mode !== "plan",
       });
       await runAgentLoop({
-        chat: this.env.chat(s, sendEvent, r.abort.signal, { client: r.by ?? null, role: "lead" }),
+        chat: this.env.chat(lead, sendEvent, r.abort.signal, { client: r.by ?? null, role: "lead" }),
         systemPrompt: await (async () => {
           const base = await this.env.systemPrompt(s);
           return checkout.note ? (format: "native" | "text") => `${base(format)}\n\n${checkout.note}` : base;
@@ -828,7 +845,7 @@ export class SessionHub {
         sendEvent,
         isCancelled: () => r.abort.signal.aborted,
         tools: this.env.tools?.(s),
-        ...(this.env.contextWindow ? { contextWindow: () => this.env.contextWindow!(s) } : {}),
+        ...(this.env.contextWindow ? { contextWindow: () => this.env.contextWindow!(lead) } : {}),
         ...(this.env.summarize ? { summarize: this.env.summarize(s, (e) => e.type === "usage" && sendEvent(e), r.abort.signal, { client: r.by ?? null }) } : {}),
         compactAtTokens: paid ? budget : null,
         ...(meter ? { costCheck: makeCostCheck({ meter, sendEvent, canSwitch: false, ask: (callId, args) => this.waitForCostAnswer(s.id, l, r, callId, args) }) } : {}),
@@ -842,7 +859,7 @@ export class SessionHub {
           ? {
               autoFix: {
                 rerun: (args: Record<string, unknown>) => runTool.unattended("run_shell", args),
-                ...(fixSmallModelEnabled() && s.compute.target === "auto" ? { fixChat: this.env.chat(s, sendEvent, r.abort.signal, { client: r.by ?? null, role: "worker" }) } : {}),
+                ...(fixSmallModelEnabled() && lead.compute.target === "auto" ? { fixChat: this.env.chat(lead, sendEvent, r.abort.signal, { client: r.by ?? null, role: "worker" }) } : {}),
               },
             }
           : {}),

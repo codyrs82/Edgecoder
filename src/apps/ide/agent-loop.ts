@@ -28,6 +28,7 @@ import { reportToolResult } from "./tool-report.js";
 import { extractTextToolCalls, TextToolCallFilter } from "./text-tool-calls.js";
 import { COMPACT_AT, compactMessages, compactThreshold, DEFAULT_CONTEXT_WINDOW, estimateTokens, isContextTooLong, isTransient, pathsLine, REPLY_RESERVE_TOKENS } from "./context-budget.js";
 import type { CostCheckContext, CostVerdict } from "./cost-guard.js";
+import { capacityFallbackNote, isHostGlitch, isNoCapacityError } from "../../common/capacity-fallback.js";
 import { readSummary, TurnWaste } from "./turn-waste.js";
 import { agentStepCeiling, ceilingNote, ProgressGuard } from "./progress-guard.js";
 import { FAILURE_DIGEST_HEADER, FixLoop, hasFailureDigest, type FailureDigest } from "../../common/failure-digest.js";
@@ -297,6 +298,14 @@ export interface AgentLoopDeps {
    */
   escalate?: () => boolean;
   /**
+   * Unattended runs (bits, helpers): when a call on `from` can't be placed (no_capacity, no machine
+   * has it) or its host fails twice on its own output (isHostGlitch), that one call runs on `model`
+   * through `chat` (built within the same budget), once per call. Said in a status event whose
+   * `fallback` is the activity line ("<from> had no capacity; used <model>"). Interactive turns leave
+   * it unset: their failure offers "Try with <model>" instead (docs/using-compute.md#when-a-network-model-has-no-capacity).
+   */
+  capacityFallback?: { from: string; model: string; chat: ChatFn };
+  /**
    * Plan mode: only read-only tools are offered (and other calls are refused here and by the tool
    * runner's decide), the system prompt asks for a plan, and no "go ahead" nudges fire: the turn
    * ends with the plan for the user to approve.
@@ -543,6 +552,8 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
   const callModel = async (withTools: boolean, onDelta?: (t: string) => void): Promise<ChatResult> => {
     let compactedForError = false;
     let transient = 0;
+    let glitches = 0;
+    let fellBack = false;
     const delays = d.retryDelaysMs ?? [1_500, 4_000];
     for (;;) {
       const offered = withTools ? tools : undefined;
@@ -571,6 +582,30 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
           await compact(window * 0.6, withTools ? tools : undefined);
           continue;
         }
+        // The host's engine failed on the model's own output (a malformed tool call): one fresh
+        // call (it may land on another host), even after some text streamed.
+        if (isHostGlitch(err) && glitches < 1) {
+          glitches++;
+          d.sendEvent({ type: "status", message: `The machine's reply broke off (${((err as Error).message ?? String(err)).split("\n")[0].slice(0, 120)}); trying again…` });
+          await pause(delays[0] ?? 0, d.isCancelled);
+          if (d.isCancelled()) throw err;
+          continue;
+        }
+        // Unattended: no capacity for the chosen model (or its host failed twice): this call, once, on the fallback.
+        const fb = d.capacityFallback;
+        if (fb && !fellBack && (isNoCapacityError(err) || isHostGlitch(err))) {
+          fellBack = true;
+          const note = isNoCapacityError(err) ? capacityFallbackNote(fb.from, fb.model) : `${fb.from} failed twice on its own output; used ${fb.model}`;
+          d.sendEvent({ type: "status", message: `${note}.`, fallback: note });
+          try {
+            const r = await fb.chat(withTools ? { messages, tools } : { messages }, onDelta);
+            return r;
+          } catch (fbErr) {
+            if (fbErr instanceof ToolsUnsupportedError || d.isCancelled()) throw fbErr;
+            d.sendEvent({ type: "status", message: `${fb.model} couldn't take it either (${((fbErr as Error).message ?? String(fbErr)).split("\n")[0].slice(0, 120)}).` });
+            throw err;
+          }
+        }
         if (isTransient(err) && !streamed && transient < 2) {
           transient++;
           const wait = delays[Math.min(transient - 1, delays.length - 1)] ?? 0;
@@ -588,7 +623,9 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
     // Straight to the stream (not through textFilter): callers recognise the error by its first event.
     flushText();
     const text = `Error contacting model: ${(err as Error).message}${where ? `\n\n(${where}.)` : ""}`;
-    d.sendEvent({ type: "text", content: needBreak && emitted ? `\n\n${text}` : text });
+    // Always its own paragraph after any text (a reply that streamed and then failed), so the apps
+    // show it as the failure card instead of reading it as part of the reply.
+    d.sendEvent({ type: "text", content: emitted ? `\n\n${text}` : text });
     emitted = true;
     needBreak = false;
   };

@@ -140,8 +140,9 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
   app.post("/v1/ide/sessions/:id/messages", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, text: z.string().min(1).max(100_000) }).parse(req.body ?? {});
-      return hub.send(id, b.text, refOf(b));
+      // model: this turn only on that network model (the failure card's "Try with <fallback>").
+      const b = z.object({ ...client, text: z.string().min(1).max(100_000), model: z.string().max(200).optional() }).parse(req.body ?? {});
+      return hub.send(id, b.text, refOf(b), b.model ? { model: b.model } : {});
     }));
 
   app.post("/v1/ide/sessions/:id/unqueue", (req, reply) =>

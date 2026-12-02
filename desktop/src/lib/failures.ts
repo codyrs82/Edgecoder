@@ -46,8 +46,11 @@ export function failureDetail(error: string): string {
  */
 export function splitModelError(content: string): { text: string; error?: string } {
   const m = /(^|\n)(?:Error contacting model|Error): ([^\n]*)(?:\n\n\([^\n]*\)\s*)?\s*$/.exec(content);
-  if (!m) return { text: content };
-  return { text: content.slice(0, m.index).trimEnd(), error: m[2].trim() };
+  if (m) return { text: content.slice(0, m.index).trimEnd(), error: m[2].trim() };
+  // An older agent loop glued the error onto text that streamed before it ("…the file.Error contacting model: …").
+  const glued = /Error contacting model: ([^\n]*)(?:\n\n\([^\n]*\)\s*)?\s*$/.exec(content);
+  if (!glued) return { text: content };
+  return { text: content.slice(0, glued.index).trimEnd(), error: glued[1].trim() };
 }
 
 export type CollapsedItem<T> = { kind: "item"; item: T } | { kind: "failure"; id: string; failure: FailureKind; error: string; count: number };

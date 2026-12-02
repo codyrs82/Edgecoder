@@ -22,6 +22,7 @@
   import { FAILURE_LINE, failureDetail, failureKind, splitModelError } from "../lib/failures";
   import { neededCSatsIn, requestBuy, suggestedTopUpSats } from "../lib/buy-csats";
   import { FRONTIER_KEYS_SECTION, modelUnavailable, requestSettings, unavailableLine } from "../lib/model-unavailable";
+  import { fallbackChoice, fallbackModel, isNoCapacity, loadFallbackModel } from "../lib/capacity-fallback";
 
   interface Props {
     role: "user" | "assistant";
@@ -63,6 +64,11 @@
     model?: string;
     /** The chosen model can't run: switch to Auto and send the message again. */
     onUseAuto?: () => void;
+    /**
+     * The chosen network model had no capacity: send the message again on this compute choice (the
+     * default cloud model) for that turn only. Offered as "Try with <model>" (lib/capacity-fallback.ts).
+     */
+    onTryFallback?: (choice: string) => void;
     /** A frontier model with no key here (default: open Settings at the frontier keys). */
     onAddKey?: () => void;
     /** How long the turn took ("Worked for 2m 10s" on its work line). */
@@ -75,7 +81,7 @@
     return u.calls?.length ? `Where this reply ran:\n${servedBreakdown(u.calls)}` : "Where this reply ran and what it cost";
   }
 
-  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onAddKey, workedMs, ranWhere }: Props = $props();
+  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onTryFallback, onAddKey, workedMs, ranWhere }: Props = $props();
 
   /** The reply's work (notes and tool calls) folded into one line, and its final answer (reply-work.ts). */
   let work = $derived(role === "assistant" ? replyWork(content, toolEvents, streaming) : null);
@@ -87,6 +93,12 @@
   let failure = $derived(failed.error ? failureKind(failed.error) : null);
   /** The chosen model can't run here (no key, no machine serves it): its own card with the fixes. */
   let unavailable = $derived(failed.error ? modelUnavailable(failed.error, model) : null);
+  /** No capacity for the chosen network model: "Try with <fallback>" on that turn. */
+  let noCapacity = $derived(!!failed.error && isNoCapacity(failed.error));
+  let tryChoice = $derived(noCapacity && onTryFallback ? fallbackChoice(model, $fallbackModel) : undefined);
+  $effect(() => {
+    if (noCapacity && onTryFallback) void loadFallbackModel();
+  });
   function buy() {
     requestBuy({ amountSats: suggestedTopUpSats({ stepCSats: neededCSatsIn(failed.error) }), returnTo: "the chat" });
   }
@@ -193,6 +205,7 @@
       {#if failed.error && unavailable}
         <div class="reply-failure" role="note" data-testid="model-unavailable" title={failed.error}>
           <span class="rf-text"><span class="rf-title">{unavailableLine(unavailable)}</span></span>
+          {#if tryChoice}<button type="button" class="rf-buy" data-testid="try-fallback" onclick={() => onTryFallback?.(tryChoice!)}>Try with {tryChoice.slice(8)}</button>{/if}
           {#if onUseAuto}<button type="button" class="rf-buy" onclick={onUseAuto}>Use Auto</button>{/if}
           {#if unavailable.frontier}<button type="button" class="rf-buy" onclick={() => (onAddKey ? onAddKey() : requestSettings(FRONTIER_KEYS_SECTION))}>Add key</button>{/if}
         </div>
@@ -201,6 +214,7 @@
         <div class="reply-failure" role="note" data-testid="reply-failure" title={failed.error}>
           <span class="rf-text"><span class="rf-title">{FAILURE_LINE[failure]}</span>{#if failure === "csats" || failure === "class" || failure === "other"}{" "}<span class="rf-detail">· {failureDetail(failed.error)}</span>{/if}</span>
           {#if failure === "csats"}<button type="button" class="rf-buy" onclick={buy}>Buy cSats</button>{/if}
+          {#if tryChoice}<button type="button" class="rf-buy" data-testid="try-fallback" onclick={() => onTryFallback?.(tryChoice!)}>Try with {tryChoice.slice(8)}</button>{/if}
         </div>
       {/if}
       {#if networkTaskId}

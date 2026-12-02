@@ -520,7 +520,9 @@
     return portalId;
   }
 
-  export async function sendMessage(typed: string, attachments: AttachmentPayload[] = []) {
+  /** `choice`: this turn only on that compute (the failure card's "Try with <fallback>"); the chat keeps its own. */
+  export async function sendMessage(typed: string, attachments: AttachmentPayload[] = [], choice?: string) {
+    const turnChoice = choice ?? get(computeChoice);
     // The conversation keeps the typed text and the attached names; the files go with this request only.
     const text = [typed, attachmentLabel(attachments)].filter(Boolean).join("\n\n");
     // Without the agent (portal / plain chat) text files go inline and images/PDFs as a note.
@@ -614,7 +616,7 @@
         streamingCompacted = 0;
         streamingCostNotes = [];
         // The mirror has the message first, so your phone sees this turn live (a slow provider doesn't hold it up).
-        await Promise.race([mirror.sync(conversation, { mode: sentMode, model: get(computeChoice) }), new Promise((r) => setTimeout(r, 3000))]);
+        await Promise.race([mirror.sync(conversation, { mode: sentMode, model: turnChoice }), new Promise((r) => setTimeout(r, 3000))]);
         await streamIdeChat(
           apiMessages,
           root,
@@ -640,7 +642,7 @@
             }
           },
           abortController.signal,
-          get(computeChoice),
+          turnChoice,
           // Read at send time: connecting GitHub after this panel opened must count.
           await agentGitHubToken().catch(() => null),
           sentMode,
@@ -697,6 +699,21 @@
     conversation.messages = msgs.slice(0, lastUser);
     conversation = conversation;
     void sendMessage(text);
+  }
+
+  /**
+   * No capacity for the chat's network model: send the last message again on the default cloud
+   * model, for this turn only (the chat's own choice stays). The reply's footer says what ran.
+   */
+  function tryFallbackAndResend(choice: string) {
+    if (isStreaming) return;
+    const msgs = conversation.messages;
+    const lastUser = msgs.findLastIndex((m) => m.role === "user");
+    if (lastUser < 0) return;
+    const text = msgs[lastUser].content;
+    conversation.messages = msgs.slice(0, lastUser);
+    conversation = conversation;
+    void sendMessage(text, [], choice);
   }
 
   function finishTurn(content: string, plan = false) {
@@ -950,6 +967,7 @@
             onOpenInEditor={onApplyCode}
             model={$computeChoice}
             onUseAuto={msg === conversation.messages.at(-1) && !isStreaming ? useAutoAndResend : undefined}
+            onTryFallback={msg === conversation.messages.at(-1) && !isStreaming && !usePortalChat ? tryFallbackAndResend : undefined}
             workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined}
             ranWhere={msg.role === "assistant" ? codeReplyWhere(msg) : undefined}
           />

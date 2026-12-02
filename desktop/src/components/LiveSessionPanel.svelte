@@ -20,7 +20,7 @@
   import { modeOption, isEngineMode, type EngineMode } from "../lib/permission-modes";
   import TentacleTree from "./TentacleTree.svelte";
   import { applyTentacleEvent, emptyTentacles, type TentacleState } from "../lib/tentacles";
-  import { applySessionEvent, pendingPlan, presenceText, viewFromSnapshot, type LiveView } from "../lib/live-session";
+  import { applySessionEvent, pendingPlan, presenceText, sessionModelId, viewFromSnapshot, type LiveView } from "../lib/live-session";
   import { markApproval } from "../lib/agent-events";
   import { turnMs } from "../lib/reply-work";
   import { projectName, tildePath } from "../lib/projects";
@@ -141,6 +141,13 @@
       await sessionSend(sessionId, last.content);
     });
   }
+
+  /** No capacity for the session's network model: the last message again on the default cloud model, this turn only. */
+  function tryFallbackAndResend(choice: string) {
+    const last = view?.messages.findLast((m) => m.role === "user");
+    if (!view || !last) return;
+    void act(() => sessionSend(sessionId, last.content, { model: choice }));
+  }
 </script>
 
 <div class="live-panel" aria-label="Live session">
@@ -171,7 +178,7 @@
       <div class="messages">
         {#each view.messages as m, i (m.id)}
           {#if m.role === "user" && m.by === "terminal"}<div class="from">from the terminal</div>{/if}
-          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} model={view.frontierModel ?? view.model} onUseAuto={m === view.messages.at(-1) && !view.streaming ? useAutoAndResend : undefined} workedMs={m.role === "assistant" ? turnMs(view.messages, i) : undefined} ranWhere={m.role === "assistant" ? "desktop" : undefined} />
+          <ChatMessage role={m.role} content={m.content} toolEvents={m.toolEvents} turnId={m.turnId} changedFiles={m.changedFiles} usage={m.usage} onFilesReverted={onFilesChanged} {onOpenPath} {onPreview} model={sessionModelId(view)} onUseAuto={m === view.messages.at(-1) && !view.streaming ? useAutoAndResend : undefined} onTryFallback={m === view.messages.at(-1) && !view.streaming ? tryFallbackAndResend : undefined} workedMs={m.role === "assistant" ? turnMs(view.messages, i) : undefined} ranWhere={m.role === "assistant" ? "desktop" : undefined} />
           {#if view.summary?.throughId === m.id}<CompactionNote savedTokens={view.summary.savedTokens} />{/if}
         {/each}
         {#if view.streaming}

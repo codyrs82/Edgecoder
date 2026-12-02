@@ -35,6 +35,8 @@ export interface LiveView {
   title: string;
   projectRoot: string;
   model: string;
+  /** Where the session's model runs ("network", "local", "auto", …) while `model` is the bare name; unset once `model` is a full id (a settings change). */
+  computeTarget?: string;
   /** ask | auto-edits | auto | plan. */
   mode: string;
   /** The lead's full id when it runs on your own frontier key ("frontier/anthropic/claude-opus-5-5"). */
@@ -156,6 +158,7 @@ export function viewFromSnapshot(s: SessionSnapshotView): LiveView {
     title: s.session.title,
     projectRoot: s.session.projectRoot,
     model: s.session.model,
+    computeTarget: s.session.compute.target,
     mode: s.session.mode ?? (s.session.autoApprove === "edits" ? "auto-edits" : "ask"),
     ...(s.session.compute.target === "frontier" ? { frontierModel: `frontier/${s.session.compute.provider ?? ""}/${s.session.model}` } : {}),
     frontierUsd: s.session.frontierUsd ?? 0,
@@ -215,7 +218,7 @@ export function applySessionEvent(v: LiveView, e: SessionEvent): LiveView {
       const changed = Array.isArray(e.changed) ? (e.changed as string[]) : [];
       const what = [changed.includes("model") && typeof e.model === "string" ? `model to ${e.model}` : "", (changed.includes("mode") || changed.includes("autoApprove")) && typeof e.mode === "string" ? `mode to ${e.mode}` : ""].filter(Boolean).join(" and ");
       const notes = e.by && e.by !== "desktop" && what ? note(v, `${fromWhom(e.by, e.label).replace(/^the t/, "The t").replace(/^the E/, "The E").replace(/^your p/, "Your p")} changed the ${what}.`) : v.notes;
-      return { ...next, notes, ...(typeof e.model === "string" ? { model: e.model, frontierModel: e.model.startsWith("frontier/") ? e.model : undefined } : {}), ...(typeof e.title === "string" ? { title: e.title } : {}), ...(typeof e.mode === "string" ? { mode: e.mode } : {}) };
+      return { ...next, notes, ...(typeof e.model === "string" ? { model: e.model, computeTarget: undefined, frontierModel: e.model.startsWith("frontier/") ? e.model : undefined } : {}), ...(typeof e.title === "string" ? { title: e.title } : {}), ...(typeof e.mode === "string" ? { mode: e.mode } : {}) };
     }
     case "undo": {
       const turnId = String(e.turnId);
@@ -243,4 +246,15 @@ export function presenceText(v: LiveView, me: SessionClientRef): string {
   if (terminal) return "Terminal and EdgeCoder app connected";
   if (others.length) return `${others.map(clientLabel).join(", ")} and this app connected`;
   return "Only this app is connected";
+}
+
+/** The session's model as a full id ("network/qwen3-coder:30b", "auto", a local tag), for the failure card's fallback. */
+export function sessionModelId(v: Pick<LiveView, "model" | "computeTarget" | "frontierModel">): string {
+  if (v.frontierModel) return v.frontierModel;
+  // Already a full id (a settings change sends one); a bare name may itself have a "/" ("eriktonon/qwen3-coder").
+  if (v.model === "auto" || /^(network|mine|reserved|frontier)\//.test(v.model) || !v.computeTarget) return v.model;
+  if (v.computeTarget === "network") return `network/${v.model}`;
+  if (v.computeTarget === "mine") return `mine/${v.model}`;
+  if (v.computeTarget === "auto") return "auto";
+  return v.model;
 }

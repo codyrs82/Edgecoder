@@ -62,6 +62,16 @@ Network options:
 - **Class** (`computeClass`): `any`, `cpu`, `apple`, `gpu` or `gpu.dc` (shown as Any, CPU, Apple, GPU, Datacenter GPU). Defaults to `any`; the app's form starts on GPU.
 - **Max price** (`maxCSatsPerSecond`): the most to pay, in cSats per second on the class's base tier. Empty means no limit.
 
+### When a network model has no capacity
+
+A call on one network model fails with no capacity when every machine that serves it is busy (or none is online right now); nothing is charged. A model with one host hits this often.
+
+- **Chat and Code** (desktop chat, Code view and Code sessions, web chat): the failure offers **Try with <model>**, which sends that message again on the default cloud model (the cloud catalog's rank 1, `src/cloud-host/catalog.ts`). Only that turn changes: the chat or session keeps its model, and the reply's footer shows the model that ran.
+- **Bits and helpers** switch to the default cloud model on their own, for that one call, inside the bit's or helper's budget and per-call ceiling (a call that can't fit fails as before). The bit's messages say so: "<model> had no capacity; used <fallback>".
+- **Never** for Auto (it picks already), a frontier model on your key, your own machines or this computer, a bit set to This computer only, free machines only or one Network class, or a call already on the fallback.
+
+A machine whose engine fails on the model's own output (for example Ollama's "XML syntax error … unexpected EOF" on a broken tool call) gets one automatic retry first; the fallback above applies only if that fails too. Code: `src/common/capacity-fallback.ts`.
+
 The model name the connection reports is `auto`, the bare model (`local`), `mine/<model>`, `reserved/<model>`, or `network/<model>` with `@<class>` when a class is set.
 
 ## Auto routing

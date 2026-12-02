@@ -19,6 +19,8 @@
 import { cleanSpendOrigin } from "../../common/spend-origin.js";
 import { randomUUID } from "node:crypto";
 import { backendChat, runAgentLoop, type ChatMessage } from "../../apps/ide/agent-loop.js";
+import { capacityFallbackBackend } from "../../inference-api/backends.js";
+import { capacityFallbackFor } from "../../common/capacity-fallback.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { IdeStreamEvent, ToolName } from "../../apps/ide/tool-types.js";
 import type { ChatBackend } from "../../inference-api/types.js";
@@ -350,6 +352,22 @@ export class CloudBotRunner {
       where = opened.where;
       await touch("Thinking…");
 
+      // A pinned network model with no capacity: that call on the default cloud model, once, under
+      // the same budget (the same maxCSats; capacity-fallback.ts), said in the run's activity.
+      const fbModel = capacityFallbackFor(bot.compute);
+      const inference = this.d.inference;
+      const modelBackend: ChatBackend = fbModel
+        ? capacityFallbackBackend(opened.backend, {
+            from: bot.compute.replace(/^network\//, "").replace(/@[^@]*$/, ""),
+            to: fbModel,
+            fallback: () => async function* (req, signal) {
+              const fb = await inference.open({ userId: bot.userId, compute: `network/${fbModel}`, signal: ac.signal, maxCSats: () => Math.max(0, budgetLeft()) });
+              if ("error" in fb) throw new Error(fb.error);
+              yield* fb.backend(req, signal);
+            },
+            onFallback: (note) => void touch(note).catch(() => undefined),
+          })
+        : opened.backend;
       const runner = this.limits;
       // Each model call: the lease, Stop, the budget and the token limits first.
       const backend: ChatBackend = async function* (req, signal) {
@@ -357,7 +375,7 @@ export class CloudBotRunner {
         const over = overBudget();
         if (over) halt(new StopRun("budget", over));
         if (outputTokens >= runner.maxOutputTokensPerRun) halt(new StopRun("budget", `This run reached its limit of ${runner.maxOutputTokensPerRun} output tokens.`));
-        for await (const p of opened.backend({ ...req, maxTokens: runner.maxTokensPerCall }, signal)) {
+        for await (const p of modelBackend({ ...req, maxTokens: runner.maxTokensPerCall }, signal)) {
           if ("done" in p) {
             spent += p.cSatsSpent ?? 0;
             outputTokens += p.outputTokens ?? 0;
