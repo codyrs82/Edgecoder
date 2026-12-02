@@ -338,7 +338,8 @@ export function portalAuthedPageHtml(input: {
           clearTimeout(toast._t);
           toast._t = setTimeout(() => toast.classList.add("hidden"), 5000);
         }
-        /* ── Two-factor step-up: a protected action answered 403 two_factor_required (routes/account-security.ts).
+        /* ── Two-factor step-up: a protected action answered 403 two_factor_required (routes/account-security.ts),
+           or Full access / a Mac command answered 403 step_up_required (code-step-up.ts).
            Ask for a code (or the passkey), make the step-up, and send the request once more. ── */
         (function() {
           if (typeof window.fetch !== "function") return;
@@ -393,7 +394,8 @@ export function portalAuthedPageHtml(input: {
             var res = await origFetch(input, init);
             if (res.status !== 403) return res;
             var j = null; try { j = await res.clone().json(); } catch {}
-            if (!j || j.error !== "two_factor_required") return res;
+            if (!j || (j.error !== "two_factor_required" && j.error !== "step_up_required")) return res;
+            if (j.error === "step_up_required" && !(j.methods || []).length) { window.alert(j.message || "Add a passkey or an authenticator app in Settings > Profile first."); return res; }
             if (!(await stepUp(j.methods))) return res;
             return origFetch(input, init);
           };

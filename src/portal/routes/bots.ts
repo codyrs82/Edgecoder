@@ -48,6 +48,7 @@ import { resolvedBitAvatar, withoutPathsNote } from "../../common/bit-avatars.js
 import type { CloudFailover } from "../cloud-failover/service.js";
 import { leaseKey, runnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import { pickRunner } from "../run-routing.js";
+import { macBitCommandNeedsStepUp, type CodeStepUpGate } from "../code-step-up.js";
 import { BOT_CONTROL_ACTIONS, botControlRequestSchema, botIdSchema, botRequestIdSchema, remoteBotCreateSchema, webBotId, type BotsSnapshot, type RemoteBotCreate, type RemoteBotSummary } from "../../common/bot-relay.js";
 
 /** A new bot from the web that no machine has made yet (stored per account: PendingBotStore). */
@@ -99,6 +100,8 @@ export interface BotRoutesDeps {
   failover?: CloudFailover | null;
   /** How often the failover sweep runs (0: never; default 30 s; only with CLOUD_FAILOVER_ENABLED). */
   failoverSweepMs?: number;
+  /** The step-up before a desktop bit's messages, runs and approvals (code-step-up.ts); absent: not checked. */
+  codeStepUp?: CodeStepUpGate | null;
 }
 
 /** What every app shows of a bit: its real avatar (never a letter), and no raw "(Files used so far…" note in its summary. */
@@ -630,6 +633,11 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
         const a = await failover.message(user.userId, m.machine, bot, parsed.data.args.content).catch(() => null);
         if (a) return reply.code(a.status).send(a.body);
       }
+    }
+    // Past this point the command goes to the Mac itself: what makes it do something needs a fresh step-up.
+    if (deps.codeStepUp && macBitCommandNeedsStepUp(parsed.data.action, parsed.data.args)) {
+      const g = await deps.codeStepUp.check(req, user, { scope: "mac_bit_command", action: parsed.data.action, agentId: p.data.agentId });
+      if (!g.ok) return reply.code(g.status).send(g.body);
     }
     const accountId = `acct-${user.userId}`;
     const r = await sendCommand(p.data.agentId, { accountId, botId: p.data.botId, ...parsed.data });

@@ -65,6 +65,35 @@ route without it answers `403 { error: "two_factor_required", methods }`; the we
 code (or the passkey) and retry; the desktop app asks for the code, or opens the web page when the
 account only has a passkey. After 5 wrong codes in 15 minutes, verification pauses (429).
 
+### Driving your computers from the web, iPhone or another desktop
+
+Signing in is not enough to make one of your Macs act. These need a **step-up made in the same
+session in the last 5 minutes** (`CODE_CONTROL_STEP_UP_TTL_MS`, by the server clock), with a passkey
+or an authenticator / recovery code, whether or not 2FA is otherwise on (src/portal/code-step-up.ts):
+
+| What | Route |
+| --- | --- |
+| Switching a Code session to Full access (`full`), on a Mac or in the cloud | `POST /portal/api/code/:agentId/commands` (`settings` or `create` with `mode: "full"`), `POST /portal/api/code/cloud/sessions` with `mode: "full"` |
+| Code session commands that go to a Mac: `create`, `message`, `approve` (allowing), `plan`, `undo`, `update_checkout`, `restore_changes` | `POST /portal/api/code/:agentId/commands` |
+| Desktop bit commands that go to a Mac: `message`, `check_now`, `resume`, `update_settings`, `approve` (allowing), `approve_frontier` | `POST /portal/api/bots/:agentId/:botId/commands` |
+
+Reads and listings, Stop, denials, the other modes (Manual, Accept edits, Plan, Auto) and anything
+the cloud answers (cloud sessions, and a Mac's session or bit while the cloud carries it) need none.
+Without the step-up the portal answers `403 { error: "step_up_required", scope, methods, message }`.
+The step-up is stored server-side with the account's 2FA state, keyed by the sha256 of the session
+token, so one made in another session (another browser, phone or desktop) does not count. An account
+with no passkey and no authenticator is asked to add one first.
+
+The web asks for the passkey (or code) and retries. The desktop app asks for an authenticator code.
+The iPhone app shows a sheet (passkey, authenticator code with autofill, or a recovery code) on its
+own session, then sends the command again; with no factor it links to Settings > Profile on the web.
+iPhone builds from before that sheet are told to use the web or the desktop app.
+
+Each elevation and each refusal is written to the admin audit log (`code_control.step_up_elevated` /
+`code_control.step_up_blocked`: the account, the first 16 hex characters of the session hash, the
+factor, the time, the action and the machine) and to the structured log. No code, token or
+assertion is logged.
+
 **System admins must enable 2FA.** Until they do, the portal shows a banner. They have
 `ADMIN_2FA_GRACE_DAYS` (default **7**) from the first time the portal sees them as an admin; after
 that, admin actions answer `403 two_factor_enrollment_required`.

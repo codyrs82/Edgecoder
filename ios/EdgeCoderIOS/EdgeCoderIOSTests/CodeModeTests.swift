@@ -342,6 +342,10 @@ final class CodeModeTests: XCTestCase {
         XCTAssertTrue(tooOld.sentence.hasPrefix("Update the EdgeCoder app on this Mac"))
         let withMessage = PortalCodeBackend.error(status: 409, data: Data(#"{"error":"update_mac","message":"Update this Mac."}"#.utf8))
         XCTAssertEqual(withMessage.sentence, "Update this Mac.")
+        // EC-01: a missing step-up (403) is the portal's sentence, not "another account".
+        let stepUp = PortalCodeBackend.error(status: 403, data: Data(#"{"error":"step_up_required","message":"Confirm it's you."}"#.utf8))
+        XCTAssertEqual(stepUp, .refused(code: "step_up_required", message: "Confirm it's you."))
+        XCTAssertEqual(stepUp.sentence, "Confirm it's you.")
         let refused = CodeCommandState(status: "done", result: .object(["status": .string("refused"), "error": .string("not_owner")]))
         XCTAssertEqual(refused.outcome().failureValue?.sentence, "Only the session's owner can do that.")
     }

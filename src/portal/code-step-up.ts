@@ -1,0 +1,127 @@
+// Copyright (c) 2025 EdgeCoder
+// SPDX-License-Identifier: BUSL-1.1
+
+import type { FastifyRequest } from "fastify";
+import type { AccountSecurity, SecondFactorMethod } from "./account-security.js";
+import { sessionHashOf } from "./routes/account-security.js";
+
+/*
+ * Step-up before a signed-in web, iPhone or desktop session drives one of the account's computers
+ * (docs/security/account-security.md). A sign-in alone is not enough for:
+ *
+ *   - switching a Code session to Full access ("full"), on a Mac or in the cloud;
+ *   - commands that make a Mac do something: Code session messages, approvals, plans, undo and
+ *     checkout changes over the code relay, and messages, runs and approvals of a desktop bit.
+ *
+ * The session must have made a step-up (a passkey assertion or an authenticator / recovery code,
+ * checked here on the server: POST /portal/api/security/2fa/passkey/verify or /2fa/verify) at most
+ * CODE_CONTROL_STEP_UP_TTL_MS ago by the server clock. The step-up is stored server-side with the
+ * account's security row (account-security.ts), keyed by the sha256 of this session's token, so a
+ * step-up made in another session never counts and a client cannot set one. Reads, listings,
+ * stopping, the limited modes and cloud runs need none.
+ *
+ * Every elevation and every refusal is written to the portal's audit log (portal_admin_audit, via
+ * the `audit` sink) and the structured log: the account, a short hash of the session, the factor,
+ * the time and what was asked. Never a code, token or assertion.
+ */
+
+/** How long a step-up lets this session drive the account's computers. */
+export const CODE_CONTROL_STEP_UP_TTL_MS = 5 * 60 * 1000;
+
+/** Sent as "1" by clients that show their own step-up screen (the iPhone app from build 67). */
+export const STEP_UP_CLIENT_HEADER = "x-edgecoder-step-up";
+
+/** What the step-up is for (the audit's "what"). */
+export type StepUpScope = "full_access" | "mac_command" | "mac_bit_command";
+
+export interface StepUpAuditEntry {
+  outcome: "elevated" | "blocked";
+  userId: string;
+  /** The first 16 hex characters of the session token's sha256 (null: no session token). */
+  session: string | null;
+  factor: SecondFactorMethod | null;
+  atMs: number;
+  scope: StepUpScope;
+  action: string;
+  agentId: string | null;
+  /** Why it was refused: no recent step-up in this session, no factor on the account, or no account security here. */
+  reason?: "step_up_missing_or_expired" | "no_second_factor" | "unavailable";
+}
+
+export type CodeStepUpResult =
+  | { ok: true; factor: SecondFactorMethod | null }
+  | { ok: false; status: 403; body: { error: "step_up_required"; scope: StepUpScope; methods: SecondFactorMethod[]; stepUpSeconds: number; message: string } };
+
+export interface CodeStepUpGate {
+  check(req: FastifyRequest, user: { userId: string }, what: { scope: StepUpScope; action: string; agentId?: string | null }): Promise<CodeStepUpResult>;
+}
+
+/** Code relay actions that make a Mac do something (src/common/code-relay.ts). Reads, cancel, stop_task and unqueue are left out. */
+const MAC_CODE_ACTIONS: ReadonlySet<string> = new Set(["create", "message", "plan", "undo", "update_checkout", "restore_changes"]);
+/** Desktop bit actions that make a Mac do something (src/common/bot-relay.ts). Reads, pause, stop and declines are left out. */
+const MAC_BIT_ACTIONS: ReadonlySet<string> = new Set(["message", "check_now", "resume", "update_settings", "approve_frontier"]);
+
+/** A Code command that asks for Full access (settings, or a new session made in it). */
+export const asksFullAccess = (action: string, args: unknown): boolean =>
+  (action === "settings" || action === "create") && !!args && typeof args === "object" && (args as { mode?: unknown }).mode === "full";
+
+const approves = (action: string, args: unknown) => action === "approve" && !!args && typeof args === "object" && (args as { approved?: unknown }).approved === true;
+
+/** A Code command for a Mac that needs the step-up (approving a call runs it; denying one doesn't). */
+export const macCodeCommandNeedsStepUp = (action: string, args: unknown): boolean => MAC_CODE_ACTIONS.has(action) || approves(action, args);
+
+/** A desktop bit command that needs the step-up. */
+export const macBitCommandNeedsStepUp = (action: string, args: unknown): boolean => MAC_BIT_ACTIONS.has(action) || approves(action, args);
+
+const WHAT: Record<StepUpScope, string> = {
+  full_access: "switch a session to Full access",
+  mac_command: "send commands to your Mac",
+  mac_bit_command: "run bits on your Mac",
+};
+
+export function createCodeStepUpGate(d: {
+  security: AccountSecurity | null;
+  store: { listPasskeysByUserId(userId: string): Promise<unknown[]> } | null | undefined;
+  /** The persistent audit log; failures are logged, never thrown. */
+  audit?: ((e: StepUpAuditEntry) => Promise<unknown>) | null;
+  log?: { info(obj: unknown, msg?: string): void; warn(obj: unknown, msg?: string): void } | null;
+  ttlMs?: number;
+}): CodeStepUpGate {
+  const ttlMs = d.ttlMs ?? CODE_CONTROL_STEP_UP_TTL_MS;
+  const record = async (e: StepUpAuditEntry) => {
+    (e.outcome === "blocked" ? d.log?.warn : d.log?.info)?.call(d.log, { event: "code_control_step_up", ...e }, `code_control_step_up_${e.outcome}`);
+    if (d.audit) await d.audit(e).catch((error) => d.log?.warn({ error: String(error) }, "code_control_step_up_audit_failed"));
+  };
+  return {
+    async check(req, user, what) {
+      const sessionHash = sessionHashOf(req as unknown as { headers: Record<string, unknown> });
+      const base = { userId: user.userId, session: sessionHash ? sessionHash.slice(0, 16) : null, scope: what.scope, action: what.action, agentId: what.agentId ?? null };
+      // iPhone builds before the step-up sheet (they talk through CFNetwork and don't send
+      // STEP_UP_CLIENT_HEADER) can't confirm it's you: say where it can be done.
+      const ua = typeof req.headers?.["user-agent"] === "string" ? req.headers["user-agent"] : "";
+      const iphone = /CFNetwork|EdgeCoderIOS/i.test(ua) && req.headers?.[STEP_UP_CLIENT_HEADER] !== "1";
+      const refuse = async (reason: NonNullable<StepUpAuditEntry["reason"]>, methods: SecondFactorMethod[], atMs: number): Promise<CodeStepUpResult> => {
+        await record({ ...base, outcome: "blocked", factor: null, atMs, reason });
+        const message =
+          iphone && reason === "step_up_missing_or_expired"
+            ? `To ${WHAT[what.scope]}, confirm it's you first. The iPhone app can't do that yet: use the web or the desktop app.`
+            : reason === "no_second_factor"
+            ? `To ${WHAT[what.scope]} from here, add a passkey or an authenticator app in Settings > Profile first.`
+            : reason === "unavailable"
+              ? `Confirming it's you isn't available on this server, so you can't ${WHAT[what.scope]} from here.`
+              : `Confirm it's you (passkey or authenticator code) to ${WHAT[what.scope]}. It lasts ${Math.round(ttlMs / 60_000)} minutes.`;
+        return { ok: false, status: 403, body: { error: "step_up_required", scope: what.scope, methods, stepUpSeconds: Math.round(ttlMs / 1000), message } };
+      };
+      if (!d.security || !d.store) return refuse("unavailable", [], Date.now());
+      const fresh = await d.security.freshStepUp(user.userId, sessionHash, ttlMs);
+      const atMs = d.security.now();
+      if (fresh) {
+        await record({ ...base, outcome: "elevated", factor: fresh.factor, atMs });
+        return { ok: true, factor: fresh.factor };
+      }
+      const [state, passkeys] = await Promise.all([d.security.load(user.userId), d.store.listPasskeysByUserId(user.userId)]);
+      const methods = d.security.methods(state, passkeys.length);
+      return refuse(methods.length ? "step_up_missing_or_expired" : "no_second_factor", methods, atMs);
+    },
+  };
+}

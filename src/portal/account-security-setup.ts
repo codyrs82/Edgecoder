@@ -6,6 +6,7 @@ import type { BitcoinNetwork } from "../common/types.js";
 import { AccountSecurity, twoFactorCodecFromEnv } from "./account-security.js";
 import { createSecondFactorGate, registerAccountSecurityRoutes, registerAdminTwoFactorHook, type AccountSecurityRouteDeps, type PasskeyStepUpDeps } from "./routes/account-security.js";
 import { createDestinationActivator, createPayoutRegistrar } from "./routes/payout-destination.js";
+import { createCodeStepUpGate } from "./code-step-up.js";
 import type { PortalStore } from "./store.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -51,6 +52,16 @@ export function setupAccountSecurity(
       })
     : null;
   const secondFactor = createSecondFactorGate(accountSecurity, store);
+  // Full access and Mac commands from the web, iPhone or another desktop (code-step-up.ts): each
+  // elevation and refusal goes to the audit log (the actor is the account itself; no secrets).
+  const codeStepUp = createCodeStepUpGate({
+    security: accountSecurity,
+    store,
+    log: app.log,
+    audit: store
+      ? (e) => store.appendAdminAudit({ actorUserId: e.userId, actorEmail: "", action: `code_control.step_up_${e.outcome}`, targetUserId: e.userId, targetEmailHint: null, detail: { session: e.session, factor: e.factor, atMs: e.atMs, scope: e.scope, action: e.action, agentId: e.agentId, ...(e.reason ? { reason: e.reason } : {}) } })
+      : null
+  });
   const payoutRegistrar = createPayoutRegistrar(d.registrar);
   const activateDueDestination = createDestinationActivator({ store, security: accountSecurity, register: payoutRegistrar, log: app.log });
 
@@ -83,5 +94,5 @@ export function setupAccountSecurity(
   sweep.unref();
   app.addHook("onClose", async () => clearInterval(sweep));
 
-  return { accountSecurity, secondFactor, payoutRegistrar };
+  return { accountSecurity, secondFactor, payoutRegistrar, codeStepUp };
 }

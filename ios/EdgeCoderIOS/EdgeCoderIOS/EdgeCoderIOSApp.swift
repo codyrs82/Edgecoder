@@ -39,6 +39,8 @@ struct EdgeCoderIOSApp: App {
         }
         _conversationSync = StateObject(wrappedValue: sync)
         _shareInbox = StateObject(wrappedValue: ShareInbox())
+        // Full access and commands to a Mac: the portal's step-up, asked for and retried in APIClient.
+        StepUpCoordinator.install()
         // Register background tasks for BLE mesh and inference
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: "io.edgecoder.ble-mesh",
