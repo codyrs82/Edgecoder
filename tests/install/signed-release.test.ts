@@ -295,7 +295,7 @@ describe("installers: pinned and verified dependencies, no piped scripts", () =>
     expect(spawnSync(process.execPath, ["-", copy, k.publicKey, k.publicKey], { input: pinJs, encoding: "utf8" }).status).not.toBe(0);
     // The script never writes a private key anywhere but the secret (and an explicit --backup);
     // the NEXT key goes to the agent-release environment.
-    expect(script).toMatch(/field secretKeyPem \| gh secret set "\$SECRET" --repo/);
+    expect(script).toMatch(/field secretKeyPem \| gh secret set "\$SECRET" --env "\$NEXT_ENV" --repo/);
     expect(script).toMatch(/field secretKeyPem \| gh secret set "\$NEXT_SECRET" --env "\$NEXT_ENV" --repo/);
     expect(script).toMatch(/^NEXT_SECRET=AGENT_RELEASE_SIGNING_KEY_NEXT$/m);
     expect(script).toMatch(/^NEXT_ENV=agent-release$/m);
