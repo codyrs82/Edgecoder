@@ -28,6 +28,9 @@ import { sessionHashOf } from "./routes/account-security.js";
 /** How long a step-up lets this session drive the account's computers. */
 export const CODE_CONTROL_STEP_UP_TTL_MS = 5 * 60 * 1000;
 
+/** Sent as "1" by clients that show their own step-up screen (the iPhone app from build 67). */
+export const STEP_UP_CLIENT_HEADER = "x-edgecoder-step-up";
+
 /** What the step-up is for (the audit's "what"). */
 export type StepUpScope = "full_access" | "mac_command" | "mac_bit_command";
 
@@ -93,9 +96,10 @@ export function createCodeStepUpGate(d: {
     async check(req, user, what) {
       const sessionHash = sessionHashOf(req as unknown as { headers: Record<string, unknown> });
       const base = { userId: user.userId, session: sessionHash ? sessionHash.slice(0, 16) : null, scope: what.scope, action: what.action, agentId: what.agentId ?? null };
-      // The iPhone app has no step-up screen yet (it talks through CFNetwork): say where it can be done.
+      // iPhone builds before the step-up sheet (they talk through CFNetwork and don't send
+      // STEP_UP_CLIENT_HEADER) can't confirm it's you: say where it can be done.
       const ua = typeof req.headers?.["user-agent"] === "string" ? req.headers["user-agent"] : "";
-      const iphone = /CFNetwork|EdgeCoderIOS/i.test(ua);
+      const iphone = /CFNetwork|EdgeCoderIOS/i.test(ua) && req.headers?.[STEP_UP_CLIENT_HEADER] !== "1";
       const refuse = async (reason: NonNullable<StepUpAuditEntry["reason"]>, methods: SecondFactorMethod[], atMs: number): Promise<CodeStepUpResult> => {
         await record({ ...base, outcome: "blocked", factor: null, atMs, reason });
         const message =

@@ -922,7 +922,7 @@ enum CodeError: Error, Equatable, LocalizedError {
             case "confirm_full": return "Full access needs a confirmation. Pick it again and confirm."
             case "not_owner": return "Only the session's owner can do that."
             case "update_mac": return "Update the EdgeCoder app on this Mac to change to Auto or Full access, or allow calls for the session, from here."
-            case "step_up_required": return "Full access and commands to your Mac need you to confirm it's you, which the iPhone app can't do yet. Use the web or the desktop app."
+            case "step_up_required": return "Full access and commands to your Mac need you to confirm it's you first."
             case "checkpoint_gone": return "That turn's changes are gone (the desktop app restarted)."
             case "no_such_turn": return "That turn isn't in this session."
             case "provider_unreachable": return "The EdgeCoder desktop app on that computer isn't answering. Make sure it's open and try again."

@@ -85,7 +85,9 @@ token, so one made in another session (another browser, phone or desktop) does n
 with no passkey and no authenticator is asked to add one first.
 
 The web asks for the passkey (or code) and retries. The desktop app asks for an authenticator code.
-The iPhone app shows the refusal and points to the web or the desktop app.
+The iPhone app shows a sheet (passkey, authenticator code with autofill, or a recovery code) on its
+own session, then sends the command again; with no factor it links to Settings > Profile on the web.
+iPhone builds from before that sheet are told to use the web or the desktop app.
 
 Each elevation and each refusal is written to the admin audit log (`code_control.step_up_elevated` /
 `code_control.step_up_blocked`: the account, the first 16 hex characters of the session hash, the

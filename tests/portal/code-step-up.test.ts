@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerCodeRoutes } from "../../src/portal/routes/code.js";
-import { asksFullAccess, CODE_CONTROL_STEP_UP_TTL_MS, createCodeStepUpGate, macBitCommandNeedsStepUp, macCodeCommandNeedsStepUp, type StepUpAuditEntry } from "../../src/portal/code-step-up.js";
+import { asksFullAccess, CODE_CONTROL_STEP_UP_TTL_MS, createCodeStepUpGate, macBitCommandNeedsStepUp, macCodeCommandNeedsStepUp, STEP_UP_CLIENT_HEADER, type StepUpAuditEntry } from "../../src/portal/code-step-up.js";
 import { sha256Hex } from "../../src/portal/portal-utils.js";
 import { testSecurity } from "./fixtures/account-security-memory.js";
 
@@ -164,6 +164,18 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
     expect(r.json()).toMatchObject({ error: "step_up_required", methods: [] });
     expect(r.json().message).toMatch(/passkey or an authenticator app/);
     expect(audit[0]).toMatchObject({ outcome: "blocked", reason: "no_second_factor" });
+  });
+
+  it("tells an older iPhone build to use the web or desktop, and an iPhone with the step-up sheet to confirm", async () => {
+    const ua = { "user-agent": "EdgeCoder/66 CFNetwork/3826 Darwin/25.0.0" };
+    const old = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: { ...as("tokA"), ...ua }, payload: { action: "message", sessionId: SESSION, text: "hi" } });
+    expect(old.statusCode).toBe(403);
+    expect(old.json().message).toMatch(/use the web or the desktop app/);
+    const fresh = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: { ...as("tokA"), ...ua, [STEP_UP_CLIENT_HEADER]: "1" }, payload: { action: "message", sessionId: SESSION, text: "hi" } });
+    expect(fresh.statusCode).toBe(403);
+    expect(fresh.json()).toMatchObject({ error: "step_up_required", methods: ["passkey"], stepUpSeconds: 300 });
+    expect(fresh.json().message).toMatch(/^Confirm it's you/);
+    expect(sent).toEqual([]);
   });
 
   it("keeps reads, limited modes, stopping and denials working without a step-up", async () => {

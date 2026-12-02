@@ -157,6 +157,8 @@ targets:
       - path: EdgeCoderIOS/Wallet/WalletActivity.swift
       - path: EdgeCoderIOS/Core/PortalChatClient.swift
       - path: EdgeCoderIOS/Core/APIClient.swift
+      # The portal's step-up (403 step_up_required): parsing, the factor calls, the retry once.
+      - path: EdgeCoderIOS/Core/StepUp.swift
       - path: EdgeCoderIOS/Core/AppConfig.swift
       # Passkey sign-in: request bodies, portal answers, the flow against a mocked portal.
       - path: EdgeCoderIOS/Auth/PasskeyProtocol.swift
