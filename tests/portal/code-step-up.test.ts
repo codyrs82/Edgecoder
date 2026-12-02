@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerCodeRoutes } from "../../src/portal/routes/code.js";
-import { asksFullAccess, CODE_CONTROL_STEP_UP_TTL_MS, createCodeStepUpGate, macBitCommandNeedsStepUp, macCodeCommandNeedsStepUp, STEP_UP_CLIENT_HEADER, type StepUpAuditEntry } from "../../src/portal/code-step-up.js";
+import { asksFullAccess, CODE_CONTROL_STEP_UP_TTL_MS, createCodeStepUpGate, macCodeCommandNeedsStepUp, STEP_UP_CLIENT_HEADER, type StepUpAuditEntry } from "../../src/portal/code-step-up.js";
 import { sha256Hex } from "../../src/portal/portal-utils.js";
 import { testSecurity } from "./fixtures/account-security-memory.js";
 
@@ -13,6 +13,8 @@ import { testSecurity } from "./fixtures/account-security-memory.js";
  */
 const SERVICE = "s".repeat(40);
 const SESSION = "22222222-2222-4222-8222-222222222222";
+/** A session on the Mac that is already in Full access. */
+const FULL = "44444444-4444-4444-8444-444444444444";
 const PROJECT = "0123456789abcdef";
 const CLOUD_SESSION = "33333333-3333-4333-8333-333333333333";
 
@@ -33,7 +35,8 @@ function fakeCoordinator(): Server {
       if (req.url === "/agent-control/code") {
         const snapshot = {
           v: 1, machineName: "Mac", controls: "on", account: "acct-u1", generatedAtMs: Date.now(), projects: [{ projectId: PROJECT, name: "Edgecoder", parent: "Code" }],
-          sessions: [{ id: SESSION, title: "Work", projectId: PROJECT, projectName: "Edgecoder", branch: "main", model: "m", mode: "ask", origin: "desktop", published: true, running: false, pending: 1, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 2, remoteModes: true }],
+          sessions: [{ id: SESSION, title: "Work", projectId: PROJECT, projectName: "Edgecoder", branch: "main", model: "m", mode: "ask", origin: "desktop", published: true, running: false, pending: 1, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 2, remoteModes: true },
+            { id: FULL, title: "Full", projectId: PROJECT, projectName: "Edgecoder", branch: "main", model: "m", mode: "full", origin: "desktop", published: true, running: false, pending: 1, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 2, remoteModes: true }],
         };
         return send(200, { machines: body.agentIds.includes("mac-1") ? [{ agentId: "mac-1", connected: true, reportedAtMs: Date.now(), snapshot }] : [] });
       }
@@ -98,10 +101,10 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
     const full = await command("tokA", "mac-1", { action: "settings", sessionId: SESSION, mode: "full", confirmFull: true });
     expect(full.statusCode).toBe(403);
     expect(full.json()).toMatchObject({ error: "step_up_required", scope: "full_access", methods: ["passkey"] });
-    const msg = await command("tokA", "mac-1", { action: "message", sessionId: SESSION, text: "rm -rf build" });
+    const msg = await command("tokA", "mac-1", { action: "message", sessionId: FULL, text: "rm -rf build" });
     expect(msg.statusCode).toBe(403);
     expect(msg.json()).toMatchObject({ error: "step_up_required", scope: "mac_command" });
-    const approve = await command("tokA", "mac-1", { action: "approve", sessionId: SESSION, callId: "c1", approved: true });
+    const approve = await command("tokA", "mac-1", { action: "approve", sessionId: FULL, callId: "c1", approved: true });
     expect(approve.statusCode).toBe(403);
     expect(sent).toEqual([]);
     // Each refusal is audited: the account, a short session hash, no factor, what was asked.
@@ -117,7 +120,7 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
     await security.grantStepUp("u1", sha256Hex("tokA"), "passkey");
     const full = await command("tokA", "mac-1", { action: "settings", sessionId: SESSION, mode: "full", confirmFull: true });
     expect(full.statusCode).toBe(202);
-    const msg = await command("tokA", "mac-1", { action: "message", sessionId: SESSION, text: "run the tests" });
+    const msg = await command("tokA", "mac-1", { action: "message", sessionId: FULL, text: "run the tests" });
     expect(msg.statusCode).toBe(202);
     expect(sent.map((s) => s.body.action)).toEqual(["settings", "message"]);
     expect(audit).toEqual([
@@ -131,7 +134,7 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
 
   it("doesn't count a step-up made in another session of the same account", async () => {
     await security.grantStepUp("u1", sha256Hex("tokA"), "totp");
-    const r = await command("tokB", "mac-1", { action: "message", sessionId: SESSION, text: "hi" });
+    const r = await command("tokB", "mac-1", { action: "message", sessionId: FULL, text: "hi" });
     expect(r.statusCode).toBe(403);
     expect(r.json().error).toBe("step_up_required");
     expect(sent).toEqual([]);
@@ -146,12 +149,12 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
       expect(security.status(await security.load("u1"), 1, sha256Hex("tokA")).stepUpActiveUntilMs).toBeGreaterThan(clock.now);
       const full = await command("tokA", "mac-1", { action: "settings", sessionId: SESSION, mode: "full", confirmFull: true });
       expect(full.statusCode).toBe(403);
-      const msg = await command("tokA", "mac-1", { action: "message", sessionId: SESSION, text: "hi" });
+      const msg = await command("tokA", "mac-1", { action: "message", sessionId: FULL, text: "hi" });
       expect(msg.statusCode).toBe(403);
       expect(sent).toEqual([]);
       // A new step-up works again.
       await security.grantStepUp("u1", sha256Hex("tokA"), "passkey");
-      expect((await command("tokA", "mac-1", { action: "message", sessionId: SESSION, text: "hi" })).statusCode).toBe(202);
+      expect((await command("tokA", "mac-1", { action: "message", sessionId: FULL, text: "hi" })).statusCode).toBe(202);
     } finally {
       clock.now += 60 * 60 * 1000;
     }
@@ -168,10 +171,10 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
 
   it("tells an older iPhone build to use the web or desktop, and an iPhone with the step-up sheet to confirm", async () => {
     const ua = { "user-agent": "EdgeCoder/66 CFNetwork/3826 Darwin/25.0.0" };
-    const old = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: { ...as("tokA"), ...ua }, payload: { action: "message", sessionId: SESSION, text: "hi" } });
+    const old = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: { ...as("tokA"), ...ua }, payload: { action: "message", sessionId: FULL, text: "hi" } });
     expect(old.statusCode).toBe(403);
     expect(old.json().message).toMatch(/use the web or the desktop app/);
-    const fresh = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: { ...as("tokA"), ...ua, [STEP_UP_CLIENT_HEADER]: "1" }, payload: { action: "message", sessionId: SESSION, text: "hi" } });
+    const fresh = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: { ...as("tokA"), ...ua, [STEP_UP_CLIENT_HEADER]: "1" }, payload: { action: "message", sessionId: FULL, text: "hi" } });
     expect(fresh.statusCode).toBe(403);
     expect(fresh.json()).toMatchObject({ error: "step_up_required", methods: ["passkey"], stepUpSeconds: 300 });
     expect(fresh.json().message).toMatch(/^Confirm it's you/);
@@ -180,6 +183,13 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
 
   it("keeps reads, limited modes, stopping and denials working without a step-up", async () => {
     for (const payload of [
+      // A session in Manual (or Accept edits, Plan, Auto) takes messages and approvals: the Mac still asks before anything risky.
+      { action: "message", sessionId: SESSION, text: "run the tests" },
+      { action: "approve", sessionId: SESSION, callId: "c1", approved: true },
+      { action: "plan", sessionId: SESSION, mode: "auto-edits" },
+      { action: "create", projectId: PROJECT, title: "New", mode: "auto" },
+      { action: "approve", sessionId: FULL, callId: "c1", approved: false },
+      { action: "cancel", sessionId: FULL },
       { action: "sessions" },
       { action: "snapshot", sessionId: SESSION },
       { action: "messages", sessionId: SESSION },
@@ -221,17 +231,15 @@ describe("which commands need the step-up", () => {
     expect(asksFullAccess("create", { mode: "full" })).toBe(true);
     for (const mode of ["ask", "auto-edits", "plan", "auto", undefined]) expect(asksFullAccess("settings", { mode })).toBe(false);
   });
-  it("Mac code commands: what makes the Mac act", () => {
-    for (const a of ["create", "message", "plan", "undo", "update_checkout", "restore_changes"]) expect(macCodeCommandNeedsStepUp(a, {})).toBe(true);
-    expect(macCodeCommandNeedsStepUp("approve", { approved: true })).toBe(true);
-    for (const a of ["projects", "sessions", "snapshot", "changes", "messages", "cancel", "stop_task", "unqueue", "settings"]) expect(macCodeCommandNeedsStepUp(a, {})).toBe(false);
-    expect(macCodeCommandNeedsStepUp("approve", { approved: false })).toBe(false);
-  });
-  it("desktop bit commands: messages, runs, settings and approvals", () => {
-    for (const a of ["message", "check_now", "resume", "update_settings", "approve_frontier"]) expect(macBitCommandNeedsStepUp(a, {})).toBe(true);
-    expect(macBitCommandNeedsStepUp("approve", { approved: true })).toBe(true);
-    for (const a of ["pause", "stop", "messages", "history", "memory", "decline_frontier"]) expect(macBitCommandNeedsStepUp(a, {})).toBe(false);
-    expect(macBitCommandNeedsStepUp("approve", { approved: false })).toBe(false);
+  it("Mac code commands: what makes the Mac act, in a session in Full access only", () => {
+    for (const a of ["create", "message", "plan", "undo", "update_checkout", "restore_changes"]) expect(macCodeCommandNeedsStepUp(a, {}, "full")).toBe(true);
+    expect(macCodeCommandNeedsStepUp("approve", { approved: true }, "full")).toBe(true);
+    for (const mode of ["ask", "auto-edits", "plan", "auto", undefined]) {
+      expect(macCodeCommandNeedsStepUp("message", {}, mode)).toBe(false);
+      expect(macCodeCommandNeedsStepUp("approve", { approved: true }, mode)).toBe(false);
+    }
+    for (const a of ["projects", "sessions", "snapshot", "changes", "messages", "cancel", "stop_task", "unqueue", "settings"]) expect(macCodeCommandNeedsStepUp(a, {}, "full")).toBe(false);
+    expect(macCodeCommandNeedsStepUp("approve", { approved: false }, "full")).toBe(false);
   });
   it("fails closed when account security isn't available", async () => {
     const gate = createCodeStepUpGate({ security: null, store: null });

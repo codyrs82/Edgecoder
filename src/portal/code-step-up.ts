@@ -10,15 +10,19 @@ import { sessionHashOf } from "./routes/account-security.js";
  * (docs/security/account-security.md). A sign-in alone is not enough for:
  *
  *   - switching a Code session to Full access ("full"), on a Mac or in the cloud;
- *   - commands that make a Mac do something: Code session messages, approvals, plans, undo and
- *     checkout changes over the code relay, and messages, runs and approvals of a desktop bit.
+ *   - commands that make a Mac do something in a session that is in Full access: Code session
+ *     messages, approvals, plans, undo and checkout changes over the code relay.
+ *
+ * Sessions in Manual, Accept edits, Plan or Auto take messages and approvals without a step-up: the
+ * Mac still asks before anything risky there. Desktop bits never run in Full access (bots.ts turns
+ * it into Accept edits), so their commands need none either.
  *
  * The session must have made a step-up (a passkey assertion or an authenticator / recovery code,
  * checked here on the server: POST /portal/api/security/2fa/passkey/verify or /2fa/verify) at most
  * CODE_CONTROL_STEP_UP_TTL_MS ago by the server clock. The step-up is stored server-side with the
  * account's security row (account-security.ts), keyed by the sha256 of this session's token, so a
  * step-up made in another session never counts and a client cannot set one. Reads, listings,
- * stopping, the limited modes and cloud runs need none.
+ * stopping, the limited modes, bits and cloud runs need none.
  *
  * Every elevation and every refusal is written to the portal's audit log (portal_admin_audit, via
  * the `audit` sink) and the structured log: the account, a short hash of the session, the factor,
@@ -58,8 +62,6 @@ export interface CodeStepUpGate {
 
 /** Code relay actions that make a Mac do something (src/common/code-relay.ts). Reads, cancel, stop_task and unqueue are left out. */
 const MAC_CODE_ACTIONS: ReadonlySet<string> = new Set(["create", "message", "plan", "undo", "update_checkout", "restore_changes"]);
-/** Desktop bit actions that make a Mac do something (src/common/bot-relay.ts). Reads, pause, stop and declines are left out. */
-const MAC_BIT_ACTIONS: ReadonlySet<string> = new Set(["message", "check_now", "resume", "update_settings", "approve_frontier"]);
 
 /** A Code command that asks for Full access (settings, or a new session made in it). */
 export const asksFullAccess = (action: string, args: unknown): boolean =>
@@ -67,11 +69,12 @@ export const asksFullAccess = (action: string, args: unknown): boolean =>
 
 const approves = (action: string, args: unknown) => action === "approve" && !!args && typeof args === "object" && (args as { approved?: unknown }).approved === true;
 
-/** A Code command for a Mac that needs the step-up (approving a call runs it; denying one doesn't). */
-export const macCodeCommandNeedsStepUp = (action: string, args: unknown): boolean => MAC_CODE_ACTIONS.has(action) || approves(action, args);
-
-/** A desktop bit command that needs the step-up. */
-export const macBitCommandNeedsStepUp = (action: string, args: unknown): boolean => MAC_BIT_ACTIONS.has(action) || approves(action, args);
+/**
+ * A Code command for a Mac that needs the step-up: one that makes the Mac act (approving a call runs
+ * it; denying one doesn't) in a session whose mode, from the Mac's latest snapshot, is Full access.
+ */
+export const macCodeCommandNeedsStepUp = (action: string, args: unknown, sessionMode: string | undefined): boolean =>
+  sessionMode === "full" && (MAC_CODE_ACTIONS.has(action) || approves(action, args));
 
 const WHAT: Record<StepUpScope, string> = {
   full_access: "switch a session to Full access",
