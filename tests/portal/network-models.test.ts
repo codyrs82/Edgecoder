@@ -165,7 +165,9 @@ describe("cloud catalog order and flags", () => {
     const byId = Object.fromEntries(BUILTIN_CLOUD_MODELS.map((m) => [m.id, m]));
     expect(byId["deepseek-v4.1-flash"]).toMatchObject({ rank: 1, hint: "recommended", autoEligible: true });
     expect(byId["glm-5.3"]).toMatchObject({ rank: 2, hint: "premium", autoEligible: true });
-    expect(orderCloudModels(parseCloudCatalog(undefined), (m) => m.id).map((m) => m.id)).toEqual(["deepseek-v4.1-flash", "glm-5.3"]);
+    // The image describer (hidden, never a pick) is listed last.
+    expect(orderCloudModels(parseCloudCatalog(undefined), (m) => m.id).map((m) => m.id)).toEqual(["deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash"]);
+    expect(byId["glm-5.3-flash"]).toMatchObject({ capabilities: ["tools", "vision"], hidden: true, autoEligible: false });
   });
 
   it("orderCloudModels reorders only the cloud rows, in their own slots", () => {

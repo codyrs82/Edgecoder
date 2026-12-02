@@ -8,6 +8,7 @@
  * which is what gets billed (measured seconds × the hardware tier's rate).
  */
 
+import { MEDIA_TOKEN_ESTIMATE, mediaCount, stripMedia } from "../inference-api/media.js";
 import type { Subtask, SubtaskResult } from "../common/types.js";
 import { contextNeeded, ollamaChat, type OllamaPiece } from "../inference-api/ollama.js";
 import { EngineError } from "../inference-api/openai-engine.js";
@@ -216,7 +217,7 @@ export async function runInferenceSubtask(
       // the engine's counts are lost with the abort), billed as any reply and capped by the reserve.
       const produced = full.trim() || toolCalls.length;
       if (produced) {
-        tokens = { ...tokens, outputTokens: tokens.outputTokens ?? Math.ceil(full.length / 4), promptTokens: tokens.promptTokens ?? Math.ceil(JSON.stringify(input.messages).length / 4) };
+        tokens = { ...tokens, outputTokens: tokens.outputTokens ?? Math.ceil(full.length / 4), promptTokens: tokens.promptTokens ?? Math.ceil(JSON.stringify(stripMedia(input.messages)).length / 4) + mediaCount(input.messages) * MEDIA_TOKEN_ESTIMATE };
         await flush(true);
         return { ...base, ok: true, output: full, durationMs: Date.now() - started };
       }

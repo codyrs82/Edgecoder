@@ -57,7 +57,9 @@ import { registerCompatRoutes, respondWith } from "../../inference-api/routes.js
 import type { RoutingHints } from "../../inference-api/job-descriptor.js";
 import { AUTO_MODEL_ID, AUTO_POLICIES, autoPolicyFromEnv, isUnpinnedModel, routeInputsFrom, routeLabel, routeSummary, type ComputePolicy, type PlanOptions, type Route, type RouteInputs } from "../../inference-api/auto-route.js";
 import { ChatBackendError, type ChatBackend } from "../../inference-api/types.js";
-import { ATTACHMENT_BODY_LIMIT, attachmentsSchema, withAttachments } from "./attachments.js";
+import { ATTACHMENT_BODY_LIMIT, attachmentsSchema, withDescribedAttachments } from "./attachments.js";
+import { networkDescriber, type ImageDescriber } from "./describe-images.js";
+import { DEFAULT_VISION_MODEL } from "../../cloud-host/catalog.js";
 import { checkProject } from "./diagnostics.js";
 import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted, trustedProjectRoots } from "./workspace-trust.js";
 import { cachedFolderGitInfo, cloudBranchWebUrl, githubRepoForBit, pullCloudBranch } from "./cloud-branch.js";
@@ -237,6 +239,20 @@ app.post("/v1/ide/priority-pass", async (req, reply) => {
 
 /** Bluetooth failover for bots (bluetooth-failover.ts): through this machine's agent, which holds the radio. */
 const bluetoothLink = networkDeps ? forwarderBluetoothLink(networkDeps) : null;
+
+/** The cloud vision model that describes images (describe-images.ts): EDGECODER_VISION_MODEL, else the catalog's. */
+const VISION_MODEL = (process.env.EDGECODER_VISION_MODEL ?? "").trim().toLowerCase() || DEFAULT_VISION_MODEL;
+
+/**
+ * The image describer for a chat, session or bit: the vision model by name on the network, with the
+ * image (sendMedia), its ceiling per image, billed to this account like any network call and named
+ * after what it was for (`origin`). Null when this computer isn't on the network.
+ */
+function imageDescriber(origin: SpendOrigin | undefined): ImageDescriber | null {
+  const deps = networkDeps;
+  if (!deps) return null;
+  return networkDescriber(VISION_MODEL, (maxCSats) => withSpendOrigin(networkBackend(deps, { model: VISION_MODEL, computeClass: "any", source: "Image description", sendMedia: true, routing: { maxCSats } }), origin));
+}
 
 // "Use my nearby devices over Bluetooth when offline" and the devices allowed (ble-offline-consent.ts).
 app.get("/v1/ide/bluetooth/offline", async () => loadBleOfflineConsent());
@@ -1295,6 +1311,8 @@ app.addHook("onClose", async () => {
 // --- Persistent bots: named agents that own a job in a project (src/apps/ide/bots.ts) ---
 
 const bots = new BotManager({
+  // Images attached to your messages: described for the bit's model (no bit model sees images).
+  describer: (bot) => imageDescriber(bitSpendOrigin(bot)),
   approvals: pendingApprovals,
   permissions: permissionStore,
   sandbox: autoSandboxFor,
@@ -1806,7 +1824,6 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   const nodeNote = toolchainNote(projectRoot);
   // Code view turns: what else is in flight in this project (open PRs, other chats).
   const briefing = body.origin === "chat" ? "" : await workstreamBriefing(projectRoot, { chatId: body.chatId }, (body.otherChats ?? []).map((c) => ({ key: c.id, title: c.title, at: c.at, ...(c.note ? { note: c.note } : {}) })));
-  const messages = withAttachments(body.messages, body.attachments ?? [], chatModel);
 
   // The chat's mode, read at each call: the composer's picker can change it while the turn runs
   // (POST /v1/ide/chat/mode), and the next call follows it.
@@ -1944,6 +1961,14 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
     // A failed test, build or crash: the faulting line first (docs/failure-digest.md).
     failureDigest: projectFailureDigest(projectRoot),
     autoRerun: fixRerun && chatMode !== "plan",
+  });
+  // Images for a model that can't see them are described first (describe-then-code, describe-images.ts);
+  // a frontier model that sees images gets them as they are. Never fails the turn.
+  const messages = await withDescribedAttachments(body.messages, body.attachments ?? [], chatModel, {
+    describer: imageDescriber(turnOrigin),
+    signal: abort.signal,
+    onStatus: (message) => sendEvent({ type: "status", message }),
+    onSpend: (cSats, model) => sendEvent({ type: "usage", cSats, where: `${model} (reading an image)`, model }),
   });
   try {
     await runAgentLoop({
@@ -2408,6 +2433,8 @@ function chatAsSession(model: string, compute: z.infer<typeof ideChatSchema>["co
 }
 
 const sessions: SessionHub = new SessionHub({
+  // Images sent with a message from the web or iPhone (code-remote.ts): described for the session's model.
+  describer: (s) => imageDescriber(sessionSpendOrigin(s.id)),
   chat: (s: SessionData, emit, signal, ctx) =>
     sessionChat(s, ctx?.role === "worker" ? workerModelOf(s) : graduatedLead(s, emit), emit, signal, ctx?.client ?? null, ctx?.role ?? "lead"),
   owner: () => appRelay.account() ?? lastAccount,

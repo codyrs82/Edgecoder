@@ -36,7 +36,7 @@ async function run(h: CloudHost, model: string, maxTokens = 50): Promise<OllamaP
 describe("cloud host configuration", () => {
   it("defaults to Fireworks and every Fireworks catalog model, with the spend caps' defaults", () => {
     const cfg = cloudHostConfigFromEnv({ CLOUD_HOST_API_KEY: KEY });
-    expect(cfg).toMatchObject({ provider: "fireworks", baseUrl: "https://api.fireworks.ai/inference/v1", models: ["glm-5.3", "deepseek-v4.1-flash"], maxSlots: 16, guard: { dailyCapUsd: 200, monthlyCapUsd: 2_000, alertAtPct: 0.8, authFailureLimit: 3 } });
+    expect(cfg).toMatchObject({ provider: "fireworks", baseUrl: "https://api.fireworks.ai/inference/v1", models: ["glm-5.3", "deepseek-v4.1-flash", "glm-5.3-flash"], maxSlots: 16, guard: { dailyCapUsd: 200, monthlyCapUsd: 2_000, alertAtPct: 0.8, authFailureLimit: 3 } });
   });
 
   it("needs the key, known models and a well-formed model map", () => {
@@ -57,7 +57,7 @@ describe("cloud host configuration", () => {
 describe("what a cloud host advertises", () => {
   it("the enabled cloud model ids, a 1M window, and a hardware claim the coordinator classifies as the cloud class", () => {
     const h = host("http://127.0.0.1:9/v1");
-    expect(h.advertisedModels()).toEqual(["glm-5.3", "deepseek-v4.1-flash"]);
+    expect(h.advertisedModels()).toEqual(["glm-5.3", "deepseek-v4.1-flash", "glm-5.3-flash"]);
     expect(h.contextWindow()).toBe(1_000_000);
     const profile = h.hardwareProfile();
     expect(profile.cloud).toEqual({ provider: "fireworks" });
@@ -189,7 +189,7 @@ describe("a call on the cloud host", () => {
     await h.maybeProbeKey(Date.now()); // GET /models answers 200
     expect(h.ready()).toBe(true);
     expect(events.at(-1)).toEqual({ kind: "resumed", reason: "auth" });
-    expect(h.advertisedModels()).toEqual(["glm-5.3", "deepseek-v4.1-flash"]);
+    expect(h.advertisedModels()).toEqual(["glm-5.3", "deepseek-v4.1-flash", "glm-5.3-flash"]);
   });
 
   it("at the daily cap it pauses (alert at 80 %, then 100 %) and refuses with cloud_capacity_paused", async () => {
@@ -261,5 +261,26 @@ describe("ops alerts", () => {
     const resumed = spendAlert({ kind: "resumed", reason: "auth" }, ctx);
     expect(resumed.kind).toBe("resolved");
     for (const n of [warn, paused, auth, resumed]) expect(JSON.stringify(n)).not.toContain(KEY);
+  });
+});
+
+describe("images on the cloud host (media.ts)", () => {
+  const IMG = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+  async function send(h: CloudHost, model: string) {
+    for await (const _ of h.chat(model, { messages: [{ role: "user", content: "Describe it.", media: [{ kind: "image", mediaType: "image/png", data: IMG }] }], maxTokens: 50 }, new AbortController().signal, 10_000)) void _;
+  }
+
+  it("a vision model gets the image as an image_url part after the text", async () => {
+    fake = await startFakeProvider([streamReply({ text: ["A login form."], usage: { prompt_tokens: 900, completion_tokens: 4 } })]);
+    await send(host(fake.url), "glm-5.3-flash");
+    expect(fake.requests[0].body.model).toBe("accounts/fireworks/models/glm-5p3-flash");
+    expect(fake.requests[0].body.messages[0].content).toEqual([{ type: "text", text: "Describe it." }, { type: "image_url", image_url: { url: `data:image/png;base64,${IMG}` } }]);
+  });
+
+  it("any other model never gets it, whatever was sent", async () => {
+    fake = await startFakeProvider([streamReply({ text: ["ok"], usage: { prompt_tokens: 9, completion_tokens: 1 } })]);
+    await send(host(fake.url), "glm-5.3");
+    expect(fake.requests[0].body.messages[0]).toEqual({ role: "user", content: "Describe it." });
+    expect(JSON.stringify(fake.requests[0].body)).not.toContain(IMG);
   });
 });

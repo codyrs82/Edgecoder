@@ -204,6 +204,11 @@ export interface NetworkTarget {
   cacheKey?: string;
   /** What spent it (src/common/spend-origin.ts): kept on the buyer's own usage record for the Wallet's Activity. */
   origin?: SpendOrigin;
+  /**
+   * Send user messages' images (media.ts). Only the image describer sets it, and only for a cloud
+   * vision model: every other call leaves images out (and the coordinator refuses them anywhere else).
+   */
+  sendMedia?: boolean;
 }
 
 /**
@@ -367,7 +372,8 @@ async function* streamSubmitted(
     messages: req.messages.map((m) => {
       const cm = m as ChatMessage;
       const role = cm.role === "system" || cm.role === "assistant" || cm.role === "tool" ? cm.role : "user";
-      return { role, content: cm.content, ...(cm.tool_calls?.length ? { tool_calls: cm.tool_calls } : {}), ...(cm.tool_name ? { tool_name: cm.tool_name } : {}) };
+      const images = req.sendMedia && role === "user" ? (cm.media ?? []).filter((x) => x.kind === "image") : [];
+      return { role, content: cm.content, ...(cm.tool_calls?.length ? { tool_calls: cm.tool_calls } : {}), ...(cm.tool_name ? { tool_name: cm.tool_name } : {}), ...(images.length ? { media: images } : {}) };
     }),
     ...(req.tools?.length ? { tools: req.tools } : {}),
     ...(req.target ? { target: req.target } : {}),

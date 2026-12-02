@@ -5,6 +5,7 @@
 
 import { request } from "undici";
 import type { ChatMessage, ToolCall, ToolSpec } from "./types.js";
+import { MEDIA_TOKEN_ESTIMATE, mediaCount, stripMedia } from "./media.js";
 
 /** Smallest context window a network call asks for (contextWindowFor). */
 export const MIN_CONTEXT_WINDOW = 8192;
@@ -59,7 +60,8 @@ export async function warmOllamaModel(host: string, model: string, opts: { keepA
 /** Tokens a call needs: the prompt (about 3 characters a token), the reply, and a margin. */
 export function contextNeeded(messages: ChatMessage[], tools: unknown[] | undefined, maxTokens: number | undefined): number {
   const chars = messages.reduce((n, m) => n + m.content.length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) + (tools ? JSON.stringify(tools).length : 0);
-  return Math.ceil(chars / 3) + (maxTokens ?? 4096) + 256;
+  // An image is counted at its estimate, never at its base64 (media.ts).
+  return Math.ceil(chars / 3) + mediaCount(messages) * MEDIA_TOKEN_ESTIMATE + (maxTokens ?? 4096) + 256;
 }
 
 /**
@@ -95,7 +97,8 @@ export async function* ollamaChat(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model: req.model,
-      messages: req.messages,
+      // Ollama never gets media parts (media.ts: only cloud vision models do).
+      messages: stripMedia(req.messages),
       ...(req.tools?.length ? { tools: req.tools } : {}),
       stream: true,
       think: false,

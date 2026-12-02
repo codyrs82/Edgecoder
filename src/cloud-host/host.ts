@@ -19,6 +19,7 @@ import { dirname } from "node:path";
 import { contextNeeded, type OllamaPiece } from "../inference-api/ollama.js";
 import { EngineError } from "../inference-api/openai-engine.js";
 import type { ChatMessage, ToolSpec } from "../inference-api/types.js";
+import { MEDIA_TOKEN_ESTIMATE, mediaCount, stripMedia } from "../inference-api/media.js";
 import { alertChannels } from "../alerting/index.js";
 import type { AlertConfig } from "../alerting/config.js";
 import type { AlertNotification } from "../alerting/types.js";
@@ -389,6 +390,9 @@ export class CloudHost {
     if (paused) throw new Error(paused);
     const spec = this.spec(model);
     if (!spec) throw new Error(`model_unavailable: this cloud host serves ${this.config.models.join(", ")}, not ${model}`);
+    // Images only to a vision model (media.ts); any other model never gets them, whatever was sent.
+    const vision = spec.capabilities.includes("vision");
+    if (!vision && mediaCount(req.messages) > 0) req = { ...req, messages: stripMedia(req.messages) };
     const need = contextNeeded(req.messages, req.tools, req.maxTokens);
     if (need > spec.contextWindow) throw new EngineError(`${model} serves ${spec.contextWindow} tokens; the call needs about ${need}`, 400, true);
     let answered = false;
@@ -397,7 +401,7 @@ export class CloudHost {
     try {
       const allowance = this.config.reasoningAllowance?.[spec.id] ?? 0;
       const billed = (u: NonNullable<CloudApiError["usage"]>) => this.guard.record(providerCostUsd(spec, u));
-      for await (const piece of reasoningChat(this.backend, { model: this.config.modelMap[spec.id] ?? spec.providerModel, ...req }, allowance, signal, timeoutMs, billed, { thinkingBudget: spec.thinkingBudget === true })) {
+      for await (const piece of reasoningChat(this.backend, { model: this.config.modelMap[spec.id] ?? spec.providerModel, ...req, ...(vision ? { images: true } : {}) }, allowance, signal, timeoutMs, billed, { thinkingBudget: spec.thinkingBudget === true })) {
         if (!answered) {
           answered = true;
           this.guard.noteAuthOk();
@@ -420,8 +424,8 @@ export class CloudHost {
       // The provider bills a call it answered, finished or not: count it.
       if (answered) {
         const counted = usage && (usage.promptTokens !== undefined || usage.outputTokens !== undefined);
-        const promptBytes = Buffer.byteLength(JSON.stringify(req.messages) + (req.tools ? JSON.stringify(req.tools) : ""), "utf8");
-        const tokens = counted ? usage! : { promptTokens: Math.ceil(promptBytes / 3), outputTokens: Math.ceil(outChars / 3) };
+        const promptBytes = Buffer.byteLength(JSON.stringify(stripMedia(req.messages)) + (req.tools ? JSON.stringify(req.tools) : ""), "utf8");
+        const tokens = counted ? usage! : { promptTokens: Math.ceil(promptBytes / 3) + mediaCount(req.messages) * MEDIA_TOKEN_ESTIMATE, outputTokens: Math.ceil(outChars / 3) };
         this.guard.record(providerCostUsd(spec, tokens));
       }
     }

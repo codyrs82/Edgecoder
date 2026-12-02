@@ -28,6 +28,12 @@ USD per million tokens, serverless standard tier.
 | --- | --- | --- | --- | --- | --- | --- |
 | `glm-5.3` | `accounts/fireworks/models/glm-5p3` | 1.40 | 0.26 | 4.40 | 1,000,000 (Fireworks: 1040k) | Z.ai (Zhipu AI), CN |
 | `deepseek-v4.1-flash` | `accounts/fireworks/models/deepseek-v4p1-flash` | 0.30 | 0.006 | 1.20 | 1,000,000 (Fireworks: 1040k) | DeepSeek, CN |
+| `glm-5.3-flash` (image describer, hidden) | `accounts/fireworks/models/glm-5p3-flash` | 0.15 | 0.03 | 0.50 | 1,000,000 (Fireworks: 1040k) | Z.ai (Zhipu AI), CN |
+
+`glm-5.3-flash` was read off [its model page](https://fireworks.ai/models/fireworks/glm-5p3-flash)
+and [docs.fireworks.ai/serverless/pricing](https://docs.fireworks.ai/serverless/pricing) on
+2026-12-02 (serverless, natively multimodal, 320B MoE). It is only the image describer (see
+[Images](#images-describe-then-code)).
 
 DeepSeek V4.1 Flash is the default cloud model (owner decision, 2026-11-23). Each catalog entry
 has a `rank` (lower is listed first), an optional `hint` and an `autoEligible` flag:
@@ -290,6 +296,37 @@ fly deploy --config deploy/fly/fly.cloud-host.toml
 # The new volume is root-owned; the agent runs as uid 1000 (as for the seeds' /data/ollama):
 fly ssh console --app edgecoder-cloud-host -C "chown -R 1000:1000 /data" && fly machine restart --app edgecoder-cloud-host
 ```
+
+## Images (describe-then-code)
+
+No coding model on the network sees images. When a message with images (desktop chat and Code
+view, Code sessions from the web or iPhone, bits) goes to a model that can't see them, the
+desktop provider first has the hidden vision model `glm-5.3-flash` describe each image
+(`src/apps/ide/describe-images.ts`): all visible text verbatim (errors, code, UI labels), the
+layout and what is highlighted. The coding model gets the description in place of "you can't see
+it", e.g. `[Image shot.png, described by glm-5.3-flash because this model can't see images:] …`.
+A frontier model on your own key that sees images still gets the image itself.
+
+- **How the image travels.** One network call per image to `glm-5.3-flash` by name, with the image
+  as a `media` part on the user message (`src/inference-api/media.ts`). The coordinator takes
+  `media` only for a named cloud model with the `vision` capability, never for Auto, a reservation
+  or your own machines (`400 media_not_supported`), at most 4 images / 7,000,000 base64 characters
+  per call. Only cloud hosts serve cloud models, and the cloud host sends images only to a vision
+  model (as OpenAI `image_url` parts); every other backend strips them. An older coordinator drops
+  the field: the model then answers `NO_IMAGE_RECEIVED` and the app falls back to the note.
+- **Sizing.** An image counts as 2,500 prompt tokens in every estimate (context, reserve,
+  completion check), never its base64. The call is billed on the provider's own token counts.
+- **Cost.** Billed as a normal cloud call in cSats to the same wallet, named after the chat,
+  session or bit (Wallet Activity). Each image has a ceiling of 10 cSats, lowered to what a bit's
+  run budget has left; a description is cached by the image's sha256, so history re-sends and the
+  same screenshot twice are not billed again (a bit and a session also keep it in the message).
+- **Failures never stop the message.** No network, not enough cSats, a spent budget, the host down
+  or 60 s without an answer: the model gets today's note plus the reason.
+- **Hidden.** `hidden: true` keeps it out of `GET /inference/models` (so out of every picker) and
+  `autoEligible: false` out of Auto. `EDGECODER_VISION_MODEL` on the desktop provider names another
+  vision model (one in the catalog with `"capabilities": ["vision"]`, for example via `CLOUD_MODELS_JSON`).
+- **Not covered yet.** Images inside a .zip, PDFs, cloud bits and cloud-run Code sessions (those
+  don't take images today), and the web chat (it doesn't send images).
 
 ## Adding a model
 

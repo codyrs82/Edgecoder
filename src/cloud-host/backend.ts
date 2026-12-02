@@ -40,6 +40,7 @@ import { request } from "undici";
 import { EngineError, isContextOverflowMessage, toOpenAiMessages } from "../inference-api/openai-engine.js";
 import type { OllamaPiece } from "../inference-api/ollama.js";
 import type { ChatMessage, ToolCall, ToolSpec } from "../inference-api/types.js";
+import { MEDIA_TOKEN_ESTIMATE, mediaCount } from "../inference-api/media.js";
 
 export interface RemoteBackendConfig {
   /** Provider name for messages ("Fireworks"). */
@@ -105,6 +106,8 @@ export interface RemoteChatRequest {
   contentCap?: number;
   /** Sent as `reasoning_effort` in place of the backend's own (an integer: a hard thinking budget). */
   reasoningEffort?: string | number;
+  /** The model takes images (catalog "vision"): user messages' images are sent as image parts (media.ts). */
+  images?: boolean;
 }
 
 /** Tokens in a piece of streamed text, roughly: the pieces seen, at least one per 4 characters. */
@@ -198,7 +201,7 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
   const contentCap = req.contentCap !== undefined && req.contentCap > 0 ? Math.floor(req.contentCap) : undefined;
   const body = JSON.stringify({
     model: req.model,
-    messages: toOpenAiMessages(req.messages),
+    messages: toOpenAiMessages(req.messages, { images: req.images === true }),
     ...(req.tools?.length ? { tools: req.tools } : {}),
     stream: true,
     stream_options: { include_usage: true },
@@ -327,7 +330,7 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
   // Closed at the cap, the provider's counts never came: the tokens streamed so far, estimated.
   if (capped && usage.outputTokens === undefined) {
     const promptChars = JSON.stringify(toOpenAiMessages(req.messages)).length + (req.tools?.length ? JSON.stringify(req.tools).length : 0);
-    usage = { promptTokens: Math.ceil(promptChars / 4), outputTokens: estTokens(reasoningPieces, reasoningChars) + estTokens(contentPieces, contentChars) };
+    usage = { promptTokens: Math.ceil(promptChars / 4) + (req.images ? mediaCount(req.messages) * MEDIA_TOKEN_ESTIMATE : 0), outputTokens: estTokens(reasoningPieces, reasoningChars) + estTokens(contentPieces, contentChars) };
   }
   yield {
     doneReason: finish === "length" || capped ? "length" : "stop",

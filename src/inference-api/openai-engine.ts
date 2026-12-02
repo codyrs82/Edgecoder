@@ -201,8 +201,11 @@ export function kvTokensFromMetrics(text: string): number | undefined {
  * The internal chat format (Ollama's) as OpenAI messages: assistant tool calls get ids, and each
  * tool result answers the earliest unanswered call of the same name (else the earliest
  * unanswered call), which is how the internal format pairs them.
+ *
+ * Media parts are dropped unless `opts.images` (a cloud host calling a vision model, media.ts): then a
+ * user message's images become OpenAI `image_url` parts (data: URLs) after its text. PDFs never go.
  */
-export function toOpenAiMessages(messages: ChatMessage[]): Array<Record<string, unknown>> {
+export function toOpenAiMessages(messages: ChatMessage[], opts: { images?: boolean } = {}): Array<Record<string, unknown>> {
   const open: Array<{ id: string; name: string }> = [];
   let n = 0;
   return messages.map((m) => {
@@ -218,6 +221,10 @@ export function toOpenAiMessages(messages: ChatMessage[]): Array<Record<string, 
       const i = Math.max(0, open.findIndex((c) => c.name === m.tool_name));
       const call = open.splice(i, 1)[0];
       return { role: "tool", content: m.content, tool_call_id: call?.id ?? `call_${n++}`, ...(m.tool_name ? { name: m.tool_name } : {}) };
+    }
+    const images = opts.images && m.role === "user" ? (m.media ?? []).filter((x) => x.kind === "image") : [];
+    if (images.length) {
+      return { role: "user", content: [{ type: "text", text: m.content }, ...images.map((x) => ({ type: "image_url", image_url: { url: `data:${x.mediaType};base64,${x.data}` } }))] };
     }
     return { role: m.role, content: m.content };
   });
