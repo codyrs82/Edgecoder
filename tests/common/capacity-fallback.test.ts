@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { capacityFallbackFor, capacityFallbackNote, defaultFallbackModel, isHostGlitch, isNoCapacityError } from "../../src/common/capacity-fallback.js";
+import { BUILTIN_CLOUD_MODELS } from "../../src/cloud-host/catalog.js";
+import { noCapacityError } from "../../src/apps/ide/network-inference.js";
+
+const FB = [...BUILTIN_CLOUD_MODELS].sort((a, b) => a.rank - b.rank)[0].id;
+
+describe("capacity fallback: which failures", () => {
+  it("the default fallback is the catalog's rank-1 cloud model", () => {
+    expect(defaultFallbackModel()).toBe(FB);
+  });
+
+  it("no_capacity (raw or worded) and no machine has the model are capacity failures", () => {
+    expect(isNoCapacityError(new Error("Network request failed: no_capacity"))).toBe(true);
+    expect(isNoCapacityError("Error contacting model: Network request failed: no_capacity")).toBe(true);
+    expect(isNoCapacityError(noCapacityError({ reason: "busy" }, "eriktonon/qwen3-coder-uncensored:latest"))).toBe(true);
+    expect(isNoCapacityError(new Error("No machine on the network has qwen3-coder:30b right now."))).toBe(true);
+  });
+
+  it("money, price and class refusals are not", () => {
+    expect(isNoCapacityError(noCapacityError({ reason: "price", neededCSats: 3 }, "m"))).toBe(false);
+    expect(isNoCapacityError(noCapacityError({ reason: "none_in_class", computeClass: "gpu" }, "m"))).toBe(false);
+    expect(isNoCapacityError(new Error("Not enough cSats for this request"))).toBe(false);
+    expect(isNoCapacityError(new Error("boom"))).toBe(false);
+  });
+
+  it("a host's tool-call parse failure is a glitch (retried once), an ordinary failure is not", () => {
+    expect(isHostGlitch(new Error("The machine running qwen3-coder:30b reported: XML syntax error on line 3: unexpected EOF"))).toBe(true);
+    expect(isHostGlitch(new Error("The machine running m reported: error parsing tool call: raw='{'"))).toBe(true);
+    expect(isHostGlitch(new Error("The machine running m reported: model ran out of memory"))).toBe(false);
+  });
+});
+
+describe("capacity fallback: which models", () => {
+  it("a named network model falls back to the default cloud model", () => {
+    expect(capacityFallbackFor("network/eriktonon/qwen3-coder-uncensored:latest")).toBe(FB);
+    expect(capacityFallbackFor("network/qwen3-coder:30b@gpu")).toBe(FB);
+    expect(capacityFallbackFor("qwen3-coder:30b", { network: true })).toBe(FB);
+  });
+
+  it("never Auto, frontier, own machines, reservations, this computer, or the fallback itself", () => {
+    expect(capacityFallbackFor("auto")).toBeUndefined();
+    expect(capacityFallbackFor("frontier/anthropic/claude-opus-5-5")).toBeUndefined();
+    expect(capacityFallbackFor("frontier/anthropic/claude-opus-5-5", { network: true })).toBeUndefined();
+    expect(capacityFallbackFor("mine/qwen3-coder:30b")).toBeUndefined();
+    expect(capacityFallbackFor("reserved/r1/qwen3-coder:30b")).toBeUndefined();
+    expect(capacityFallbackFor("qwen3.5:9b")).toBeUndefined();
+    expect(capacityFallbackFor(`network/${FB}`)).toBeUndefined();
+    expect(capacityFallbackFor(`network/${FB}:latest`)).toBeUndefined();
+  });
+
+  it("says the substitution in one line", () => {
+    expect(capacityFallbackNote("qwen3-coder:30b", FB)).toBe(`qwen3-coder:30b had no capacity; used ${FB}`);
+  });
+});

@@ -45,7 +45,8 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
-import { announcesWork, backendChat, makeToolRunner, runAgentLoop, toolSchemas, type ApprovalAnswer, type ChatFn, type ToolRunnerDeps, type ToolSchema } from "./agent-loop.js";
+import { announcesWork, backendChat, makeToolRunner, runAgentLoop, toolSchemas, type AgentLoopDeps, type ApprovalAnswer, type ChatFn, type ToolRunnerDeps, type ToolSchema } from "./agent-loop.js";
+import { capacityFallbackFor, defaultFallbackModel } from "../../common/capacity-fallback.js";
 import { ATTACHMENT_BODY_LIMIT, AttachmentError, attachedLine, attachmentsSchema, describeSavedImages, imageNote, saveAttachments, savedAttachmentsText, type AttachmentInput, type SavedAttachment } from "./attachments.js";
 import { describedImageText, type ImageDescriber } from "./describe-images.js";
 import { READ_TOOLS, TENTACLE_TOOLS, TOOL_DEFINITIONS, WEB_TOOLS, type IdeStreamEvent, type ToolName } from "./tool-types.js";
@@ -63,7 +64,7 @@ import { decideToolCall, suggestToolRules, type Decision } from "./permission-po
 import { allowanceOffer, SessionAllowances, withAllowances } from "./session-allowances.js";
 import { ensureRepo as realEnsureRepo } from "./repo-connect.js";
 import { toolchainFailureHint } from "./toolchain.js";
-import { COMPUTE_POLICIES, FALLBACK_NOTE, NETWORK_CLASSES, isNetworkClass, type NetworkClass, routeLabel, routeModelId, routeSummary, type ComputePolicy, type PlanOptions, type Route } from "../../inference-api/auto-route.js";
+import { COMPUTE_POLICIES, FALLBACK_NOTE, NETWORK_CLASSES, isNetworkClass, type NetworkClass, routeFromModelId, routeLabel, routeModelId, routeSummary, type ComputePolicy, type PlanOptions, type Route } from "../../inference-api/auto-route.js";
 import type { ChatBackend } from "../../inference-api/types.js";
 import { isFrontierModelId } from "../../inference-api/frontier-models.js";
 import { servedFromWhere, type CloudHandbackArgs } from "../../common/bot-relay.js";
@@ -2260,6 +2261,11 @@ export class BotManager {
       act.activity = event.message;
       if (COMPUTE_STATUS.test(event.message) && event.message.includes(FALLBACK_NOTE)) act.run.note = FALLBACK_NOTE;
       if (event.note) act.run.note = event.note;
+      // A call that ran on the fallback model: said in the run and in the bit's messages.
+      if (event.fallback) {
+        act.run.note = event.fallback;
+        this.note(id, event.fallback);
+      }
     } else if (event.type === "tool_call") {
       act.activity = `Using ${event.tool}`;
       act.tools.set(event.id, { tool: event.tool, args: event.args });
@@ -2770,7 +2776,31 @@ export class BotManager {
 const COMPUTE_STATUS = /^(Auto|Compute): /;
 
 /** A bot's model calls, and the switch to the next model in the ranking (see AgentLoopDeps.escalate). */
-export type BotChatFn = ChatFn & { escalate?: () => boolean; summarize?: (text: string) => Promise<string | null> };
+export type BotChatFn = ChatFn & { escalate?: () => boolean; summarize?: (text: string) => Promise<string | null>; capacityFallback?: AgentLoopDeps["capacityFallback"] };
+
+/**
+ * The model a bit's calls fall back to when its chosen network model has no capacity
+ * (capacity-fallback.ts), or undefined: only a pinned network model ("model" policy, or Network
+ * only with a model and no class limit), never Auto, This computer only / free machines only, your
+ * own machines, a reservation or a frontier model, and not when the pin already is the fallback.
+ */
+export function botCapacityFallback(compute: BotCompute | undefined, fallback = defaultFallbackModel()): { from: string; model: string } | undefined {
+  if (!compute?.model || !fallback) return undefined;
+  if (compute.policy === "model") {
+    const r = routeFromModelId(compute.model);
+    if (r?.placement !== "network") return undefined;
+    const to = capacityFallbackFor(`network/${r.model}`, { fallback });
+    return to ? { from: r.model, model: to } : undefined;
+  }
+  if (compute.policy === "network_only") {
+    if (compute.computeClass) return undefined;
+    const r = routeFromModelId(compute.model);
+    if (!r || (r.placement !== "network" && r.placement !== "local")) return undefined;
+    const to = capacityFallbackFor(`network/${r.model}`, { fallback });
+    return to ? { from: r.model, model: to } : undefined;
+  }
+  return undefined;
+}
 
 /**
  * "Auto → qwen3.5:9b on this computer (tools needed; local deepseek-r1:14b has no tool support)",
@@ -2839,6 +2869,18 @@ export function botComputeChat(
     // Prompt cache affinity: one key per bot (its system prompt and tools are the same every run).
     { cacheKey: promptCacheKey("bit", ctx.bot.id), origin: bitSpendOrigin(ctx.bot) },
   );
+  // A pinned network model with no capacity: that call runs on the default cloud model, within the
+  // same budget (a "model" pin on it: planRoutes prices it against the budget left, so a call that
+  // can't fit fails as before).
+  const fb = botCapacityFallback(compute);
+  if (fb) {
+    let fallbackChat: BotChatFn | undefined;
+    chat.capacityFallback = {
+      from: fb.from,
+      model: fb.model,
+      chat: (req, onDelta) => (fallbackChat ??= botComputeChat({ ...ctx, bot: { ...ctx.bot, compute: { policy: "model", model: `network/${fb.model}` } } }, auto))(req, onDelta),
+    };
+  }
   // A pinned model has nowhere else to go.
   if (compute.policy !== "model") {
     chat.escalate = () => {
@@ -2941,6 +2983,7 @@ export function agentBotRunner(d: {
       ...(chat.escalate ? { escalate: chat.escalate } : {}),
       // Led by the owner's frontier key: compaction summaries run on the bot's own compute (the worker).
       ...(chat.summarize ? { summarize: chat.summarize } : {}),
+      ...(chat.capacityFallback ? { capacityFallback: chat.capacityFallback } : {}),
       systemPrompt: (format) => [basePrompt(format), ctx.systemAddition, webTools.length ? webSystemNote() : ""].filter(Boolean).join("\n\n"),
       messages: ctx.messages,
       // Web grounding for a bot allowed to search, on a message the owner wrote (a schedule's or

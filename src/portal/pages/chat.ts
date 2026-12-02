@@ -10,6 +10,7 @@ import { NOTICES } from "../../common/legal-notices.js";
 import { SERVED_BROWSER_LIB } from "./served.js";
 import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript } from "./quote-selection.js";
 import { CHAT_FAILURES_BROWSER_LIB } from "../../common/chat-failures.js";
+import { defaultFallbackModel } from "../../common/capacity-fallback.js";
 import { WEB_TOGGLE_CSS, WEB_TOGGLE_SCRIPT } from "./web-toggle.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
 import { COMMUNITY_ASK_CSS, COMMUNITY_ASK_JS } from "./community-ask.js";
@@ -196,6 +197,13 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
 
     // failureKind, FAILURE_LINE, BUY_CSATS_URL: the desktop app's wording (src/common/chat-failures.ts).
     ${CHAT_FAILURES_BROWSER_LIB}
+    // No capacity for the chosen network model: "Try with <the default cloud model>" for that reply (src/common/capacity-fallback.ts).
+    var CAPACITY_FALLBACK_MODEL = ${JSON.stringify(defaultFallbackModel() ?? "").replace(/</g, "\\u003c")};
+    function isNoCapacity(message) {
+      var m = String(message || "").replace(/^Error contacting model:\\s*/i, "").trim();
+      if (!m || /not enough csats|insufficient|price ceiling|budget/i.test(m)) return false;
+      return /\\bno_capacity\\b|^Every machine that runs .+ is busy|^No machine on the network has .+ right now|\\bno_agent_has_model\\b/i.test(m);
+    }
 
     /** Plain words for the server's error codes and the browser's network errors. */
     function chatErrorText(message) {
@@ -297,6 +305,19 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
         buy.href = BUY_CSATS_URL;
         buy.textContent = "Buy cSats";
         actions.appendChild(buy);
+      }
+      var fbFrom = opts.compute || selectedCompute;
+      if (opts.retryText && CAPACITY_FALLBACK_MODEL && (opts.code === "no_capacity" || isNoCapacity(message)) && fbFrom && fbFrom.target === "network" && fbFrom.model && fbFrom.model !== CAPACITY_FALLBACK_MODEL) {
+        var tryFb = document.createElement("button");
+        tryFb.type = "button";
+        tryFb.className = "primary";
+        tryFb.textContent = "Try with " + CAPACITY_FALLBACK_MODEL;
+        tryFb.addEventListener("click", function() {
+          if (isStreaming) return;
+          bubble.remove();
+          sendMessage(opts.retryText, { target: "network", model: CAPACITY_FALLBACK_MODEL, computeClass: "any", label: CAPACITY_FALLBACK_MODEL });
+        });
+        actions.appendChild(tryFb);
       }
       if (opts.retryText) {
         var retry = document.createElement("button");
@@ -516,8 +537,9 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
       }
     }
 
-    async function sendMessage(retryText) {
+    async function sendMessage(retryText, computeOverride) {
       // retryText: the page's Retry (the same message again, its bubble is already shown).
+      // computeOverride: this reply only on that compute ("Try with <fallback>"); the chat keeps its own.
       var isRetry = typeof retryText === "string";
       var input = document.getElementById("chatInput");
       var text = isRetry ? retryText : input.value.trim();
@@ -606,6 +628,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
       }, 1000);
       var failed = false;
       var gotDone = false;
+      var computeUsed = computeOverride || selectedCompute;
       // The red failure is only for no answer at all. Once answer text has arrived, the stream
       // ending (a dropped connection, a timeout, an error event after the text) finishes the reply,
       // with a grey "Reply may be cut short" only when the text stops mid-sentence.
@@ -617,6 +640,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
         }
         opts = opts || {};
         opts.retryText = text;
+        opts.compute = computeUsed;
         showChatFailure(assistantBubble, message, opts);
       }
       armIdle();
@@ -624,7 +648,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
       try {
         var chatBody = { conversationId: activeConvId, message: text };
         if (isRetry) chatBody.resend = true;
-        var computeUsed = selectedCompute;
+        computeUsed = computeOverride || selectedCompute;
         if (computeUsed) chatBody.compute = { target: computeUsed.target, model: computeUsed.model, computeClass: computeUsed.computeClass, reservationId: computeUsed.reservationId };
         else if (selectedModel) chatBody.model = selectedModel;
         // Auto (nothing picked): your own machines first (free), then the network's best fit.

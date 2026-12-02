@@ -2635,7 +2635,8 @@ export const listLocalSessionIds = () => fsCall<{ sessions: Array<{ id: string }
 export const listAllSessions = () => fsCall<{ sessions: SessionSummary[] }>("GET", "/v1/ide/sessions").then((r) => r.sessions ?? []);
 export const getSession = (id: string) => fsCall<SessionSnapshotView>("GET", `/v1/ide/sessions/${id}`);
 /** Starts a turn, or queues the message while one runs (turnId null). */
-export const sessionSend = (id: string, text: string) => sessionPost<{ turnId: string | null; queued?: SessionQueued }>(id, "messages", { text });
+/** `model`: this turn only on that network model (the failure card's "Try with <fallback>"); the session keeps its own. */
+export const sessionSend = (id: string, text: string, opts: { model?: string } = {}) => sessionPost<{ turnId: string | null; queued?: SessionQueued }>(id, "messages", { text, ...(opts.model ? { model: opts.model } : {}) });
 export const sessionUnqueue = (id: string, queuedId: string) => sessionPost<{ removed: boolean }>(id, "unqueue", { queuedId });
 /** `applied` false: the terminal answered first. */
 export const sessionApprove = (id: string, callId: string, approved: boolean, always = false, forRun = false, session = false) =>

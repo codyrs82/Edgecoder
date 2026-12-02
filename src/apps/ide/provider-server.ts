@@ -44,11 +44,12 @@ import { networkWorld } from "./network-world.js";
 import { ConnectionManager } from "./connections.js";
 import { registerRemoteBotRoutes } from "./bot-remote.js";
 import { allowanceOffer, sharedAllowances, withAllowances } from "./session-allowances.js";
-import { BotManager, agentBotRunner, bitSpendOrigin, botBranchPrefix, botComputeChat, botWorkRoot, registerBotRoutes, type ApprovalEntry } from "./bots.js";
+import { BotManager, agentBotRunner, bitSpendOrigin, botBranchPrefix, botComputeChat, botWorkRoot, registerBotRoutes, type ApprovalEntry, type BotChatFn } from "./bots.js";
 import { autoBackend, localBackend, networkBackend, networkCacheKey } from "../../inference-api/backends.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { cleanSpendOrigin, helperOrigin, type SpendOrigin } from "../../common/spend-origin.js";
-import { withSpendOrigin } from "../../inference-api/backends.js";
+import { capacityFallbackBackend, withSpendOrigin } from "../../inference-api/backends.js";
+import { capacityFallbackFor } from "../../common/capacity-fallback.js";
 import { hostname } from "node:os";
 import { routingHintsFrom } from "../../inference-api/job-descriptor.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
@@ -1325,17 +1326,22 @@ const bots = new BotManager({
     // Each step on the bot's compute policy (Auto by default), within its budget and your balance.
     // A bot only its owner can start may lead with the owner's frontier key, after the owner
     // approves (bot-frontier.ts); its compute policy is then the worker.
-    chat: (ctx) =>
-      botFrontierChat({
+    chat: (ctx) => {
+      const worker = botComputeChat(ctx, (policy, plan, onRoute) => autoHere(onRoute, `bot ${ctx.bot.name}`, policy, plan, undefined, true));
+      const lead: BotChatFn = botFrontierChat({
         bot: ctx.bot,
         trigger: ctx.trigger ?? "manual",
         access: frontier,
-        worker: botComputeChat(ctx, (policy, plan, onRoute) => autoHere(onRoute, `bot ${ctx.bot.name}`, policy, plan, undefined, true)),
+        worker,
         hooks: ctx.frontier,
         sendEvent: ctx.sendEvent,
         signal: ctx.signal,
         isCancelled: ctx.isCancelled,
-      }),
+      });
+      // The bit's own compute (never a frontier lead's) falls back to the default cloud model when its pinned model has no capacity.
+      if (worker.capacityFallback) lead.capacityFallback = worker.capacityFallback;
+      return lead;
+    },
     // Runs work in the bot's repository checkout when it has one, else in its home folder.
     execute: (bot) => {
       const executor = new ToolExecutor(botWorkRoot(bot), null, undefined, { branchPrefix: botBranchPrefix(bot.name), github: githubCreds });
@@ -2230,7 +2236,11 @@ function tentacleWorkerBackend(modelId: string): ChatBackend {
   const { model, compute } = parseModelIdForChat(id);
   if (compute.target === "local") return localBackend(process.env.OLLAMA_HOST || "http://127.0.0.1:11434", model);
   if (!networkDeps && hosted) return hostedBackend(hosted, id);
-  return runRoute({ placement: compute.target === "auto" ? "network" : (compute.target as "network"), model, cSatsPerSecond: 0, reason: "", computeClass: compute.computeClass ?? "any", reservationId: compute.reservationId }, "edgecoder tentacle");
+  const backend = runRoute({ placement: compute.target === "auto" ? "network" : (compute.target as "network"), model, cSatsPerSecond: 0, reason: "", computeClass: compute.computeClass ?? "any", reservationId: compute.reservationId }, "edgecoder tentacle");
+  // A helper on a named network model with no capacity: that call on the default cloud model, once,
+  // under the same per-call ceiling (the request's hints); the usage line says so.
+  const to = compute.target === "network" ? capacityFallbackFor(id) : undefined;
+  return to ? capacityFallbackBackend(backend, { from: model, to, fallback: () => runRoute({ placement: "network", model: to, cSatsPerSecond: 0, reason: "", computeClass: "any" }, "edgecoder tentacle") }) : backend;
 }
 
 /**

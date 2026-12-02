@@ -381,7 +381,26 @@
     if (choice === "switch" && suggest) computeChoice.set(suggest.id);
   }
 
-  export async function sendMessage(typed: string, attachments: AttachmentPayload[] = []) {
+  /** The compute this turn runs on: the chat's choice, or the failure card's "Try with <fallback>" for one turn. */
+  let turnChoice: string | undefined;
+  const sendChoice = () => turnChoice ?? get(computeChoice);
+
+  /**
+   * No capacity for the chat's network model: send the last message again on the default cloud
+   * model, this turn only (the chat keeps its own choice). The reply's footer says what ran.
+   */
+  function tryFallbackAndResend(choice: string) {
+    if (isStreaming) return;
+    const msgs = conversation.messages;
+    const lastUser = msgs.findLastIndex((m) => m.role === "user");
+    if (lastUser < 0) return;
+    const text = msgs[lastUser].content;
+    conversation.messages = msgs.slice(0, lastUser);
+    conversation = conversation;
+    void sendMessage(text, [], choice);
+  }
+
+  export async function sendMessage(typed: string, attachments: AttachmentPayload[] = [], choice?: string) {
     // The conversation keeps the typed text and the attached names; the files go with this request only.
     const text = [typed, attachmentLabel(attachments)].filter(Boolean).join("\n\n");
     // Without the agent (portal / plain chat) text files go inline and images/PDFs as a note.
@@ -404,6 +423,7 @@
     follower.replyStarted();
 
     isStreaming = true;
+    turnChoice = choice;
     streamingContent = "";
     streamProgress = undefined;
     meshWarning = null;
@@ -471,7 +491,7 @@
             projectRoot,
             onEvent,
             abortController.signal,
-            get(computeChoice),
+            sendChoice(),
             await agentGitHubToken().catch(() => null),
             sentMode,
             "chat",
@@ -484,7 +504,7 @@
         } else {
           if (inlineText !== text) apiMessages[apiMessages.length - 1] = { role: "user", content: inlineText };
           try {
-            await streamIdeWebChat(apiMessages, onEvent, abortController.signal, get(computeChoice), { chatId: conversation.id, ...chatSpend(conversation.title) });
+            await streamIdeWebChat(apiMessages, onEvent, abortController.signal, sendChoice(), { chatId: conversation.id, ...chatSpend(conversation.title) });
           } catch (err) {
             // Web wasn't offered for this reply after all (no cSats since the last check): answer without it.
             if (!(err instanceof WebOffError)) throw err;
@@ -576,6 +596,7 @@
       streamingWeb = undefined;
       streamingActivity = undefined;
       isStreaming = false;
+      turnChoice = undefined;
       streamProgress = undefined;
       streamingToolEvents = [];
       abortController = null;
@@ -597,7 +618,7 @@
       (progress) => {
         streamProgress = progress;
       },
-      get(computeChoice),
+      sendChoice(),
     );
   }
 
@@ -734,7 +755,7 @@
   {:else}
     <div class="messages">
       {#each conversation.messages as msg, i (msg.id)}
-        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={msg.inProgress ? undefined : handleToolApproval} workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined} />
+        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={msg.inProgress ? undefined : handleToolApproval} model={$computeChoice} onTryFallback={msg === conversation.messages.at(-1) && !isStreaming && !usePortalChat ? tryFallbackAndResend : undefined} workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined} />
         {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
       {/each}
       {#if interrupted}

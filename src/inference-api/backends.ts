@@ -15,6 +15,7 @@ import type { RoutingHints } from "./job-descriptor.js";
 import { runFailureClass } from "../common/run-failures.js";
 import { promptCacheKey } from "../common/prompt-cache-key.js";
 import type { SpendOrigin } from "../common/spend-origin.js";
+import { capacityFallbackNote, isNoCapacityError } from "../common/capacity-fallback.js";
 import { BLUETOOTH_FAILOVER_WHY, bluetoothBackend, bluetoothCandidates, type BluetoothLink } from "./bluetooth-failover.js";
 
 /** Said on a call Network only ran on this computer because the network couldn't be reached. */
@@ -119,6 +120,36 @@ export function networkBackend(deps: NetworkDeps, target: { model: string; compu
       if (err instanceof NetworkInferenceError) throw new ChatBackendError(err.message, err.status, err.retryAfterSec, err.info);
       throw new ChatBackendError((err as Error).message, 502);
     }
+  };
+}
+
+/**
+ * Unattended calls (helpers): a call that can't be placed on the chosen network model (no_capacity,
+ * no machine has it; capacity-fallback.ts) runs once on the fallback model instead, with the same
+ * request (so the same price ceiling). Only a refusal before anything arrived is taken over; when
+ * the fallback fails too, the first error stands. `onFallback` says so (the activity line).
+ */
+export function capacityFallbackBackend(primary: ChatBackend, o: { from: string; to: string; fallback: () => ChatBackend; onFallback?: (note: string) => void }): ChatBackend {
+  return async function* (req, signal) {
+    const it = primary(req, signal);
+    let first: IteratorResult<ChatPiece>;
+    try {
+      first = await it.next();
+    } catch (err) {
+      if (signal?.aborted || !isNoCapacityError(err)) throw err;
+      const note = capacityFallbackNote(o.from, o.to);
+      o.onFallback?.(note);
+      const fb = o.fallback()(req, signal);
+      let f: IteratorResult<ChatPiece>;
+      try {
+        f = await fb.next();
+      } catch {
+        throw err;
+      }
+      for (let n = f; !n.done; n = await fb.next()) yield "done" in n.value ? { ...n.value, where: n.value.where ? `${n.value.where} (${note})` : note } : n.value;
+      return;
+    }
+    for (let n = first; !n.done; n = await it.next()) yield n.value;
   };
 }
 
