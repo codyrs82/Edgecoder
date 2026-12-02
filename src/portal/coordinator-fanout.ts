@@ -12,6 +12,7 @@
  */
 import { coordinatorRequest } from "./coordinator-request.js";
 import { drainRetryWaitMs } from "../apps/ide/network-inference.js";
+import { isCuratedModel } from "../common/model-curation.js";
 
 /** At most this many coordinators are asked per lookup. */
 export const MAX_COORDINATORS_ASKED = 8;
@@ -107,7 +108,9 @@ const add = (a: unknown, b: unknown) => (num(a) === undefined && num(b) === unde
  * coordinator at a time, so per-model counts (agents, idle, free slots, per class) add up; classes
  * are the union; the context window is the smallest any machine serves (what a caller can count
  * on); other fields come from the first coordinator that listed the model. The per-class `classes`
- * map keeps the first coordinator's prices and adds up its machine counts.
+ * map keeps the first coordinator's prices and adds up its machine counts. `curated` is set on every
+ * row (src/common/model-curation.ts): true when any coordinator said so (its cloud catalog) or the
+ * name is an official one; an older coordinator that sends none is judged by the name alone.
  */
 export function mergeInferenceModels(answers: Array<{ models?: unknown; classes?: unknown }>): { models: ModelRow[]; classes: Record<string, Record<string, unknown>> } {
   const byModel = new Map<string, ModelRow>();
@@ -125,6 +128,7 @@ export function mergeInferenceModels(answers: Array<{ models?: unknown; classes?
         const v = add(prev[k], m[k]);
         if (v !== undefined) prev[k] = v;
       }
+      if (m.curated === true) prev.curated = true;
       if (Array.isArray(m.classes)) prev.classes = [...new Set([...((prev.classes as unknown[]) ?? []), ...m.classes])];
       if (m.agentsByClass && typeof m.agentsByClass === "object") {
         const merged = { ...((prev.agentsByClass as Record<string, number>) ?? {}) };
@@ -145,6 +149,7 @@ export function mergeInferenceModels(answers: Array<{ models?: unknown; classes?
       }
     }
   }
+  for (const row of byModel.values()) row.curated = row.curated === true || typeof row.cloudRank === "number" || isCuratedModel(row.model);
   return { models: [...byModel.values()], classes };
 }
 

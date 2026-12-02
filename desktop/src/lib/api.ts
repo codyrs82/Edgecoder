@@ -643,6 +643,9 @@ async function portalSyncCall<T>(method: string, path: string, body?: unknown): 
   }
   return (await res.json()) as T;
 }
+/** "Allow community models": one setting on the account (portal routes/community-models.ts), the same on web, every Mac and iPhone. */
+export const getCommunityModelsSetting = () => portalSyncCall<{ allowCommunityModels: boolean; updatedAtMs: number | null }>("GET", "/me/community-models");
+export const putCommunityModelsSetting = (allow: boolean) => portalSyncCall<{ allowCommunityModels: boolean; updatedAtMs: number | null }>("PUT", "/me/community-models", { allowCommunityModels: allow });
 const syncPath = (id: string) => `/portal/api/conversations/${encodeURIComponent(id)}`;
 export const portalSyncPush = (id: string, body: unknown) =>
   portalSyncCall<{ applied: string[]; skipped: string[]; updatedAtMs: number }>("PUT", `${syncPath(id)}/sync`, body);
@@ -2184,7 +2187,8 @@ export interface ComputeOverview {
   /** restricted: a security research tier model, listed only to entitled accounts; never a network call. */
   /** agentsByClass: machines per class with the model (newer coordinators). */
   // cloudRank / cloudHint: a cloud model (hosted API), its order among cloud models and its hint ("recommended", "premium").
-  models?: Array<{ model: string; agents: number; agentsByClass?: Record<string, number>; classes: string[]; cSatsPerMTokens?: { input: number; output: number; cachedInput?: number }; restricted?: string; cloudRank?: number; cloudHint?: string }>;
+  /** curated: EdgeCoder's pick; false: a community model a host added (model-curation.ts; absent from older coordinators). */
+  models?: Array<{ model: string; agents: number; agentsByClass?: Record<string, number>; classes: string[]; cSatsPerMTokens?: { input: number; output: number; cachedInput?: number }; restricted?: string; cloudRank?: number; cloudHint?: string; curated?: boolean }>;
   /** How this computer's agent chose its coordinator: from the signed registry by latency, or the fallback URL. */
   steering?: CoordinatorSteering | null;
   /** The network refused this computer's agent (its safety check blacklisted it), with the reason. */

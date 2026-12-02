@@ -69,6 +69,7 @@ import {
 import { registerRestrictedRoutes } from "./restricted.js";
 import { servedBy } from "../served-by-route.js";
 import { spendOriginSchema } from "../../../common/spend-origin.js";
+import { communityModelGate, isCuratedNetworkModel } from "../community-models.js";
 import { isFrontierModelId } from "../../../inference-api/frontier-models.js";
 import { taskIdInUse, pricingInFlight, settleTaskIfDone, refundTaskSubmit, LATE_RESULT_GRACE_MS, reclaimLateInferenceResult } from "../results.js";
 import { registerInferenceCancelRoute, requesterCancelled } from "../inference-cancel.js";
@@ -1422,7 +1423,7 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
           const ctx = cloud ? Math.min(e.ctx ?? cloud.contextWindow, cloud.contextWindow) : e.ctx;
           // serviceMs: typical time a call of this model holds a slot here (C9; the portal's queue estimate).
           const serviceMs = serviceTimes.typicalMs(model, "any", now);
-          return { model, agents: e.agents, agentsByClass: e.byClass, idleAgents: e.idle, freeSlots: e.free, waiting: queue.waitingInference(model), ...(serviceMs !== null ? { serviceMs } : {}), classes: [...e.classes], paramsB: paramsB(model), cSatsPerMTokens: cSatsPerMTokens(paramsB(model), mutable.latestRateEpoch?.btcUsd ?? FALLBACK_BTC_USD, modelTokenPrice(model)), ...(ctx ? { contextWindow: ctx } : {}), ...(cloud ? { origin: cloud.origin, hostedBy: cloud.provider, cloudRank: cloud.rank, ...(cloud.hint ? { cloudHint: cloud.hint } : {}) } : {}), ...(restricted ? { restricted } : {}), ...(agentRtt !== null ? { agentRttMs: agentRtt } : {}), ...(e.freeRegions.size ? { freeRegions: [...e.freeRegions] } : {}), ...(e.freeHosts.length ? { freeHosts: e.freeHosts } : {}) };
+          return { model, agents: e.agents, agentsByClass: e.byClass, idleAgents: e.idle, freeSlots: e.free, waiting: queue.waitingInference(model), ...(serviceMs !== null ? { serviceMs } : {}), classes: [...e.classes], paramsB: paramsB(model), cSatsPerMTokens: cSatsPerMTokens(paramsB(model), mutable.latestRateEpoch?.btcUsd ?? FALLBACK_BTC_USD, modelTokenPrice(model)), curated: isCuratedNetworkModel(model), ...(ctx ? { contextWindow: ctx } : {}), ...(cloud ? { origin: cloud.origin, hostedBy: cloud.provider, cloudRank: cloud.rank, ...(cloud.hint ? { cloudHint: cloud.hint } : {}) } : {}), ...(restricted ? { restricted } : {}), ...(agentRtt !== null ? { agentRttMs: agentRtt } : {}), ...(e.freeRegions.size ? { freeRegions: [...e.freeRegions] } : {}), ...(e.freeHosts.length ? { freeHosts: e.freeHosts } : {}) };
         })
         .sort((a, b) => b.agents - a.agents || a.model.localeCompare(b.model)), (r) => r.model, (r) => r.cloudRank),
       classes,
@@ -1540,6 +1541,12 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       body.model = chosen.model;
       body.computeClass = (ACCEPTED_COMPUTE_CLASS_IDS as readonly string[]).includes(chosen.computeClass) ? (chosen.computeClass as typeof body.computeClass) : "any";
       routed = { job, result, summary, judgedOutput, ...(onlyClass ? { onlyClass } : {}) };
+    }
+    // Community models (a host added it, EdgeCoder hasn't reviewed it): only for accounts that allow
+    // them, except on your own machines (community-models.ts). Auto never picks one, so this is a named call.
+    if (!routed) {
+      const community = await communityModelGate(accountId, body.model, { target: body.target });
+      if (!community.ok) return reply.code(community.status).send(community.body);
     }
     // Security research tier: a restricted model needs an entitlement and your own or leased machines.
     const gate = await restrictedSubmitGate(accountId, body.model, { target: body.target, reservationId: body.reservationId });

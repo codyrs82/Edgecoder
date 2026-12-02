@@ -33,6 +33,7 @@ import { agentUnavailable, circuitBlocks, loadedModelsOf, memoryAdmits, modelLoa
 import { effectiveHardware, hardwareVerifier } from "./economy.js";
 import { mutable } from "./mutable-state.js";
 import { restrictedCatalog } from "./restricted.js";
+import { withoutCommunityModels } from "./community-models.js";
 import { agentHeldBack } from "./start-eta.js";
 import { powerRefuses } from "./power-limits.js";
 
@@ -391,8 +392,10 @@ export async function resolveAuto(
   const local = localAgentViews(nowMs, rttSource, opts.clientRegion).filter((a) => !excluded.has(a.agentId));
   const owners = opts.requesterAccountId ? await ownerSource(local.map((a) => a.agentId), nowMs).catch(() => new Map<string, string | null>()) : new Map<string, string | null>();
   // Security research tier: a restricted model is never chosen by auto, for anyone (restricted.ts).
+  // Nor a community model (a host added it, EdgeCoder hasn't reviewed it): Auto never picks one,
+  // whatever the account's setting; an account that allows them names one (community-models.ts).
   // Never the requester's own machines (self-dealing).
-  const agents = withoutRequesterAgents(withoutRestrictedModels([...local, ...peerAgentViews(views, nowMs, opts.clientRegion).filter((a) => !excluded.has(a.agentId))]), opts.requesterAccountId, owners);
+  const agents = withoutRequesterAgents(withoutCommunityModels(withoutRestrictedModels([...local, ...peerAgentViews(views, nowMs, opts.clientRegion).filter((a) => !excluded.has(a.agentId))])), opts.requesterAccountId, owners);
   const view: NetworkView = {
     // A class the client named limits the choice to it ("gpu" is the GPU family: gpu and gpu.dc).
     agents: opts.computeClass ? agents.filter((a) => classFamily(opts.computeClass!).includes(a.computeClass)) : agents,

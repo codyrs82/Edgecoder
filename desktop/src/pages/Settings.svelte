@@ -17,6 +17,7 @@
   import HelpersSettings from "../components/HelpersSettings.svelte";
   import CompactSettings from "../components/CompactSettings.svelte";
   import CostAskSettings from "../components/CostAskSettings.svelte";
+  import CommunityModelsSettings from "../components/CommunityModelsSettings.svelte";
   import { setWebAutoDefault, webAutoDefault } from "../lib/web-tool";
   import ChatE2ESettings from "../components/ChatE2ESettings.svelte";
   import CloudFailoverSettings from "../components/CloudFailoverSettings.svelte";
@@ -487,6 +488,8 @@
   <CompactSettings />
 
   <CostAskSettings />
+
+  <CommunityModelsSettings />
 
   <section class="sp-group" aria-labelledby="gen-web">
     <h2 class="sp-group-title" id="gen-web">Web</h2>

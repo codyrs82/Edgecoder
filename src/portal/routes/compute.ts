@@ -24,6 +24,7 @@ import {
 import type { PortalStore } from "../store.js";
 import { ownMachineModels } from "./machines.js";
 import { cloudLabel, orderCloudModels } from "../../cloud-host/catalog.js";
+import { isCuratedModel } from "../../common/model-curation.js";
 import { moduleLogger } from "../../common/logger.js";
 import { networkModelsFromEvery } from "../coordinator-fanout.js";
 
@@ -116,12 +117,14 @@ const fmtRate = (n: number) => (n >= 1 ? n.toFixed(2) : n >= 0.01 ? n.toFixed(3)
 
 /** restricted: a security research tier model (listed only to entitled accounts); never offered as a network call. */
 /** cloudRank / cloudHint: a cloud model (src/cloud-host/catalog.ts), its order among cloud models and its hint. */
-export interface NetworkModelEntry { model: string; agents: number; classes: string[]; restricted?: string; cloudRank?: number; cloudHint?: string }
+/** curated: EdgeCoder's pick (src/common/model-curation.ts); false: a community model a host added. */
+export interface NetworkModelEntry { model: string; agents: number; classes: string[]; restricted?: string; cloudRank?: number; cloudHint?: string; curated?: boolean }
 const isCloudEntry = (m: NetworkModelEntry) => typeof m.cloudRank === "number" || m.classes.includes("cloud");
 export interface ReservationEntry { id: string; computeClass: string; model?: string; status: string; endMs: number; cSatsPerSecond?: number; models?: string[] }
 /** A pinned compute (the picker's rows): everything but Auto. */
 export type PinnedChatCompute = Exclude<ChatCompute, { target: "auto" }>;
-export interface ComputeOption { id: string; group: "network" | "mine" | "reserved"; label: string; detail: string; compute: PinnedChatCompute }
+/** community: a model a host added that EdgeCoder hasn't reviewed (network and reserved rows; your own machines run what you installed). */
+export interface ComputeOption { id: string; group: "network" | "mine" | "reserved"; label: string; detail: string; compute: PinnedChatCompute; community?: true }
 
 /** The compute picker's options: active leases first, then the network per model (any class and each class), then your own machines. */
 export function computeOptions(
@@ -133,8 +136,10 @@ export function computeOptions(
   ownModels: string[] = [],
 ): ComputeOption[] {
   const out: ComputeOption[] = [];
+  const curated = new Map(models.map((m) => [m.model, m.curated === true || isCuratedModel(m.model)]));
+  const community = (group: ComputeOption["group"], model: string) => group !== "mine" && !(curated.get(model) ?? isCuratedModel(model));
   const add = (group: ComputeOption["group"], compute: PinnedChatCompute, detail: string) =>
-    out.push({ id: `${group}:${compute.model}:${"computeClass" in compute ? compute.computeClass ?? "any" : ""}:${"reservationId" in compute ? compute.reservationId : ""}`, group, label: computeLabel(compute), detail, compute });
+    out.push({ id: `${group}:${compute.model}:${"computeClass" in compute ? compute.computeClass ?? "any" : ""}:${"reservationId" in compute ? compute.reservationId : ""}`, group, label: computeLabel(compute), detail, compute, ...(community(group, compute.model) ? { community: true as const } : {}) });
   for (const r of reservations) {
     if (r.status !== "active" || r.endMs <= nowMs) continue;
     const ms = r.model ? [r.model] : r.models ?? [];

@@ -51,6 +51,7 @@ export default withMermaid(defineConfig({
           { text: "Executor Sandbox and Isolation", link: "/guide/executor-sandbox-isolation" },
           { text: "BLE Local Mesh", link: "/guide/ble-local-mesh" },
           { text: "Model Management", link: "/guide/model-management" },
+          { text: "Curated and Community Models", link: "/guide/community-models" },
           { text: "Changing Models from the Portal", link: "/guide/remote-model-control" }
         ]
       },

@@ -52,6 +52,18 @@ describe("auto routing", () => {
     expect(routeModelId(routes[0])).toBe("reserved/r1/qwen2.5-coder:14b");
   });
 
+  it("never picks a community model on the network or a reserved machine (a host added it; only a named choice runs one)", () => {
+    const community = "eriktonon/qwen3-coder-uncensored:30b";
+    const routes = rankRoutes(lightNoFloor, {
+      ...base,
+      leases: [{ id: "r1", computeClass: "gpu", models: [community] }],
+      networkModels: [{ model: community, classes: ["gpu"] }, { model: "qwen2.5-coder:7b", classes: ["gpu"], curated: true }],
+    });
+    expect(routes.map((r) => r.model)).toEqual(["qwen2.5-coder:7b"]);
+    // A coordinator's curated: false wins over the name.
+    expect(rankRoutes(lightNoFloor, { ...base, networkModels: [{ model: "qwen2.5-coder:7b", classes: ["gpu"], curated: false }] })).toEqual([]);
+  });
+
   it("sends a quick task to the network when nothing free fits, CPU allowed after faster classes", () => {
     const routes = rankRoutes(lightNoFloor, { ...base, localModels: ["qwen2.5-coder:0.5b"], networkModels: [{ model: "qwen2.5-coder:1.5b", classes: ["cpu", "gpu"] }] });
     expect(routes.map((r) => `${r.placement}:${r.computeClass ?? ""}`)).toEqual(["network:gpu", "network:cpu"]);

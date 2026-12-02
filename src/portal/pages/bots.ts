@@ -8,6 +8,7 @@ import { DOCS_SITE_URL } from "./urls.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { CLIENT_SAFE_MARKDOWN_JS } from "./safe-markdown.js";
 import { CLOUD_FIELDS, CLOUD_BOTS_PAGE_JS, REPO_PICKER } from "./bots-cloud.js";
+import { COMMUNITY_ASK_CSS, COMMUNITY_ASK_JS } from "./community-ask.js";
 import { BOT_FRONTIER_PAGE_JS } from "./bots-frontier.js";
 import { BOT_ASKS_PAGE_JS } from "./bots-asks.js";
 import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript } from "./quote-selection.js";
@@ -68,7 +69,7 @@ export function registerBotsPage(app: FastifyInstance): void {
 
       /* ── One bit (the desktop's BotView layout) ── */
       .bot-view { display:flex; }
-      .bot-main { flex:1; min-width:0; display:flex; flex-direction:column; padding-top:var(--topbar-h); }${QUOTE_SELECTION_CSS}      .bot-head { display:flex; gap:12px; align-items:center; width:100%; max-width:820px; margin:0 auto; padding:6px 24px 8px; }
+      .bot-main { flex:1; min-width:0; display:flex; flex-direction:column; padding-top:var(--topbar-h); }${QUOTE_SELECTION_CSS}${COMMUNITY_ASK_CSS}      .bot-head { display:flex; gap:12px; align-items:center; width:100%; max-width:820px; margin:0 auto; padding:6px 24px 8px; }
       .bot-head .who { flex:1; min-width:0; }
       .bot-head .line1 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       .bot-head h2 { font-size:16px; margin:0; }
@@ -292,6 +293,7 @@ export function registerBotsPage(app: FastifyInstance): void {
     ${CLIENT_SAFE_MARKDOWN_JS}
     var BOT_ICONS = ${JSON.stringify(icons)};
     ${CLOUD_BOTS_PAGE_JS}
+    ${COMMUNITY_ASK_JS}
     ${BOT_FRONTIER_PAGE_JS}
     ${BOT_ASKS_PAGE_JS}
     ${BOTS_PAGE_JS}

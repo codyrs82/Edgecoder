@@ -137,6 +137,7 @@ import { EMPTY_REPLY_ERROR } from "../../inference-runner.js";
 import { judgeResult } from "../../result-outcome.js";
 import { agentLoadReport, callsHeldFor, claimRule, mayTakeNow, noteAgentPull, noteClaimed, noteModelServed, preferredAgentFor, releaseRefusedHold } from "../dispatch.js";
 import { noteRestrictedOptIn, restrictedCalls, restrictedSubmitGate } from "../restricted.js";
+import { communityModelGate } from "../community-models.js";
 import type { RemoteGrant } from "../../remote-grants.js";
 
 // The pull budget grows with the slots the agent reports on /pull, as the other per-agent budgets
@@ -181,6 +182,9 @@ export function registerTaskRoutes(app: CoordinatorApp): void {
     if (body.requestedModel) {
       const gate = await restrictedSubmitGate(body.submitterAccountId, body.requestedModel, { codeTask: true });
       if (!gate.ok) return reply.code(gate.status).send(gate.body);
+      // Community models: only for accounts that allow them (community-models.ts).
+      const community = await communityModelGate(body.submitterAccountId, body.requestedModel);
+      if (!community.ok) return reply.code(community.status).send(community.body);
     }
     if (taskIdInUse(body.taskId)) return reply.code(409).send({ error: "duplicate_task", taskId: body.taskId });
     if (body.submitterAccountId !== "anonymous") {

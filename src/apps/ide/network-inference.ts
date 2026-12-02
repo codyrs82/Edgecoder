@@ -435,6 +435,8 @@ async function* streamSubmitted(
       err === "insufficient_credits" ? { code: err, ...(typeof sub.json.neededCSats === "number" ? { neededCSats: sub.json.neededCSats } : {}), ...(typeof sub.json.expectedCSats === "number" && Number.isFinite(sub.json.expectedCSats) ? { expectedCSats: sub.json.expectedCSats } : {}), ...(req.computeClass && req.computeClass !== "any" ? { computeClass: req.computeClass } : {}) } :
       err === "no_agent_in_class" || err === "no_agent_has_model" ? { code: err, ...(req.computeClass && req.computeClass !== "any" ? { computeClass: req.computeClass } : {}) } :
       undefined;
+    // A community model the account hasn't allowed (src/swarm/coordinator/community-models.ts): the coordinator's own words, still a 403.
+    if (err === "community_model_not_allowed") throw new NetworkInferenceError(String(sub.json.message ?? `${req.model} is a community model. Turn on "Allow community models" in Settings to use it.`).slice(0, 300), 403, undefined, { code: err });
     if (err === "coordinator_draining") throw new CoordinatorDrainingError(drainRetryAfterSec(), typeof sub.json.coordinatorUrl === "string" ? sub.json.coordinatorUrl : undefined);
     // Run 21: a request over a size limit (413) or malformed (400) is the caller's to fix: said as such, with the coordinator's words.
     if ((sub.status === 413 || sub.status === 400) && (err === "request_too_large" || err === "invalid_request")) throw new NetworkInferenceError(String(sub.json.message ?? msg), sub.status, undefined, { code: err });

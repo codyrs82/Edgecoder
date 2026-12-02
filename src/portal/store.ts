@@ -418,6 +418,9 @@ export class PortalStore {
     // Consent to share chat context to improve EdgeCoder (opt-in, default off; chat stays encrypted either way).
     await this.pool.query(`ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS share_chat_for_improvement BOOLEAN NOT NULL DEFAULT FALSE`);
     await this.pool.query(`ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS share_chat_updated_at_ms BIGINT`);
+    // "Allow community models" (opt-in, default off): run models a host added that EdgeCoder hasn't reviewed (site-docs/guide/community-models.md).
+    await this.pool.query(`ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS allow_community_models BOOLEAN NOT NULL DEFAULT FALSE`);
+    await this.pool.query(`ALTER TABLE portal_users ADD COLUMN IF NOT EXISTS allow_community_models_updated_at_ms BIGINT`);
     // Archived chats leave the main sidebar list but are kept (nullable; NULL = not archived).
     await this.pool.query(`ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS archived_at_ms BIGINT`);
     await this.pool.query(`CREATE INDEX IF NOT EXISTS portal_node_enrollments_token_idx ON portal_node_enrollments (registration_token_hash)`);
@@ -2532,6 +2535,26 @@ export class PortalStore {
     await this.pool.query(
       `UPDATE portal_users SET share_chat_for_improvement = $2, share_chat_updated_at_ms = $3 WHERE user_id = $1`,
       [userId, share, atMs]
+    );
+  }
+
+  /** Whether the account allows community models (src/common/model-curation.ts; default false). */
+  async getCommunityModels(userId: string): Promise<{ allowCommunityModels: boolean; updatedAtMs: number | null }> {
+    const r = await this.pool.query(
+      `SELECT allow_community_models, allow_community_models_updated_at_ms FROM portal_users WHERE user_id = $1`,
+      [userId]
+    );
+    const row = r.rows[0];
+    return {
+      allowCommunityModels: row?.allow_community_models === true,
+      updatedAtMs: row?.allow_community_models_updated_at_ms == null ? null : Number(row.allow_community_models_updated_at_ms)
+    };
+  }
+
+  async setCommunityModels(userId: string, allow: boolean, atMs = Date.now()): Promise<void> {
+    await this.pool.query(
+      `UPDATE portal_users SET allow_community_models = $2, allow_community_models_updated_at_ms = $3 WHERE user_id = $1`,
+      [userId, allow, atMs]
     );
   }
 

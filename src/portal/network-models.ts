@@ -13,6 +13,7 @@
 
 import { paramsB } from "../inference-api/auto-route.js";
 import { cloudLabel, orderCloudModels } from "../cloud-host/catalog.js";
+import { isCuratedModel } from "../common/model-curation.js";
 
 /** One /inference/models row, as far as this reads it (src/swarm/coordinator/routes/inference.ts). */
 export interface InferenceModelRow {
@@ -27,6 +28,8 @@ export interface InferenceModelRow {
   cloudRank?: number;
   cloudHint?: string;
   restricted?: string;
+  /** EdgeCoder's pick (src/common/model-curation.ts); false: a community model a host added. */
+  curated?: boolean;
 }
 
 export interface SwarmModelRow {
@@ -43,6 +46,11 @@ export interface SwarmModelRow {
   cloud?: true;
   /** "Cloud · recommended", "Cloud · premium". */
   label?: string;
+  /**
+   * EdgeCoder's pick (official family, or the cloud catalog); false: a community model a host added,
+   * which the apps tag "Community" and run only for accounts that allow community models.
+   */
+  curated: boolean;
 }
 
 const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
@@ -68,6 +76,7 @@ export function swarmModelsFromInference(rows: unknown): SwarmModelRow[] {
       ...(r.cSatsPerMTokens ? { cSatsPerMTokens: r.cSatsPerMTokens } : {}),
       ...(r.origin ? { origin: r.origin } : {}),
       ...(cloud ? { cloud: true as const, label: cloudLabel(r.cloudHint) } : {}),
+      curated: r.curated === true || cloud || isCuratedModel(r.model),
     });
   }
   return out;

@@ -20,7 +20,12 @@ struct PortalSwarmModel: Decodable, Equatable, Identifiable {
     let model: String
     let paramSize: Double
     let agentCount: Int
+    /// EdgeCoder's pick (src/common/model-curation.ts); false: a community model a host added, which
+    /// the picker tags "Community" and asks about first (CommunityModels). Absent from older portals.
+    var curated: Bool? = nil
     var id: String { model }
+    /// A model a host added that EdgeCoder hasn't reviewed (the server says so).
+    var isCommunity: Bool { curated == false }
 
     /// cSats per message the picker shows (the network's floor of 0.5).
     var cost: Double { max(0.5, paramSize) }
