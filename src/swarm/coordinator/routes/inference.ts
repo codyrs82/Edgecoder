@@ -11,7 +11,8 @@ import { DuplicateDebitError, reserveTaskCredits, rewardAccountForAgent, taskRes
 import { buyerProofFrom } from "../../../ledger-service/protocol.js";
 import { cSatsPerMTokens, cSatsToMsat, msatToCSats, ratePerSecondMsat } from "../../../economy/job-pricing.js";
 import { modelTokenPrice } from "../../../economy/cloud-pricing.js";
-import { cloudModelSpec, isCloudModel, orderCloudModels } from "../../../cloud-host/catalog.js";
+import { cloudModelSpec, isCloudModel, isCloudVisionModel, orderCloudModels } from "../../../cloud-host/catalog.js";
+import { MEDIA_TOKEN_ESTIMATE, NETWORK_MEDIA_MAX_CHARS, NETWORK_MEDIA_MAX_IMAGES, NETWORK_MEDIA_TYPES, mediaCount, stripMedia } from "../../../inference-api/media.js";
 import { catalogEntryForTag } from "../../../model/catalog.js";
 import { paramsB } from "../../../inference-api/auto-route.js";
 import { contextNeeded } from "../../../inference-api/ollama.js";
@@ -845,13 +846,45 @@ function invalidSubmitReply(reply: { code: (n: number) => { send: (b: unknown) =
   return reply.code(400).send({ error: "invalid_request", message: `Invalid request: ${first ? `${first.path.join(".") || "body"}: ${first.message}` : "malformed body"}. Nothing was charged.`, issues: error.issues.slice(0, 5).map((i) => ({ path: i.path.join("."), code: i.code })) });
 }
 
+/**
+ * Why a call's images can't go (media.ts), or null: images only on user messages, within the
+ * count and size limits, to a named cloud model with the "vision" capability, as a network call
+ * (never Auto, a reservation or your own machines). Only cloud hosts serve cloud models
+ * (cloud-hosts.ts), so no other machine ever receives an image.
+ */
+export function mediaRefusal(body: { model: string; target?: string; reservationId?: string; messages: Array<{ role: string; media?: Array<{ data: string }> }> }): string | null {
+  const n = mediaCount(body.messages);
+  if (n === 0) return null;
+  if (body.messages.some((m) => m.media?.length && m.role !== "user")) return "Images can be sent only on user messages.";
+  if (n > NETWORK_MEDIA_MAX_IMAGES) return `At most ${NETWORK_MEDIA_MAX_IMAGES} images per call.`;
+  const chars = body.messages.reduce((t, m) => t + (m.media ?? []).reduce((u, x) => u + x.data.length, 0), 0);
+  if (chars > NETWORK_MEDIA_MAX_CHARS) return "The images are too large for one call.";
+  if (!isCloudVisionModel(body.model)) return `${body.model} can't take images; only a cloud vision model can.`;
+  if (body.reservationId || body.target === "mine") return "Images go only to a cloud vision model on the network.";
+  return null;
+}
+
+/** The input sized as text: images counted at MEDIA_TOKEN_ESTIMATE each, never by their base64 (bytes, prompt tokens). */
+export function sizedInput(input: { messages: ChatMessage[]; tools?: unknown[]; maxTokens?: number; temperature?: number }): { bytes: number; promptTokens: number } {
+  const images = mediaCount(input.messages);
+  const text = images ? JSON.stringify({ ...input, messages: stripMedia(input.messages) }) : JSON.stringify(input);
+  return { bytes: Buffer.byteLength(text, "utf8") + images * MEDIA_TOKEN_ESTIMATE * 3, promptTokens: promptTokenEstimate(text) + images * MEDIA_TOKEN_ESTIMATE };
+}
+
 const inferenceSubmitSchema = z.object({
   taskId: z.string().min(1).max(200),
   submitterAccountId: z.string().min(1).max(200),
   model: z.string().min(1).max(200),
   // Ollama chat format: tool calls on assistant turns, tool results as role "tool".
   messages: z
-    .array(z.object({ role: z.enum(["system", "user", "assistant", "tool"]), content: z.string().max(SUBMIT_LIMITS.messageChars), tool_calls: z.array(z.unknown()).max(SUBMIT_LIMITS.toolCallsPerMessage).optional(), tool_name: z.string().max(200).optional() }))
+    .array(z.object({
+      role: z.enum(["system", "user", "assistant", "tool"]),
+      content: z.string().max(SUBMIT_LIMITS.messageChars),
+      tool_calls: z.array(z.unknown()).max(SUBMIT_LIMITS.toolCallsPerMessage).optional(),
+      tool_name: z.string().max(200).optional(),
+      // Images, for a cloud vision model only (media.ts; checked after parsing, mediaRefusal).
+      media: z.array(z.object({ kind: z.literal("image"), mediaType: z.enum(NETWORK_MEDIA_TYPES), data: z.string().min(1).max(NETWORK_MEDIA_MAX_CHARS).regex(/^[A-Za-z0-9+/]*={0,2}$/, "not base64") })).max(NETWORK_MEDIA_MAX_IMAGES).optional(),
+    }))
     .min(1)
     .max(SUBMIT_LIMITS.messages),
   tools: z.array(z.unknown()).max(SUBMIT_LIMITS.tools).optional(),
@@ -1192,7 +1225,7 @@ export function insufficientCreditsBody(reserveMsat: number, expectedMsat: numbe
  * expected reply (expected-output.ts), judged as it is (capped by max_tokens).
  */
 export function completionWork(messages: ChatMessage[], tools: unknown[] | undefined, maxTokens: number | undefined, expectedOutput?: number): { promptTokens: number; outputTokens: number } {
-  const promptTokens = promptTokenEstimate(JSON.stringify({ messages, tools: tools ?? [] }));
+  const promptTokens = promptTokenEstimate(JSON.stringify({ messages: stripMedia(messages), tools: tools ?? [] })) + mediaCount(messages) * MEDIA_TOKEN_ESTIMATE;
   if (expectedOutput !== undefined && Number.isFinite(expectedOutput) && expectedOutput > 0) {
     return { promptTokens, outputTokens: Math.max(1, Math.ceil(maxTokens !== undefined ? Math.min(expectedOutput, maxTokens) : expectedOutput)) };
   }
@@ -1371,7 +1404,8 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     return {
       // Model calls are priced per token: cSats per million tokens in and out, by model size.
       // Cloud models in catalog rank order among themselves (cloudRank: the default cloud model first).
-      models: orderCloudModels([...byModel.entries()]
+      // A hidden cloud model (the image describer, catalog.ts) is called by name only: never listed.
+      models: orderCloudModels([...byModel.entries()].filter(([model]) => cloudModelSpec(model)?.hidden !== true)
         // idleAgents / freeSlots / waiting: how busy this coordinator is for the model, so the portal can
         // send new calls where a slot is free (inference runs where it was submitted; it is never relayed).
         // freeSlots counts parallel model slots, so two half-busy coordinators still compare by room left.
@@ -1406,6 +1440,8 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     const parsed = inferenceSubmitSchema.safeParse(req.body);
     if (!parsed.success) return invalidSubmitReply(reply as any, parsed.error, req.body);
     const body = parsed.data;
+    const mediaWhy = mediaRefusal(body);
+    if (mediaWhy) return reply.code(400).send({ error: "media_not_supported", message: `${mediaWhy} Nothing was charged.` });
     // Frontier models run on their owner's own API key in their own IDE provider, never on the network.
     if (isFrontierModelId(body.model)) return reply.code(400).send({ error: "frontier_model_not_routable", message: "frontier/<provider>/<model> runs only on your own key on your own computer; the network never serves it." });
     const submitter = await resolveSubmitterAccount(req as any, body.submitterAccountId, "/inference/submit");
@@ -1641,10 +1677,12 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     const maxCSats = cleanHints(body.routing).maxCSats ?? routed?.job.maxCSats;
     // The prompt is held at its digit-aware estimate × 1.25 or bytes / 2, whichever is more (a local
     // model; a cloud model at bytes / 3): a cost past the hold is settled from the balance at settle.
-    const sized = billed ? inferenceCallReserve({ model: body.model, taskClass, timeoutMs: body.timeoutMs, inputBytes: Buffer.byteLength(input, "utf8"), maxTokens, promptTokens: promptTokenEstimate(input), ...(maxCSats !== undefined ? { maxCSats } : {}) }) : undefined;
+    // Images are sized at their token estimate, not their base64 (media.ts).
+    const inputSize = sizedInput({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens, temperature: body.temperature });
+    const sized = billed ? inferenceCallReserve({ model: body.model, taskClass, timeoutMs: body.timeoutMs, inputBytes: inputSize.bytes, maxTokens, promptTokens: inputSize.promptTokens, ...(maxCSats !== undefined ? { maxCSats } : {}) }) : undefined;
     // Run 11: an Auto call may overflow to a cloud host here if nothing else can start it (auto-replace.ts):
     // its reserve covers that worst case too (the unused part is refunded at settle, as always).
-    const overflowMsat = routed && billed && taskClass !== "cloud" ? cloudOverflowReserveMsat({ inputBytes: Buffer.byteLength(input, "utf8"), maxTokens, timeoutMs: body.timeoutMs, ...(maxCSats !== undefined ? { maxCSats } : {}), ...(routed.onlyClass ? { onlyClass: routed.onlyClass } : {}), job: routed.job }) : 0;
+    const overflowMsat = routed && billed && taskClass !== "cloud" ? cloudOverflowReserveMsat({ inputBytes: inputSize.bytes, maxTokens, timeoutMs: body.timeoutMs, ...(maxCSats !== undefined ? { maxCSats } : {}), ...(routed.onlyClass ? { onlyClass: routed.onlyClass } : {}), job: routed.job }) : 0;
     const reserve = Math.max(sized?.reserveMsat ?? 0, overflowMsat);
     // Optional "pay from your own wallet" (PAYMENTS_NWC): no debit; the reserve bounds the call's
     // cost against the buyer's exposure cap (unsettled tallies), and the cost goes on the tally.

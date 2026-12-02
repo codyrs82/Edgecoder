@@ -68,6 +68,12 @@ export interface CloudModelSpec {
    * Fireworks documents it for DeepSeek V4.1; GLM ignores integers. Unset: no cap sent.
    */
   thinkingBudget?: boolean;
+  /**
+   * Not a model to pick: left out of the coordinator's model list (/inference/models), so no app
+   * offers it, and out of Auto (keep autoEligible false). The image describer is one
+   * (src/apps/ide/describe-images.ts): it is called by name only.
+   */
+  hidden?: boolean;
 }
 
 /** Built-in cloud models. Prices and ids read from fireworks.ai/pricing and the model pages on 2026-11-23. */
@@ -107,7 +113,33 @@ export const BUILTIN_CLOUD_MODELS: readonly CloudModelSpec[] = [
     // without one it thought past 10k tokens on a standard refactor and ended reasoning_only).
     thinkingBudget: true,
   },
+  {
+    // The image describer (describe-then-code, docs/cloud-host.md "Images"): reads an image pasted
+    // into a chat, Code session or bit for a model that can't see images. Fireworks serverless,
+    // natively multimodal, read off fireworks.ai/models/fireworks/glm-5p3-flash and
+    // docs.fireworks.ai/serverless/pricing on 2026-12-02. Hidden: never offered as a coding pick.
+    id: "glm-5.3-flash",
+    provider: "fireworks",
+    providerModel: "accounts/fireworks/models/glm-5p3-flash",
+    usdPerM: { input: 0.15, cachedInput: 0.03, output: 0.5 },
+    priceAsOf: "2026-12-02",
+    contextWindow: 1_000_000,
+    paramsB: 320,
+    origin: { vendor: "Z.ai (Zhipu AI)", country: "CN" },
+    capabilities: ["tools", "vision"],
+    rank: 50,
+    autoEligible: false,
+    hidden: true,
+  },
 ];
+
+/** The cloud model that describes images for models that can't see them (describe-images.ts). */
+export const DEFAULT_VISION_MODEL = "glm-5.3-flash";
+
+/** A catalog cloud model that takes images (the "vision" capability): the only kind a network call may send images to (media.ts). */
+export function isCloudVisionModel(model: string | undefined | null): boolean {
+  return cloudModelSpec(model)?.capabilities.includes("vision") === true;
+}
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const PROVIDERS: readonly CloudProviderId[] = ["fireworks"];
@@ -152,10 +184,12 @@ export function parseCloudModelSpec(raw: unknown): CloudModelSpec {
   if (r.hint !== undefined && r.hint !== "recommended" && r.hint !== "premium") bad(`${id}: hint must be "recommended" or "premium"`);
   if (r.autoEligible !== undefined && typeof r.autoEligible !== "boolean") bad(`${id}: autoEligible must be true or false`);
   if (r.thinkingBudget !== undefined && typeof r.thinkingBudget !== "boolean") bad(`${id}: thinkingBudget must be true or false`);
+  if (r.hidden !== undefined && typeof r.hidden !== "boolean") bad(`${id}: hidden must be true or false`);
   return {
     id, provider, providerModel: r.providerModel.trim(), usdPerM: { input, cachedInput, output }, priceAsOf: asOf, contextWindow: ctx, paramsB, origin: { vendor, country }, capabilities: caps,
     rank, ...(r.hint ? { hint: r.hint as "recommended" | "premium" } : {}), autoEligible: r.autoEligible !== false,
     ...(r.thinkingBudget === true ? { thinkingBudget: true } : {}),
+    ...(r.hidden === true ? { hidden: true } : {}),
   };
 }
 

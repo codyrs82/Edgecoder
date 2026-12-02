@@ -15,9 +15,11 @@
  *
  * - A bot saves them into its folder (`.edgecoder/attachments/`, ignored by git) so it can read
  *   or use them with its tools, and the model gets text files inline plus the saved path of each.
- *   No bot model sees images or PDFs (not even one led by its owner's frontier key): it gets the name and path.
+ *   No bot model sees images or PDFs (not even one led by its owner's frontier key): it gets the name and path,
+ *   and an image's description (describe-images.ts) when one could be written.
  * - The chat (/v1/ide/chat) passes images and PDFs as message parts only to a frontier model that
- *   takes them (frontier.ts); every other backend gets a note instead (see `withoutMedia`).
+ *   takes them (frontier.ts); every other backend gets each image's description instead
+ *   (withDescribedAttachments, describe-images.ts), or a note when it couldn't be described (see `withoutMedia`).
  */
 
 import { randomUUID } from "node:crypto";
@@ -28,6 +30,7 @@ import { ZipError, ZIP_LIMITS, extractZip, formatSize, openZip, type OpenedZip, 
 import { isLegacyOffice, officeKind, officeText } from "../../common/office-text.js";
 import { realPathEscape } from "./tool-executor.js";
 import type { ChatMedia, ChatMessage } from "../../inference-api/types.js";
+import { DESCRIBE_IMAGE_MAX_BYTES, describedImageText, describeImages, type DescribeOptions, type DescribeOutcome } from "./describe-images.js";
 
 export const MAX_ATTACHMENTS = 5;
 export const TEXT_MAX_BYTES = 200 * 1024;
@@ -86,6 +89,8 @@ export interface SavedAttachment {
   textPath?: string;
   /** document: why there's no text (an old binary format, or it couldn't be read). */
   note?: string;
+  /** image: what a vision model wrote about it (describe-images.ts), kept so it is never billed twice. */
+  description?: { text: string; model: string };
 }
 
 /** An attachment that can't be taken as sent; the message is for the person who attached it. */
@@ -259,10 +264,61 @@ export function savedAttachmentsText(root: string, list: SavedAttachment[], inli
         if (a.textPath) return `[Attached document ${a.name}: saved at ${a.path}; its text is at ${a.textPath}, read it with read_file.]`;
         return `[Attached document ${a.name}: saved at ${a.path}. ${a.note ? `It is ${a.note}.` : "Its text couldn't be read."}]`;
       }
-      const what = a.kind === "image" ? "image" : "PDF";
-      return `[Attached ${what} ${a.name}: saved at ${a.path}. You can't see ${what === "image" ? "images" : "PDFs"}; say so if the request depends on its contents.]`;
+      if (a.kind === "image" && a.description) return describedImageText({ ok: true, name: a.name, text: a.description.text, model: a.description.model, cSats: 0, cached: true }, a.path);
+      return a.kind === "image" ? imageNote(a.name, a.path) : `[Attached PDF ${a.name}: saved at ${a.path}. You can't see PDFs; say so if the request depends on its contents.]`;
     })
     .join("\n\n");
+}
+
+/** The note a model gets for a saved image it can't see (savedAttachmentsText; describeImageNotes finds it again). */
+export function imageNote(name: string, path: string): string {
+  return `[Attached image ${name}: saved at ${path}. You can't see images; say so if the request depends on its contents.]`;
+}
+
+const IMAGE_NOTE_RE = /^\[Attached image (.+?): saved at (.+?)\. You can't see images; say so if the request depends on its contents\.\]$/gm;
+
+/** The saved images a message's text names with imageNote (name, project-relative path, the note itself). */
+export function imageNotesIn(text: string): Array<{ name: string; path: string; note: string }> {
+  return [...text.matchAll(IMAGE_NOTE_RE)].map((m) => ({ name: m[1], path: m[2], note: m[0] }));
+}
+
+/**
+ * Describe images saved under `root` (describe-images.ts), named by their project-relative path:
+ * only files inside its attachments folder with an image extension, up to DESCRIBE_IMAGE_MAX_BYTES, are read.
+ * One outcome per image, in order (an unreadable one: not described, with the reason).
+ */
+export async function describeSavedImages(root: string, list: Array<{ name: string; path: string }>, opts: DescribeOptions): Promise<DescribeOutcome[]> {
+  const read = list.map((n): { name: string; mediaType: string; data: string } | string => {
+    const mediaType = IMAGE_EXT[extOf(n.path)];
+    const abs = join(root, ...n.path.split("/"));
+    if (!mediaType || !n.path.startsWith(`${ATTACHMENTS_DIR}/`) || n.path.split("/").includes("..") || realPathEscape(root, abs)) return "it isn't a saved image";
+    try {
+      const bytes = readFileSync(abs);
+      if (bytes.length > DESCRIBE_IMAGE_MAX_BYTES) return `it is over ${formatSize(DESCRIBE_IMAGE_MAX_BYTES)}`;
+      return { name: n.name, mediaType, data: bytes.toString("base64") };
+    } catch {
+      return "it was moved or deleted";
+    }
+  });
+  const images = read.filter((r): r is { name: string; mediaType: string; data: string } => typeof r !== "string");
+  const described = await describeImages(images, opts);
+  let k = 0;
+  return read.map((r, i) => (typeof r === "string" ? { ok: false as const, name: list[i].name, reason: r } : described[k++]));
+}
+
+/**
+ * A message's text with each saved image's note (imageNote) replaced by the image's description,
+ * or by the note with the reason it couldn't be described. Unchanged when the text names none.
+ */
+export async function describeImageNotes(root: string, text: string, opts: DescribeOptions): Promise<string> {
+  const notes = imageNotesIn(text);
+  if (!notes.length) return text;
+  const outcomes = await describeSavedImages(root, notes, opts);
+  let out = text;
+  notes.forEach((n, i) => {
+    out = out.replace(n.note, () => describedImageText(outcomes[i], n.path));
+  });
+  return out;
 }
 
 // --- the chat ---
@@ -382,7 +438,7 @@ function archiveForChat(a: { name: string; data: string }, sees: { images: boole
 }
 
 /** The chat's text and media for attachments: text inline, media only for what the model sees, a note for the rest. */
-export function chatAttachments(list: AttachmentInput[], sees: { images: boolean; pdf: boolean }): ChatAttachments {
+export function chatAttachments(list: AttachmentInput[], sees: { images: boolean; pdf: boolean }, described?: ReadonlyMap<AttachmentInput, DescribeOutcome>): ChatAttachments {
   const media: ChatMedia[] = [];
   const parts: string[] = [];
   const mediaBytes = { n: 0 };
@@ -391,6 +447,7 @@ export function chatAttachments(list: AttachmentInput[], sees: { images: boolean
     else if (a.kind === "archive") parts.push(archiveForChat(a, sees, media, mediaBytes));
     else if (a.kind === "document") parts.push(documentForChat(a.name, Buffer.from(a.data, "base64")));
     else if ((a.kind === "image" && sees.images) || (a.kind === "pdf" && sees.pdf)) media.push({ kind: a.kind, mediaType: a.mediaType, data: a.data });
+    else if (a.kind === "image" && described?.has(a)) parts.push(describedImageText(described.get(a)!));
     else parts.push(`[Attached ${a.kind === "image" ? "image" : "PDF"} ${a.name}. This model can't see it; say so if the request depends on its contents.]`);
   }
   return { text: parts.join("\n\n"), media };
@@ -415,12 +472,29 @@ export function withoutMedia<M extends Pick<ChatMessage, "media">>(messages: M[]
  * only for a frontier model that takes them (no other backend ever gets media), else a note naming
  * each one.
  */
-export function withAttachments(messages: Array<{ role: string; content: string }>, attachments: AttachmentInput[], model: string): Array<{ role: string; content: string; media?: ChatMedia[] }> {
+export function withAttachments(messages: Array<{ role: string; content: string }>, attachments: AttachmentInput[], model: string, described?: ReadonlyMap<AttachmentInput, DescribeOutcome>): Array<{ role: string; content: string; media?: ChatMedia[] }> {
   if (!attachments.length) return messages;
   const i = messages.map((m) => m.role).lastIndexOf("user");
   if (i < 0) return messages;
-  const { text, media } = chatAttachments(attachments, frontierSees(model));
+  const { text, media } = chatAttachments(attachments, frontierSees(model), described);
   const out: Array<{ role: string; content: string; media?: ChatMedia[] }> = [...messages];
   out[i] = { ...messages[i], content: [messages[i].content, text].filter((t) => t.trim()).join("\n\n"), ...(media.length ? { media } : {}) };
   return out;
+}
+
+/**
+ * withAttachments, with each attached image described first (describe-images.ts) when the model
+ * can't see images: a frontier model that sees them gets the images themselves, as before. An image
+ * that can't be described gets the note with the reason; the message always goes.
+ */
+export async function withDescribedAttachments(
+  messages: Array<{ role: string; content: string }>,
+  attachments: AttachmentInput[],
+  model: string,
+  opts: DescribeOptions,
+): Promise<Array<{ role: string; content: string; media?: ChatMedia[] }>> {
+  const images = frontierSees(model).images ? [] : attachments.filter((a): a is Extract<AttachmentInput, { kind: "image" }> => a.kind === "image");
+  if (!images.length || messages.map((m) => m.role).lastIndexOf("user") < 0) return withAttachments(messages, attachments, model);
+  const outcomes = await describeImages(images.map((a) => ({ name: a.name, mediaType: a.mediaType, data: a.data })), opts);
+  return withAttachments(messages, attachments, model, new Map(images.map((a, i) => [a, outcomes[i]])));
 }

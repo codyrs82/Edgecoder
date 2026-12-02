@@ -25,6 +25,8 @@ import { toolchainFailureHint } from "./toolchain.js";
 import { fixRerunEnabled, fixSmallModelEnabled, projectFailureDigest } from "./failure-feedback.js";
 import { compactHistory, compactPaidTokens, estimateTokens, isPaidLead, type HistoryCompaction } from "./context-budget.js";
 import type { CheckpointStore } from "./checkpoints.js";
+import { describeImageNotes, imageNotesIn } from "./attachments.js";
+import type { ImageDescriber } from "./describe-images.js";
 import { defaultMode, defaultPermissionsFile, editsApply, EXECUTION_MODES, PermissionStore, riskOf, type PermissionMode } from "./permissions.js";
 import { classifyCommand, decideToolCall, suggestToolRules, type Decision } from "./permission-policy.js";
 import { isWithin } from "./tool-executor.js";
@@ -317,6 +319,13 @@ export interface TurnEnv {
     before: (s: SessionData) => Promise<TurnCheckout>;
     after: (s: SessionData, turnId: string) => Promise<unknown>;
   };
+  /**
+   * Describe-then-code (describe-images.ts): the describer for images saved with a message (code-remote.ts
+   * withImages). A session's model never gets the image itself, so each image named in a turn's new
+   * messages is described before the turn runs and the description replaces the note in the
+   * transcript (kept, so it is never billed again). Unset: the note stays.
+   */
+  describer?: (s: SessionData) => ImageDescriber | null;
 }
 
 export class SessionError extends Error {
@@ -337,6 +346,8 @@ interface Running {
   done: Promise<void>;
   /** A desktop Code view turn run by /v1/ide/chat (beginDesktopTurn), not by this hub. */
   external?: boolean;
+  /** The transcript entries of the messages that started it (their images are described first). */
+  entryIds?: string[];
 }
 
 interface Live {
@@ -737,7 +748,7 @@ export class SessionHub {
     // A batch with a remote message runs under the remote rules (decide), whoever sent the first one.
     const kind: ClientKind = msgs.some((q) => q.by === "remote") ? "remote" : first?.by ?? "api";
     const by: ClientRef = { clientId: first?.clientId ?? "unknown", kind, ...(first?.label ? { label: first.label } : {}), ...(first?.accountId ? { accountId: first.accountId } : {}) };
-    const running: Running = { turnId, by, abort: new AbortController(), text: "", events: [], changed: [], done: Promise.resolve() };
+    const running: Running = { turnId, by, abort: new AbortController(), text: "", events: [], changed: [], done: Promise.resolve(), entryIds: msgs.map((q) => q.id) };
     l.running = running;
     running.done = this.runTurn(s, l, running);
     return turnId;
@@ -781,6 +792,7 @@ export class SessionHub {
       const coEvent = checkoutEvent(checkout);
       if (coEvent) sendEvent(coEvent);
       if (checkout.updated) this.recordNote(s.id, { content: checkout.updated.line });
+      if (this.env.describer && r.entryIds?.length) await this.describeTurnImages(s, r, sendEvent);
       const exec = this.env.executor(s);
       // A paid lead (frontier key, network or cloud model): past the token budget, older messages
       // become one summary the session keeps, so later turns stop resending them (context-budget.ts).
@@ -843,6 +855,35 @@ export class SessionHub {
       leave();
       this.endTurn(s, l, r);
     }
+  }
+
+  /**
+   * The images saved with the turn's messages, described for the model (describe-images.ts): each
+   * note becomes the description (or the note with why it couldn't be), in the transcript itself.
+   * The cost is the turn's usage; a failure never stops the turn.
+   */
+  private async describeTurnImages(s: SessionData, r: Running, sendEvent: (e: IdeStreamEvent) => void): Promise<void> {
+    const entries = s.transcript.filter((e) => e.role === "user" && r.entryIds?.includes(e.id) && imageNotesIn(e.content).length > 0);
+    if (!entries.length || !this.env.describer) return;
+    const describer = this.env.describer(s);
+    let changed = false;
+    for (const e of entries) {
+      try {
+        const text = await describeImageNotes(s.projectRoot, e.content, {
+          describer,
+          signal: r.abort.signal,
+          onStatus: (message) => sendEvent({ type: "status", message }),
+          onSpend: (cSats, model) => sendEvent({ type: "usage", cSats, where: `${model} (reading an image)`, model }),
+        });
+        if (text !== e.content) {
+          e.content = text;
+          changed = true;
+        }
+      } catch {
+        // the note stays
+      }
+    }
+    if (changed) this.save(s);
   }
 
   /** A turn ended (this hub's or the app's): its reply joins the transcript, then queued messages start the next turn. */

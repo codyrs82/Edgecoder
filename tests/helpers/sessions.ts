@@ -22,7 +22,7 @@ export function scriptedModel(replies: Reply[]) {
   return { chat, requests, replies };
 }
 
-export function makeHub(replies: Reply[], opts: { dir?: string | null; approvalTimeoutMs?: number; permissionsFile?: string | null; owner?: string; checkout?: TurnEnv["checkout"] } = {}) {
+export function makeHub(replies: Reply[], opts: { dir?: string | null; approvalTimeoutMs?: number; permissionsFile?: string | null; owner?: string; checkout?: TurnEnv["checkout"]; describer?: TurnEnv["describer"] } = {}) {
   const model = scriptedModel(replies);
   const checkpoints = new CheckpointStore();
   const hub = new SessionHub(
@@ -37,6 +37,7 @@ export function makeHub(replies: Reply[], opts: { dir?: string | null; approvalT
       branch: () => "main",
       ...(opts.owner ? { owner: () => opts.owner } : {}),
       ...(opts.checkout ? { checkout: opts.checkout } : {}),
+      ...(opts.describer ? { describer: opts.describer } : {}),
     },
     { dir: opts.dir ?? null, approvalTimeoutMs: opts.approvalTimeoutMs, permissionsFile: opts.permissionsFile ?? null },
   );

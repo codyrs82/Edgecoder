@@ -718,6 +718,7 @@ Amounts must be numbers of 0 or more. A value the reader's own limit rejects (no
 | `IDE_COMPLETION_MODEL` | `qwen2.5-coder:1.5b` | Model for inline completions. |
 | `IDE_EMBED_MODEL` | `nomic-embed-text` | Embedding model for the codebase index. |
 | `IDE_NATIVE_TOOLS` | on | `0` starts the agent loop without native tool calling. |
+| `EDGECODER_VISION_MODEL` | `glm-5.3-flash` | The cloud vision model that describes images for models that can't see them ([docs/cloud-host.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-host.md#images-describe-then-code)). |
 | `IDE_SHELL_ENV_PASS` | unset | Comma-separated names of extra environment variables passed to shell commands. |
 | `IDE_SWARM_MAX_CREDITS` | no cap | Credit cap per swarm request. |
 | `IDE_SWARM_SESSION_MAX_CREDITS` | no cap | Credit cap per provider process. |

@@ -263,3 +263,55 @@ describe("chat archives and documents", () => {
     expect(c).toContain("[Attached document Old.xls: an old binary Office format, which can't be read here. Say so, and suggest saving it as .docx/.xlsx/.pptx");
   });
 });
+
+describe("bit messages with images: described for the bit's model (describe-then-code)", () => {
+  it("describes each image once within the run's budget, bills the run, keeps the description on the message", async () => {
+    const calls: BotRunContext[] = [];
+    const runner: BotRunner = async (ctx) => {
+      calls.push(ctx);
+      ctx.sendEvent({ type: "text", content: "ok" });
+    };
+    const asked: number[] = [];
+    const describer = {
+      model: "glm-5.3-flash",
+      async describe(_img: unknown, opts: { maxCSats: number }) {
+        asked.push(opts.maxCSats);
+        return { text: "A stack trace: `Error: ENOENT .env`.", cSats: 1.5 };
+      },
+    };
+    const m = new BotManager({ runner, file: join(dir(), "bots.json"), describer: () => describer });
+    managers.push(m);
+    const bot = m.create({ name: "Fixer", projectRoot: dir(), budgetCSatsPerDay: 4 });
+    const data = Buffer.from("89504e470d0a1a0a00ff00ff", "hex").toString("base64");
+    m.message(bot.id, "Why?", [{ kind: "image", name: "err.png", mediaType: "image/png", size: 12, data }]);
+    await m.idle(bot.id);
+    // The run's budget (4 a day, so 4 a run) is the ceiling.
+    expect(asked).toEqual([4]);
+    const sent = calls[0].messages.at(-1)!.content;
+    expect(sent).toContain("[Image err.png (saved at .edgecoder/attachments/");
+    expect(sent).toContain("ENOENT .env");
+    expect(sent).not.toContain("You can't see images");
+    expect(m.history(bot.id)[0].cSats).toBeCloseTo(1.5);
+    const user = m.messages(bot.id).find((x) => x.role === "user")!;
+    expect(user.attachments![0].description).toEqual({ model: "glm-5.3-flash", text: "A stack trace: `Error: ENOENT .env`." });
+    // The next run re-sends the history with the kept description, never describing it again.
+    m.message(bot.id, "And now?");
+    await m.idle(bot.id);
+    expect(asked).toHaveLength(1);
+    expect(calls[1].messages.map((x) => x.content).join("\n")).toContain("ENOENT .env");
+  });
+
+  it("the budget holds: an image past what the run may spend isn't described, and the run stops on budget", async () => {
+    const runner: BotRunner = async () => {};
+    const asked: number[] = [];
+    const describer = { model: "glm-5.3-flash", describe: async (_i: unknown, o: { maxCSats: number }) => { asked.push(o.maxCSats); return { text: "x", cSats: 1 }; } };
+    const m = new BotManager({ runner, file: join(dir(), "bots.json"), describer: () => describer });
+    managers.push(m);
+    const bot = m.create({ name: "Tight", projectRoot: dir(), budgetCSatsPerDay: 1 });
+    const img = (name: string, fill: string) => ({ kind: "image" as const, name, mediaType: "image/png" as const, size: 12, data: Buffer.from(`89504e470d0a1a0a${fill}`, "hex").toString("base64") });
+    m.message(bot.id, "Look", [img("a.png", "01010101"), img("b.png", "02020202")]);
+    await m.idle(bot.id);
+    expect(asked).toEqual([1]);
+    expect(m.history(bot.id)[0]).toMatchObject({ status: "budget", cSats: 1 });
+  });
+});

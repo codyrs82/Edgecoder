@@ -23,8 +23,9 @@ export interface ChatMessage {
   /** On a tool result: the tool it answers. */
   tool_name?: string;
   /**
-   * On a user message: images / PDFs attached in the desktop composer. Only frontier backends send
-   * them (frontier.ts); the IDE strips them before any other backend (attachments.ts withoutMedia).
+   * On a user message: images / PDFs attached in the desktop composer. Frontier backends send them
+   * (frontier.ts); on the network only a call to a cloud vision model carries images (media.ts: the
+   * image describer, describe-images.ts). Every other backend strips them.
    */
   media?: ChatMedia[];
 }

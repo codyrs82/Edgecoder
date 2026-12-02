@@ -46,7 +46,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { announcesWork, backendChat, makeToolRunner, runAgentLoop, toolSchemas, type ApprovalAnswer, type ChatFn, type ToolRunnerDeps, type ToolSchema } from "./agent-loop.js";
-import { ATTACHMENT_BODY_LIMIT, AttachmentError, attachedLine, attachmentsSchema, saveAttachments, savedAttachmentsText, type AttachmentInput, type SavedAttachment } from "./attachments.js";
+import { ATTACHMENT_BODY_LIMIT, AttachmentError, attachedLine, attachmentsSchema, describeSavedImages, imageNote, saveAttachments, savedAttachmentsText, type AttachmentInput, type SavedAttachment } from "./attachments.js";
+import { describedImageText, type ImageDescriber } from "./describe-images.js";
 import { READ_TOOLS, TENTACLE_TOOLS, TOOL_DEFINITIONS, WEB_TOOLS, type IdeStreamEvent, type ToolName } from "./tool-types.js";
 import {
   CI_SCOPES, TRIGGER_KINDS, TRIGGER_POLL_MS, ghApiCli, parseGitHubRepo, pollTrigger, untrustedEventBlock,
@@ -977,6 +978,11 @@ export class BotManager {
   constructor(
     private readonly deps: {
       runner: BotRunner;
+      /**
+       * Describe-then-code (describe-images.ts): the vision model that describes images attached to
+       * your messages, since no bit model sees them. Unset (or null): the bit gets the note.
+       */
+      describer?: (bot: BotConfig) => ImageDescriber | null;
       file?: string;
       /** Shared with the IDE chat's approvals, so /v1/ide/tool-approval answers bot calls too. */
       approvals?: Map<string, ApprovalEntry>;
@@ -2279,6 +2285,50 @@ export class BotManager {
     for (const p of [...act.pending.values()]) p.finish(false, "cancelled");
   }
 
+  /**
+   * The images attached to messages this run answers, described (describe-images.ts) and kept on
+   * the message (never billed twice), and the run's messages with each image's note replaced by its
+   * description. Billed to the run (its budget holds: each image's ceiling is what's left); an image
+   * that can't be described keeps its note, with the reason.
+   */
+  /** The messages this run answers with images not described yet (none without a describer). */
+  private imagesToDescribe(bot: BotConfig, act: ActiveRun): BotMessage[] {
+    if (!this.deps.describer) return [];
+    const conv = this.conversation(bot.id).filter((m) => m !== act.reply);
+    const answered = conv.map((m) => m.role).lastIndexOf("assistant");
+    return conv.slice(answered + 1).filter((m) => m.role === "user" && m.attachments?.some((a) => a.kind === "image" && !a.description));
+  }
+
+  private async describeAttachedImages(bot: BotConfig, act: ActiveRun, fresh: BotMessage[], messages: Array<{ role: string; content: string }>): Promise<Array<{ role: string; content: string }>> {
+    if (!this.deps.describer) return messages;
+    const describer = this.deps.describer(bot);
+    const root = botWorkRoot(bot);
+    const swaps: Array<[string, string]> = [];
+    for (const m of fresh) {
+      const images = m.attachments!.filter((a) => a.kind === "image" && !a.description);
+      const outcomes = await describeSavedImages(root, images, {
+        describer,
+        signal: act.abort.signal,
+        budgetLeft: () => {
+          const cap = (this.bots.find((b) => b.id === bot.id) ?? bot).budgetCSatsPerDay;
+          const perRun = runBudgetCSats(cap);
+          return cap == null || perRun == null ? null : Math.max(0, Math.min(cap - this.spentToday(bot.id), perRun - act.run.cSats));
+        },
+        onStatus: (message) => this.record(bot.id, act, { type: "status", message }),
+        onSpend: (cSats, model) => this.record(bot.id, act, { type: "usage", cSats, where: `${model} (reading an image)`, model }),
+      }).catch(() => []);
+      images.forEach((a, i) => {
+        const o = outcomes[i];
+        if (!o) return;
+        if (o.ok) a.description = { text: o.text, model: o.model };
+        swaps.push([imageNote(a.name, a.path), describedImageText(o, a.path)]);
+      });
+    }
+    if (!swaps.length) return messages;
+    this.saveConversation(bot.id);
+    return messages.map((msg) => (msg.role === "user" ? { ...msg, content: swaps.reduce((c, [from, to]) => c.replace(from, () => to), msg.content) } : msg));
+  }
+
   /** The "last runs" block for its next run's prompt (bot-outcomes.ts). */
   digest(bot: BotConfig): string {
     const fmt = (ms: number) => {
@@ -2361,6 +2411,12 @@ export class BotManager {
         bot = live;
       }
       if (act.cancelReason) throw new Error("cancelled");
+      // Only a run with images to describe waits here (the runner otherwise starts at once, as before).
+      const toDescribe = this.imagesToDescribe(bot, act);
+      if (toDescribe.length) {
+        messages = await this.describeAttachedImages(bot, act, toDescribe, messages);
+        if (act.cancelReason) throw new Error("cancelled");
+      }
       await this.deps.runner({
         bot: { ...bot, triggers: bot.triggers.map((t) => ({ ...t })), allowedTools: [...bot.allowedTools] },
         runId: act.run.id,
