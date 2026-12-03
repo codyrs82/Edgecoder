@@ -23,7 +23,7 @@ import { PROMPT_CACHE_KEY_RE } from "../../../common/prompt-cache-key.js";
 import { powerRefuses } from "../power-limits.js";
 import { agentUnavailable, circuitBlocks, circuitOpen, circuitState, memoryAdmits, modelLoadedOn, onCircuitTrip, setCircuitSlotsLookup } from "../memory-admission.js";
 import { AUTO_MODEL_ID } from "../../../inference-api/auto-route.js";
-import { cleanHints, describeJob, type JobDescriptor } from "../../../inference-api/job-descriptor.js";
+import { accountSessionKey, cleanHints, describeJob, type JobDescriptor } from "../../../inference-api/job-descriptor.js";
 import type { BestFitResult } from "../best-fit.js";
 import { agentFailRate, agentRegionCode, agentRttMs, bestFitConfig, complexityWeights, coordinatorLoadSignals, localAgentViews, recordDecision, recordPlacement, resolveAuto, routingSummary, type RoutingSummary } from "../routing.js";
 import { cleanRegion, clientRegionOf, sanitizeCoordinatorChoice } from "../../../common/coordinator-choice.js";
@@ -1463,7 +1463,9 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       // Prompt cache affinity: the conversation's key is its session for best fit's own affinity
       // (the last turn's machine is kept while waiting for it beats re-reading the prompt elsewhere).
       if (body.cacheKey && promptCacheAffinity.config.enabled) hints.sessionId = `ck:${body.cacheKey}`;
-      const job = describeJob({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens: body.maxTokens }, hints, complexityWeights);
+      const described = describeJob({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens: body.maxTokens }, hints, complexityWeights);
+      // The session memo is per account: another account's same opening or session id can't steer this one.
+      const job: JobDescriptor = { ...described, sessionKey: accountSessionKey(accountId, described.sessionKey) };
       // Run 9: the completion check judges the reply the call is expected to write (the median of
       // recent calls of its job type, else the descriptor's estimate; capped by max_tokens), not its
       // max_tokens: a simple chat with a generous cap is not cloud overflow while a CPU host is free.

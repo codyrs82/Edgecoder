@@ -195,6 +195,16 @@ export function sessionKeyOf(messages: Array<Pick<ChatMessage, "role" | "content
   return { key: createHash("sha256").update(`${system.slice(0, 4_000)}\u0000${firstUser.slice(0, 4_000)}`).digest("hex").slice(0, 32), from: "hash" };
 }
 
+/**
+ * A session key scoped to one account (2026-12 agent takeover review, D): the best-fit session memo
+ * is one map for every buyer, so without the account another account sending the same opening or the
+ * same session id (`user`, x-session-id, cacheKey) would steer this conversation to the machine that
+ * served its own call.
+ */
+export function accountSessionKey(accountId: string, key: string): string {
+  return createHash("sha256").update(`${accountId}\u0000${key}`).digest("hex").slice(0, 32);
+}
+
 export function describeJob(
   req: { messages: Array<Pick<ChatMessage, "role" | "content"> & { tool_calls?: unknown[] }>; tools?: unknown[]; maxTokens?: number },
   hints: RoutingHints = {},
