@@ -63,12 +63,13 @@ struct ChatView: View {
                             }
                         }
 
-                        ForEach(conversation.messages) { msg in
+                        ForEach(Array(conversation.messages.enumerated()), id: \.element.id) { index, msg in
                             MessageBubble(
                                 message: msg,
                                 buyAction: purchaseAction,
                                 retryAction: msg.failure != nil || msg.cutShort == true ? { retry(msg) } : nil,
-                                signedInLine: signedInLine
+                                signedInLine: signedInLine,
+                                sourcesOpen: msg.role == .assistant && WebSourcesDisplay.startsOpen(conversation.messages, index: index)
                             )
                             .id(msg.id)
                         }
@@ -479,7 +480,7 @@ struct ChatView: View {
             } label: {
                 if webOn { Image(systemName: "checkmark") }
                 Text("Auto")
-                Text("Searches when a question needs fresh information, and cites sources.")
+                Text("Searches when a question needs fresh information.")
             }
             Button {
                 conversation.webMode = WebSearchPreference.chatMode(on: false, defaultOn: webAutoDefault)

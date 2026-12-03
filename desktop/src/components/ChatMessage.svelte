@@ -8,7 +8,7 @@
   import ChangesCard from "./ChangesCard.svelte";
   import NetworkTaskCard from "./NetworkTaskCard.svelte";
   import WebSources from "./WebSources.svelte";
-  import type { WebUsage } from "../lib/web-tool";
+  import { splitStoredSources, type WebUsage } from "../lib/web-tool";
   import type { StreamProgress } from "../lib/api";
   import { usageText } from "../lib/compute-choice";
   import { servedBreakdown, servedLine, type CallUsage } from "../lib/served";
@@ -49,6 +49,8 @@
     usage?: { cSats: number; where?: string; calls?: CallUsage[] };
     /** The web tool's searches and pages for this reply, with the numbered sources it cites. */
     web?: WebUsage;
+    /** The user's message asked for sources: the reply's sources start open (otherwise behind "Sources"). */
+    sourcesAsked?: boolean;
     /** While streaming: what the web tool is doing ("Searching the web…"). */
     activity?: string;
     /** A quiet note under the reply ("Web search needs cSats", once per chat). */
@@ -81,11 +83,14 @@
     return u.calls?.length ? `Where this reply ran:\n${servedBreakdown(u.calls)}` : "Where this reply ran and what it cost";
   }
 
-  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, activity, notice, onCostChoice, costNotes, model, onUseAuto, onTryFallback, onAddKey, workedMs, ranWhere }: Props = $props();
+  let { role, content, streaming = false, streamProgress, onOpenInEditor, toolEvents, onToolApproval, onToolAlways, onToolForRun, onToolSession, turnId, changedFiles, onFilesReverted, onOpenPath, networkTaskId, onPreview, usage, web, sourcesAsked = false, activity, notice, onCostChoice, costNotes, model, onUseAuto, onTryFallback, onAddKey, workedMs, ranWhere }: Props = $props();
 
   /** The reply's work (notes and tool calls) folded into one line, and its final answer (reply-work.ts). */
   let work = $derived(role === "assistant" ? replyWork(content, toolEvents, streaming) : null);
-  let answer = $derived(work ? work.answer : content);
+  // A reply saved by the portal (web chat, cloud bit) keeps its sources after the text: hidden here too.
+  let stored = $derived(role === "assistant" && !streaming ? splitStoredSources(work ? work.answer : content) : null);
+  let answer = $derived(stored ? stored.text : work ? work.answer : content);
+  let webShown = $derived(web ?? (stored?.sources.length ? { searches: 0, pages: 0, cSats: 0, sources: stored.sources } : undefined));
   let workOpen = $state(false);
   let workText = $derived(work ? workLine(work, streaming, workedMs) : "");
   /** A failed reply: its text, and the error as one compact notice (with Buy cSats when it's money). */
@@ -223,8 +228,8 @@
       {#if turnId && changedFiles && changedFiles.length > 0 && !streaming}
         <ChangesCard {turnId} files={changedFiles} onReverted={onFilesReverted} {onOpenPath} {onPreview} />
       {/if}
-      {#if web && !streaming}
-        <WebSources {web} text={failed.text} />
+      {#if webShown && !streaming}
+        <WebSources web={webShown} text={failed.text} open={sourcesAsked} />
       {/if}
       {#if notice && !streaming}
         <div class="reply-notice" role="note">{notice}</div>

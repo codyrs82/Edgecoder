@@ -49,7 +49,7 @@
   import InterruptedReply from "../components/InterruptedReply.svelte";
   import { CHAT_PULLED_EVENT, refreshChat, syncedPortalId } from "../lib/chat-cloud-app";
   import { CONTINUE_MESSAGE, createAutosaver, interruptedReply, settleInterrupted, snapshotWithPartial, urgentEvent, type Autosaver } from "../lib/turn-autosave";
-  import { NEEDS_CSATS_NOTE, chatWebMode, webAutoStore, webOffered, webUsageOf, type WebStatus, type WebUsage } from "../lib/web-tool";
+  import { NEEDS_CSATS_NOTE, askedBefore, asksForSources, chatWebMode, webAutoStore, webOffered, webUsageOf, type WebStatus, type WebUsage } from "../lib/web-tool";
   import { applyTasksEvent, emptyTasks, parseTasks, type BackgroundTask, type TaskList } from "../lib/background-tasks";
   import { stopTask } from "../lib/api";
 
@@ -756,7 +756,7 @@
   {:else}
     <div class="messages">
       {#each conversation.messages as msg, i (msg.id)}
-        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={msg.inProgress ? undefined : handleToolApproval} model={$computeChoice} onTryFallback={msg === conversation.messages.at(-1) && !isStreaming && !usePortalChat ? tryFallbackAndResend : undefined} workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined} />
+        <ChatMessage role={msg.role as "user" | "assistant"} content={msg.content} toolEvents={msg.toolEvents} turnId={msg.turnId} changedFiles={msg.changedFiles} usage={msg.usage} web={msg.web} sourcesAsked={msg.role === "assistant" && asksForSources(askedBefore(conversation.messages, i))} notice={msg.notice} {onOpenPath} {onPreview} {onOpenInEditor} onToolApproval={msg.inProgress ? undefined : handleToolApproval} model={$computeChoice} onTryFallback={msg === conversation.messages.at(-1) && !isStreaming && !usePortalChat ? tryFallbackAndResend : undefined} workedMs={msg.role === "assistant" ? turnMs(conversation.messages, i) : undefined} />
         {#if conversation.summary?.throughId === msg.id}<CompactionNote savedTokens={conversation.summary.savedTokens} />{/if}
       {/each}
       {#if interrupted}

@@ -91,7 +91,7 @@ describe("webSystemNote", () => {
   it("says it has live web access, gives today's date (UTC), and never to claim no access", () => {
     const note = webSystemNote(new Date("2026-11-17T23:30:00Z"));
     expect(note).toContain("You have live web access through web_search and read_page. Today's date is 2026-11-17 (Tuesday, UTC).");
-    expect(note).toMatch(/call web_search FIRST, then answer from the results with \[n\] citations/);
+    expect(note).toMatch(/call web_search FIRST, then answer from the results\. Decide/);
     expect(note).toMatch(/Never say you lack internet/);
     expect(utcDateLine(new Date("2026-01-01T00:00:00Z"))).toBe("2026-01-01 (Thursday, UTC)");
     expect(webSystemNote()).toContain(new Date().toISOString().slice(0, 10));

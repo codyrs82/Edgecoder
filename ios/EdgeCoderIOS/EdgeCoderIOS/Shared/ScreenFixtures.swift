@@ -63,7 +63,7 @@ enum ChatFixture {
         c.addMessage(role: .user, content: "And can it search the web?")
         c.addMessage(
             role: .assistant,
-            content: "Yes. Web: Auto searches when a question needs fresh information and cites its sources. Turn it off for one chat from the Web chip, or for every chat in Settings > Chat.",
+            content: "Yes. Web: Auto searches when a question needs fresh information. Turn it off for one chat from the Web chip, or for every chat in Settings > Chat.",
             footer: "llama-3.1-8b · network · 2 cSats"
         )
         return c

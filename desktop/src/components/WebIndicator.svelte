@@ -17,7 +17,7 @@
   const view = $derived(webIndicatorView(status, mode));
 
   const OPTIONS: Array<{ mode: WebMode; title: string; desc: string }> = [
-    { mode: "auto", title: "Auto", desc: "Searches when a question needs fresh information, and cites sources." },
+    { mode: "auto", title: "Auto", desc: "Searches when a question needs fresh information." },
     { mode: "off", title: "Off for this chat", desc: "Answers from the model alone." },
   ];
 

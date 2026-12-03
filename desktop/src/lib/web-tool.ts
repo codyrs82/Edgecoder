@@ -71,9 +71,9 @@ export function webIndicatorView(status: WebStatus | null | undefined, mode: Web
   if (status.free) {
     // Searched from your own machine (its SearXNG): no daily limit to count down.
     const left = status.localSearch ? ", searched from your machine (no daily limit)" : typeof status.freeSearchesLeftToday === "number" ? ` (${status.freeSearchesLeftToday} free searches left today)` : "";
-    return { visible: true, unavailable: false, label: "Web: Auto", note: "", title: `Web: Auto. The model searches the web when a question needs fresh information, and cites its sources. Free on your machine${left}.` };
+    return { visible: true, unavailable: false, label: "Web: Auto", note: "", title: `Web: Auto. The model searches the web when a question needs fresh information. Free on your machine${left}.` };
   }
-  return { visible: true, unavailable: false, label: "Web: Auto", note: "", title: `Web: Auto. The model searches the web when a question needs fresh information, and cites its sources${prices}.` };
+  return { visible: true, unavailable: false, label: "Web: Auto", note: "", title: `Web: Auto. The model searches the web when a question needs fresh information${prices}.` };
 }
 
 /** A chat's mode: its own choice (true: Auto, false: Off for this chat), else the Settings default. */
@@ -155,4 +155,40 @@ export function webUsageOf(event: Record<string, unknown>): WebUsage | null {
 /** The status lines the web tool sends ("Searching the web…", "Reading example.com…"). */
 export function isWebStatus(message: string): boolean {
   return /^(Searching the web|Reading \S+)…$/.test(message);
+}
+
+// --- Sources on request (src/web-tool/sources-display.ts; iOS Chat/WebSourcesDisplay.swift) ---
+// A web answer's sources are kept with it but hidden: the web line's "Sources" link opens them. A
+// reply whose question asked for sources, citations, links or references shows them open.
+
+/** The user's message asks for sources, citations, links or references, in so many words. */
+export const ASKS_FOR_SOURCES = /\b(?:sources?|citations?|cite|references?|links?)\b/i;
+
+/** Show a reply's sources open: the message that started its turn asked for them. */
+export function asksForSources(userText: string | null | undefined): boolean {
+  return ASKS_FOR_SOURCES.test(String(userText ?? ""));
+}
+
+/** The text of the user's message before index i (the one the reply at i answers), or "". */
+export function askedBefore(messages: ReadonlyArray<{ role: string; content: string }>, i: number): string {
+  for (let j = Math.min(i, messages.length) - 1; j >= 0; j--) if (messages[j].role === "user") return messages[j].content;
+  return "";
+}
+
+const STORED_BLOCK = /\n\n\*\*Sources\*\*\n((?:\d{1,3}\. \[[^\]\n]*\]\(https?:\/\/[^\s)]+\)\n?)+)\s*$/;
+const STORED_LINE = /^(\d{1,3})\. \[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)$/;
+
+/**
+ * A stored reply split into its text and the sources list the portal saves after it
+ * ("\n\n**Sources**\n1. [title](https://…)", web chats and cloud bits). No list: the text as it is.
+ */
+export function splitStoredSources(content: string): { text: string; sources: WebSource[] } {
+  const m = STORED_BLOCK.exec(content);
+  if (!m) return { text: content, sources: [] };
+  const sources: WebSource[] = [];
+  for (const line of m[1].split("\n")) {
+    const s = STORED_LINE.exec(line.trim());
+    if (s) sources.push({ n: Number(s[1]), title: s[2] || s[3], url: s[3] });
+  }
+  return sources.length ? { text: content.slice(0, m.index), sources } : { text: content, sources: [] };
 }

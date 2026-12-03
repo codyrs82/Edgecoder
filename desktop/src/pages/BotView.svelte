@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askedBefore, asksForSources } from "../lib/web-tool";
   import { bitReplyWhere } from "../lib/ran-note";
   import { untrack } from "svelte";
   import { Tabs } from "bits-ui";
@@ -491,7 +492,7 @@
           <p>{bot.enabled && bot.nextRun ? `${bot.name} works on its own: ${auto.text.toLowerCase()}.` : bot.enabled ? `Message ${bot.name} to get it started.` : `${bot.name} is paused. Resume it from the ⋯ menu, or message it.`} {bot.schedule || checksIn(bot) ? `${routineText(bot)}.` : ""}</p>
         </div>
       {/if}
-      {#each shownMessages as row (row.kind === "item" ? row.item.id : `failure-${row.id}`)}
+      {#each shownMessages as row, ri (row.kind === "item" ? row.item.id : `failure-${row.id}`)}
         {#if row.kind === "failure"}
           <!-- A failed run: one compact line (repeats collapsed); the banner above has the story and the action. -->
           <div class="failure-line" data-testid="bot-failure-line" title={row.error}>{FAILURE_LINE[row.failure]}{#if row.count > 1}{" "}<span class="times">×{row.count}</span>{/if}</div>
@@ -518,6 +519,7 @@
                 usage={run ? { cSats: run.cSats, where: run.where, ...(turn.usage?.calls ? { calls: turn.usage.calls } : {}) } : turn.usage}
                 ranWhere={bitReplyWhere(m)}
                 web={turn.web}
+                sourcesAsked={asksForSources(askedBefore(shownMessages.map((r) => (r.kind === "item" ? r.item : { role: "", content: "" })), ri))}
                 activity={turn.activity}
                 onToolApproval={approve}
                 {onOpenPath}

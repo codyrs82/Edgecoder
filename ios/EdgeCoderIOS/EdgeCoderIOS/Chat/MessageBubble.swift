@@ -11,6 +11,14 @@ struct MessageBubble: View {
     var retryAction: (() -> Void)?
     /// "Signed in as you@example.com · 12 cSats" under an out-of-cSats reply.
     var signedInLine: String?
+    /// The user's message asked for sources: this reply's sources start open (WebSourcesDisplay).
+    var sourcesOpen: Bool = false
+
+    /// A reply saved by the portal (web chat) keeps its sources after the text: shown on request only.
+    private var stored: (text: String, sources: [PortalWebSource]) {
+        message.role == .assistant && !streaming ? WebSourcesDisplay.splitStoredSources(message.content) : (message.content, [])
+    }
+    private var shownText: String { stored.text }
 
     @State private var verb = StreamProgress.randomVerb()
     @State private var pulseOpacity: Double = 1.0
@@ -30,16 +38,14 @@ struct MessageBubble: View {
                         let steps = SyncToolEvent.steps(events)
                         if !steps.isEmpty { toolActivity(steps) }
                     }
-                    if !message.content.isEmpty { assistantContent }
+                    if !shownText.isEmpty { assistantContent }
                     if message.inProgress == true, !streaming { stillRunningNote }
                     if let f = message.failure { failureView(f) }
                     if message.cutShort == true { cutShortView }
-                    if let sources = message.webSources, !sources.isEmpty, !streaming { sourcesView(sources) }
-                    if let webFooter = message.webFooter, !streaming {
-                        Text(webFooter)
-                            .font(.caption2)
-                            .foregroundColor(Theme.textMuted)
-                            .accessibilityLabel("Web: \(webFooter)")
+                    // The web line, with its sources behind a "Sources" tap unless the question asked for them.
+                    if !streaming, message.webFooter != nil || !(message.webSources ?? stored.sources).isEmpty {
+                        WebSourcesLine(sources: message.webSources ?? stored.sources, footer: message.webFooter, startsOpen: sourcesOpen)
+                            .padding(.top, 2)
                     }
                     if let footer = message.footer, !streaming {
                         Text(footer)
@@ -52,7 +58,7 @@ struct MessageBubble: View {
                             .font(.caption2)
                             .foregroundColor(Theme.textMuted)
                     }
-                    if !streaming && !message.content.isEmpty { actionRow }
+                    if !streaming && !shownText.isEmpty { actionRow }
                 } else {
                     // Attached files show as chips, not their text (ChatAttachmentFormat).
                     let shown: (text: String, files: [String]) = message.role == .user ? ChatAttachmentFormat.split(message.content) : (message.content, [])
@@ -124,7 +130,7 @@ struct MessageBubble: View {
     private var actionRow: some View {
         HStack(spacing: 4) {
             Button {
-                UIPasteboard.general.string = message.content
+                UIPasteboard.general.string = shownText
                 copied = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
             } label: {
@@ -216,34 +222,6 @@ struct MessageBubble: View {
         .padding(.top, 4)
     }
 
-    // MARK: - Web sources (src/portal/pages/web-toggle.ts renderWebSources)
-
-    private func sourcesView(_ sources: [PortalWebSource]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("SOURCES")
-                .font(.caption2.weight(.bold))
-                .foregroundColor(Theme.textMuted)
-            ForEach(sources) { src in
-                if let url = src.link {
-                    Link(destination: url) {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text("\(src.n).").foregroundColor(Theme.textMuted)
-                            Text(src.title.isEmpty ? src.url : src.title)
-                                .foregroundColor(Theme.accent)
-                                .multilineTextAlignment(.leading)
-                            if !src.host.isEmpty {
-                                Text(src.host).foregroundColor(Theme.textMuted).lineLimit(1)
-                            }
-                        }
-                        .font(.caption)
-                    }
-                    .accessibilityLabel("Source \(src.n): \(src.title.isEmpty ? src.url : src.title), \(src.host)")
-                }
-            }
-        }
-        .padding(.top, 6)
-    }
-
     // MARK: - Failure (src/portal/pages/chat.ts showChatFailure)
 
     private func failureView(_ f: ChatFailureInfo) -> some View {
@@ -287,7 +265,7 @@ struct MessageBubble: View {
 
     @ViewBuilder
     private var assistantContent: some View {
-        let segments = parseContent(message.content)
+        let segments = parseContent(shownText)
         VStack(alignment: .leading, spacing: 12) {
             ForEach(segments.indices, id: \.self) { i in
                 switch segments[i] {

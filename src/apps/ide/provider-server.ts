@@ -101,6 +101,7 @@ import { FrontierKeyError, FrontierKeyStore } from "../../inference-api/frontier
 import { FrontierSpend } from "../../inference-api/frontier-usage.js";
 import { frontierContextWindow, isFrontierModelId } from "../../inference-api/frontier-models.js";
 import { request as undiciRequest } from "undici";
+import { asksForSources, lastUserMessage } from "../../web-tool/sources-display.js";
 import { FREE_USED_NOTE, webSystemNote, webGrounding, WebToolSession, forgetWebAvailability, isWebTool, webAvailability, webReplyLimitsFromEnv, webStatusReason, webToolSchemas, type WebToolCall } from "../../web-tool/tools.js";
 import { modelCallsTools } from "../../web-tool/model-support.js";
 import { toolchainFailureHint, toolchainNote } from "./toolchain.js";
@@ -1917,7 +1918,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   if (helperId) abort.signal.addEventListener("abort", () => void tentacles.cancelAll(helperId), { once: true });
   const baseTools = web ? [...projectTools, ...webToolSchemas()] : projectTools;
   const tools = helpersOn ? withTentacleTools(baseTools, true)! : baseTools;
-  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote() : "", briefing, checkout.note].filter(Boolean).join("\n\n");
+  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote(new Date(), { cite: asksForSources(typeof lastUser?.content === "string" ? lastUser.content : "") }) : "", briefing, checkout.note].filter(Boolean).join("\n\n");
   const executeTool = (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean; sandbox?: boolean; callId?: string }) => executor.execute(tool, args, opts);
   reply.raw.on("close", () => tracked.end("cancelled"));
   // Compaction (context-budget.ts): the lead's real window, a cheap summary call, and for a paid
@@ -2164,7 +2165,7 @@ app.post("/v1/ide/web-chat", async (req, reply) => {
     chat: isFrontierModelId(chatModel)
       ? frontierChatFn(chatModel, { sessionKey: `chat:${turnId}` }, sendEvent, abort.signal)
       : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined, undefined, chatSpendOrigin("chat", body.chatId, body.chatTitle, body.chatEncrypted)),
-    systemPrompt: () => `${buildChatSystemPrompt(promptCtx)}\n\n${webSystemNote()}`,
+    systemPrompt: () => `${buildChatSystemPrompt(promptCtx)}\n\n${webSystemNote(new Date(), { cite: asksForSources(lastUserMessage(body.messages)) })}`,
     messages: body.messages,
     ...webGrounding(web, body.messages),
     sendEvent,

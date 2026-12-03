@@ -177,6 +177,8 @@ targets:
       - path: EdgeCoderIOS/Network/NetworkModels.swift
       - path: EdgeCoderIOS/Network/NetworkFixture.swift
       - path: EdgeCoderIOS/Chat/ChatModels.swift
+      # Web sources shown on request (the default-hidden / asked-for rule and the stored list).
+      - path: EdgeCoderIOS/Chat/WebSourcesDisplay.swift
       # Composer attachments (the desktop's wire format, PDF and image text) and the share handoff.
       - path: EdgeCoderIOS/Chat/ChatAttachments.swift
       - path: EdgeCoderIOS/Chat/ChatAttachmentReader.swift

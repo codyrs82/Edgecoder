@@ -38,11 +38,12 @@ describe("the web chat's Web indicator and sources (docs/web-tool.md)", () => {
     for (const m of html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g)) expect(() => new Function(m[1])).not.toThrow();
   });
 
-  it("renders numbered sources as links and the web footer under the answer", async () => {
+  it("puts the web footer under the answer with a Sources link; the sources open only on request", async () => {
     const html = await chatPage();
-    expect(html).toContain("function renderWebSources(bubble, w)");
+    expect(html).toContain("function renderWebSources(bubble, w, open)");
     expect(html).toContain('a.rel = "noopener noreferrer";');
-    expect(html).toContain("line.textContent = w.footer;");
+    expect(html).toContain('btn.textContent = "Sources";');
+    expect(html).toContain("ol.hidden = !open;");
   });
 
   it("the page's Markdown turns [title](https://…) into a link (stored sources) and nothing else", async () => {

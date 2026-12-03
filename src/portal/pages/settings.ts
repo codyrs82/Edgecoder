@@ -38,7 +38,7 @@ const GENERAL = section(
     ) +
       settingRow(
         "Search the web automatically",
-        "In chat, the model searches the web when a question needs fresh information (news, prices, versions, a specific page) and cites its sources. Each search costs a little cSats. Turn it off for one chat from the Web menu under the message box. Saved in this browser.",
+        "In chat, the model searches the web when a question needs fresh information (news, prices, versions, a specific page). Its sources show when you ask for them. Each search costs a little cSats. Turn it off for one chat from the Web menu under the message box. Saved in this browser.",
         `<select id="webAutoSelect" aria-label="Search the web automatically"><option value="on">On (default)</option><option value="off">Off</option></select>`,
         { keywords: "web search internet browse automatic sources citations" }
       )
