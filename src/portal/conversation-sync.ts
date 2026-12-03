@@ -61,6 +61,11 @@ export interface SyncConversationInput {
   e2eTitle?: Record<string, unknown>;
   /** End-to-end encrypted meta (null: none). */
   e2eMeta?: Record<string, unknown> | null;
+  /**
+   * A Code session's account copy (its meta names `codeSession`, or the cloud made it): listed with
+   * the Code sessions, not in the chat lists (index, GET /portal/api/conversations). Only ever set.
+   */
+  codeSession?: boolean;
   messages: SyncMessageInput[];
 }
 
@@ -96,6 +101,7 @@ ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS meta TEXT;
 ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT;
 ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS in_progress BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS extra TEXT;
+ALTER TABLE portal_conversations ADD COLUMN IF NOT EXISTS code_session BOOLEAN NOT NULL DEFAULT FALSE;
 `;
 
 /** New columns for desktop chat sync (all nullable or defaulted; no table rewrite). Owner approval needed. */
@@ -152,13 +158,14 @@ export class ConversationSyncStore {
       const id = input.conversationId;
       const createdAt = clampClientTime(input.createdAtMs ?? nowMs, nowMs);
       const ins = await c.query(
-        `INSERT INTO portal_conversations (conversation_id, user_id, title, created_at_ms, updated_at_ms, source, meta, e2e_title, e2e_meta)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (conversation_id) DO NOTHING RETURNING conversation_id`,
+        `INSERT INTO portal_conversations (conversation_id, user_id, title, created_at_ms, updated_at_ms, source, meta, e2e_title, e2e_meta, code_session)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (conversation_id) DO NOTHING RETURNING conversation_id`,
         [
           id, input.userId, this.cipher.seal(input.e2eTitle ? CHAT_E2E_TITLE : (input.title ?? "New chat"), titleAad(id)), createdAt, nowMs, input.source,
           input.meta && !input.e2eMeta ? this.cipher.seal(JSON.stringify(input.meta), metaAad(id)) : null,
           input.e2eTitle ? JSON.stringify(input.e2eTitle) : null,
           input.e2eMeta ? JSON.stringify(input.e2eMeta) : null,
+          input.codeSession === true,
         ],
       );
       const created = ins.rowCount === 1;
@@ -214,19 +221,20 @@ export class ConversationSyncStore {
       }
       params.push(input.source);
       sets.push(`source = COALESCE(source, $${params.length})`);
+      if (input.codeSession === true) sets.push("code_session = TRUE");
       // Only a change moves the conversation's time (what other devices pull by).
-      const headChanged = input.title !== undefined || input.meta !== undefined || input.e2eTitle !== undefined || input.e2eMeta !== undefined;
+      const headChanged = input.title !== undefined || input.meta !== undefined || input.e2eTitle !== undefined || input.e2eMeta !== undefined || input.codeSession === true;
       if (!created && (applied.length > 0 || headChanged)) await c.query(`UPDATE portal_conversations SET ${sets.join(", ")} WHERE conversation_id = $1`, params);
       return { ok: true as const, created, applied, skipped, updatedAtMs: nowMs };
     });
   }
 
-  /** Every conversation of `userId` (newest first, up to SYNC_INDEX_MAX): what a desktop pulls. */
+  /** Every conversation of `userId` (newest first, up to SYNC_INDEX_MAX): what a desktop pulls. Code sessions' copies are listed as sessions, not here. */
   async index(userId: string, limit = SYNC_INDEX_MAX): Promise<{ conversations: SyncedConversationHead[]; complete: boolean }> {
     const max = Math.max(1, Math.min(Math.floor(limit), SYNC_INDEX_MAX));
     const r = await this.pool.query(
       `SELECT conversation_id, title, source, created_at_ms, updated_at_ms, e2e_title, archived_at_ms FROM portal_conversations
-       WHERE user_id = $1 ORDER BY updated_at_ms DESC LIMIT $2`,
+       WHERE user_id = $1 AND NOT code_session ORDER BY updated_at_ms DESC LIMIT $2`,
       [userId, max + 1],
     );
     const rows = r.rows.slice(0, max);
@@ -252,10 +260,17 @@ export class ConversationSyncStore {
     userId: string,
     conversationId: string,
     limit: number,
-    before?: { createdAtMs: number; messageId: string },
+    beforeAt?: { createdAtMs: number; messageId: string } | { messageId: string },
   ): Promise<{ messages: SyncedMessage[]; earlier: { createdAtMs: number; messageId: string } | null } | null> {
     const head = await this.pool.query(`SELECT user_id FROM portal_conversations WHERE conversation_id = $1`, [conversationId]);
     if (!head.rows[0] || head.rows[0].user_id !== userId) return null;
+    // Before a message by its id alone (a client's "load earlier"): its place in this conversation.
+    let before = beforeAt && "createdAtMs" in beforeAt ? beforeAt : undefined;
+    if (beforeAt && !("createdAtMs" in beforeAt)) {
+      const at = await this.pool.query(`SELECT created_at_ms FROM portal_messages WHERE conversation_id = $1 AND message_id = $2`, [conversationId, beforeAt.messageId]);
+      if (!at.rows[0]) return { messages: [], earlier: null };
+      before = { createdAtMs: Number(at.rows[0].created_at_ms), messageId: beforeAt.messageId };
+    }
     const max = Math.max(1, Math.min(Math.floor(limit), SYNC_PULL_PAGE));
     const r = before
       ? await this.pool.query(
@@ -273,6 +288,19 @@ export class ConversationSyncStore {
     const messages = rows.map((row) => this.openRow(conversationId, row));
     const first = rows[0];
     return { messages, earlier: r.rows.length > max && first ? { createdAtMs: Number(first.created_at_ms), messageId: first.message_id } : null };
+  }
+
+  /** A conversation's title and meta (plaintext ones; null meta for an end-to-end encrypted head), or null when `userId` doesn't own it. */
+  async head(userId: string, conversationId: string): Promise<{ title: string; meta: Record<string, unknown> | null; e2e: boolean } | null> {
+    const r = await this.pool.query(`SELECT user_id, title, meta, e2e_title, e2e_meta FROM portal_conversations WHERE conversation_id = $1`, [conversationId]);
+    const h = r.rows[0];
+    if (!h || h.user_id !== userId) return null;
+    const e2e = !!(h.e2e_title || h.e2e_meta);
+    return {
+      title: h.e2e_title ? CHAT_E2E_TITLE : this.cipher.openOrPlaceholder(h.title, titleAad(conversationId)),
+      meta: h.meta && !h.e2e_meta ? parseJsonObject(this.cipher.openOrPlaceholder(h.meta, metaAad(conversationId))) : null,
+      e2e,
+    };
   }
 
   private openRow(conversationId: string, row: Record<string, any>): SyncedMessage {

@@ -6,6 +6,13 @@ protocol CodeBackend {
     func machines() async throws -> [CodeMachine]
     /// Sends one command to a computer and waits for its result (the Mac's `data`).
     func run(agentId: String, action: String, args: [String: CodeJSON]) async throws -> CodeJSON
+    /// The session from the account's copy, at once (GET /portal/api/code/sessions/:id/account): with
+    /// `beforeId`, the page before that message. nil: this backend has no account copy (the fixture).
+    func account(agentId: String, sessionId: String, beforeId: String?) async throws -> Data?
+}
+
+extension CodeBackend {
+    func account(agentId: String, sessionId: String, beforeId: String?) async throws -> Data? { nil }
 }
 
 /// Code mode's calls: the machine list, and each code-remote.ts action as a typed call.
@@ -23,6 +30,37 @@ struct CodeAPI {
 
     func snapshot(agentId: String, sessionId: String) async throws -> CodeSessionSnapshot {
         try await run(agentId, "snapshot", ["sessionId": .string(sessionId)], as: CodeSessionSnapshot.self)
+    }
+
+    /// The session as the account keeps it (owner, 2026-12-02: sessions are account items): at once,
+    /// whether its computer is online or not. nil: no account copy here (the fixture).
+    func accountSnapshot(agentId: String, sessionId: String) async throws -> CodeAccountRead? {
+        guard let data = try await backend.account(agentId: agentId, sessionId: sessionId, beforeId: nil) else { return nil }
+        guard let read = try? JSONDecoder().decode(CodeAccountRead.self, from: data) else { throw CodeError.unreadable }
+        return read
+    }
+
+    /// The computer's live snapshot (running turn, approvals), given up after `seconds`: the account's
+    /// copy stays on screen meanwhile, so nothing waits on the computer. nil: it didn't answer in time.
+    func liveSnapshot(agentId: String, sessionId: String, within seconds: Double) async throws -> CodeSessionSnapshot? {
+        try await withThrowingTaskGroup(of: CodeSessionSnapshot?.self) { group in
+            group.addTask { try await snapshot(agentId: agentId, sessionId: sessionId) }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(max(0.1, seconds) * 1_000_000_000))
+                return nil
+            }
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
+        }
+    }
+
+    /// Earlier messages, from the account's copy (the computer when this backend has none).
+    func earlierMessages(agentId: String, sessionId: String, beforeId: String?) async throws -> CodeMessagesPage {
+        if let beforeId, let data = try await backend.account(agentId: agentId, sessionId: sessionId, beforeId: beforeId) {
+            guard let page = try? JSONDecoder().decode(CodeMessagesPage.self, from: data) else { throw CodeError.unreadable }
+            return page
+        }
+        return try await messages(agentId: agentId, sessionId: sessionId, beforeId: beforeId)
     }
 
     func changes(agentId: String, sessionId: String, turnId: String) async throws -> CodeChanges {
@@ -167,9 +205,18 @@ struct PortalCodeBackend: CodeBackend {
         throw CodeError.timedOut
     }
 
-    private func raw(_ path: String, method: String = "GET", body: Encodable? = nil) async throws -> (status: Int, data: Data) {
+    func account(agentId: String, sessionId: String, beforeId: String?) async throws -> Data? {
+        let session = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        var query = [URLQueryItem(name: "agentId", value: agentId)]
+        if let beforeId { query.append(URLQueryItem(name: "beforeId", value: beforeId)) }
+        let r = try await raw("/portal/api/code/sessions/\(session)/account", query: query)
+        guard (200...299).contains(r.status) else { throw Self.error(status: r.status, data: r.data) }
+        return r.data
+    }
+
+    private func raw(_ path: String, method: String = "GET", body: Encodable? = nil, query: [URLQueryItem] = []) async throws -> (status: Int, data: Data) {
         do {
-            return try await APIClient.shared.requestRaw(baseURL: portal, path: path, method: method, body: body)
+            return try await APIClient.shared.requestRaw(baseURL: portal, path: path, method: method, body: body, query: query)
         } catch is CancellationError {
             throw CancellationError()
         } catch let e as URLError where e.code == .cancelled {

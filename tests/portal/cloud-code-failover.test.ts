@@ -453,16 +453,17 @@ describe("Code sessions never wait for their Mac (owner, 2026-12-02)", () => {
     const st = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
     expect(st.reason).toBeUndefined();
     expect(st.canMessage).toBe(true);
-    // Reading it never goes to the Mac: answered from the account (the session, one line, no messages).
+    // Reading it never goes to the Mac: answered from the account (the session; no messages until its Mac sends them).
     const snap = await t.failover.command("u1", t.mac(), "snapshot", { sessionId: SESSION });
     expect(snap).toEqual({ status: 202, body: { commandId: `cloud-snap-${SESSION}` } });
     const read = await t.failover.result("u1", `cloud-snap-${SESSION}`, async () => ({ machine: t.mac(), session: t.mac().sessions[0] }));
-    expect(read!.body).toMatchObject({ status: "done", result: { session: { id: SESSION, title: "From the phone" }, tail: [{ role: "event", content: "Earlier messages in this session are on its Mac." }] } });
+    expect(read!.body).toMatchObject({ status: "done", result: { session: { id: SESSION, title: "From the phone", accountCopy: true }, tail: [] } });
 
     expect(await t.send("Make it bold")).toMatchObject({ status: 202 });
     const conv = t.conversations.convs.get(SESSION)!;
     expect(conv.owner).toBe("u1");
-    expect(conv.messages.map((m) => [m.role, m.content])).toEqual([["system", "Earlier messages in this session are on its Mac."], ["user", "Make it bold"]]);
+    // No "earlier messages are on its Mac" line: its Mac sends the whole transcript to this conversation (session-account-sync.ts).
+    expect(conv.messages.map((m) => [m.role, m.content])).toEqual([["user", "Make it bold"]]);
     t.tick(2 * MIN);
     await t.failover.sweep();
     await t.failover.idle();

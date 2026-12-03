@@ -2424,10 +2424,11 @@ export class PortalStore {
   }
 
   /** A user's chats, newest first. Archived chats are left out unless `archived` is true (then only they are listed). */
-  async listConversations(userId: string, limit = 50, opts: { archived?: boolean } = {}): Promise<PortalConversation[]> {
+  async listConversations(userId: string, limit = 50, opts: { archived?: boolean; chatsOnly?: boolean } = {}): Promise<PortalConversation[]> {
+    // chatsOnly: the chat list (a Code session's account copy is listed with the sessions).
     const result = await this.pool.query(
       `SELECT conversation_id, user_id, title, created_at_ms, updated_at_ms, e2e_title, archived_at_ms, source
-       FROM portal_conversations WHERE user_id = $1 AND (archived_at_ms IS NOT NULL) = $3
+       FROM portal_conversations WHERE user_id = $1 AND (archived_at_ms IS NOT NULL) = $3${opts.chatsOnly ? " AND NOT code_session" : ""}
        ORDER BY updated_at_ms DESC LIMIT $2`,
       [userId, limit, opts.archived === true]
     );

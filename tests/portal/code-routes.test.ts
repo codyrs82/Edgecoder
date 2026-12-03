@@ -140,8 +140,8 @@ describe("portal code API", () => {
       projects: [{ projectId: PROJECT, name: "Edgecoder", parent: "Code", branch: "main" }, { projectId: "fedcba9876543210", name: "Notes", parent: "Docs" }],
       sessions: [
         // Each session's mode, so every surface can show it.
-        { sessionId: SESSION, projectId: PROJECT, title: "Fix the tests", status: "waiting", updatedAtMs: NOW - 5, pendingApprovals: 2, startedFrom: "phone", mode: "ask" },
-        { sessionId: NEWER, projectId: PROJECT, title: "Idle one", status: "idle", updatedAtMs: 7, pendingApprovals: 0, startedFrom: "mac", mode: "full" },
+        { sessionId: SESSION, projectId: PROJECT, title: "Fix the tests", status: "waiting", updatedAtMs: NOW - 5, pendingApprovals: 2, startedFrom: "phone", mode: "ask", model: "m" },
+        { sessionId: NEWER, projectId: PROJECT, title: "Idle one", status: "idle", updatedAtMs: 7, pendingApprovals: 0, startedFrom: "mac", mode: "full", model: "m" },
       ],
       updatedAtMs: NOW,
       runner: { state: "machine", text: "Desktop connected", lastHeardMs: NOW, canMessage: false },

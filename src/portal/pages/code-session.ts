@@ -15,7 +15,7 @@
  * turn runs or waits, every 6 s otherwise, and slowly while the tab is hidden.
  */
 export const CODE_SESSION_JS = String.raw`
-    var cs = { tasks: null, follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
+    var cs = { tasks: null, follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], acct: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
 
     /* The Mac takes it, or the cloud does while it's away (the session's runner says it can take a message). */
     function canDrive() { return !!(cs.machine && cs.machine.controls === "on" && (cs.machine.online || (cs.summary && cs.summary.runner && cs.summary.runner.canMessage))); }
@@ -32,8 +32,19 @@ export const CODE_SESSION_JS = String.raw`
       return cs.summary ? cs.summary.status : "idle";
     }
     function isActive() { return sessionStatus() !== "idle"; }
-    function allMessages() { return cs.older.concat(cs.snap ? cs.snap.tail : []); }
-    /* The newest turn that wasn't undone (Undo last turn), as the phone picks it. */
+    /*
+     * The thread: pages loaded back, the account's copy (read first, at once), and the Mac's newest
+     * (its live snapshot), one of each message by id, oldest first.
+     */
+    function allMessages() {
+      var byId = {}, order = [];
+      cs.older.concat(cs.acct, cs.snap ? cs.snap.tail : []).forEach(function(m) {
+        if (!m) return;
+        if (byId[m.id] === undefined) order.push(m.id);
+        byId[m.id] = m;
+      });
+      return order.map(function(id) { return byId[id]; }).sort(function(a, b) { return (a.at || 0) - (b.at || 0); });
+    }
     function lastTurnId() {
       var list = allMessages(), i;
       for (i = list.length - 1; i >= 0; i--) if (list[i].turnId && !list[i].undone && list[i].role === "assistant") return list[i].turnId;
@@ -212,7 +223,7 @@ export const CODE_SESSION_JS = String.raw`
         var cur = s.mode;
         var opts = newerMac() ? CODE_MODES.concat(CODE_MORE_MODES) : CODE_MODES;
         mode.innerHTML = opts.map(function(o) { return '<option value="' + escapeHtml(o[0]) + '"' + (o[0] === cur ? " selected" : "") + ' title="' + escapeHtml(o[2]) + '">' + escapeHtml(o[1]) + "</option>"; }).join("") +
-          (!newerMac() && cur === "auto" ? '<option value="auto" selected disabled>Auto (set on the Mac)</option>' : "") + (!newerMac() && cur === "full" ? '<option value="full" selected disabled>Full access (set on the Mac)</option>' : "");
+          (!newerMac() && cur === "auto" ? '<option value="auto" selected disabled>Auto</option>' : "") + (!newerMac() && cur === "full" ? '<option value="full" selected disabled>Full access</option>' : "");
         mode.disabled = cs.busy;
       }
       var active = isActive();
@@ -293,8 +304,8 @@ export const CODE_SESSION_JS = String.raw`
       if (awaitingPlan() && canDrive()) html += planHtml();
       html += fallbackHtml();
       live.innerHTML = html;
-      var total = snap.session.messages || 0;
-      document.getElementById("csOlder").hidden = cs.more === null ? !(total > list.length) : !cs.more;
+      // Earlier messages come from the account's copy (never from the Mac).
+      document.getElementById("csOlder").hidden = !cs.more;
       if (!cs.follow) cs.follow = streamScroller(scroll, document.querySelector("#codeSession .composer-inner"));
       var runId = snap.running ? String(snap.running.turnId || "run") : null;
       var act = codeScrollAction({ first: cs.first, keepOffset: cs.keepOffset, atBottom: atBottom, newRun: !!runId && runId !== cs.followRun, kick: cs.kick });
@@ -332,6 +343,19 @@ export const CODE_SESSION_JS = String.raw`
       cs.mSig = mSig;
       return changed;
     }
+    /* The account's copy: shown at once, whether or not the Mac is online (it adds live state after). */
+    async function refreshAccount() {
+      try {
+        var a = await codeAccount(cs.agentId, cs.sessionId);
+        cs.acct = a.tail || [];
+        if (cs.more === null || !cs.older.length) cs.more = !!a.more;
+        // Until the Mac answers (or while it's away), the account's copy is the session.
+        if (!cs.snap || !(cs.machine && cs.machine.online)) cs.snap = Object.assign({}, a, { tail: [] });
+        cs.error = "";
+      } catch (err) {
+        if (!cs.snap) cs.error = codeErrorText(err);
+      }
+    }
     async function refreshSnapshot() {
       try {
         cs.snap = await codeCommand(cs.agentId, "snapshot", { sessionId: cs.sessionId });
@@ -346,7 +370,9 @@ export const CODE_SESSION_JS = String.raw`
       if (!document.hidden) {
         try {
           var changed = await refreshMachine();
-          if (canDrive() && (cs.kick > 0 || isActive() || changed || !cs.snap)) await refreshSnapshot();
+          // The account's copy first (at once), then the Mac's live state when it's online.
+          if (!cs.snap || changed || cs.kick > 0 || !(cs.machine && cs.machine.online)) { await refreshAccount(); paint(); }
+          if (cs.machine && cs.machine.online && canDrive() && (cs.kick > 0 || isActive() || changed || !cs.snap || cs.snap.session.accountCopy)) await refreshSnapshot();
           else if (!canDrive()) cs.error = "";
         } catch (err) {
           if (err.code === "not_authenticated") { location.href = "/portal"; return; }
@@ -403,7 +429,7 @@ export const CODE_SESSION_JS = String.raw`
       var btn = document.getElementById("csOlder");
       btn.disabled = true;
       try {
-        var page = await codeCommand(cs.agentId, "messages", { sessionId: cs.sessionId, beforeId: list[0].id });
+        var page = await codeAccount(cs.agentId, cs.sessionId, list[0].id);
         cs.older = (page.items || []).concat(cs.older);
         cs.more = !!page.more;
         cs.keepOffset = true;

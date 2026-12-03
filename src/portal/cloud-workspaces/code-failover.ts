@@ -43,8 +43,14 @@ import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { WorkspaceManager } from "./manager.js";
 import type { WorkspaceRow } from "./store.js";
 
-/** The first line of a Mac session's account copy, started by the cloud. */
+/**
+ * The first line older portals wrote into a Mac session's account copy. Never shown now: the Mac
+ * sends the session's whole transcript to the same conversation (session-account-sync.ts).
+ */
 export const EARLIER_ON_MAC_TEXT = "Earlier messages in this session are on its Mac.";
+/** Messages an account-copy read returns by default, and at most. */
+export const ACCOUNT_PAGE = 50;
+const ACCOUNT_PAGE_MAX = 200;
 /** Messages kept for a Mac at most (oldest dropped). */
 const MAX_FOR_MAC = 20;
 /** A message the cloud can't run: it waits for the session's Mac. */
@@ -72,7 +78,7 @@ export interface CodeMachineLike {
   controls: "off" | "view" | "on";
   updatedAtMs: number;
   projects: Array<{ projectId: string; name?: string; parent?: string; branch?: string; remote?: string; ahead?: number; dirty?: boolean }>;
-  sessions: Array<{ sessionId: string; projectId: string; title: string; status: string; updatedAtMs: number; pendingApprovals: number; startedFrom: string; mode?: string; chatId?: string }>;
+  sessions: Array<{ sessionId: string; projectId: string; title: string; status: string; updatedAtMs: number; pendingApprovals: number; startedFrom: string; mode?: string; model?: string; chatId?: string }>;
 }
 type SessionLike = CodeMachineLike["sessions"][number];
 
@@ -87,6 +93,12 @@ export interface ConversationAccess {
   /** The newest messages, oldest first. */
   latest(userId: string, conversationId: string, max: number): Promise<Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }>>;
   append(userId: string, conversationId: string, messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra?: Record<string, unknown> | null; inProgress?: boolean }>): Promise<void>;
+  /** A page of messages before `beforeId` (oldest first) and whether there are more before it. */
+  page?(userId: string, conversationId: string, max: number, beforeId: string): Promise<{ messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }>; more: boolean }>;
+  /** The conversation's title and meta (null: none, or not this account's). */
+  head?(userId: string, conversationId: string): Promise<{ title: string; meta: Record<string, unknown> | null } | null>;
+  /** Change the conversation's title and/or meta (a session's settings while its Mac is away). */
+  setHead?(userId: string, conversationId: string, head: { title?: string; meta?: Record<string, unknown> }): Promise<void>;
 }
 
 export interface CodeFailoverDeps {
@@ -143,6 +155,11 @@ export function cloudProjectId(c: Pick<CloudSession, "repo" | "branch">): string
 
 /** The conversation a session syncs to: its desktop chat, else its own id. */
 export const sessionKeyOf = (s: { sessionId: string; chatId?: string }) => s.chatId || s.sessionId;
+
+/** A Mac session's own mode as its account copy shows it (Full access included: it's the Mac's, not the cloud's). */
+function sessionMode(mode: unknown): string {
+  return mode === "full" ? "full" : cloudMode(mode);
+}
 
 class StopTurn extends Error {}
 
@@ -225,6 +242,8 @@ export class CodeFailover {
     if (hit && this.now() - hit.atMs < 60_000) return hit;
     const [owner, e2e] = await Promise.all([this.d.conversations.owner(conversationId).catch(() => null), this.d.conversations.isE2E(conversationId).catch(() => false)]);
     const v = { atMs: this.now(), owner, e2e };
+    // No copy yet: asked again next time (its Mac may send it any moment).
+    if (owner === null) return v;
     this.convCache.set(conversationId, v);
     if (this.convCache.size > 5_000) this.convCache.delete(this.convCache.keys().next().value!);
     return v;
@@ -332,6 +351,9 @@ export class CodeFailover {
       if (owner !== null && owner !== userId) return null;
       return { status: 202, body: { commandId: id(action === "snapshot" ? "snap" : "msgs") } };
     }
+    // Settings (title, model, mode) while its Mac is away: kept on the account's copy at once and
+    // applied on the Mac when it's back (sweepAccount); cloud turns use them meanwhile.
+    if (action === "settings" && !m.online && m.agentId !== CLOUD_SESSIONS_AGENT_ID) return this.settingsAway(userId, m, s, args);
     if (!this.enabled) return null;
     const { state } = await this.load(userId);
     const lease = state.code?.[key];
@@ -378,6 +400,45 @@ export class CodeFailover {
     }
   }
 
+  private async settingsAway(userId: string, m: CodeMachineLike, s: SessionLike, args: Record<string, unknown>): Promise<Answer | null> {
+    const key = sessionKeyOf(s);
+    const c = await this.conv(key);
+    if (c.owner !== null && c.owner !== userId) return null;
+    // Nothing of an encrypted chat is written here in the clear.
+    const e2e = c.owner === null ? await this.d.conversations.accountE2E(userId).catch(() => true) : c.e2e;
+    if (e2e || !this.d.conversations.setHead) return { status: 409, body: { error: "agent_not_connected", message: "Change this once its computer is back online." } };
+    const title = typeof args.title === "string" && args.title.trim() ? args.title.replace(/\s+/g, " ").trim().slice(0, 120) : undefined;
+    const model = typeof args.model === "string" && args.model ? args.model.slice(0, 200) : undefined;
+    const mode = typeof args.mode === "string" && ["ask", "auto-edits", "plan", "auto", "full"].includes(args.mode) ? args.mode : undefined;
+    if (mode === "full" && args.confirmFull !== true) return { status: 409, body: { error: "confirm_full", message: "Full access runs every command without asking, except hard refusals. Confirm it to turn it on." } };
+    if (!title && !model && !mode) return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}done-${s.sessionId}` } };
+    if (c.owner === null) {
+      await this.d.conversations.create(userId, key, s.title);
+      this.convCache.delete(key);
+    }
+    const head = await this.d.conversations.head?.(userId, key).catch(() => null);
+    const prev = (head?.meta?.codeSession && typeof head.meta.codeSession === "object" ? head.meta.codeSession : {}) as Record<string, unknown>;
+    await this.d.conversations.setHead(userId, key, {
+      ...(title ? { title } : {}),
+      meta: { ...(head?.meta ?? {}), codeSession: { ...prev, sessionId: s.sessionId, ...(model ? { model } : {}), ...(mode ? { mode } : {}) } },
+    });
+    const nowMs = this.now();
+    await this.mutate(userId, (st) => {
+      const cur = st.codeSettings?.[key];
+      const settings = { ...(cur?.settings ?? {}), ...(title ? { title } : {}), ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(mode === "full" ? { confirmFull: true as const } : {}) };
+      if (mode && mode !== "full") delete settings.confirmFull;
+      const lease = st.code?.[key];
+      return {
+        ...st,
+        codeSettings: { ...st.codeSettings, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: nowMs, settings } },
+        // A turn the cloud runs next uses the new mode.
+        ...(lease && mode ? { code: { ...st.code, [key]: { ...lease, mode } } } : {}),
+      };
+    });
+    this.d.log?.info({ userId, sessionId: s.sessionId, model: !!model, mode, title: !!title }, "code_settings_away");
+    return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}done-${s.sessionId}` } };
+  }
+
   /** The result of a cloud command id (GET /portal/api/code/commands/cloud-…). */
   async result(userId: string, commandId: string, findSession: (sessionId: string) => Promise<{ machine: CodeMachineLike; session: SessionLike } | null>): Promise<Answer | null> {
     const m = /^cloud-(snap|msgs|msg|done)-([0-9a-f-]{36})$/.exec(commandId);
@@ -391,17 +452,56 @@ export class CodeFailover {
     if (owner !== userId && owner !== null) return { status: 404, body: { error: "unknown_command" } };
     const { state } = await this.load(userId);
     const lease = state.code?.[key] ?? null;
-    // No account copy yet (a Mac session started from the web or the iPhone): the session, no messages.
-    const items = owner === null
-      ? [{ id: `earlier-${found.session.sessionId}`, role: "event" as const, content: EARLIER_ON_MAC_TEXT, at: found.session.updatedAtMs || this.now() }]
-      : await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : 50);
+    // No account copy yet (its Mac hasn't sent it): the session, no messages.
+    const items = owner === null ? [] : await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : ACCOUNT_PAGE);
     if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { items } } };
-    return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, !!state.codeQueue?.[key]) } };
+    const settings = owner === null ? {} : await this.settingsOf(userId, key, state);
+    return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, !!state.codeQueue?.[key], settings) } };
+  }
+
+  /**
+   * A session read from the account's copy (GET /portal/api/code/sessions/:id/account): at once,
+   * whether its Mac is online or not. No `beforeId`: the session with its newest messages (the
+   * snapshot clients render first; the Mac, when online, adds its live state). `beforeId`: the page
+   * before that message, oldest first, with `more` when there are earlier ones.
+   */
+  async accountRead(userId: string, m: CodeMachineLike, s: SessionLike, opts: { beforeId?: string; limit?: number } = {}): Promise<Answer> {
+    const key = sessionKeyOf(s);
+    const owner = (await this.conv(key)).owner;
+    if (owner !== null && owner !== userId) return { status: 404, body: { error: "unknown_session" } };
+    const limit = Math.max(1, Math.min(opts.limit ?? ACCOUNT_PAGE, ACCOUNT_PAGE_MAX));
+    if (owner === null) return { status: 200, body: opts.beforeId ? { items: [], more: false } : { ...this.snapshot(m, s, null, [], false, {}), more: false, synced: false } };
+    if (opts.beforeId) {
+      if (!this.d.conversations.page) return { status: 200, body: { items: [], more: false } };
+      const p = await this.d.conversations.page(userId, key, limit, opts.beforeId);
+      return { status: 200, body: { items: this.items(p.messages), more: p.more } };
+    }
+    const { state } = await this.load(userId);
+    // One more than shown: whether there are earlier ones.
+    const msgs = await this.d.conversations.latest(userId, key, limit + 1);
+    const more = msgs.length > limit;
+    const items = this.items(more ? msgs.slice(1) : msgs);
+    const lease = state.code?.[key] ?? null;
+    return { status: 200, body: { ...this.snapshot(m, s, lease, items, !!state.codeQueue?.[key], await this.settingsOf(userId, key, state)), more, synced: true } };
+  }
+
+  /** The session's settings as the account keeps them: changed while its Mac was away, else what the Mac last sent. */
+  private async settingsOf(userId: string, key: string, state: FailoverAccountState): Promise<{ title?: string; model?: string; mode?: string; changedAway?: boolean }> {
+    const head = await this.d.conversations.head?.(userId, key).catch(() => null);
+    const cs = head?.meta?.codeSession as { model?: unknown; mode?: unknown } | undefined;
+    const queued = state.codeSettings?.[key]?.settings;
+    const model = queued?.model ?? (typeof cs?.model === "string" ? cs.model : undefined);
+    const mode = queued?.mode ?? (typeof cs?.mode === "string" ? cs.mode : undefined);
+    return { ...(queued?.title ? { title: queued.title } : {}), ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(queued ? { changedAway: true } : {}) };
   }
 
   private async tail(userId: string, key: string, n: number) {
-    const msgs = await this.d.conversations.latest(userId, key, n);
-    return msgs.map((x) => ({
+    return this.items(await this.d.conversations.latest(userId, key, n));
+  }
+
+  /** The account copy's messages as clients read them (code-remote.ts RemoteMessage); older portals' "earlier on its Mac" line left out. */
+  private items(msgs: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }>) {
+    return msgs.filter((x) => x.extra?.cloudNotice !== "earlier").map((x) => ({
       id: x.messageId,
       role: x.role === "system" ? ("event" as const) : x.role,
       content: x.content.length > 4_000 ? `${x.content.slice(0, 3_999)}…` : x.content,
@@ -410,16 +510,23 @@ export class CodeFailover {
       ...(x.extra?.ranIn === "cloud" ? { by: "remote" as const, ranIn: "cloud" as const } : {}),
       ...(typeof x.extra?.turnId === "string" ? { turnId: x.extra.turnId } : {}),
       ...(Array.isArray(x.extra?.steps) ? { steps: (x.extra!.steps as RemoteToolStep[]).slice(0, 50) } : {}),
+      // From the Mac's transcript (session-account-sync.ts): who sent it, the turn's files, where the answer starts.
+      ...(typeof x.extra?.by === "string" && x.role === "user" ? { by: x.extra.by } : {}),
+      ...(Array.isArray(x.extra?.changedFiles) ? { changedFiles: (x.extra!.changedFiles as unknown[]).filter((f): f is string => typeof f === "string").slice(0, 50) } : {}),
+      ...(x.extra?.undone === true ? { undone: true } : {}),
+      ...(x.extra?.plan === true ? { plan: true } : {}),
+      ...(typeof x.extra?.answerAt === "number" && x.content.length <= 4_000 ? { answerAt: x.extra.answerAt } : {}),
     }));
   }
 
   /** The session as the web and the iPhone read it (code-remote.ts RemoteSessionSnapshot), from the conversation. */
-  private snapshot(m: CodeMachineLike, s: SessionLike, lease: CodeLease | null, tail: unknown[], queued: boolean) {
+  private snapshot(m: CodeMachineLike, s: SessionLike, lease: CodeLease | null, tail: unknown[], queued: boolean, settings: { title?: string; model?: string; mode?: string; changedAway?: boolean } = {}) {
     const nowMs = this.now();
     const turn = lease?.turn && lease.turn.untilMs > nowMs ? lease.turn : null;
     const waiting = lease?.approval && lease.approval.answer === undefined ? lease.approval : null;
     return {
-      session: { id: s.sessionId, title: s.title, projectId: s.projectId, model: "auto", mode: cloudMode(s.mode), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
+      // Settings from the account's copy (changed from anywhere while its Mac was away, else the Mac's last).
+      session: { id: s.sessionId, title: settings.title ?? s.title, projectId: s.projectId, model: settings.model ?? s.model ?? "auto", mode: lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? cloudMode(settings.mode ?? s.mode) : sessionMode(settings.mode ?? s.mode), ...(settings.changedAway ? { settingsPending: true } : {}), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
         // In the cloud: a cloud session, or one the cloud holds; otherwise only read from the account's copy (its Mac away or slow).
         ...(lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? { cloud: true } : { accountCopy: true }),
 tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
@@ -450,10 +557,10 @@ tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
     // Nothing of an encrypted chat (or another account's) is stored here in the clear.
     if (blocked === "e2e" || blocked === "no_sync") return { status: 409, body: { error: blocked, message: blocked === "e2e" ? "This chat is end-to-end encrypted: send it once its computer is back online." : "This session belongs to another account." } };
     // A Mac session with no synced conversation (started from the web or the iPhone): the account's copy starts here.
+    // (Its Mac sends the session's earlier messages to the same conversation: session-account-sync.ts.)
     if (!cloudOwned && (await this.conv(key)).owner === null) {
       await this.d.conversations.create(userId, key, s.title);
       this.convCache.delete(key);
-      await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content: EARLIER_ON_MAC_TEXT, createdAtMs: nowMs - 1, extra: { cloudNotice: "earlier" } }]);
     }
     const forMac = blocked ? (before.codeQueue?.[key]?.forMac ?? []) : [];
     await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "user", content: text.slice(0, 32_000), createdAtMs: nowMs, extra: { ...(blocked ? {} : { ranIn: "cloud" }), via: via === "iphone" ? "iphone" : "web" } }]);
@@ -500,7 +607,7 @@ tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
       const epoch = st.epoch + 1;
       const lease: CodeLease = {
         holder: "cloud", epoch, sinceMs: nowMs, untilMs: nowMs + LEASE_TTL_MS, agentId: m.agentId, sessionId: s.sessionId, machineName: m.name,
-        repo, branch: project?.branch ?? null, workBranch: workBranchFor(s.sessionId), mode: s.mode ?? "ask", turns: 0, commits: 0, pendingAtMs: queued?.atMs ?? nowMs,
+        repo, branch: project?.branch ?? null, workBranch: workBranchFor(s.sessionId), mode: st.codeSettings?.[key]?.settings.mode ?? s.mode ?? "ask", turns: 0, commits: 0, pendingAtMs: queued?.atMs ?? nowMs,
       };
       return { ...st, epoch, codeQueue, code: { ...st.code, [key]: lease } };
     });
@@ -727,13 +834,36 @@ tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
 
   // ---- The sweep ----
 
+  /** Settings changed while a Mac was away: applied there now that it's back (before any message kept for it). */
+  private async applySettings(userId: string, state: FailoverAccountState, byAgent: Map<string, CodeMachineLike>): Promise<void> {
+    if (!this.io) return;
+    for (const [key, q] of Object.entries(state.codeSettings ?? {})) {
+      const m = byAgent.get(q.agentId);
+      const s = m?.sessions.find((x) => x.sessionId === q.sessionId);
+      if (m && s && !m.online) continue;
+      if (m && s && this.io.send) {
+        const r = await this.io.send(userId, m.agentId, "settings", { sessionId: s.sessionId, ...q.settings }).catch(() => ({ status: 502, body: {} }));
+        if (r.status === 409 && (r.body as { error?: string })?.error === "agent_not_connected") continue;
+        if (r.status !== 200 && r.status !== 202) this.d.log?.warn({ userId, sessionId: s.sessionId, status: r.status }, "code_settings_send_failed");
+      }
+      await this.mutate(userId, (st) => {
+        if (!st.codeSettings?.[key] || st.codeSettings[key].atMs !== q.atMs) return null;
+        const codeSettings = { ...st.codeSettings };
+        delete codeSettings[key];
+        return { ...st, codeSettings };
+      });
+    }
+  }
+
   async sweepAccount(userId: string): Promise<void> {
     if (!this.io) return;
     const { state, version } = await this.load(userId);
-    if (version === null || (!state.code && !state.codeQueue)) return;
+    if (version === null || (!state.code && !state.codeQueue && !state.codeSettings)) return;
     const machines = [...(await this.io.machinesFor(userId)), this.cloudMachine(state)];
     const byAgent = new Map(machines.map((m) => [m.agentId, m]));
     const nowMs = this.now();
+    await this.applySettings(userId, state, byAgent);
+    if (!this.enabled) return;
     for (const [key, lease] of Object.entries(state.code ?? {})) {
       const m = byAgent.get(lease.agentId) ?? null;
       const s = m?.sessions.find((x) => sessionKeyOf(x) === key);
@@ -774,16 +904,17 @@ tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
   }
 
   async sweep(limit = 500): Promise<void> {
-    if (!this.enabled || !this.io || this.sweeping) return;
+    // Off, it still applies settings changed while a Mac was away (they don't need the cloud).
+    if (!this.io || this.sweeping) return;
     this.sweeping = true;
     try {
       for (const r of await this.d.rows.listKeyedRows(FAILOVER_KEY_PREFIX, limit)) {
         const userId = r.key.slice(FAILOVER_KEY_PREFIX.length);
         const st = parseAccountState(r.state);
-        if (!userId || (!st.code && !st.codeQueue)) continue;
+        if (!userId || (!st.codeSettings && (!this.enabled || (!st.code && !st.codeQueue)))) continue;
         await this.sweepAccount(userId).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_code_sweep_failed"));
       }
-      await this.d.manager?.sweep((ws) => [...this.running.keys()].includes(ws.sessionKey));
+      if (this.enabled) await this.d.manager?.sweep((ws) => [...this.running.keys()].includes(ws.sessionKey));
     } finally {
       this.sweeping = false;
     }

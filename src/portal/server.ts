@@ -988,7 +988,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       await store.migrate();
     })
     .then(() => app.listen({ port: 4310, host: LISTEN_HOST }).then(async () => (await import("./shutdown.js")).installGracefulShutdown(app))) // a deploy drains streamed calls
-    .then(() => { if (process.env.CLOUD_BOTS_WORKER !== "off") cloudBotRunner?.start(); if (cloudWorkspaces?.codeFailover.enabled) cloudWorkspaces.codeFailover.start(); portalSocial.start(); portalGrowth.start(); taxInfo.startRetentionSweep(); return portalAlerting.start(); }) // alerting checks and the cloud bots' worker, scheduler and GitHub poller start once the portal listens
+    .then(() => { if (process.env.CLOUD_BOTS_WORKER !== "off") cloudBotRunner?.start(); cloudWorkspaces?.codeFailover.start(); portalSocial.start(); portalGrowth.start(); taxInfo.startRetentionSweep(); return portalAlerting.start(); }) // alerting checks and the cloud bots' worker, scheduler and GitHub poller start once the portal listens
     .catch((error) => {
       app.log.error(error);
       process.exit(1);

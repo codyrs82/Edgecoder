@@ -35,7 +35,7 @@ import { GitError, GitOps } from "./git-ops.js";
 import { GitSetupError, cloneRepo, githubStatus, normalizeRemoteUrl } from "./git-setup.js";
 import type { CredentialDeps } from "./github-auth.js";
 import { connectRepoUrl, defaultProjectsFolder, getProjectsFolder, recentGitHubRepos, setProjectsFolder } from "./repo-connect.js";
-import { isAbsolute, resolve as resolvePath } from "node:path";
+import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { NetworkTasks } from "./network-tasks.js";
 import { buyCSats, usageSummary, cancelReservation, computeOverview, contentToText, drainAgent, createReservation, listNetworkModels, listReservations, networkContextWindow, purchaseStatus, NetworkInferenceError, parseNetworkModel, streamNetworkCompletion, call as networkCall, ownInflightTaskIds, type CompletionPiece, type NetworkDeps } from "./network-inference.js";
 import { ActivityTracker, firstLine } from "./activity.js";
@@ -79,7 +79,8 @@ import { gitExecEnv, hardenedGitArgs } from "./git-safe.js";
 import { allowedOrigins, createIdeAuthHook, isLoopbackHost, registerIdeCors, resolveIdeToken, resolveListenOptions } from "./ide-auth.js";
 import { loadConfigOrExit } from "../../common/config.js";
 import { ideProviderConfigSchema } from "../../config/ide-provider.js";
-import { PRE_TURN_SHARE, SessionHub, compactionModelOf, modelIdOf, parseModelId as parseModelIdForChat, workerModelOf, type ClientRef, type SessionData } from "./sessions.js";
+import { SessionAccountSync } from "./session-account-sync.js";
+import { PRE_TURN_SHARE, SessionHub, defaultSessionsDir, compactionModelOf, modelIdOf, parseModelId as parseModelIdForChat, workerModelOf, type ClientRef, type SessionData } from "./sessions.js";
 import { cliStatus, installCli } from "./cli-install.js";
 import { pickLocalHelperModel, TentacleManager } from "./tentacles.js";
 import { tentacleExecutor, withTentacleGuidance, withTentacleTools } from "./delegate.js";
@@ -1379,9 +1380,13 @@ const bots = new BotManager({
 // The account signed in to the desktop app is this computer's identity (owner, 2026-12-01; app-relay-client.ts):
 // its bits and Code sessions are that account's and the app relays them itself, whatever account a
 // network agent here is enrolled to for hosting. Only with no app signed in does the agent's account count.
+const appRelayLocal = injectLocalCall(app, () => (ideToken ??= resolveIdeToken()), idePort);
+const appRelayPortal = httpPortalCall(undiciRequest);
 const appRelay = new AppRelayClient({
-  local: injectLocalCall(app, () => (ideToken ??= resolveIdeToken()), idePort),
-  portal: httpPortalCall(undiciRequest),
+  local: appRelayLocal,
+  portal: appRelayPortal,
+  // Every Code session's transcript in the account (owner, 2026-12-02), remembered beside the sessions (not a *.json: those are sessions).
+  sessions: new SessionAccountSync({ local: appRelayLocal, portal: appRelayPortal, stateFile: join(defaultSessionsDir(), "account-sync.state"), log: (msg) => app.log.warn(msg) }),
   onAccount: (account) => {
     if (account) sessions.adoptLocalSessions(account);
   },

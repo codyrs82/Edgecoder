@@ -77,6 +77,16 @@ export const CODE_COMMON_JS = String.raw`
       throw codeErr("timed_out");
     }
 
+    /*
+     * A session from the account's copy, at once (routes/code.ts GET /portal/api/code/sessions/:id/account):
+     * no beforeId: the session with its newest messages ({ session, tail, more, ... }); beforeId: the
+     * page before that message ({ items, more }). Nothing here waits on a Mac.
+     */
+    function codeAccount(agentId, sessionId, beforeId) {
+      var q = "agentId=" + encodeURIComponent(agentId) + (beforeId ? "&beforeId=" + encodeURIComponent(beforeId) : "");
+      return codeFetch("/portal/api/code/sessions/" + encodeURIComponent(sessionId) + "/account?" + q);
+    }
+
     function codeHref(agentId, sessionId) { return "/portal/code/" + encodeURIComponent(agentId) + "/" + encodeURIComponent(sessionId); }
     function codeAgo(ms) {
       if (!ms) return "a while ago";

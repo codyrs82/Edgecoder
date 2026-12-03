@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  cloudErrorText, cloudSessionsFrom, cloudStartBody, cloudStatusText, cloudWorkBranch, localCheckoutFor, normalizeRepo, parseCloudSnapshot, repoOfRemote,
+  cloudErrorText, cloudSessionsFrom, cloudStartBody, cloudStatusText, cloudWorkBranch, localCheckoutFor, mergeTails, normalizeRepo, parseCloudSnapshot, repoOfRemote,
 } from "../src/lib/cloud-sessions";
 
 /* Code sessions that run in the cloud, started from the Mac app (docs/cloud-workspaces.md). */
@@ -89,5 +89,16 @@ describe("cloud sessions", () => {
     expect(localCheckoutFor("ACME/app", ["/a", "/b"], remoteOf, "/b")).toBe("/b");
     expect(localCheckoutFor("acme/none", ["/a"], remoteOf)).toBeNull();
     expect(localCheckoutFor(null, ["/a"], remoteOf)).toBeNull();
+  });
+});
+
+describe("a session's thread from the account's copy and the Mac's newest (owner, 2026-12-02)", () => {
+  it("keeps one of each message, the Mac's newest copy, oldest first", () => {
+    const m = (id: string, at: number, content = "x") => ({ id, role: "user" as const, content, at });
+    const out = mergeTails([m("a", 1), m("b", 2), m("c", 3, "old")], [m("c", 3, "new"), m("d", 4)]);
+    expect(out.map((x) => x.id)).toEqual(["a", "b", "c", "d"]);
+    expect(out[2].content).toBe("new");
+    // The account's copy alone (the Mac away or slow) is the thread.
+    expect(mergeTails([m("a", 1), m("b", 2)], []).map((x) => x.id)).toEqual(["a", "b"]);
   });
 });

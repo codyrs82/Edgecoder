@@ -202,6 +202,16 @@ export function parseCloudSnapshot(raw: unknown): CloudSnapshot | null {
   };
 }
 
+/**
+ * A session's thread: the account's copy (read first) and the machine's newest (its live snapshot),
+ * one of each message by id (the newest copy of it), oldest first.
+ */
+export function mergeTails(account: CloudTailItem[], live: CloudTailItem[]): CloudTailItem[] {
+  const byId = new Map<string, CloudTailItem>();
+  for (const m of [...account, ...live]) byId.set(m.id, m);
+  return [...byId.values()].map((m, i) => ({ m, i })).sort((a, b) => a.m.at - b.m.at || a.i - b.i).map((x) => x.m);
+}
+
 /** A GitHub URL for the work branch (shown when Pull can't run here). */
 export function cloudBranchUrl(repo: string | null, branch: string): string | null {
   return repo && normalizeRepo(repo) ? `https://github.com/${normalizeRepo(repo)}/tree/${branch}` : null;

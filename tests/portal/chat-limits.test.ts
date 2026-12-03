@@ -101,9 +101,9 @@ describe("conversation rename / archive", () => {
   it("lists archived chats only when asked", async () => {
     const { app, store } = archiveApp();
     await app.inject({ url: "/portal/api/conversations" });
-    expect(store.listConversations).toHaveBeenLastCalledWith("u1", 50, { archived: false });
+    expect(store.listConversations).toHaveBeenLastCalledWith("u1", 50, { archived: false, chatsOnly: true });
     await app.inject({ url: "/portal/api/conversations?archived=1" });
-    expect(store.listConversations).toHaveBeenLastCalledWith("u1", 50, { archived: true });
+    expect(store.listConversations).toHaveBeenLastCalledWith("u1", 50, { archived: true, chatsOnly: true });
   });
 
   it("does not archive someone else's chat", async () => {

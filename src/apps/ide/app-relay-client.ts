@@ -10,7 +10,8 @@
  *   - this computer's bits and Code sessions are that account's: the provider's remote routes answer
  *     only that account (code-remote.ts, bot-remote.ts), whatever account a network agent on this
  *     computer is enrolled to for hosting (hosting earns cSats; it never decides whose items these are);
- *   - every ~2 s this client sends the account its bits and sessions (when they changed), runs the
+ *   - every ~2 s this client sends the account its bits and sessions (when they changed), and each
+ *     session's transcript (session-account-sync.ts), runs the
  *     commands the portal queued for this app (a message from the web to one of its bits or sessions,
  *     a new session from the iPhone) through the same provider routes and checks the network agent's
  *     relay uses, and sends back their results.
@@ -23,11 +24,12 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { MAX_RESULT_BYTES } from "../../common/bot-relay.js";
+import type { SessionAccountSync } from "./session-account-sync.js";
 
 /** A call to this provider's own routes (fastify inject with the IDE token and a loopback host). */
 export type LocalCall = (method: "GET" | "POST", url: string, body?: unknown) => Promise<{ status: number; json: unknown }>;
 /** A call to the portal with the app's session. */
-export type PortalCall = (method: "POST" | "DELETE", url: string, token: string, body?: unknown) => Promise<{ status: number; json: unknown }>;
+export type PortalCall = (method: "POST" | "PUT" | "DELETE", url: string, token: string, body?: unknown) => Promise<{ status: number; json: unknown }>;
 
 export interface AppIdentity {
   portalUrl: string;
@@ -64,6 +66,8 @@ interface PortalCommand {
 export interface AppRelayClientDeps {
   local: LocalCall;
   portal: PortalCall;
+  /** Every session's transcript into the account (session-account-sync.ts), after each sync. */
+  sessions?: Pick<SessionAccountSync, "run">;
   /** The account's account changed (null: signed out here). */
   onAccount?: (accountId: string | null) => void;
   now?: () => number;
@@ -234,6 +238,8 @@ export class AppRelayClient {
       this.lastCode = this.lastBots = "";
       this.deps.onAccount?.(j.accountId);
     }
+    // The sessions' transcripts follow in the background (a long backfill never holds up commands).
+    if (codePart && this.deps.sessions) void this.deps.sessions.run({ portalUrl: id.portalUrl, token: id.token, accountId: this.identity.accountId }, codePart.sessions as never).catch(() => undefined);
     const commands = (Array.isArray(j.commands) ? j.commands : []) as PortalCommand[];
     for (const c of commands) void this.run(c);
     const poll = typeof j.pollMs === "number" && j.pollMs >= 500 && j.pollMs <= 60_000 ? j.pollMs : APP_SYNC_MS;

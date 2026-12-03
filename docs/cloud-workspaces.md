@@ -59,17 +59,40 @@ Code sessions say "Runs when its computer is back: the cloud isn't on for this s
 | The account has 2 workspaces already | your other sessions are using the cloud |
 | `CLOUD_WORKSPACES_MAX_TOTAL` reached | the cloud is full right now |
 
-A session with no synced conversation (started on a Mac from the web or the iPhone, so it doesn't
-mirror a desktop Code chat) still continues in the cloud: its first cloud message starts the account's
-copy (key = the session id) with the line "Earlier messages in this session are on its Mac."
+Every Code session's transcript lives in the account, whatever started it (owner, 2026-12-02:
+"These should be in the cloud and not on the machine alone"):
 
-While its Mac is away, opening a session never waits for the Mac: `snapshot` and `messages` are
-answered at once from the account's copy (none yet: the session with that one line), and any other
-command for the away Mac is refused at once ("That computer is away; this can run once it's back
-online.") instead of trying every coordinator. A message the cloud can't run (one of the reasons
-above) is added to the conversation with "This needs <Mac>; it will run once that machine is back
-online." and kept in the account's failover row (`codeQueue[...].forMac`); the sweep sends it to the
-Mac as one message when the Mac reconnects.
+- A desktop Code chat's copy is the chat itself (the app syncs it, chat-cloud.ts). Every other session
+  the account sees from its phone (started from the web, the iPhone, or a published terminal session)
+  is sent by its Mac: the app relay (`src/apps/ide/app-relay-client.ts`) runs
+  `session-account-sync.ts` after each ~2 s sync, which reads the session's transcript
+  (`GET /v1/ide/code/remote/transcript`, paths scrubbed as for the phone) and upserts it into the
+  conversation keyed by the session id (`PUT /portal/api/conversations/:id/sync`, source `editor`,
+  meta `codeSession` with the model, mode, project name and branch). Message ids are the
+  transcript's, so a resend adds nothing; the first run after an update backfills every session;
+  what was sent is remembered in `<sessions dir>/account-sync.state`.
+- These copies are marked `code_session` and stay out of the chat lists (the index and
+  `GET /portal/api/conversations`); cloud sessions' new conversations too.
+- End-to-end encrypted accounts: the provider has no key, so the portal refuses the plaintext copy
+  (409 `e2e_required`) and those sessions stay on the Mac as before (asked again every 10 minutes).
+
+Opening a session never waits for its Mac. Clients read the account's copy first
+(`GET /portal/api/code/sessions/:sessionId/account?agentId=`: the snapshot with its newest 50
+messages and `more`; with `beforeId`, the page before that message), then, when the Mac is online,
+its live snapshot (running turn, approvals) in the background, a few seconds at most. "Load earlier
+messages" pages from the account's copy. A relayed `snapshot`/`messages` read that a connected Mac
+hasn't answered in 3 s is answered from the account's copy too.
+
+Settings (title, model, mode) changed while the Mac is away are written to the account's copy at
+once (the snapshot shows them, with `settingsPending`) and kept in the failover row
+(`codeSettings`); the sweep sends them to the Mac as one `settings` command when it's back (it runs
+with failover off too). Cloud turns use the new mode meanwhile.
+
+A message the cloud can't run (one of the reasons above) is added to the conversation with "This
+needs <Mac>; it will run once that machine is back online." and kept in the account's failover row
+(`codeQueue[...].forMac`); the sweep sends it to the Mac as one message when the Mac reconnects. Any
+other command for an away Mac is refused at once ("That computer is away; this can run once it's
+back online.") instead of trying every coordinator.
 
 ## Failover trigger
 

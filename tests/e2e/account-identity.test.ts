@@ -12,6 +12,7 @@ import { AppRelayClient, httpPortalCall, injectLocalCall, registerAppIdentityRou
 import { BotManager, type BotRunner } from "../../src/apps/ide/bots.js";
 import { registerRemoteBotRoutes } from "../../src/apps/ide/bot-remote.js";
 import { registerCodeRemoteRoutes } from "../../src/apps/ide/code-remote.js";
+import { SessionAccountSync } from "../../src/apps/ide/session-account-sync.js";
 import { setProjectTrusted } from "../../src/apps/ide/workspace-trust.js";
 import { ChatCipher } from "../../src/portal/chat-crypto.js";
 import { PortalStore } from "../../src/portal/store.js";
@@ -111,9 +112,12 @@ describe.skipIf(!DB)("the signed-in account is the identity (real portal, two de
     };
     const bots = new BotManager({ runner, file: join(dir, "bots.json") });
     const fastify = Fastify();
+    const local = injectLocalCall(fastify, () => "ide-token", 4304);
     const relay: AppRelayClient = new AppRelayClient({
-      local: injectLocalCall(fastify, () => "ide-token", 4304),
+      local,
       portal: httpPortalCall(request),
+      // Every session's transcript into the account (session-account-sync.ts).
+      sessions: new SessionAccountSync({ local, portal: httpPortalCall(request), stateFile: join(dir, "sessions", "account-sync.state") }),
       onAccount: (account) => {
         if (account) hub.adoptLocalSessions(account);
       },
@@ -375,5 +379,40 @@ describe.skipIf(!DB)("the signed-in account is the identity (real portal, two de
     const asB = await web(`/portal/api/code/${dev(d1)}/commands`, { method: "POST", body: { action: "message", sessionId: s1.id, text: "from B" }, as: B });
     expect(asB.status).toBe(403);
     expect((await web(`/portal/api/code/commands/${c1.json.commandId}`, { as: B })).status).toBe(404);
+  });
+  it("desktop 1's session is in the account: read from the account's copy at once, also while desktop 1 is away, and kept out of the chat lists", async () => {
+    const [d1] = desktops;
+    const s1 = d1.hub.list().find((s) => s.title === "EdgeCoder Main")!;
+    const agentId = `app-${d1.deviceId}`;
+    // Its transcript reaches the account (the app relay's session sync, every ~2 s).
+    let read: { status: number; json: any } = { status: 0, json: null };
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      read = await web(`/portal/api/code/sessions/${s1.id}/account?agentId=${agentId}`);
+      if (read.status === 200 && JSON.stringify(read.json.tail ?? []).includes("desktop1 reply")) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    expect(read.status).toBe(200);
+    expect(read.json).toMatchObject({ synced: true, session: { id: s1.id, title: "EdgeCoder Main", accountCopy: true } });
+    const contents = (read.json.tail as Array<{ content: string }>).map((m) => m.content);
+    expect(contents).toEqual(expect.arrayContaining(["Fix the build"]));
+    expect(contents.some((c) => c.includes("desktop1 reply"))).toBe(true);
+    // Not a chat: the chat lists leave it out.
+    expect((await web("/portal/api/conversations/index")).json.conversations.map((c: { conversationId: string }) => c.conversationId)).not.toContain(s1.id);
+    expect((await web("/portal/api/conversations")).json.conversations.map((c: { conversationId: string }) => c.conversationId)).not.toContain(s1.id);
+    // Paging back from the account's copy.
+    const first = (read.json.tail as Array<{ id: string }>).at(-1)!.id;
+    const older = await web(`/portal/api/code/sessions/${s1.id}/account?agentId=${agentId}&beforeId=${encodeURIComponent(first)}&limit=1`);
+    expect(older.status).toBe(200);
+    expect(older.json.items).toHaveLength(1);
+    // Desktop 1 goes away: the same read answers at once from the account.
+    d1.relay.stop();
+    const t0 = Date.now();
+    const away = await web(`/portal/api/code/sessions/${s1.id}/account?agentId=${agentId}`);
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    expect(away.status).toBe(200);
+    expect((away.json.tail as Array<{ content: string }>).some((m) => m.content.includes("desktop1 reply"))).toBe(true);
+    // Account B gets nothing of it.
+    expect((await web(`/portal/api/code/sessions/${s1.id}/account?agentId=${agentId}`, { as: B })).status).toBe(404);
   });
 });
