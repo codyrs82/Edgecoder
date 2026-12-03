@@ -324,6 +324,8 @@ const API_KEY_ALSO_ACCEPTED = new Set(["POST /nodes/enroll"]);
 const API_KEY_VARIANT = "API key instead of a session";
 
 /** Lookups that resolve a credential. A rejected request may make these and nothing else. */
+/** Routes that add a second factor: the first one also needs the password or an emailed code (A4). */
+const FIRST_FACTOR_ROUTES = new Set(["POST /portal/api/security/2fa/totp/setup", "POST /auth/passkey/register/options"]);
 const CREDENTIAL_LOOKUPS = new Set(["getSessionByTokenHash", "getUserById", "userForApiKeyHash", "apiKeyForHash", "getNodeEnrollmentByRegistrationTokenHash"]);
 
 /** Requests that must be refused, per credential type: missing, unknown, expired, or the wrong kind. */
@@ -405,6 +407,9 @@ describe("portal route inventory (#17)", () => {
     const failures: string[] = [];
     for (const route of protectedRoutes()) {
       const res = await call(route, validCredential(route));
+      // Adding the first second factor also asks for the password or an emailed code (A4): a 403
+      // reauth_required means the session was accepted.
+      if (res.statusCode === 403 && FIRST_FACTOR_ROUTES.has(key(route)) && res.json().error === "reauth_required") continue;
       if (res.statusCode === 401 || res.statusCode === 403) failures.push(`${key(route)}: ${res.statusCode} ${res.body.slice(0, 80)}`);
     }
     expect(failures).toEqual([]);
@@ -461,7 +466,8 @@ describe("portal route inventory (#17)", () => {
       expect(unverified.statusCode, url).toBe(403);
       expect(unverified.json(), url).toMatchObject({ error: "email_not_verified" });
       const verified = await call(route, cookie("user-session"));
-      expect(verified.statusCode, url).not.toBe(403);
+      if (verified.statusCode === 403) expect(verified.json().error, url).toBe("reauth_required");
+      else expect(verified.statusCode, url).not.toBe(403);
     }
   });
 

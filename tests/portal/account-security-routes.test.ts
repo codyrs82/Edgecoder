@@ -5,13 +5,18 @@ import { hashApiKey, registerHostedRoutes } from "../../src/portal/routes/hosted
 import { rateLimitFor, AUTH_RATE_LIMIT, WALLET_RATE_LIMIT } from "../../src/portal/security.js";
 import { base32Decode, hotp, totpStep } from "../../src/portal/totp.js";
 import { HOUR, testSecurity } from "./fixtures/account-security-memory.js";
+import { hashPassword, verifyPassword } from "../../src/portal/portal-utils.js";
 
-type User = { userId: string; email: string; role?: "user" | "admin"; emailVerified?: boolean };
+/** Every test account's password: adding the first second factor asks for it (A4). */
+const PW = "test-password-1";
+const PW_HASH = hashPassword(PW);
+
+type User = { userId: string; email: string; role?: "user" | "admin"; emailVerified?: boolean; passwordHash?: string };
 const USERS: Record<string, User> = {
-  "s-user": { userId: "u1", email: "u1@mail.example", emailVerified: true },
-  "s-user-2": { userId: "u1", email: "u1@mail.example", emailVerified: true },
-  "s-admin": { userId: "a1", email: "admin@mail.example", role: "admin", emailVerified: true },
-  "s-ops": { userId: "o1", email: "ops@mail.example", emailVerified: true }
+  "s-user": { userId: "u1", email: "u1@mail.example", emailVerified: true, passwordHash: PW_HASH },
+  "s-user-2": { userId: "u1", email: "u1@mail.example", emailVerified: true, passwordHash: PW_HASH },
+  "s-admin": { userId: "a1", email: "admin@mail.example", role: "admin", emailVerified: true, passwordHash: PW_HASH },
+  "s-ops": { userId: "o1", email: "ops@mail.example", emailVerified: true, passwordHash: PW_HASH }
 };
 const cookie = (s: string) => ({ cookie: `edgecoder_portal_session=${s}` });
 
@@ -45,7 +50,8 @@ async function setup() {
     sendAccountLocked: async (i) => void emails.locked.push(i.email),
     sendTwoFactorChanged: async (i) => void emails.twoFactor.push(i),
     pausePayouts: async (userId) => void paused.push(userId),
-    resumePayouts: async (userId) => void resumed.push(userId)
+    resumePayouts: async (userId) => void resumed.push(userId),
+    verifyPassword
   });
   // Stand-ins for admin actions (the hook guards every mutation under these prefixes).
   const adminAction = vi.fn(async () => ({ ok: true }));
@@ -57,7 +63,7 @@ async function setup() {
 }
 
 async function enableTotp(s: Awaited<ReturnType<typeof setup>>, session: string) {
-  const r = await s.app.inject({ method: "POST", url: "/portal/api/security/2fa/totp/setup", headers: cookie(session), payload: {} });
+  const r = await s.app.inject({ method: "POST", url: "/portal/api/security/2fa/totp/setup", headers: cookie(session), payload: { password: PW } });
   expect(r.statusCode).toBe(200);
   const secret = base32Decode(r.json().secret);
   const enable = await s.app.inject({ method: "POST", url: "/portal/api/security/2fa/totp/enable", headers: cookie(session), payload: { code: hotp(secret, totpStep(s.t.clock.now)) } });

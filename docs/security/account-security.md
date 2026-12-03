@@ -65,6 +65,14 @@ route without it answers `403 { error: "two_factor_required", methods }`; the we
 code (or the passkey) and retry; the desktop app asks for the code, or opens the web page when the
 account only has a passkey. After 5 wrong codes in 15 minutes, verification pauses (429).
 
+**The first second factor needs your password.** Adding the first passkey or authenticator app (an
+account with no second factor yet) needs the account password in the same request (`password`), or
+for an account without a password (signed up with Google, GitHub or Microsoft) a 6-digit code
+emailed to it (`POST /portal/api/security/reauth-code`, then `emailCode`; at most one code a minute
+and 10 a day per account). Without it the route answers `403 { error: "reauth_required", methods }`.
+After 5 wrong passwords in 15 minutes it answers 429. The web asks for it; the iPhone app does not
+yet, so a first passkey is added on the web.
+
 ### Driving your computers from the web, iPhone or another desktop
 
 Signing in is not enough to make one of your Macs act. These need a **step-up made in the same
@@ -84,7 +92,9 @@ cloud carries it) need none either.
 Without the step-up the portal answers `403 { error: "step_up_required", scope, methods, message }`.
 The step-up is stored server-side with the account's 2FA state, keyed by the sha256 of the session
 token, so one made in another session (another browser, phone or desktop) does not count. An account
-with no passkey and no authenticator is asked to add one first.
+with no passkey and no authenticator is asked to add one first. A passkey or authenticator added less than
+24 hours ago (`CODE_STEP_UP_MIN_FACTOR_AGE_HOURS`) does not count for this step-up (`reason:
+"factor_too_new"`); it still works for withdrawals and the other protected actions.
 
 The web asks for the passkey (or code) and retries. The desktop app asks for an authenticator code.
 The iPhone app shows a sheet (passkey, authenticator code with autofill, or a recovery code) on its
