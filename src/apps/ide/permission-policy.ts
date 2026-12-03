@@ -234,37 +234,189 @@ const GH_ACCOUNT: Record<string, RegExp> = {
   config: /^set$/,
   alias: /^(set|import)$/,
 };
-/** `gh api` options that send data (so the request is not a plain GET). */
-const GH_API_WRITE_FLAG = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF].+/;
-/** `gh api` paths that change secrets, keys, hooks, access or protection. */
+/** `gh api` paths that change secrets, keys, hooks, access or protection (matched lower case, %-decoded). */
 const GH_API_ACCOUNT_PATH = /(^|\/)(secrets|variables|keys|hooks|collaborators|invitations|environments|protection|permissions|rulesets|installations|members|memberships|teams)(\/|$|\?)/;
+
+/**
+ * `gh api`'s flags (gh 2.x, pflag): the value-taking ones, the booleans, and each one's long name.
+ * Anything else makes the command ask: an unknown flag may take a value, and then the endpoint
+ * and method can't be told apart.
+ */
+const GH_API_VALUED: Record<string, string> = {
+  "-X": "--method", "--method": "--method", "-H": "--header", "--header": "--header", "-f": "--raw-field", "--raw-field": "--raw-field",
+  "-F": "--field", "--field": "--field", "--input": "--input", "-q": "--jq", "--jq": "--jq", "-t": "--template", "--template": "--template",
+  "--hostname": "--hostname", "--cache": "--cache", "-p": "--preview", "--preview": "--preview",
+};
+const GH_API_BOOL: Record<string, string> = { "-i": "--include", "--include": "--include", "--paginate": "--paginate", "--slurp": "--slurp", "--silent": "--silent", "--verbose": "--verbose" };
+/** Headers that change only the response's shape (any other could override the method or the host). */
+const GH_API_SAFE_HEADER = /^(accept|x-github-api-version)\s*:/i;
+
+/**
+ * pflag's reading of `args` against a flag table: `-iX DELETE` is `-i -X DELETE`, `-XDELETE` is
+ * `-X DELETE`, `--method=PUT`, booleans may be `--flag=true`. Returns the flags (long name, value)
+ * in order and the positional words; null for a flag that isn't in the table or a missing value.
+ */
+function pflagParse(args: readonly string[], valued: Record<string, string>, bool: Record<string, string>): { flags: Array<[string, string]>; words: string[] } | null {
+  const flags: Array<[string, string]> = [];
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") {
+      words.push(...args.slice(i + 1));
+      break;
+    }
+    if (a === "-" || !a.startsWith("-")) {
+      words.push(a);
+      continue;
+    }
+    if (a.startsWith("--")) {
+      const eq = a.indexOf("=");
+      const name = eq < 0 ? a : a.slice(0, eq);
+      if (Object.hasOwn(valued, name)) {
+        const v = eq >= 0 ? a.slice(eq + 1) : args[++i];
+        if (v === undefined) return null;
+        flags.push([valued[name], v]);
+      } else if (Object.hasOwn(bool, name)) flags.push([bool[name], eq >= 0 ? a.slice(eq + 1) : "true"]);
+      else return null;
+      continue;
+    }
+    for (let j = 1; j < a.length; j++) {
+      const short = `-${a[j]}`;
+      if (Object.hasOwn(bool, short)) {
+        flags.push([bool[short], "true"]);
+        continue;
+      }
+      if (!Object.hasOwn(valued, short)) return null;
+      let v = a.slice(j + 1);
+      if (v.startsWith("=")) v = v.slice(1);
+      if (!v) {
+        const next = args[++i];
+        if (next === undefined) return null;
+        v = next;
+      }
+      flags.push([valued[short], v]);
+      break;
+    }
+  }
+  return { flags, words };
+}
+
+/** A `gh api` endpoint path, %-decoded and lower case; null when it isn't a plain relative API path. */
+function ghApiPath(endpoint: string): string | null {
+  let p = endpoint;
+  for (let n = 0; n < 3 && /%[0-9a-f]{2}/i.test(p); n++) {
+    try {
+      p = decodeURIComponent(p);
+    } catch {
+      return null;
+    }
+  }
+  p = p.toLowerCase();
+  // A full URL, `//host`, `..`, backslashes or spaces: the request may leave GitHub's API paths.
+  if (/^[a-z][a-z0-9+.-]*:/.test(p) || p.startsWith("//") || p.includes("..") || /[\s\\@#]/.test(p)) return null;
+  if (!/^\/?[a-z0-9{]/.test(p)) return null;
+  return p;
+}
+
+/** `gh api <args>`: reads run in every mode, writes run in Auto, the rest asks. */
+function classifyGhApi(args: readonly string[]): CommandClass {
+  const parsed = pflagParse(args, GH_API_VALUED, GH_API_BOOL);
+  if (!parsed) return ask("network", "gh api with an option EdgeCoder can't read");
+  if (parsed.words.length !== 1) return ask("network", "gh api needs exactly one endpoint");
+  const [endpoint] = parsed.words;
+  // GraphQL can do anything the token can (mutations, through variables or a file): always asks.
+  if (endpoint.replace(/^\//, "").toLowerCase() === "graphql") return ask("network", "gh api graphql can read or change anything on GitHub");
+  const path = ghApiPath(endpoint);
+  if (path === null) return ask("network", "gh api to something other than a GitHub API path");
+  let method = "";
+  let fields = false;
+  for (const [name, v] of parsed.flags) {
+    if (name === "--method") method = v.toUpperCase(); // the last one wins
+    if (name === "--hostname" && v.toLowerCase() !== "github.com") return ask("network", `gh api to another host (${v})`);
+    if (name === "--header" && !GH_API_SAFE_HEADER.test(v)) return ask("network", "gh api with a header that can change the request");
+    if (name === "--input") return ask("network", "gh api --input sends a file from this computer");
+    if (name === "--field" && /^[^=]*=@/.test(v)) return ask("network", "gh api -F key=@file sends a file from this computer");
+    if (name === "--field" || name === "--raw-field") fields = true;
+  }
+  // gh's default: GET, or POST when fields are given (with -X GET they become the query string).
+  if (!method) method = fields ? "POST" : "GET";
+  if (method === "GET") return run("read", "gh api GET only reads GitHub");
+  if (method === "DELETE") return ask("delete", "gh api DELETE deletes on GitHub");
+  if (!["POST", "PUT", "PATCH"].includes(method)) return ask("network", `gh api ${method} isn't a method Auto knows`);
+  if (GH_API_ACCOUNT_PATH.test(path)) return ask("push", "gh api changes secrets, keys, access or protection");
+  return run("github", "gh api sends a change to GitHub");
+}
+
+/** `gh <group> <verb>` pairs that publish files from this computer, download files, or open a session elsewhere. */
+const GH_ASK: Record<string, { re: RegExp; category: Category; why: string }> = {
+  gist: { re: /^(create|new|edit|clone)$/, category: "push", why: "publishes or downloads files as a gist" },
+  repo: { re: /^(create|new|fork|clone|sync)$/, category: "push", why: "creates, forks, clones or syncs a repository" },
+  release: { re: /^(upload|download)$/, category: "push", why: "uploads or downloads release files" },
+  run: { re: /^download$/, category: "network", why: "downloads workflow artifacts onto this computer" },
+  codespace: { re: /.*/, category: "network", why: "works with a codespace (a remote machine)" },
+  cs: { re: /.*/, category: "network", why: "works with a codespace (a remote machine)" },
+  extension: { re: /.*/, category: "install", why: "installs or runs a gh extension" },
+  ext: { re: /.*/, category: "install", why: "installs or runs a gh extension" },
+  attestation: { re: /^download$/, category: "network", why: "downloads files onto this computer" },
+};
+
+/** gh's repository flag, accepted before or after the command words. */
+const GH_REPO_FLAG = /^(-R|--repo)$/;
 
 /**
  * gh works on GitHub with the user's login. Reads run in every mode; writes (PRs, comments, merges,
  * issues, releases, workflow runs, `gh api` writes) are ordinary coding work: they run in Auto and
- * can be always-allowed elsewhere. Deletes, account and repository settings, secrets and keys, and
- * anything that prints the token keep asking.
+ * can be always-allowed elsewhere. Deletes, account and repository settings, secrets and keys,
+ * GraphQL, anything that prints the token or its config, and anything that sends files from or
+ * downloads files to this computer keep asking.
  */
-function classifyGh(args: string[]): CommandClass {
-  const words = args.filter((a) => !a.startsWith("-"));
-  const [group = "", verb = ""] = words;
-  if (group === "auth" && (verb === "token" || args.includes("--show-token") || args.includes("-t"))) return ask("secret", "prints the GitHub token");
-  if (group === "api") {
-    const at = args.findIndex((a) => a === "-X" || a === "--method" || a.startsWith("--method=") || /^-X.+/.test(a));
-    const method = at < 0 ? "GET" : (args[at].includes("=") ? args[at].split("=")[1] : /^-X.+/.test(args[at]) ? args[at].slice(2) : args[at + 1] ?? "").toUpperCase();
-    const sends = args.some((a) => GH_API_WRITE_FLAG.test(a));
-    if (method === "GET" && !sends && !words.includes("graphql")) return run("read", "gh api GET only reads GitHub");
-    if (method === "DELETE") return ask("delete", "gh api DELETE deletes on GitHub");
-    const methodValue = at >= 0 && (args[at] === "-X" || args[at] === "--method") ? at + 1 : -1;
-    const endpoint = args.slice(args.indexOf("api") + 1).find((a, i) => !a.startsWith("-") && args.indexOf("api") + 1 + i !== methodValue && !/^[A-Za-z_]+=/.test(a)) ?? "";
-    if (GH_API_ACCOUNT_PATH.test(endpoint)) return ask("push", "gh api changes secrets, keys, access or protection");
-    return run("github", "gh api sends a change to GitHub");
+function classifyGh(args: string[], root: string): CommandClass {
+  // The command words: `-R o/r` (anywhere before them) is skipped with its value; any other flag
+  // before the verb may take a value that would be read as the verb, so it asks.
+  const words: string[] = [];
+  let i = 0;
+  for (; i < args.length && words.length < 2; i++) {
+    const a = args[i];
+    if (GH_REPO_FLAG.test(a)) {
+      i++;
+      continue;
+    }
+    if (/^(-R.+|--repo=.*)$/.test(a)) continue;
+    if (a.startsWith("-")) {
+      if (words.length === 1 && (words[0] === "status" || words[0] === "search" || words[0] === "api")) break;
+      return ask("network", "gh with an option before the command EdgeCoder can't read");
+    }
+    words.push(a);
+    if (words[0] === "api" || words[0] === "status") {
+      i++;
+      break;
+    }
   }
+  const [group = "", verb = ""] = words;
+  const rest = args.slice(i);
+  if (group === "api") return classifyGhApi(args.slice(args.indexOf("api") + 1));
+  if (group === "auth" && verb === "token") return ask("secret", "prints the GitHub token");
+  if (group === "auth" && verb === "status") {
+    const parsed = pflagParse(rest, { "-h": "--hostname", "--hostname": "--hostname", "--json": "--json", "-q": "--jq", "--jq": "--jq", "-t": "--template", "--template": "--template" }, { "-a": "--active", "--active": "--active", "--show-token": "--show-token" });
+    // -t is also --show-token's shorthand on older gh: ask for any -t, -at, --show-token=...
+    if (!parsed || rest.some((a) => /^-[a-z]*t/.test(a) || a.startsWith("--show-token")) || parsed.flags.some(([n, v]) => n === "--show-token" && v !== "false")) return ask("secret", "gh auth status may print the token");
+    return run("read", "gh auth status only reads GitHub");
+  }
+  // `gh config get oauth_token`, `gh config list`: the config holds the token on some installs.
+  if (group === "config") return ask("secret", "gh config can print or change the GitHub token");
   const what = `gh ${group}${verb ? ` ${verb}` : ""}`;
+  // A body, notes or input file from outside the project is sent to GitHub.
+  for (let j = 0; j < rest.length; j++) {
+    const a = rest[j];
+    const m = /^(-F|--body-file|--notes-file|--input)(=?)(.*)$/.exec(a);
+    if (!m) continue;
+    const v = m[3] || (m[2] ? "" : rest[j + 1] ?? "");
+    if (!v || v === "-" || escapes(v, root)) return ask("outside", `${what} sends a file from outside the project`);
+  }
+  if (GH_ASK[group]?.re.test(verb)) return ask(GH_ASK[group].category, `${what} ${GH_ASK[group].why}`);
   if (GH_READ[group]?.test(verb) || group === "status" || group === "search") return run("read", `${what} only reads GitHub`);
   if (/delete/.test(verb)) return ask("delete", `${what} deletes on GitHub`);
   if (GH_ACCOUNT[group]?.test(verb)) return ask("push", `${what} changes account or repository settings`);
-  if (group === "extension") return ask("install", `${what} installs a gh extension`);
   return run("github", `${what} changes GitHub (ordinary coding work)`);
 }
 const DOCKER_BINS = new Set(["docker", "docker-compose", "podman", "kubectl", "helm", "minikube", "kind", "colima", "nerdctl"]);
@@ -499,7 +651,7 @@ function classifyProgram(argv: string[], ctx: CommandContext, literal: boolean):
     if (name === "mv" && args.filter((a) => !a.startsWith("-")).every((a) => !escapes(a, ctx.root) && !protectedArg(a, ctx.root))) return ask("unlisted", "mv moves files a checkpoint can't restore");
     return ask("destructive", `${name} changes things a checkpoint can't restore`);
   }
-  if (name === "gh") return classifyGh(args);
+  if (name === "gh") return classifyGh(args, ctx.root);
   if (NETWORK_BINS.has(name)) return ask("network", `${name} reaches the network`);
   if (DOCKER_BINS.has(name)) return ask("docker", `${name} runs containers`);
   if (INTERPRETERS.test(name) && args.some((a) => INLINE_FLAGS.has(a) || /^-[a-zA-Z]*c$/.test(a))) return ask("inline", `${name} runs code given inline`);
