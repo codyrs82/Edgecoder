@@ -166,10 +166,11 @@ describe("a Code session's account copy", () => {
     expect(t.sent).toHaveLength(1);
   });
 
-  it("an account with end-to-end encrypted chats keeps its settings on the Mac (nothing written in the clear)", async () => {
+  it("an account with end-to-end encrypted chats: a plain title is refused and nothing is written in the clear (code-session-e2e-copy.test.ts has the rest)", async () => {
     const t = setup();
     t.conversations.accountE2EOn = true;
-    expect(await t.failover.command("u1", t.mac(), "settings", { sessionId: SESSION, mode: "plan" })).toMatchObject({ status: 409 });
+    expect(await t.failover.command("u1", t.mac(), "settings", { sessionId: SESSION, title: "Secret plan" })).toMatchObject({ status: 409, body: { error: "e2e_required" } });
     expect(t.conversations.convs.has(SESSION)).toBe(false);
+    expect(JSON.stringify(await t.state())).not.toContain("Secret plan");
   });
 });

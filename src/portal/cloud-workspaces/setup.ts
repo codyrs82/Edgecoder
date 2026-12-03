@@ -29,6 +29,11 @@ export interface CloudWorkspacesStore {
   getUserById(userId: string): Promise<{ emailVerified?: boolean } | null>;
 }
 
+/** A stored message as the Code failover reads it (an end-to-end encrypted one with its envelope and stored role). */
+function accessMessage(m: { messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra?: Record<string, unknown> | null; e2e?: unknown }) {
+  return { messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.e2e ? null : (m.extra ?? null), ...(m.e2e ? { e2e: m.e2e as Record<string, unknown> } : {}) };
+}
+
 /** The synced conversations (conversation-sync.ts) as the Code failover reads and appends them. */
 export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "getUserById">): ConversationAccess {
   return {
@@ -45,20 +50,43 @@ export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "g
       return owner ? store.chatE2E.isEnabled(owner) : false;
     },
     // Only the newest rows are read and opened (conversation-sync.ts latest): a long session with big tool events answers as fast as a short one.
+    // End-to-end encrypted messages come as their envelopes (content is the placeholder): devices with the key open them.
     latest: async (userId, id, max) => {
       const page = await store.conversationSync.latest(userId, id, Math.max(1, max));
-      return (page?.messages ?? []).filter((m) => !m.e2e).map((m) => ({ messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.extra }));
+      return (page?.messages ?? []).map(accessMessage);
     },
     page: async (userId, id, max, beforeId) => {
       const page = await store.conversationSync.latest(userId, id, Math.max(1, max), { messageId: beforeId });
-      return {
-        messages: (page?.messages ?? []).filter((m) => !m.e2e).map((m) => ({ messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.extra })),
-        more: !!page?.earlier,
-      };
+      return { messages: (page?.messages ?? []).map(accessMessage), more: !!page?.earlier };
     },
     head: async (userId, id) => {
       const h = await store.conversationSync.head(userId, id);
-      return h && !h.e2e ? { title: h.title, meta: h.meta } : null;
+      return h ? { title: h.title, meta: h.e2e ? null : h.meta, e2eTitle: h.e2eTitle } : null;
+    },
+    // End-to-end encrypted sessions: only sealed fields and messages, exactly as a device sent them.
+    setE2ETitle: async (userId, id, e2eTitle) => {
+      const r = await store.conversationSync.sync({ conversationId: id, userId, source: "editor", codeSession: true, e2eTitle, messages: [] });
+      if (!r.ok) throw new Error(`conversation ${r.error}`);
+    },
+    appendE2E: async (userId, id, m) => {
+      const r = await store.conversationSync.sync({
+        conversationId: id, userId, source: "editor", codeSession: true,
+        messages: [{ messageId: m.messageId, role: "user", content: "", createdAtMs: m.createdAtMs, updatedAtMs: Number(m.e2e.t), extra: null, e2e: m.e2e }],
+      });
+      if (!r.ok) throw new Error(`conversation ${r.error}`);
+    },
+    envelopes: async (userId, id, ids, fromMs) => {
+      const want = new Set(ids);
+      const out: Array<{ messageId: string; createdAtMs: number; e2e: Record<string, unknown> }> = [];
+      let after: { createdAtMs: number; messageId: string } | undefined = { createdAtMs: Math.max(0, fromMs - 1), messageId: "" };
+      // A few pages at most: the waiting messages are the newest the session has.
+      for (let i = 0; i < 5 && after && out.length < want.size; i++) {
+        const page = await store.conversationSync.pull(userId, id, after);
+        if (!page) break;
+        for (const m of page.messages) if (want.has(m.messageId) && m.e2e) out.push({ messageId: m.messageId, createdAtMs: m.createdAtMs, e2e: m.e2e as Record<string, unknown> });
+        after = page.next ?? undefined;
+      }
+      return out;
     },
     setHead: async (userId, id, head) => {
       const r = await store.conversationSync.sync({ conversationId: id, userId, source: "editor", codeSession: true, ...(head.title ? { title: head.title.slice(0, 200) } : {}), ...(head.meta ? { meta: head.meta } : {}), messages: [] });
