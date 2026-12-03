@@ -244,6 +244,50 @@ export class ConversationSyncStore {
   }
 
   /**
+   * The newest `limit` messages of a conversation (before `before`, when given), oldest first, and
+   * the cursor for the page before them (null: none). Reads and opens only those rows: a long chat
+   * with big tool events costs the same as a short one. Null when `userId` doesn't own it.
+   */
+  async latest(
+    userId: string,
+    conversationId: string,
+    limit: number,
+    before?: { createdAtMs: number; messageId: string },
+  ): Promise<{ messages: SyncedMessage[]; earlier: { createdAtMs: number; messageId: string } | null } | null> {
+    const head = await this.pool.query(`SELECT user_id FROM portal_conversations WHERE conversation_id = $1`, [conversationId]);
+    if (!head.rows[0] || head.rows[0].user_id !== userId) return null;
+    const max = Math.max(1, Math.min(Math.floor(limit), SYNC_PULL_PAGE));
+    const r = before
+      ? await this.pool.query(
+        `SELECT message_id, role, content, created_at_ms, updated_at_ms, in_progress, extra, e2e FROM portal_messages
+         WHERE conversation_id = $1 AND (created_at_ms, message_id) < ($2::bigint, $3::text)
+         ORDER BY created_at_ms DESC, message_id DESC LIMIT $4`,
+        [conversationId, before.createdAtMs, before.messageId, max + 1],
+      )
+      : await this.pool.query(
+        `SELECT message_id, role, content, created_at_ms, updated_at_ms, in_progress, extra, e2e FROM portal_messages
+         WHERE conversation_id = $1 ORDER BY created_at_ms DESC, message_id DESC LIMIT $2`,
+        [conversationId, max + 1],
+      );
+    const rows = r.rows.slice(0, max).reverse();
+    const messages = rows.map((row) => this.openRow(conversationId, row));
+    const first = rows[0];
+    return { messages, earlier: r.rows.length > max && first ? { createdAtMs: Number(first.created_at_ms), messageId: first.message_id } : null };
+  }
+
+  private openRow(conversationId: string, row: Record<string, any>): SyncedMessage {
+    const base = { messageId: row.message_id, role: row.role, createdAtMs: Number(row.created_at_ms), updatedAtMs: Number(row.updated_at_ms ?? row.created_at_ms), inProgress: row.in_progress === true };
+    const e2e = row.e2e ? parseJsonObject(row.e2e) : null;
+    // E2E: the envelope as stored, never opened here. The placeholder is for clients that predate E2E.
+    if (e2e) return { ...base, content: CHAT_E2E_PLACEHOLDER, extra: null, e2e };
+    return {
+      ...base,
+      content: this.cipher.openOrPlaceholder(row.content, messageAad(conversationId, row.message_id)),
+      extra: row.extra ? parseJsonObject(this.cipher.openOrPlaceholder(row.extra, extraAad(conversationId, row.message_id))) : null,
+    };
+  }
+
+  /**
    * One conversation with its messages, oldest first, a page at a time (keyset on created time
    * and id: pass `next` back as `after`). Null when `userId` doesn't own it.
    */
@@ -271,17 +315,7 @@ export class ConversationSyncStore {
        ORDER BY created_at_ms, message_id LIMIT $4`,
       [conversationId, from.createdAtMs, from.messageId, max],
     );
-    const messages: SyncedMessage[] = r.rows.map((row) => {
-      const base = { messageId: row.message_id, role: row.role, createdAtMs: Number(row.created_at_ms), updatedAtMs: Number(row.updated_at_ms ?? row.created_at_ms), inProgress: row.in_progress === true };
-      const e2e = row.e2e ? parseJsonObject(row.e2e) : null;
-      // E2E: the envelope as stored, never opened here. The placeholder is for clients that predate E2E.
-      if (e2e) return { ...base, content: CHAT_E2E_PLACEHOLDER, extra: null, e2e };
-      return {
-        ...base,
-        content: this.cipher.openOrPlaceholder(row.content, messageAad(conversationId, row.message_id)),
-        extra: row.extra ? parseJsonObject(this.cipher.openOrPlaceholder(row.extra, extraAad(conversationId, row.message_id))) : null,
-      };
-    });
+    const messages: SyncedMessage[] = r.rows.map((row) => this.openRow(conversationId, row));
     const last = r.rows.at(-1);
     return {
       conversation: {

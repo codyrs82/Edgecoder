@@ -22,7 +22,7 @@ import { PgWorkspaceStore } from "./store.js";
 
 export interface CloudWorkspacesStore {
   pool: Pool;
-  conversationSync: Pick<ConversationSyncStore, "pull" | "sync">;
+  conversationSync: Pick<ConversationSyncStore, "pull" | "sync" | "latest">;
   getConversationOwner(conversationId: string): Promise<string | null>;
   isE2EConversation(conversationId: string): Promise<boolean>;
   chatE2E: { isEnabled(userId: string): Promise<boolean> };
@@ -44,18 +44,10 @@ export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "g
       const owner = await store.getConversationOwner(id);
       return owner ? store.chatE2E.isEnabled(owner) : false;
     },
+    // Only the newest rows are read and opened (conversation-sync.ts latest): a long session with big tool events answers as fast as a short one.
     latest: async (userId, id, max) => {
-      const out: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }> = [];
-      let after: { createdAtMs: number; messageId: string } | undefined;
-      for (let page = 0; page < 12; page++) {
-        const p = await store.conversationSync.pull(userId, id, after);
-        if (!p) break;
-        for (const m of p.messages) if (!m.e2e) out.push({ messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.extra });
-        if (out.length > max * 4) out.splice(0, out.length - max);
-        if (!p.next) break;
-        after = p.next;
-      }
-      return out.slice(-max);
+      const page = await store.conversationSync.latest(userId, id, Math.max(1, max));
+      return (page?.messages ?? []).filter((m) => !m.e2e).map((m) => ({ messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.extra }));
     },
     append: async (userId, id, messages) => {
       const nowMs = Date.now();

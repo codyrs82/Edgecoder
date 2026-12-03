@@ -113,4 +113,39 @@ describe.skipIf(!url)("ConversationSyncStore (Postgres)", () => {
     const { messages } = await store.listSharedChatMessages({ limit: 5000 });
     expect(messages.some((x) => x.conversationId === id)).toBe(false);
   });
+
+  it("latest reads only the newest messages (a long session with big tool events opens fast), pages back with `earlier`", async () => {
+    const id = randomUUID();
+    const s = store.conversationSync;
+    const big = { steps: Array.from({ length: 40 }, (_, i) => ({ tool: "run_shell", detail: `step ${i} `.repeat(200) })) };
+    for (let b = 0; b < 20; b++) {
+      await s.sync({ conversationId: id, userId: k("erin"), source: "editor", messages: Array.from({ length: 100 }, (_, i) => {
+        const n = b * 100 + i;
+        return { messageId: k(`l-${String(n).padStart(6, "0")}`), role: (n % 2 ? "assistant" : "user") as "assistant" | "user", content: `message ${n} `.repeat(50), createdAtMs: 1_000 + n, updatedAtMs: 1_000 + n, extra: big };
+      }) }, 10_000);
+    }
+    const t0 = performance.now();
+    const page = await s.latest(k("erin"), id, 12);
+    const ms = performance.now() - t0;
+    expect(page!.messages.map((x) => x.messageId)).toEqual(Array.from({ length: 12 }, (_, i) => k(`l-${String(1988 + i).padStart(6, "0")}`)));
+    expect(page!.messages[11].extra).toEqual(big);
+    expect(page!.earlier).toEqual({ createdAtMs: 1_000 + 1988, messageId: k("l-001988") });
+    const older = await s.latest(k("erin"), id, 3, page!.earlier!);
+    expect(older!.messages.map((x) => x.messageId)).toEqual([k("l-001985"), k("l-001986"), k("l-001987")]);
+    expect((await s.latest(k("erin"), id, 5, { createdAtMs: 1_002, messageId: k("l-000002") }))!).toMatchObject({ earlier: null });
+    // Another account: nothing.
+    expect(await s.latest(k("mallory"), id, 12)).toBeNull();
+    // Reading every page (what the account's copy did before) is far slower than the newest few.
+    const t1 = performance.now();
+    let after: { createdAtMs: number; messageId: string } | undefined;
+    for (;;) {
+      const p = await s.pull(k("erin"), id, after);
+      if (!p?.next) break;
+      after = p.next;
+    }
+    const all = performance.now() - t1;
+    console.log(`latest(12): ${ms.toFixed(0)} ms; every page: ${all.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(all);
+    expect(ms).toBeLessThan(500);
+  });
 });
