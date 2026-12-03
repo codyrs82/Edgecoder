@@ -110,6 +110,8 @@ export const portalConfigSchema = z.object({
   WALLET_SEND_MFA_TTL_MS: ttl(600_000),
   /** Most sats one account can withdraw to invoices per rolling 24 h through the portal; 0 = no portal cap. */
   PORTAL_WITHDRAW_DAILY_CAP_SATS: envInt(500_000, { min: 0, max: 2_100_000_000_000_000 }),
+  /** Most sats of EdgeCoder revenue (the fee pool) all system admins together can withdraw per rolling 24 h; 0 = no portal cap. */
+  PORTAL_REVENUE_WITHDRAW_DAILY_CAP_SATS: envInt(1_000_000, { min: 0, max: 2_100_000_000_000_000 }),
   MOBILE_OAUTH_TOKEN_TTL_MS: ttl(300_000),
   // ---- account security (src/portal/account-security.ts, docs/security/account-security.md) ----
   /** Cooling-off after a payout destination change is confirmed, before payouts go to it. */

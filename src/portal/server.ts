@@ -896,7 +896,7 @@ registerPayoutRoutes(app, marketRouteDeps, { taxHold: taxInfo.payoutTaxHold,
 registerRevenueRoutes(
   app,
   { coordinatorAdminToken: C.COORDINATOR_ADMIN_TOKEN ?? "", EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrlsForPortal: () => coordinatorAdminUrls(), getCurrentUser, buildAccessContext },
-  { store, emailConfigured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), codeTtlMs: WALLET_SEND_MFA_TTL_MS, sendCode: sendWithdrawCodeEmail, generateSixDigitCode, sha256Hex, secureCompare, security: accountSecurity, sendReceipt: sendWithdrawalReceiptEmail }
+  { store, emailConfigured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), codeTtlMs: WALLET_SEND_MFA_TTL_MS, sendCode: sendWithdrawCodeEmail, generateSixDigitCode, sha256Hex, secureCompare, security: accountSecurity, sendReceipt: sendWithdrawalReceiptEmail, dailyCapSats: C.PORTAL_REVENUE_WITHDRAW_DAILY_CAP_SATS, audit: store ? (e) => store.appendAdminAudit(e) : undefined }
 );
 
 // Hosting by request (src/portal/host-requests.ts): the public "Request to host" form, Settings >
