@@ -358,6 +358,17 @@ export function createPortalMailer(cfg: PortalMailerConfig, log: { warn: (msg: s
     return sendResendEmail(input.email, `Two-factor authentication ${input.enabled ? "on" : "off"} for your EdgeCoder account`, html, "two_factor_changed_email");
   }
 
+  /** A machine of this account moved to another account (POST /nodes/claim, signed by the machine itself). */
+  async function sendMachineMovedEmail(input: { email: string; nodeId: string; machineName: string | null }): Promise<boolean> {
+    const label = escapeHtml(input.machineName || input.nodeId);
+    const machines = `${cfg.portalPublicUrl}/portal/settings/nodes`;
+    const html = `
+      <p>Your machine ${label} now hosts for another EdgeCoder account: someone signed in to EdgeCoder on it with that account. Earnings already credited stay with you.</p>
+      <p>If this was not you, check that computer and your Machines page: <a href="${machines}">${machines}</a></p>
+    `;
+    return sendResendEmail(input.email, "A machine moved off your EdgeCoder account", html, "machine_moved_email");
+  }
+
   /** Plans: the renewal reminder (src/portal/plans/service.ts), one short line and a link to the Plans page. */
   async function sendPlanReminderEmail(input: { email: string; subject: string; line: string }): Promise<boolean> {
     const link = `${cfg.portalPublicUrl}/portal/settings/plans`;
@@ -365,5 +376,5 @@ export function createPortalMailer(cfg: PortalMailerConfig, log: { warn: (msg: s
     return sendResendEmail(input.email, input.subject, html, "plan_reminder_email");
   }
 
-  return { sendPlanReminderEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sendHostRequestAdminEmail, sendHostApprovedEmail, sendVerificationEmail, sendWalletSendMfaCodeEmail, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendPayoutDestinationCodeEmail, sendWithdrawCodeEmail, sendPayoutCallbackChangedEmail, sendPayoutCallbackCodeEmail, sendPayoutDestinationConfirmEmail, sendPayoutDestinationAddedEmail, sendWithdrawalReceiptEmail, sendAccountLockedEmail, sendTwoFactorChangedEmail, sendAccountDeletionCodeEmail, sendAccountDeletionScheduledEmail, sendAccountDeletedEmail };
+  return { sendMachineMovedEmail, sendPlanReminderEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sendHostRequestAdminEmail, sendHostApprovedEmail, sendVerificationEmail, sendWalletSendMfaCodeEmail, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendPayoutDestinationCodeEmail, sendWithdrawCodeEmail, sendPayoutCallbackChangedEmail, sendPayoutCallbackCodeEmail, sendPayoutDestinationConfirmEmail, sendPayoutDestinationAddedEmail, sendWithdrawalReceiptEmail, sendAccountLockedEmail, sendTwoFactorChangedEmail, sendAccountDeletionCodeEmail, sendAccountDeletionScheduledEmail, sendAccountDeletedEmail };
 }

@@ -76,6 +76,8 @@ export type NodeEnrollment = {
   machineName?: string;
   /** 'computer' (from the computer, refreshed) or 'user' (set by the owner, kept). */
   machineNameSetBy?: "computer" | "user";
+  /** The machine's own Ed25519 key (SPKI PEM), pinned by the owner's app; proves the machine for POST /nodes/claim. */
+  machineKeyPem?: string;
   createdAtMs: number;
   updatedAtMs: number;
 };
@@ -431,6 +433,10 @@ export class PortalStore {
     // 'computer' names are refreshed from the computer, a 'user' name is never overwritten.
     await this.pool.query(`ALTER TABLE portal_node_enrollments ADD COLUMN IF NOT EXISTS machine_name TEXT`);
     await this.pool.query(`ALTER TABLE portal_node_enrollments ADD COLUMN IF NOT EXISTS machine_name_set_by TEXT`);
+    // The machine's own public key (routes/node-transfer.ts): pinned by the owner's desktop app, it is
+    // the only proof that moves a machine to another account (the registration token is not: every
+    // coordinator the agent registers with receives it).
+    await this.pool.query(`ALTER TABLE portal_node_enrollments ADD COLUMN IF NOT EXISTS machine_key_pem TEXT`);
     // A machine moved to the account signed in on it (POST /nodes/claim, routes/node-transfer.ts):
     // one audit row per move. The previous owner is kept only as a hash of their user id.
     await this.pool.query(
@@ -1122,6 +1128,7 @@ export class PortalStore {
       lastValidatedByCoordinator: row.last_validated_by_coordinator ?? undefined,
       ...(row.machine_name ? { machineName: String(row.machine_name) } : {}),
       ...(row.machine_name_set_by === "user" || row.machine_name_set_by === "computer" ? { machineNameSetBy: row.machine_name_set_by } : {}),
+      ...(row.machine_key_pem ? { machineKeyPem: String(row.machine_key_pem) } : {}),
       createdAtMs: Number(row.created_at_ms),
       updatedAtMs: Number(row.updated_at_ms),
     };
@@ -1870,7 +1877,7 @@ export class PortalStore {
         node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
         email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
         last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
-        last_validated_by_coordinator, created_at_ms, updated_at_ms
+        last_validated_by_coordinator, machine_key_pem, created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        WHERE node_id = $1`,
       [nodeId]
@@ -2017,7 +2024,8 @@ export class PortalStore {
   async transferNodeEnrollment(input: {
     nodeId: string;
     fromUserId: string;
-    fromTokenHash: string;
+    /** The pinned machine key the claim was signed with: only that row moves. */
+    fromMachineKeyPem: string;
     toUserId: string;
     toEmail: string;
     toEmailVerified: boolean;
@@ -2034,13 +2042,13 @@ export class PortalStore {
         `UPDATE portal_node_enrollments
          SET owner_user_id = $4, owner_email = $5, registration_token_hash = $6, email_verified = $7,
              node_approved = $7, active = $7, updated_at_ms = $8
-         WHERE node_id = $1 AND owner_user_id = $2 AND registration_token_hash = $3 AND node_kind = 'agent'
+         WHERE node_id = $1 AND owner_user_id = $2 AND machine_key_pem = $3 AND node_kind = 'agent'
          RETURNING
           node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
           email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
           last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
-          created_at_ms, updated_at_ms`,
-        [input.nodeId, input.fromUserId, input.fromTokenHash, input.toUserId, input.toEmail, input.newTokenHash, input.toEmailVerified, now]
+          machine_key_pem, created_at_ms, updated_at_ms`,
+        [input.nodeId, input.fromUserId, input.fromMachineKeyPem, input.toUserId, input.toEmail, input.newTokenHash, input.toEmailVerified, now]
       );
       const row = result.rows[0];
       if (!row) {
@@ -2060,6 +2068,19 @@ export class PortalStore {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Pin (or re-pin) the machine's key: only for the owner and the current registration token
+   * (routes/node-transfer.ts checks the owner's session and a signature by the key first).
+   */
+  async pinNodeMachineKey(input: { nodeId: string; ownerUserId: string; registrationTokenHash: string; machineKeyPem: string }): Promise<boolean> {
+    const r = await this.pool.query(
+      `UPDATE portal_node_enrollments SET machine_key_pem = $4, updated_at_ms = $5
+       WHERE node_id = $1 AND owner_user_id = $2 AND registration_token_hash = $3 AND node_kind = 'agent'`,
+      [input.nodeId, input.ownerUserId, input.registrationTokenHash, input.machineKeyPem, Date.now()]
+    );
+    return (r.rowCount ?? 0) > 0;
   }
 
   /** Moves of one machine between accounts, newest first. */

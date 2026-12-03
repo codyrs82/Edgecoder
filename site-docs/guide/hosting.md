@@ -57,7 +57,10 @@ computer moves to that account, on sign-in or the next time the app starts. Its 
 to the new account. Earnings already credited, and the ledger history, stay with the old account.
 When the old account still has unpaid earnings, the app asks once before it moves the computer.
 Your bits, chats and Code sessions belong to your account and are not moved. The computer is
-listed under its own name (macOS Computer Name), not a placeholder.
+listed under its own name (macOS Computer Name), not a placeholder. The old account gets an email
+when a computer moves. Only the computer itself can move it: the app proves it with a key kept in
+`~/.edgecoder/machine-key.json`, which the app registers the first time it starts signed in as the
+computer's current account.
 
 ## How jobs are priced
 

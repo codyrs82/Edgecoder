@@ -3,20 +3,20 @@
   // (lib/network-enrollment.ts, state "confirm_move"): one short question before moving it.
   import { thisMachineLabel } from "../lib/agent-paused";
 
+  // The portal does not say which account it hosts for now (it never hands one account's address to another).
   let {
-    previousOwnerEmail,
     accountEmail,
     busy = false,
     onMove,
     onLater,
-  }: { previousOwnerEmail: string; accountEmail: string; busy?: boolean; onMove: () => void; onLater: () => void } = $props();
+  }: { accountEmail: string; busy?: boolean; onMove: () => void; onLater: () => void } = $props();
 </script>
 
 <div class="move-backdrop">
   <div class="sp-card move-machine" role="dialog" aria-modal="true" aria-labelledby="move-machine-title">
     <div class="sp-text">
       <span class="sp-title" id="move-machine-title">Move {thisMachineLabel().replace(/^This /, "this ")} to {accountEmail}?</span>
-      <span class="sp-desc">It hosts for {previousOwnerEmail} now. Earnings already credited stay with {previousOwnerEmail}.</span>
+      <span class="sp-desc">It hosts for another account now. Earnings already credited stay with that account.</span>
     </div>
     <div class="actions">
       <button class="primary" disabled={busy} onclick={onMove}>Move it now</button>

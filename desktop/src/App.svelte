@@ -270,13 +270,13 @@
   // Join this machine to the network once someone is signed in, and keep its hosting agent with the
   // signed-in account (on sign-in, every start and identity refresh): enrolled to another account, it
   // moves here; when that account has unpaid earnings, one dialog asks first (lib/network-enrollment.ts).
-  let moveAsk: { userId: string; previousOwnerEmail: string } | null = $state(null);
+  let moveAsk: { userId: string } | null = $state(null);
   let moveBusy = $state(false);
   const moveDeclined = new Set<string>();
   function enrollmentDone(status: Awaited<ReturnType<typeof ensureNetworkEnrollment>>, userId: string) {
     if (status.state === "error") console.warn("[network] enrollment failed:", status.message);
     if (status.state === "enrolled" && status.moved) console.info("[network] this computer's agent moved to the signed-in account");
-    moveAsk = status.state === "confirm_move" && !moveDeclined.has(userId) ? { userId, previousOwnerEmail: status.previousOwnerEmail } : null;
+    moveAsk = status.state === "confirm_move" && !moveDeclined.has(userId) ? { userId } : null;
   }
   $effect(() => {
     const u = user;
@@ -1064,7 +1064,7 @@
     </main>
 
     {#if moveAsk && user}
-      <MoveMachineDialog previousOwnerEmail={moveAsk.previousOwnerEmail} accountEmail={user.email} busy={moveBusy} onMove={() => void moveMachineNow()} onLater={moveMachineLater} />
+      <MoveMachineDialog accountEmail={user.email} busy={moveBusy} onMove={() => void moveMachineNow()} onLater={moveMachineLater} />
     {/if}
 
     {#if cloudSheet}
