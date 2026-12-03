@@ -62,10 +62,27 @@ final class ModelPickerTests: XCTestCase {
         XCTAssertEqual(r.local?.first?.running, true)
         XCTAssertEqual(r.swarm?.count, 3)
         XCTAssertEqual(r.swarm?[0], PortalSwarmModel(model: "qwen3.5:9b", paramSize: 9, agentCount: 3))
-        XCTAssertEqual(r.swarm?[1].cost, 0.5)
+        XCTAssertNil(r.swarm?[1].costLine)
         XCTAssertEqual(r.swarm?[1].available, false)
         let empty: PortalModelsResponse = try decode(#"{"local":[],"swarm":[]}"#)
         XCTAssertEqual(ModelPickerSections.network(empty), [])
+    }
+
+    func testCloudModelsShowFirstWithRealPrices() throws {
+        // GET /portal/api/models?cloud=1: cloud rows carry a per-token price and a label.
+        let r: PortalModelsResponse = try decode(#"""
+        {"local":[],"swarm":[
+          {"model":"qwen3-coder:30b","paramSize":30,"agentCount":1,"curated":true,"cSatsPerMTokens":{"input":959.3,"output":2793.8}},
+          {"model":"deepseek-v4.1-flash","paramSize":552,"agentCount":1,"cloud":true,"label":"Cloud · recommended","curated":true,"cSatsPerMTokens":{"input":656.4,"output":2625.5,"cachedInput":13.1}},
+          {"model":"glm-5.3","paramSize":744,"agentCount":1,"cloud":true,"label":"Cloud · premium","curated":true,"cSatsPerMTokens":{"input":3063.1,"output":9626.8}}]}
+        """#)
+        let rows = ModelPickerSections.network(r)
+        XCTAssertEqual(rows.map(\.model), ["deepseek-v4.1-flash", "glm-5.3", "qwen3-coder:30b"])
+        XCTAssertEqual(rows[0].whereLine, "Cloud · recommended")
+        XCTAssertEqual(rows[2].whereLine, "1 machine")
+        // Same yardstick as the desktop: 100K fresh + 100K cached input, 5K output.
+        XCTAssertEqual(rows[0].costLine, "~80 cSats per long reply")
+        XCTAssertEqual(rows[2].costLine, "~210 cSats per long reply")
     }
 
     func testNetworkSectionPutsModelsWithAgentsFirst() throws {
