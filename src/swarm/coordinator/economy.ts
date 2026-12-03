@@ -6,7 +6,7 @@
  */
 import { randomInt } from "node:crypto";
 import type { PaymentIntent, PriceEpochRecord, ResourceClass } from "../../common/types.js";
-import { CLOUD_PROMPT_BYTES_PER_TOKEN, cSatsToMsat, expectedWorkMs, inferenceCostMsat, inferenceReserveMsat, localPromptTokensMax, reserveMsat, WORK_PROMPT_TOKEN_ALLOWANCE, WORK_TIME_SAFETY } from "../../economy/job-pricing.js";
+import { CLOUD_PROMPT_BYTES_PER_TOKEN, cSatsToMsat, expectedWorkMs, inferenceCostMsat, inferenceReserveMsat, localPromptTokensMax, reserveMsat, tokenPriceUsdPerM, usdToMsat, WORK_PROMPT_TOKEN_ALLOWANCE, WORK_TIME_SAFETY } from "../../economy/job-pricing.js";
 import { paramsB } from "../../inference-api/auto-route.js";
 import { configureCloudCatalog } from "../../cloud-host/catalog.js";
 import { configureCloudPricing, modelTokenPrice } from "../../economy/cloud-pricing.js";
@@ -94,6 +94,27 @@ export function inferenceCallReserve(input: { model: string; taskClass: ComputeC
     floorClasses: classes.map((c) => ({ computeClass: c, maxTierWeight: Math.max(1, ...(rateOracleConfig.computeClasses[c]?.tiers ?? []).map((t) => t.creditsPerSecond)) })),
     ...(input.maxCSats !== undefined ? { capMsat: cSatsToMsat(input.maxCSats) } : {}),
   });
+}
+
+/** The fewest reply tokens a price ceiling must pay for (a call asking for fewer needs only those). */
+export const CEILING_MIN_OUTPUT_TOKENS = 64;
+
+/**
+ * How many reply tokens a buyer's price ceiling (maxCSats) pays for on `model`, after its prompt, at
+ * the model's token price (no margin). The ceiling caps what the buyer is charged, so the reply is
+ * capped at what it buys: a call sent with a ceiling far under its cost used to run in full while
+ * its host was paid only the ceiling (job_cost_over_reserve_unpaid). `neededMsat` is what the
+ * prompt plus `minOutputTokens` cost: the least ceiling that gets the call accepted.
+ */
+export function outputTokensWithinCeiling(input: { model: string; promptTokens: number; maxCSats: number; minOutputTokens: number }): { outputTokens: number; neededMsat: number } {
+  const price = modelTokenPrice(input.model) ?? tokenPriceUsdPerM(paramsB(input.model));
+  const btcUsd = mutable.latestRateEpoch?.btcUsd ?? FALLBACK_BTC_USD;
+  const promptMsat = usdToMsat((Math.max(0, input.promptTokens) * price.input) / 1_000_000, btcUsd);
+  const perTokenMsat = usdToMsat(price.output / 1_000_000, btcUsd);
+  const neededMsat = Math.ceil(promptMsat + Math.max(0, input.minOutputTokens) * perTokenMsat);
+  const capMsat = Number.isFinite(input.maxCSats) ? Math.max(0, cSatsToMsat(input.maxCSats)) : Number.MAX_SAFE_INTEGER;
+  const outputTokens = perTokenMsat > 0 ? Math.floor((capMsat - promptMsat) / perTokenMsat) : Number.MAX_SAFE_INTEGER;
+  return { outputTokens: Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, outputTokens)), neededMsat };
 }
 
 /**
