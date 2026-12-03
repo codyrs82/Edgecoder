@@ -4,9 +4,9 @@
 import type { FastifyInstance } from "fastify";
 import type { BitcoinNetwork } from "../common/types.js";
 import { AccountSecurity, twoFactorCodecFromEnv } from "./account-security.js";
-import { createFactorEnrolGate, createSecondFactorGate, registerAccountSecurityRoutes, registerAdminTwoFactorHook, type AccountSecurityRouteDeps, type PasskeyStepUpDeps } from "./routes/account-security.js";
+import { createFactorEnrolGate, createSecondFactorGate, registerAccountSecurityRoutes, sessionHashOf, registerAdminTwoFactorHook, type AccountSecurityRouteDeps, type PasskeyStepUpDeps } from "./routes/account-security.js";
 import { createDestinationActivator, createPayoutRegistrar } from "./routes/payout-destination.js";
-import { createCodeStepUpGate } from "./code-step-up.js";
+import { CODE_CONTROL_STEP_UP_TTL_MS, createCodeStepUpGate } from "./code-step-up.js";
 import type { PortalStore } from "./store.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -99,5 +99,9 @@ export function setupAccountSecurity(
   sweep.unref();
   app.addHook("onClose", async () => clearInterval(sweep));
 
-  return { accountSecurity, secondFactor, factorEnrolGate, payoutRegistrar, codeStepUp };
+  // GET /portal/api/github/token for anything but the desktop app (A6): a step-up made in this session in the last 5 minutes.
+  const githubTokenStepUp = async (req: { headers: Record<string, unknown> }, userId: string) =>
+    accountSecurity ? Boolean(await accountSecurity.freshStepUp(userId, sessionHashOf(req), CODE_CONTROL_STEP_UP_TTL_MS)) : false;
+
+  return { accountSecurity, secondFactor, factorEnrolGate, payoutRegistrar, codeStepUp, githubTokenStepUp };
 }
