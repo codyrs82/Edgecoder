@@ -58,6 +58,8 @@ export interface CodeRoutesDeps {
   githubFetch?: typeof fetch;
   /** The step-up before Full access and Mac commands (code-step-up.ts); absent: not checked (tests of other things). */
   codeStepUp?: CodeStepUpGate | null;
+  /** Tests: the clock (the slow-Mac read fallback). */
+  now?: () => number;
 }
 
 /** A repository the New session picker offers (the account's GitHub connection can read it). */
@@ -216,7 +218,40 @@ const COMMAND_STATUS: Record<string, "pending" | "done" | "failed" | "expired"> 
 /** A command for a Mac that's away (and that the cloud doesn't take): said at once, never a wait. */
 export const AWAY_MESSAGE = "That computer is away; this can run once it's back online.";
 
+/**
+ * A read (snapshot, messages) sent to a connected Mac that hasn't answered in this long is answered
+ * from the account's copy instead (owner, 2026-12-02: opening a session never waits on its Mac).
+ */
+export const MAC_READ_FALLBACK_MS = 3_000;
+const MAX_RELAYED_READS = 5_000;
+
 export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): void {
+  /** Reads sent to a connected Mac, by command id: the account's copy answers if the Mac is slow. */
+  const relayedReads = new Map<string, { userId: string; agentId: string; sessionId: string; action: "snapshot" | "messages"; atMs: number }>();
+  const nowMs = deps.now ?? Date.now;
+  /**
+   * The machine and session a read was sent for (by account and session), for a minute: the polls
+   * that follow find the session here instead of asking every coordinator again (each up to
+   * EXTERNAL_HTTP_TIMEOUT_MS) on every poll.
+   */
+  const readTargets = new Map<string, { atMs: number; machine: CodeMachineView; session: CodeMachineView["sessions"][number] }>();
+  const READ_TARGET_MS = 60_000;
+  function rememberTarget(userId: string, machine: CodeMachineView, sessionId: string): void {
+    const session = machine.sessions.find((x) => x.sessionId === sessionId);
+    if (!session) return;
+    readTargets.set(`${userId}:${sessionId}`, { atMs: nowMs(), machine, session });
+    if (readTargets.size > MAX_RELAYED_READS) readTargets.delete(readTargets.keys().next().value!);
+  }
+  function knownTarget(userId: string, sessionId: string): { machine: CodeMachineView; session: CodeMachineView["sessions"][number] } | null {
+    const t = readTargets.get(`${userId}:${sessionId}`);
+    return t && nowMs() - t.atMs < READ_TARGET_MS ? t : null;
+  }
+  /** A read that took long: where the time went, in the portal's log (owner, 2026-12-02: sessions open at once). */
+  function slowRead(route: string, steps: Array<[string, number]>, startMs: number): void {
+    const total = performance.now() - startMs;
+    if (total < 1_000) return;
+    app.log.warn({ route, totalMs: Math.round(total), steps: Object.fromEntries(steps.map(([k, v]) => [k, Math.round(v)])) }, "code_read_slow");
+  }
   const headers = (): Record<string, string> => ({
     "content-type": "application/json",
     ...(deps.PORTAL_SERVICE_TOKEN ? { "x-portal-service-token": deps.PORTAL_SERVICE_TOKEN } : {}),
@@ -540,8 +575,14 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const agentIds = await agentNodes(userId);
     if (!agentIds.includes(p.data.agentId)) return reply.code(403).send({ error: "not_your_machine" });
     const accountId = `acct-${userId}`;
+    const isRead = parsed.data.action === "snapshot" || parsed.data.action === "messages";
+    const t0 = performance.now();
+    const steps: Array<[string, number]> = [];
     // The machine's own setting, from its latest snapshot (the Mac refuses the same way if this is stale).
     const m = (await coordinatorView(accountId, [p.data.agentId])).get(p.data.agentId);
+    steps.push(["coordinators", performance.now() - t0]);
+    const readSession = (parsed.data.args as { sessionId?: unknown }).sessionId;
+    if (isRead && m?.snapshot && typeof readSession === "string") rememberTarget(userId, codeMachineView(p.data.agentId, m), readSession);
     // The Mac away (or the cloud holding the session): the cloud takes the session's messages, reads and approvals.
     // Reads of an away Mac's session are answered here at once, failover on or off (code-failover.ts command).
     const awayRead = !m?.connected && (parsed.data.action === "snapshot" || parsed.data.action === "messages");
@@ -549,6 +590,10 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       const cloud = await deps.codeFailover
         .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) })
         .catch(() => null);
+      if (isRead) {
+        steps.push(["account", performance.now() - t0]);
+        slowRead("command", steps, t0);
+      }
       if (cloud) return reply.code(cloud.status).send(cloud.body);
     }
     // Away: answered now. Asking each coordinator in turn could take longer than the app waits.
@@ -587,7 +632,16 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const targetMode = typeof target === "string" && Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === target)?.mode : undefined;
     if (macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args, typeof targetMode === "string" ? targetMode : undefined) && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
     const r = await sendCommand(p.data.agentId, { accountId, action: parsed.data.action, args: sendArgs });
-    if (r.status === 200 && typeof r.body?.commandId === "string") return reply.code(202).send({ commandId: r.body.commandId });
+    if (r.status === 200 && typeof r.body?.commandId === "string") {
+      const read = parsed.data.action === "snapshot" || parsed.data.action === "messages" ? parsed.data.action : null;
+      const sid = (parsed.data.args as { sessionId?: unknown }).sessionId;
+      // Messages paged from before a point are the Mac's to answer; the latest are in the account's copy too.
+      if (read && typeof sid === "string" && !(parsed.data.args as { beforeId?: unknown }).beforeId) {
+        relayedReads.set(r.body.commandId, { userId, agentId: p.data.agentId, sessionId: sid, action: read, atMs: nowMs() });
+        if (relayedReads.size > MAX_RELAYED_READS) relayedReads.delete(relayedReads.keys().next().value!);
+      }
+      return reply.code(202).send({ commandId: r.body.commandId });
+    }
     if (r.status === 400) return reply.code(400).send({ error: "bad_request", message: r.body?.detail ?? r.body?.message });
     const status = [403, 409, 429, 503].includes(r.status) ? r.status : 502;
     return reply.code(status).send({ error: r.body?.error ?? "command_failed", ...(r.body?.message ? { message: String(r.body.message).slice(0, 300) } : {}) });
@@ -600,10 +654,16 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     if (!p.success) return reply.code(400).send({ error: "bad_request" });
     // Answered by the cloud (code-failover.ts): recomputed from the session's synced conversation.
     if (p.data.commandId.startsWith("cloud-") && deps.codeFailover) {
-      const agentIds = await agentNodes(userId);
+      const t0 = performance.now();
+      const steps: Array<[string, number]> = [];
       const r = await deps.codeFailover
         .result(userId, p.data.commandId, async (sessionId) => {
+          // The read's own machine and session, as its POST found them: no coordinator is asked again.
+          const hit = knownTarget(userId, sessionId);
+          if (hit) return hit;
+          const agentIds = await agentNodes(userId);
           const known = await coordinatorView(`acct-${userId}`, agentIds);
+          steps.push(["coordinators", performance.now() - t0]);
           const cloud = await deps.codeFailover!.cloudView(userId).catch(() => null);
           const own = cloud?.machine.sessions.find((s) => s.sessionId === sessionId);
           if (cloud && own) return { machine: cloud.machine, session: own };
@@ -615,9 +675,26 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
           return null;
         })
         .catch(() => null);
+      steps.push(["account", performance.now() - t0]);
+      slowRead("result", steps, t0);
       if (r) return reply.code(r.status).send(r.body);
     }
     const state = await commandState(userId, p.data.commandId);
+    const read = relayedReads.get(p.data.commandId);
+    if (read && read.userId === userId && state?.status !== "pending" && state !== null) relayedReads.delete(p.data.commandId);
+    // The Mac is slow to answer a read: the account's copy answers now (its live state follows on the next read).
+    if (read && read.userId === userId && (!state || state.status === "pending") && nowMs() - read.atMs >= MAC_READ_FALLBACK_MS && deps.codeFailover) {
+      const hit = knownTarget(userId, read.sessionId);
+      const machine = hit?.machine ?? codeMachineView(read.agentId, (await coordinatorView(`acct-${userId}`, [read.agentId]).catch(() => new Map<string, CoordinatorCodeMachine>())).get(read.agentId));
+      const session = hit?.session ?? machine.sessions.find((x) => x.sessionId === read.sessionId);
+      const copy = session
+        ? await deps.codeFailover.result(userId, `cloud-${read.action === "snapshot" ? "snap" : "msgs"}-${read.sessionId}`, async () => ({ machine, session })).catch(() => null)
+        : null;
+      if (copy && copy.status === 200) {
+        relayedReads.delete(p.data.commandId);
+        return reply.code(200).send(copy.body);
+      }
+    }
     return state ? reply.send(state) : reply.code(404).send({ error: "unknown_command" });
   });
 }

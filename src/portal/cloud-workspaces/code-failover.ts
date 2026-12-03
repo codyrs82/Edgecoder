@@ -419,7 +419,10 @@ export class CodeFailover {
     const turn = lease?.turn && lease.turn.untilMs > nowMs ? lease.turn : null;
     const waiting = lease?.approval && lease.approval.answer === undefined ? lease.approval : null;
     return {
-      session: { id: s.sessionId, title: s.title, projectId: s.projectId, model: "auto", mode: cloudMode(s.mode), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs, cloud: true, tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
+      session: { id: s.sessionId, title: s.title, projectId: s.projectId, model: "auto", mode: cloudMode(s.mode), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
+        // In the cloud: a cloud session, or one the cloud holds; otherwise only read from the account's copy (its Mac away or slow).
+        ...(lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? { cloud: true } : { accountCopy: true }),
+tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
       seq: nowMs,
       running: turn ? { turnId: turn.id, text: turn.activity ? `${turn.activity}…` : "", steps: [] } : null,
       pending: waiting ? [{ callId: waiting.callId, tool: waiting.tool, detail: waiting.detail, approvable: true }] : [],
