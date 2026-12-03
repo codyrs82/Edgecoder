@@ -627,6 +627,13 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     steps.push(["coordinators", performance.now() - t0]);
     const readSession = (parsed.data.args as { sessionId?: unknown }).sessionId;
     if (isRead && m?.snapshot && typeof readSession === "string") rememberTarget(userId, codeMachineView(p.data.agentId, m), readSession);
+    // A session in Full access needs the step-up for commands that make it act, wherever they run
+    // next: checked before the cloud failover, so neither the cloud nor a message kept for an away
+    // Mac skips it (A3). The limited modes still ask on the Mac before anything risky.
+    const target = (parsed.data.args as { sessionId?: unknown }).sessionId;
+    const targetMode = typeof target === "string" && Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === target)?.mode : undefined;
+    const needsStepUp = macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args, typeof targetMode === "string" ? targetMode : undefined);
+    if (needsStepUp && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
     // The Mac away (or the cloud holding the session): the cloud takes the session's messages, reads and approvals.
     // Reads of an away Mac's session are answered here at once, failover on or off (code-failover.ts command).
     // Settings while it's away are kept on the account's copy too (applied on the Mac when it's back).
@@ -634,8 +641,11 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // A sealed title is only for the account's copy while the Mac is away (its provider can't open it).
     if (sealed?.title && m?.connected) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: change it again." });
     if (deps.codeFailover && m?.snapshot && (deps.codeFailover.enabled || awayRead)) {
+      // A message may be kept for the Mac: it records whether this session had a step-up, so the Mac
+      // runs it later in Full access only if it had (code-failover.ts sweep).
+      const stepUp = parsed.data.action === "message" ? needsStepUp || (await deps.codeStepUp?.fresh?.(req as never, { userId }).catch(() => false)) === true : undefined;
       const cloud = await deps.codeFailover
-        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(sealed?.title ? { e2eTitle: sealed.title } : {}), via: codeClientOf(req.headers as Record<string, unknown>) })
+        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(sealed?.title ? { e2eTitle: sealed.title } : {}), via: codeClientOf(req.headers as Record<string, unknown>), ...(stepUp !== undefined ? { stepUp } : {}) })
         .catch(() => null);
       if (isRead) {
         steps.push(["account", performance.now() - t0]);
@@ -674,11 +684,6 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       }
       if (newer) sendArgs = { ...a, via: codeClientOf(req.headers as Record<string, unknown>) };
     }
-    // Past this point the command goes to the Mac itself (cloud runs answered above).
-    // Only a session in Full access needs it (the limited modes still ask on the Mac before anything risky).
-    const target = (parsed.data.args as { sessionId?: unknown }).sessionId;
-    const targetMode = typeof target === "string" && Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === target)?.mode : undefined;
-    if (macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args, typeof targetMode === "string" ? targetMode : undefined) && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
     const r = await sendCommand(p.data.agentId, { accountId, action: parsed.data.action, args: sendArgs });
     if (r.status === 200 && typeof r.body?.commandId === "string") {
       const read = parsed.data.action === "snapshot" || parsed.data.action === "messages" ? parsed.data.action : null;

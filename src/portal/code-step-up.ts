@@ -58,6 +58,8 @@ export type CodeStepUpResult =
 
 export interface CodeStepUpGate {
   check(req: FastifyRequest, user: { userId: string }, what: { scope: StepUpScope; action: string; agentId?: string | null }): Promise<CodeStepUpResult>;
+  /** Whether this session has a fresh step-up now, without refusing or auditing (a kept message records it). */
+  fresh?(req: FastifyRequest, user: { userId: string }): Promise<boolean>;
 }
 
 /** Code relay actions that make a Mac do something (src/common/code-relay.ts). Reads, cancel, stop_task and unqueue are left out. */
@@ -96,6 +98,11 @@ export function createCodeStepUpGate(d: {
     if (d.audit) await d.audit(e).catch((error) => d.log?.warn({ error: String(error) }, "code_control_step_up_audit_failed"));
   };
   return {
+    async fresh(req, user) {
+      if (!d.security) return false;
+      const sessionHash = sessionHashOf(req as unknown as { headers: Record<string, unknown> });
+      return !!(await d.security.freshStepUp(user.userId, sessionHash, ttlMs).catch(() => null));
+    },
     async check(req, user, what) {
       const sessionHash = sessionHashOf(req as unknown as { headers: Record<string, unknown> });
       const base = { userId: user.userId, session: sessionHash ? sessionHash.slice(0, 16) : null, scope: what.scope, action: what.action, agentId: what.agentId ?? null };
