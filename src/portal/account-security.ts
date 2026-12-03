@@ -74,6 +74,8 @@ export type AccountSecurityState = {
   reauth?: { code?: { hash: string; expiresAtMs: number; attempts: number }; passwordFailures?: { count: number; sinceMs: number } };
   /** When emailed one-time codes were sent, per purpose (the per-account caps, emailCodeAllowed). */
   emailCodes?: Record<string, number[]>;
+  /** Wrong passwords at sign-in, from any address (C1: the per-account backoff). */
+  signInFailures?: { count: number; sinceMs: number };
 };
 
 export type SecondFactorMethod = "totp" | "recovery_code" | "passkey";
@@ -111,6 +113,9 @@ const REAUTH_PASSWORD_WINDOW_MS = 15 * 60 * 1000;
 export const EMAIL_CODE_MIN_GAP_MS = 60 * 1000;
 export const EMAIL_CODE_DAILY_CAP = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Password sign-in, per account (C1): this many wrong passwords in the window pause sign-in for the rest of it. */
+export const MAX_SIGNIN_FAILURES = 5;
+export const SIGNIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_LOCK_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -321,6 +326,31 @@ export class AccountSecurity {
     // Rows without factorSinceMs (made before it was kept): an authenticator code dates from when it was turned on.
     const factorSinceMs = typeof s.factorSinceMs === "number" ? s.factorSinceMs : s.factor === "totp" || s.factor === "recovery_code" ? (state.twoFactor.totp?.enabledAtMs ?? null) : null;
     return { grantedAtMs, factor: s.factor ?? null, factorSinceMs };
+  }
+
+  // ── Password sign-in backoff (C1) ──
+
+  /** Whether a password sign-in may be tried now for this account; when not, how long until it may. */
+  async signInAllowed(userId: string): Promise<{ ok: true } | { ok: false; retryAfterMs: number }> {
+    const f = (await this.load(userId)).signInFailures;
+    const now = this.now();
+    if (!f || now - f.sinceMs >= SIGNIN_FAILURE_WINDOW_MS || f.count < MAX_SIGNIN_FAILURES) return { ok: true };
+    return { ok: false, retryAfterMs: Math.max(1000, SIGNIN_FAILURE_WINDOW_MS - (now - f.sinceMs)) };
+  }
+
+  /** A wrong password counts; a full sign-in clears the count. */
+  async recordSignIn(userId: string, ok: boolean): Promise<void> {
+    const now = this.now();
+    await this.update(userId, (s) => {
+      const f = s.signInFailures;
+      if (ok) {
+        if (!f) return { write: false, result: undefined };
+        delete s.signInFailures;
+        return { write: true, result: undefined };
+      }
+      s.signInFailures = !f || now - f.sinceMs >= SIGNIN_FAILURE_WINDOW_MS ? { count: 1, sinceMs: now } : { count: f.count + 1, sinceMs: f.sinceMs };
+      return { write: true, result: undefined };
+    });
   }
 
   // ── Re-authentication before the first second factor (A4) ──

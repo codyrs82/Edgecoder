@@ -73,6 +73,12 @@ and 10 a day per account). Without it the route answers `403 { error: "reauth_re
 After 5 wrong passwords in 15 minutes it answers 429. The web asks for it; the iPhone app does not
 yet, so a first passkey is added on the web.
 
+**Sign-in.** Five wrong passwords for one account in 15 minutes, from any addresses, pause password
+sign-in for that account until the 15 minutes are up (429, as the per-address limit answers). With
+`PORTAL_SIGNIN_REQUIRE_2FA=1` (off by default until the web, desktop and iPhone sign-in screens ask
+for it), an account with an authenticator app also gives its code or a recovery code
+(`twoFactorCode`) to sign in with a password; without it the answer is 401 `two_factor_required`.
+
 ### Driving your computers from the web, iPhone or another desktop
 
 Signing in is not enough to make one of your Macs act. These need a **step-up made in the same
