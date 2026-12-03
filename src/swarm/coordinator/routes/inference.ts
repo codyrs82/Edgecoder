@@ -769,6 +769,9 @@ function noCapacityReply(reply: { code: (n: number) => { header: (k: string, v: 
     });
 }
 
+/** Reply tokens a named call's price ceiling must at least pay for, with its prompt (D2). */
+const CEILING_FLOOR_OUTPUT_TOKENS = 16;
+
 /** The most a model call's cost may reach with the overflow past its reserve: the buyer's maxCSats, else no bound here. */
 function inferenceOverflowCapMsat(reserve: number, maxCSats: number | undefined): number {
   return maxCSats !== undefined && Number.isFinite(maxCSats) && maxCSats > 0 ? Math.max(reserve, Math.floor(cSatsToMsat(maxCSats))) : Number.MAX_SAFE_INTEGER;
@@ -1688,6 +1691,14 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     // model; a cloud model at bytes / 3): a cost past the hold is settled from the balance at settle.
     // Images are sized at their token estimate, not their base64 (media.ts).
     const inputSize = sizedInput({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens, temperature: body.temperature });
+    // A named call's ceiling must at least pay for reading its prompt and a few reply tokens on the
+    // cheapest class it may run in (2026-12 review, D2): otherwise a buyer holding 1 cSat holds host
+    // slots for long replies the host is paid a thousandth of a cSat for. Auto checks price itself.
+    if (billed && !routed && maxCSats !== undefined) {
+      const { promptTokens } = completionWork(body.messages as ChatMessage[], body.tools, body.maxTokens);
+      const floorMsat = inferenceCallExpectedMsat({ model: body.model, taskClass, timeoutMs: body.timeoutMs, promptTokens, outputTokens: Math.max(1, Math.min(maxTokens, CEILING_FLOOR_OUTPUT_TOKENS)) });
+      if (cSatsToMsat(maxCSats) < floorMsat) return reply.code(409).send({ error: "price_ceiling_too_low", reason: "price", detail: "routing.maxCSats can't pay for this call's prompt and a short reply on this model", neededCSats: msatToCSats(floorMsat), maxCSats });
+    }
     const sized = billed ? inferenceCallReserve({ model: body.model, taskClass, timeoutMs: body.timeoutMs, inputBytes: inputSize.bytes, maxTokens, promptTokens: inputSize.promptTokens, ...(maxCSats !== undefined ? { maxCSats } : {}) }) : undefined;
     // Run 11: an Auto call may overflow to a cloud host here if nothing else can start it (auto-replace.ts):
     // its reserve covers that worst case too (the unused part is refunded at settle, as always).
