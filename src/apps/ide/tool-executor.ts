@@ -18,6 +18,8 @@ import { cloudFetchMessage, displayPath, findPathVariant, isCloudFetchError, not
 import { gitExecEnv, githubTokenCredentialEnv, hardenedGitArgs, hardenedGitEnv } from "./git-safe.js";
 import { findGh, ghCredentialConfig } from "./git-setup.js";
 import { trackShell } from "./running-shells.js";
+import { isReadOnlyCommand } from "./permissions.js";
+import { runReadPipeline } from "./read-pipeline.js";
 import { GitHubToolError, SOURCE_LABEL, githubApiCall, originUrl, parseGitHubRemote, type CredentialDeps, type GitHubTokenSource } from "./github-auth.js";
 
 // ---------------------------------------------------------------------------
@@ -858,6 +860,20 @@ export class ToolExecutor {
     const command = args.command;
     // 30 s unless the model asks for more (at most 10 min; tool-types.ts).
     const timeout = shellTimeoutMs(args.timeout);
+
+    // A read-only command line (`git diff | head; echo "exit=$?"`) runs part by part without a shell,
+    // git with its hardening: a "read" verdict never reaches `sh -c` (2026-12 review, H1).
+    if (!sandbox && SHELL_METACHAR.test(command.trim()) && !HIDDEN_CHARS.test(command) && isReadOnlyCommand(command, this.root)) {
+      const r = await runReadPipeline(command, this.root, scrubShellEnv(process.env), timeout, callId ? (stop) => trackShell(callId, stop) : undefined);
+      return {
+        result: JSON.stringify({
+          stdout: r.stdout.trimEnd(),
+          stderr: r.stderr.trimEnd(),
+          exit_code: r.exitCode,
+          ...(r.timedOut ? { timed_out: true, note: shellTimeoutMessage(timeout) } : r.stopped ? { stopped: true, note: SHELL_STOPPED_NOTE } : {}),
+        }),
+      };
+    }
 
     // #4: policy check before anything is spawned. A sandboxed run (Auto) counts as approved here:
     // the sandbox, not the allowlist, contains it (sandbox.ts).

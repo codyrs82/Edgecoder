@@ -35,6 +35,7 @@ import { isReadOnlyCommand, splitCommand, type PermissionMode } from "./permissi
 import { classifyRelativePath, isWithin, parseArgv, protectedToolPath, realPathEscape } from "./tool-executor.js";
 import { READ_TOOLS, TENTACLE_TOOLS, WEB_TOOLS, type ToolName } from "./tool-types.js";
 import { stripHeredocs } from "./sandbox.js";
+import { gitReadOnly, isCommandLookup, readOnlyArgv, segmentExpansion } from "./read-only-commands.js";
 import { resolve } from "node:path";
 
 export type Action = "run" | "ask" | "refuse";
@@ -402,28 +403,74 @@ export interface CommandContext {
 /** Programs that run the command after them (classifySegment judges that command). */
 const WRAPPERS = new Set(["env", "command", "exec", "nohup", "time", "nice", "timeout"]);
 
-/** One command segment (no pipes or `&&`), already without its redirections. */
-function classifySegment(argvIn: string[], ctx: CommandContext): CommandClass {
+/**
+ * Variables a command may set in front of it and still be judged as the command (`NODE_ENV=test npm
+ * test`): none of them names a program, a config file or a library that something runs or loads.
+ * Anything else (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PAGER, NODE_OPTIONS, RIPGREP_CONFIG_PATH, GH_HOST,
+ * LD_PRELOAD, ...) asks. PATH is checked by safePathAssignment.
+ */
+const HARMLESS_VARIABLES = new Set(["NODE_ENV", "CI", "FORCE_COLOR", "NO_COLOR", "COLORTERM", "TERM", "TZ", "LANG", "LANGUAGE", "DEBUG", "VERBOSE", "RUST_BACKTRACE", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE"]);
+
+/** Why a `NAME=value` in front of a command asks, or null when it is harmless. */
+function assignmentRisk(a: string, root: string): CommandClass | null {
+  const name = a.slice(0, a.indexOf("="));
+  const value = a.slice(a.indexOf("=") + 1);
+  // PATH=/opt/homebrew/opt/node@22/bin:$PATH npm ci is the command it runs; a PATH into the
+  // project (or a relative one) would swap in the project's own programs.
+  if (name === "PATH") return safePathAssignment(value, root) ? null : ask("outside", "sets PATH to a folder inside the project or a relative one");
+  if ((HARMLESS_VARIABLES.has(name) || /^LC_[A-Z]+$/.test(name)) && !/[$`\\]/.test(value)) return null;
+  return ask("unlisted", `sets ${name}, which can change what the command runs or loads`);
+}
+
+/**
+ * One command segment (no pipes or `&&`), already without its redirections. `literal` is false when
+ * the shell would change a word of it (`$VAR`, a glob, `~`): such a segment is never a read, because
+ * the checks here see the words before the shell expands them.
+ */
+function classifySegment(argvIn: string[], ctx: CommandContext, literal = true): CommandClass {
+  const k = classifySegmentWords(argvIn, ctx, literal);
+  if (k.category === "read" && !literal) return ask("syntax", "a word the shell expands ($VAR, a glob or ~) can name any file");
+  return k;
+}
+
+function classifySegmentWords(argvIn: string[], ctx: CommandContext, literal: boolean): CommandClass {
   let argv = [...argvIn];
+  let assigns = false;
   while (argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0])) {
-    const a = argv.shift()!;
-    // PATH=/opt/homebrew/opt/node@22/bin:$PATH npm ci is the command it runs; a PATH into the
-    // project (or a relative one) would swap in the project's own programs.
-    if (a.startsWith("PATH=") && !safePathAssignment(a.slice(5), ctx.root)) return ask("outside", "sets PATH to a folder inside the project or a relative one");
+    const risk = assignmentRisk(argv.shift()!, ctx.root);
+    if (risk) return risk;
+    assigns = true;
   }
-  if (!argv.length) return run("read", "sets variables");
-  // Wrappers: look at what they run.
+  // A bare assignment changes an exported variable (PATH, HOME) for the commands after it.
+  if (!argv.length) return ask("unlisted", "sets shell variables");
+  if (isCommandLookup(argv)) return assigns ? ask("unlisted", "sets variables") : run("read", "looks a program up");
+  // Wrappers: look at what they run. A wrapper's options (`env -S`, `env -u`, `command -p`,
+  // `timeout -s`, `nice -n`) aren't read here, so they ask.
+  let wrapped = false;
   while (argv.length && WRAPPERS.has(argv[0])) {
     const w = argv.shift()!;
-    argv = argv.filter((a, i) => !(i === 0 && w === "timeout" && /^\d/.test(a)));
-    while (argv.length && (argv[0].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0]) || (w === "nice" && /^\d+$/.test(argv[0])))) argv.shift();
+    wrapped = true;
+    if (w === "timeout" && /^\d+(\.\d+)?[smhd]?$/.test(argv[0] ?? "")) argv.shift();
+    if (argv[0]?.startsWith("-")) return ask("inline", `${w} with options runs a command it isn't possible to check`);
+    while (w === "env" && argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0])) {
+      const risk = assignmentRisk(argv.shift()!, ctx.root);
+      if (risk) return risk;
+      assigns = true;
+    }
   }
   if (!argv.length) return ask("unlisted", "prints the environment");
+  const k = classifyProgram(argv, ctx, literal);
+  // Variables or a wrapper in front of a read: not a read (Manual and Plan ask), judged as unlisted.
+  if (k.category === "read" && (assigns || wrapped)) return ask("unlisted", `${assigns ? "sets variables for" : "wraps"} a read-only command`);
+  return k;
+}
+
+function classifyProgram(argv: string[], ctx: CommandContext, literal: boolean): CommandClass {
   // Node version wrappers (fnm exec, nvm exec, volta run, mise exec): judged by what they run.
   const wrapped = unwrapVersionManager(argv);
   if (wrapped) {
     if (!wrapped.inner.length) return ask("unlisted", `${argv[0]} ${argv[1]} with no command`);
-    const inner = classifySegment(wrapped.inner, ctx);
+    const inner = classifySegment(wrapped.inner, ctx, literal);
     if (!wrapped.mayDownload || inner.action === "refuse" || !REMEMBERABLE.has(inner.category)) return inner;
     return ask("install", wrapped.mayDownload);
   }
@@ -477,8 +524,11 @@ function classifySegment(argvIn: string[], ctx: CommandContext): CommandClass {
     if (sub === "push") return ask("push", "git push publishes commits");
     if ((sub === "fetch" || sub === "pull") && plainGitSync(args, sub, ctx.root)) return ask("git-sync", `git ${sub} reaches the network`);
     if (["fetch", "pull", "clone", "submodule", "ls-remote"].includes(sub)) return ask("network", `git ${sub} reaches the network`);
-    if (GIT_READ.has(sub)) return run("read", `git ${sub} only reads`);
-    if (sub === "stash" && gitStashReads(args)) return run("read", `git stash ${args[args.indexOf("stash") + 1]} only reads`);
+    if (GIT_READ.has(sub) || (sub === "stash" && gitStashReads(args))) {
+      // Only with options that print (git grep -O, --output, --ext-diff, --textconv run or write).
+      if (gitReadOnly(args, ctx.root)) return run("read", `git ${sub} only reads`);
+      return ask("git", `git ${sub} with an option that runs a program, writes a file or reads outside the project`);
+    }
     if (sub === "add") return run("git-local", "git add stages changes");
     if (sub === "commit") {
       if (args.includes("--amend")) return ask("git", "git commit --amend rewrites the last commit");
@@ -517,7 +567,7 @@ function classifySegment(argvIn: string[], ctx: CommandContext): CommandClass {
   }
   if (DEV_TOOLS.has(name)) return run("dev", `${name} (a test, lint, typecheck or build tool)`);
   if (name === "node" && args.includes("--test")) return run("dev", "node --test");
-  if (isReadOnlyCommand(argv.map((a) => (/[\s'"]/.test(a) ? `'${a.replace(/'/g, "")}'` : a)).join(" "), ctx.root)) return run("read", "only reads");
+  if (readOnlyArgv(argv, ctx.root)) return run("read", "only reads");
   if (["mkdir", "touch", "cp", "ln", "tee", "sed", "awk", "patch", "tar", "unzip", "zip", "gzip"].includes(name)) return ask("unlisted", `${name} changes files outside the edit tools`);
   return ask("unlisted", `${name} isn't on Auto's list of safe commands`);
 }
@@ -619,7 +669,7 @@ function judgeParts(parts: Array<{ text: string; op: string }>, ctx: CommandCont
       return { ok: false, cls: ask("syntax", "has an unterminated quote") };
     }
     if (runsStdin(argv, pipedInto || r.inputs.length > 0)) take(ask("inline", `${argv[0]} runs code from its input`));
-    const k = classifySegment(argv, ctx);
+    const k = classifySegment(argv, ctx, !segmentExpansion(r.rest));
     if (k.action === "refuse") return { ok: false, cls: k };
     take(k);
     // Arguments that reach outside the project or into protected paths ask, whatever the program.
