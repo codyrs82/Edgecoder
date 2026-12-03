@@ -51,7 +51,7 @@ import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { cleanSpendOrigin, helperOrigin, type SpendOrigin } from "../../common/spend-origin.js";
 import { capacityFallbackBackend, withSpendOrigin } from "../../inference-api/backends.js";
 import { capacityFallbackFor } from "../../common/capacity-fallback.js";
-import { hostname } from "node:os";
+import { machineName } from "../../common/machine-name.js";
 import { routingHintsFrom } from "../../inference-api/job-descriptor.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
 import { defaultDeviceName, loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
@@ -2265,7 +2265,7 @@ const chatHelperOrigins = new Map<string, SpendOrigin>();
 
 /** This machine's name as the Activity shows it ("Code on Codys Mac Studio"). */
 function machineLabel(): string {
-  return hostname().replace(/\.local$/i, "").replace(/-/g, " ").slice(0, 40);
+  return machineName().replace(/-/g, " ").slice(0, 40);
 }
 
 /** A desktop chat's or Code chat's spend descriptor (src/common/spend-origin.ts). */

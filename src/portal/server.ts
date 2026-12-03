@@ -16,7 +16,7 @@ import { registerWellKnownRoutes } from "./routes/well-known.js";
 import { startDnsStaleSweep } from "./dns-sweep.js";
 import { createPortalMailer } from "./email.js";
 import { QUIET_ROUTE, registerInternalRoutes } from "./routes/internal.js";
-import { registerAccountApiRoutes } from "./routes/account.js";
+import { registerAccountApiRoutes, maxAgentsPerAccount } from "./routes/account.js"; import { nodeTransferDeps, registerNodeTransferRoutes } from "./routes/node-transfer.js";
 import { registerPasskeyRoutes } from "./routes/passkey.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerCoordinatorOpsRoutes } from "./routes/coordinator-ops.js";
@@ -852,7 +852,7 @@ async function lookupCallerCountry(req: FastifyRequest): Promise<string | undefi
 }
 let accountDeletion: AccountDeletion | null = null; /* set below (setupAccountDeletion); /me reports a scheduled deletion */ const accountRouteDeps = { deletionStatus: (userId: string) => (accountDeletion ? accountDeletion.status(userId) : Promise.resolve(null)), lookupCallerCountry, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store };
 export type AccountApiRoutesDeps = typeof accountRouteDeps;
-registerAccountApiRoutes(app, accountRouteDeps);
+registerAccountApiRoutes(app, accountRouteDeps); registerNodeTransferRoutes(app, nodeTransferDeps({ store, getCurrentUser, maxAgents: () => maxAgentsPerAccount(), CONTROL_PLANE_URL, CONTROL_PLANE_ADMIN_TOKEN, controlPlaneHeaders, ensureCreditAccountForUser, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal, EXTERNAL_HTTP_TIMEOUT_MS })); // a computer's agent follows the account signed in on it (POST /nodes/claim)
 function autoRequestHost(node: Parameters<typeof autoRequestHosting>[1]) { return autoRequestHostingSafe({ store, policy: HOST_APPROVAL_POLICY, log: app.log }, node); }
 const coordinatorOpsRouteDeps = { autoRequestHost, coordinatorAdminUrls: (() => coordinatorAdminUrls()) as (() => Promise<string[]>) | undefined, COORDINATOR_ADMIN_TOKEN: C.COORDINATOR_ADMIN_TOKEN ?? "", CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, controlPlaneHeaders, discoverCoordinatorUrlsForPortal, fetchCoordinatorFederatedSummary, requireCoordinatorOperationsUser, store };
 export type CoordinatorOpsRoutesDeps = typeof coordinatorOpsRouteDeps; registerCoordinatorOpsRoutes(app, coordinatorOpsRouteDeps);

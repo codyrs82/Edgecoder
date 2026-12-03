@@ -6,6 +6,7 @@ import { request } from "undici";
 import WebSocket from "ws";
 import { randomUUID, createHash } from "node:crypto";
 import { availableParallelism, cpus, freemem, hostname, totalmem } from "node:os";
+import { machineName } from "../common/machine-name.js";
 import { cpuSlotCap, defaultServing, parallelInferenceFor } from "./parallelism.js";
 import { fitModel, fmtGb, memoryBudgetBytes, memoryBudgetPct, modelFacts } from "./memory-budget.js";
 import { readMemoryPressure } from "./memory-pressure.js";
@@ -1014,7 +1015,7 @@ const botRelay: BotRelayAgent | null = LOCAL_FORWARD_PORT > 0
   ? new BotRelayAgent({
       agentId: AGENT_ID,
       mode: botRelayMode(W.AGENT_BOT_RELAY, remoteControlEnabled(W.AGENT_REMOTE_CONTROL)),
-      machineName: hostname().replace(/\.local$/i, ""),
+      machineName: machineName(),
       provider: httpProviderClient({
         baseUrl: `http://127.0.0.1:${W.IDE_PROVIDER_PORT ?? 4304}`,
         token: (() => {
@@ -1040,7 +1041,7 @@ const codeRelay: CodeRelayAgent | null = LOCAL_FORWARD_PORT > 0 && codeRelayMode
   ? new CodeRelayAgent({
       agentId: AGENT_ID,
       mode: codeRelayModeHere,
-      machineName: hostname().replace(/\.local$/i, ""),
+      machineName: machineName(),
       cloud: (W.EDGECODER_HOSTING ?? "").trim().toLowerCase() === "cloud",
       account: () => codeRelayAccount,
       provider: httpCodeProviderClient({
@@ -2166,7 +2167,7 @@ async function loop(): Promise<void> {
       // key pinned for each, free (no co-sign).
       // Pairing codes: the exchange run when the user taps Allow here, and the one answered when
       // another device's user taps Allow for this Mac (ble-pair.ts).
-      const blePairing = new BlePairing({ agentId: AGENT_ID, ownKey: bleSealKey, transport: bleTransport, name: () => hostname().replace(/\.local$/, ""), log: (line) => console.warn(line) });
+      const blePairing = new BlePairing({ agentId: AGENT_ID, ownKey: bleSealKey, transport: bleTransport, name: () => machineName(), log: (line) => console.warn(line) });
       bleOfflineLink = makeBleOfflineLink({ agentId: AGENT_ID, transport: bleTransport, ownKey: bleSealKey, pairing: blePairing });
       // Sealed requests: admitted without a mesh token from a device on this Mac's own list whose
       // pinned key the request proves (ble-sealed-responder.ts). Free: no co-sign.

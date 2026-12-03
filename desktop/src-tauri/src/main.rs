@@ -399,6 +399,25 @@ fn get_network_enrollment() -> Option<NetworkEnrollmentSummary> {
     network_enrollment::load().map(|e| e.summary())
 }
 
+/// The machine's proof for POST /nodes/claim (moving this computer's agent to the signed-in account):
+/// its registration token, sent only to the portal it was issued by. None when not enrolled.
+#[tauri::command]
+fn get_network_machine_proof() -> Option<String> {
+    network_enrollment::load().map(|e| e.registration_token)
+}
+
+/// A new proposed node id, only while not enrolled (the old proposal belongs to another account).
+#[tauri::command]
+fn reset_network_node_id() -> Result<String, String> {
+    network_enrollment::reset_node_id()
+}
+
+/// This computer's real name (ComputerName on macOS), for naming the machine on enrollment.
+#[tauri::command]
+fn get_computer_name() -> Option<String> {
+    network_enrollment::computer_name()
+}
+
 /// Store the portal's enrollment for this machine and restart the agent on it
 /// (the monitor thread respawns the agent, which then reads the new enrollment).
 #[tauri::command]
@@ -816,6 +835,9 @@ fn main() {
             get_network_node_id,
             get_network_enrollment,
             save_network_enrollment,
+            get_network_machine_proof,
+            reset_network_node_id,
+            get_computer_name,
             get_local_compute_status,
             get_agent_settings,
             set_agent_ble,
