@@ -196,6 +196,17 @@ describe("Cloudflare edge: client IP and origin lock", () => {
     expect(clientIp({ ...base, headers: { "cf-connecting-ip": "198.51.100.7", [ORIGIN_LOCK_HEADER]: "t" } }, { edge: "cloudflare", originLockToken: "t" })).toBe("198.51.100.7");
   });
 
+  it("on Fly, a Cloudflare peer proves the edge without the lock token; any other peer does not", () => {
+    const req = (peer: string) => ({ ip: "172.19.0.1", headers: { "fly-client-ip": peer, "cf-connecting-ip": "198.51.100.7" } });
+    const onFly = { edge: "cloudflare" as const, FLY_APP_NAME: "edgecoder-portal" };
+    expect(clientIp(req("172.64.0.10"), onFly)).toBe("198.51.100.7");
+    expect(clientIp(req("2606:4700:10::1"), onFly)).toBe("198.51.100.7");
+    expect(clientIp(req("203.0.113.9"), onFly)).toBe("172.19.0.1");
+    // Not on Fly, or the edge is not Cloudflare: Fly-Client-IP is anyone's header.
+    expect(clientIp(req("172.64.0.10"), { edge: "cloudflare" })).toBe("172.19.0.1");
+    expect(clientIp(req("172.64.0.10"), { edge: "none", FLY_APP_NAME: "edgecoder-portal" })).toBe("172.19.0.1");
+  });
+
   it("with a lock token: refuses direct requests, allows the edge header, the service token and /health", async () => {
     const app = await edgeApp("lock-123");
     expect((await app.inject({ method: "GET", url: "/portal" })).statusCode).toBe(403);

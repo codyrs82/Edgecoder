@@ -2,8 +2,8 @@
   "name": "live-regtest",
   "kind": "remote",
   "coordinators": [
-    { "id": "edgecoder-seed", "url": "https://edgecoder-seed.fly.dev", "flyApp": "edgecoder-seed" },
-    { "id": "edgecoder-seed-eu", "url": "https://edgecoder-seed-eu.fly.dev", "flyApp": "edgecoder-seed-eu" }
+    { "id": "edgecoder-seed", "url": "https://coordinator.edgecoder.io", "flyApp": "edgecoder-seed" },
+    { "id": "edgecoder-seed-eu", "url": "https://coordinator-eu.edgecoder.io", "flyApp": "edgecoder-seed-eu" }
   ],
   "portalUrl": "https://edgecoder.io",
   "credentialsFile": "/stress/credentials.json",

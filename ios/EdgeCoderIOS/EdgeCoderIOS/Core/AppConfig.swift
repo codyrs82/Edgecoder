@@ -25,11 +25,13 @@ struct AppConfig {
 
     static let staging = AppConfig(
         environment: .staging,
-        portalBaseURL: URL(string: "https://edgecoder-portal.fly.dev")!,
-        controlPlaneBaseURL: URL(string: "https://edgecoder-seed.fly.dev")!,
-        coordinatorBootstrapURL: URL(string: "https://edgecoder-seed.fly.dev")!,
-        relyingPartyId: "edgecoder-portal.fly.dev",
-        passkeyOrigin: "https://edgecoder-portal.fly.dev"
+        // The Fly origins (*.fly.dev) only answer through Cloudflare (docs/security/cloudflare.md),
+        // so staging reaches the same services by their public names.
+        portalBaseURL: URL(string: "https://edgecoder.io")!,
+        controlPlaneBaseURL: URL(string: "https://coordinator-eu.edgecoder.io")!,
+        coordinatorBootstrapURL: URL(string: "https://coordinator-eu.edgecoder.io")!,
+        relyingPartyId: "edgecoder.io",
+        passkeyOrigin: "https://edgecoder.io"
     )
 
     static let local = AppConfig(

@@ -43,7 +43,8 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/chat/, ""),
       },
       "/portal": {
-        target: "https://edgecoder-portal.fly.dev",
+        // The Fly origin refuses direct requests (origin lock); use the public name.
+        target: "https://edgecoder.io",
         changeOrigin: true,
         secure: true,
         rewrite: (path) => path.replace(/^\/portal/, ""),

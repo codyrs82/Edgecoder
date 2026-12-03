@@ -32,7 +32,16 @@
 # Optional:
 #   FLY_PORTAL_HOST        origin host (default: edgecoder-portal.fly.dev)
 #   FLY_PORTAL_APP         Fly app name, for `fly certs` and APPLY_FLY (default: edgecoder-portal)
-#   ORIGIN_LOCK_TOKEN      shared secret for the origin lock (default: generated, printed once)
+#   ORIGIN_LOCK_TOKEN      shared secret for the origin lock. Default: the contents of
+#                          ORIGIN_LOCK_TOKEN_FILE (~/.config/edgecoder/origin-lock.token) when it
+#                          exists, so a re-run keeps the secret the portal and coordinators
+#                          already hold; otherwise generated and printed once. A new value locks
+#                          every origin out until their Fly secrets are updated.
+#   API_HOSTS              hostnames that serve only API clients (agents, apps, the portal), space
+#                          separated. Default: coordinator.$DOMAIN coordinator-eu.$DOMAIN. For
+#                          these the WAF, browser checks, edge rate limits and cache are skipped
+#                          (docs/security/cloudflare.md). The rules are inert while a host is
+#                          DNS-only; scripts/cloudflare-coordinator-proxy.sh flips the records.
 #   RATE_LIMIT_REQUESTS    auth requests per period per IP (default 10; free plan: 10 s period)
 #   RATE_LIMIT_PERIOD      seconds (default 10; free plan only allows 10)
 #   RATE_LIMIT_TIMEOUT     block seconds after the limit is hit (default 10; free plan: 10)
@@ -54,6 +63,16 @@ FLY_PORTAL_APP="${FLY_PORTAL_APP:-edgecoder-portal}"
 RATE_LIMIT_REQUESTS="${RATE_LIMIT_REQUESTS:-10}"
 RATE_LIMIT_PERIOD="${RATE_LIMIT_PERIOD:-10}"
 RATE_LIMIT_TIMEOUT="${RATE_LIMIT_TIMEOUT:-10}"
+API_HOSTS="${API_HOSTS-coordinator.$DOMAIN coordinator-eu.$DOMAIN}"
+# (http.host in {"a" "b"}) for the API hosts, or "false" when there are none.
+API_HOST_EXPR="false"
+if [ -n "$API_HOSTS" ]; then
+  API_HOST_EXPR="(http.host in {$(for h in $API_HOSTS; do printf '"%s" ' "$h"; done | sed 's/ $//')})"
+fi
+ORIGIN_LOCK_TOKEN_FILE="${ORIGIN_LOCK_TOKEN_FILE:-$HOME/.config/edgecoder/origin-lock.token}"
+if [ -z "${ORIGIN_LOCK_TOKEN:-}" ] && [ -r "$ORIGIN_LOCK_TOKEN_FILE" ]; then
+  ORIGIN_LOCK_TOKEN="$(tr -d '[:space:]' < "$ORIGIN_LOCK_TOKEN_FILE")"
+fi
 API="https://api.cloudflare.com/client/v4"
 
 log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -127,7 +146,7 @@ upsert_dns CNAME "www.$DOMAIN" "$DOMAIN" true
 if [ -z "${ACME_CNAME_TARGET:-}" ] && command -v fly >/dev/null 2>&1; then
   fly certs add "$DOMAIN" -a "$FLY_PORTAL_APP" >/dev/null 2>&1 || true
   # Don't let a fly error (wrong account, app not found) abort the script under pipefail.
-  ACME_CNAME_TARGET="$(fly certs show "$DOMAIN" -a "$FLY_PORTAL_APP" --json 2>/dev/null | jq -r '.DNSValidationTarget // empty' 2>/dev/null || true)"
+  ACME_CNAME_TARGET="$(fly certs show "$DOMAIN" -a "$FLY_PORTAL_APP" --json 2>/dev/null | jq -r '.dns_requirements.acme_challenge.target // .DNSValidationTarget // empty' 2>/dev/null | sed 's/\.$//' || true)"
 fi
 if [ -n "${ACME_CNAME_TARGET:-}" ]; then
   upsert_dns CNAME "_acme-challenge.$DOMAIN" "$ACME_CNAME_TARGET" false
@@ -175,12 +194,22 @@ if printf '%s' "$R" | ok; then echo "  managed + OWASP: ok"; else
 fi
 
 log "WAF custom rules"
-CUSTOM='[
+# First rule: the API hosts skip the rest of this ruleset, the managed rulesets, edge rate limits,
+# Browser Integrity Check and the security level. Their callers are agents and servers, not
+# browsers: many send no User-Agent, cannot answer a challenge, and post source code that pattern
+# rules misread. Every route there is authenticated by the coordinator itself.
+API_SKIP="$(jq -nc --arg e "$API_HOST_EXPR" '{action:"skip",action_parameters:{ruleset:"current",phases:["http_ratelimit","http_request_firewall_managed","http_request_sbfm"],products:["bic","securityLevel","uaBlock","hot","zoneLockdown"]},logging:{enabled:false},expression:$e,description:"API hosts (coordinators): no WAF, challenges or browser checks",enabled:true}')"
+CUSTOM_BASE='[
   {"action":"managed_challenge","expression":"(starts_with(http.request.uri.path, \"/auth/\") and cf.threat_score gt 20)","description":"Challenge risky clients on auth endpoints","enabled":true},
   {"action":"block","expression":"(not http.request.method in {\"GET\" \"HEAD\" \"POST\" \"PUT\" \"PATCH\" \"DELETE\" \"OPTIONS\"})","description":"Block unexpected HTTP methods","enabled":true},
   {"action":"block","expression":"(http.request.uri.path contains \"/.git\" or http.request.uri.path contains \"/.env\" or http.request.uri.path contains \"/wp-\")","description":"Block common scanner paths","enabled":true}
 ]'
+CUSTOM="$(jq -nc --argjson skip "$API_SKIP" --argjson base "$CUSTOM_BASE" '[$skip] + $base')"
 check "custom rules" "$(put_phase http_request_firewall_custom "$CUSTOM")" || true
+
+log "Configuration rule (API hosts)"
+CONFIG="$(jq -nc --arg e "$API_HOST_EXPR" '[{action:"set_config",action_parameters:{bic:false,security_level:"essentially_off",email_obfuscation:false,rocket_loader:false},expression:$e,description:"API hosts (coordinators): no browser checks or HTML rewriting",enabled:true}]')"
+check "config rule" "$(put_phase http_config_settings "$CONFIG")" || true
 
 log "Edge rate limiting (auth endpoints)"
 RL="$(jq -nc --argjson req "$RATE_LIMIT_REQUESTS" --argjson per "$RATE_LIMIT_PERIOD" --argjson to "$RATE_LIMIT_TIMEOUT" '[{
@@ -195,11 +224,12 @@ if [ -z "${ORIGIN_LOCK_TOKEN:-}" ]; then
   ORIGIN_LOCK_TOKEN="$(openssl rand -hex 24)"
   GENERATED_LOCK=1
 fi
-TRANSFORM="$(jq -nc --arg t "$ORIGIN_LOCK_TOKEN" '[{action:"rewrite",action_parameters:{headers:{"x-edgecoder-origin":{operation:"set",value:$t}}},expression:"true",description:"Origin lock header for the EdgeCoder portal",enabled:true}]')"
+# expression "true": every proxied hostname in the zone gets the header, the coordinators included.
+TRANSFORM="$(jq -nc --arg t "$ORIGIN_LOCK_TOKEN" '[{action:"rewrite",action_parameters:{headers:{"x-edgecoder-origin":{operation:"set",value:$t}}},expression:"true",description:"Origin lock header for the EdgeCoder origins",enabled:true}]')"
 check "x-edgecoder-origin header" "$(put_phase http_request_late_transform "$TRANSFORM")"
 
 log "Cache rules"
-CACHE='[
+CACHE_BASE='[
   {"action":"set_cache_settings","action_parameters":{"cache":false},
    "expression":"(starts_with(http.request.uri.path, \"/portal\") and not starts_with(http.request.uri.path, \"/portal/vendor/\")) or starts_with(http.request.uri.path, \"/auth\") or starts_with(http.request.uri.path, \"/wallet\") or starts_with(http.request.uri.path, \"/nodes\") or starts_with(http.request.uri.path, \"/me\") or starts_with(http.request.uri.path, \"/internal\")",
    "description":"Never cache authenticated or API paths","enabled":true},
@@ -207,6 +237,9 @@ CACHE='[
    "expression":"(http.request.uri.path in {\"/\" \"/privacy\" \"/terms\" \"/acceptable-use\" \"/host-agreement\" \"/bluetooth\"} or starts_with(http.request.uri.path, \"/portal/vendor/\"))",
    "description":"Cache the public pages and vendor assets (Always Online)","enabled":true}
 ]'
+# Last, so it wins over the rules above (the last matching cache rule applies): nothing on an API
+# host is ever cached, whatever its path or Cache-Control.
+CACHE="$(jq -nc --arg e "$API_HOST_EXPR" --argjson base "$CACHE_BASE" '$base + [{action:"set_cache_settings",action_parameters:{cache:false},expression:$e,description:"API hosts (coordinators): never cache",enabled:true}]')"
 check "cache rules" "$(put_phase http_request_cache_settings "$CACHE")" || true
 
 # ------------------------------------------------------------------- fly ----
@@ -237,13 +270,21 @@ EOF
 fi
 cat <<EOF
   $DOMAIN and www.$DOMAIN are proxied to $FLY_PORTAL_HOST (TLS Full strict, HSTS, WAF, rate limits, cache).
-  Origin lock token: ${GENERATED_LOCK:+(generated) }$ORIGIN_LOCK_TOKEN
 EOF
-if [ "${APPLY_FLY:-0}" != "1" ]; then
-  cat <<EOF
+# The secret is printed only when this run generated it; an existing one stays in its file.
+if [ -n "${GENERATED_LOCK:-}" ]; then
+  echo "  Origin lock token (generated; save it to $ORIGIN_LOCK_TOKEN_FILE, mode 600): $ORIGIN_LOCK_TOKEN"
+  if [ "${APPLY_FLY:-0}" != "1" ]; then
+    cat <<EOF
   Set it on the portal (requests without it are refused once set):
     fly secrets set -a $FLY_PORTAL_APP PORTAL_EDGE=cloudflare PORTAL_ORIGIN_LOCK_TOKEN=$ORIGIN_LOCK_TOKEN
 EOF
+  fi
+else
+  echo "  Origin lock token: unchanged (from ORIGIN_LOCK_TOKEN or $ORIGIN_LOCK_TOKEN_FILE)"
+fi
+if [ -n "$API_HOSTS" ]; then
+  echo "  API hosts (no WAF, browser checks or cache): $API_HOSTS. Proxy them with scripts/cloudflare-coordinator-proxy.sh."
 fi
 cat <<EOF
   Check the Fly certificate: fly certs check $DOMAIN -a $FLY_PORTAL_APP
