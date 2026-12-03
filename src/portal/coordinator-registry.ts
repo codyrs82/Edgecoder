@@ -22,6 +22,9 @@
 // suspension, key change and status change goes to the append-only, hash-chained audit table.
 
 import { z } from "zod";
+import { request } from "undici";
+import { assertPublicHttps, guardedAgent } from "../security/model-download.js";
+import { isPrivateHost } from "./coordinator-url-policy.js";
 import { fingerprintMatches, publicKeyFingerprint, tryPublicKeyFingerprint } from "../security/key-fingerprint.js";
 import { verifyPayload } from "../mesh/peer.js";
 import { parseSigningKey, parseVerifyKeys, publicKeyBase64 } from "../security/portal-action.js";
@@ -69,6 +72,16 @@ export interface PoolMember {
   admittedAtMs: number;
 }
 
+/** An outside coordinator's URL by its text: no credentials, no private, loopback or internal host. */
+function outsideUrlIsPublic(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return !u.username && !u.password && !isPrivateHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The published-member rules, as data checks: a published key and valid URLs; a community
  * coordinator also needs a verified operator and https. Stake is recorded but not enforced yet.
@@ -83,6 +96,7 @@ export function admissionProblems(m: Pick<PoolMember, "publicKeyFingerprint" | "
     const n = normalizeCoordinatorUrl(u);
     if (!n) problems.push(`url_invalid:${u}`);
     else if (m.operator.kind === "community" && !n.startsWith("https://")) problems.push(`url_not_https:${u}`);
+    else if (m.operator.kind === "community" && !outsideUrlIsPublic(u)) problems.push(`url_not_public:${u}`);
   }
   return problems;
 }
@@ -138,8 +152,57 @@ export interface MemberHealth {
   identityFailure?: boolean;
 }
 
+/**
+ * The fetch for URLs an outside operator chose (applications, and the periodic checks of community
+ * members): https only, no credentials, the host must resolve to public addresses (checked before
+ * the request and again at connect time, against DNS rebinding), a redirect is never followed, and
+ * the body is capped. Without it a signed-in user could make the portal request internal addresses.
+ */
+const REGISTRY_FETCH_MAX_BYTES = 64 * 1024;
+export const guardedRegistryFetch: RegistryFetch = async (url, init) => {
+  const u = new URL(url);
+  if (u.username || u.password) throw new Error("url_has_credentials");
+  await assertPublicHttps(u.toString());
+  const res = await request(u.toString(), {
+    method: init.method,
+    headers: init.headers,
+    ...(init.body === undefined ? {} : { body: init.body }),
+    signal: init.signal,
+    dispatcher: guardedAgent,
+    headersTimeout: 5_000,
+    bodyTimeout: 5_000
+  });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    size += buf.length;
+    if (size > REGISTRY_FETCH_MAX_BYTES) {
+      res.body.destroy();
+      throw new Error("response_too_large");
+    }
+    chunks.push(buf);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  return { status: res.statusCode, json: async () => JSON.parse(text) } as FetchResponseLike;
+};
+
+/** The platform's own (configured) URLs: plain fetch, but a redirect is an error there too. */
+const plainRegistryFetch: RegistryFetch = (url, init) => (globalThis.fetch as unknown as (u: string, i: unknown) => Promise<FetchResponseLike>)(url, { ...init, redirect: "error" });
+
+/** One answer for everything that fails before the key challenge passed: nothing about what the address said. */
+export const OUTSIDE_FAILURE_REASON = "unreachable_or_invalid";
+
+export interface UrlCheckOptions {
+  /** The URL was chosen by an outside operator (a community member or an applicant), not configured by the platform. */
+  outside?: boolean;
+}
+
 export interface HealthCheckerOptions {
+  /** For the platform's own coordinators (REGISTRY_SEEDS). */
   fetch?: RegistryFetch;
+  /** For outside operators' URLs. Default: guardedRegistryFetch (or `fetch` when only that is injected, in tests). */
+  publicFetch?: RegistryFetch;
   now?: () => number;
   timeoutMs?: number;
   /** Consecutive network/health failures before a member is marked unhealthy (default 2). A wrong identity is immediate. */
@@ -183,6 +246,7 @@ export type UrlCheck = { ok: true; latencyMs: number } | { ok: false; reason: st
 
 export class RegistryHealthChecker {
   private readonly fetchImpl: RegistryFetch;
+  private readonly publicFetchImpl: RegistryFetch;
   private readonly now: () => number;
   private readonly timeoutMs: number;
   private readonly failThreshold: number;
@@ -190,7 +254,8 @@ export class RegistryHealthChecker {
   private readonly newNonce: () => string;
 
   constructor(opts: HealthCheckerOptions = {}) {
-    this.fetchImpl = opts.fetch ?? (globalThis.fetch as unknown as RegistryFetch);
+    this.fetchImpl = opts.fetch ?? plainRegistryFetch;
+    this.publicFetchImpl = opts.publicFetch ?? opts.fetch ?? guardedRegistryFetch;
     this.now = opts.now ?? Date.now;
     this.timeoutMs = opts.timeoutMs ?? 4000;
     this.failThreshold = Math.max(1, opts.failThreshold ?? 2);
@@ -203,28 +268,31 @@ export class RegistryHealthChecker {
    * nonce goes to POST /identity/challenge and the answer must be signed by that key, for that
    * nonce and this URL (a replayed or relayed answer fails); then the health route answers ok.
    */
-  async checkUrl(member: { peerId: string; publicKeyFingerprint: string }, url: string): Promise<UrlCheck> {
+  async checkUrl(member: { peerId: string; publicKeyFingerprint: string }, url: string, opts: UrlCheckOptions = {}): Promise<UrlCheck> {
+    const fetchImpl = opts.outside ? this.publicFetchImpl : this.fetchImpl;
+    // An outside URL that has not proven the member's key yet gets one answer, whatever it said.
+    const early = (reason: string) => (opts.outside ? OUTSIDE_FAILURE_REASON : reason);
     const base = url.replace(/\/+$/, "");
     const started = this.now();
-    const id = await callJson(this.fetchImpl, `${base}/identity`, this.timeoutMs);
+    const id = await callJson(fetchImpl, `${base}/identity`, this.timeoutMs);
     const latencyMs = this.now() - started;
-    if (!id) return { ok: false, reason: "unreachable", identity: false };
-    if (id.status < 200 || id.status >= 300) return { ok: false, reason: `identity_http_${id.status}`, identity: false };
+    if (!id) return { ok: false, reason: early("unreachable"), identity: false };
+    if (id.status < 200 || id.status >= 300) return { ok: false, reason: early(`identity_http_${id.status}`), identity: false };
     const body = (id.body ?? {}) as { peerId?: unknown; publicKeyPem?: unknown };
-    if (typeof body.peerId !== "string" || typeof body.publicKeyPem !== "string") return { ok: false, reason: "identity_malformed", identity: false };
+    if (typeof body.peerId !== "string" || typeof body.publicKeyPem !== "string") return { ok: false, reason: early("identity_malformed"), identity: false };
     if (body.peerId !== member.peerId) return { ok: false, reason: "identity_peer_mismatch", identity: true };
     if (!fingerprintMatches(member.publicKeyFingerprint, body.publicKeyPem)) return { ok: false, reason: "identity_key_mismatch", identity: true };
     const sent = { nonce: this.newNonce(), url: base };
-    const challenge = await callJson(this.fetchImpl, `${base}${IDENTITY_CHALLENGE_PATH}`, this.timeoutMs, sent);
-    if (!challenge) return { ok: false, reason: "challenge_unreachable", identity: false };
-    if (challenge.status < 200 || challenge.status >= 300) return { ok: false, reason: `challenge_http_${challenge.status}`, identity: false };
+    const challenge = await callJson(fetchImpl, `${base}${IDENTITY_CHALLENGE_PATH}`, this.timeoutMs, sent);
+    if (!challenge) return { ok: false, reason: early("challenge_unreachable"), identity: false };
+    if (challenge.status < 200 || challenge.status >= 300) return { ok: false, reason: early(`challenge_http_${challenge.status}`), identity: false };
     const verdict = verifyIdentityChallenge(challenge.body, sent, { peerId: member.peerId, publicKeyPem: body.publicKeyPem });
     if (!verdict.ok) {
       // Another public URL than this one is a configuration problem of that URL, not an impostor:
       // only that URL fails. A wrong nonce, peer or signature is an identity failure.
       return { ok: false, reason: verdict.error, identity: verdict.error !== "challenge_coordinator_url_mismatch" && verdict.error !== "challenge_url_mismatch" };
     }
-    const health = await callJson(this.fetchImpl, `${base}${this.healthPath}`, this.timeoutMs);
+    const health = await callJson(fetchImpl, `${base}${this.healthPath}`, this.timeoutMs);
     if (!health) return { ok: false, reason: "health_unreachable", identity: false };
     if (health.status < 200 || health.status >= 300) return { ok: false, reason: `health_${health.status}`, identity: false };
     if ((health.body as { ok?: unknown } | null)?.ok === false) return { ok: false, reason: "health_not_ok", identity: false };
@@ -232,8 +300,8 @@ export class RegistryHealthChecker {
   }
 
   /** Check every URL of a member and fold the result into its previous health. */
-  async checkMember(member: { peerId: string; publicKeyFingerprint: string; urls: string[] }, prev?: MemberHealth): Promise<MemberHealth> {
-    const results = await Promise.all(member.urls.map((u) => this.checkUrl(member, u)));
+  async checkMember(member: { peerId: string; publicKeyFingerprint: string; urls: string[] }, prev?: MemberHealth, opts: UrlCheckOptions = {}): Promise<MemberHealth> {
+    const results = await Promise.all(member.urls.map((u) => this.checkUrl(member, u, opts)));
     const passing: string[] = [];
     let best: number | null = null;
     let reason: string | undefined;
@@ -516,7 +584,7 @@ export class CoordinatorRegistryService {
       }
       const pool = this.cache.filter((m) => CHECKED_STATUSES.has(m.status));
       const results = await Promise.all(
-        pool.map((m) => this.checker.checkMember({ peerId: m.nodeId, publicKeyFingerprint: m.keyFingerprints[0], urls: m.urls }, this.health.get(m.nodeId)).catch(() => undefined))
+        pool.map((m) => this.checker.checkMember({ peerId: m.nodeId, publicKeyFingerprint: m.keyFingerprints[0], urls: m.urls }, this.health.get(m.nodeId), { outside: m.operatorKind !== "edgecoder" }).catch(() => undefined))
       );
       for (let i = 0; i < pool.length; i++) {
         const m = pool[i];
@@ -614,7 +682,8 @@ export class CoordinatorRegistryService {
 
   /** Enrolment and approval: every URL must pass the key challenge and the health check now. */
   private async challengeAll(nodeId: string, fingerprint: string, urls: string[]): Promise<MemberHealth> {
-    return this.checker.checkMember({ peerId: nodeId, publicKeyFingerprint: fingerprint, urls });
+    // Only outside operators enrol and get approved here: their URLs go through the guarded fetch.
+    return this.checker.checkMember({ peerId: nodeId, publicKeyFingerprint: fingerprint, urls }, undefined, { outside: true });
   }
 
   /**
