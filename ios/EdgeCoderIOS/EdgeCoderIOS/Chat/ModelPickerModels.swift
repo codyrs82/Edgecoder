@@ -27,9 +27,37 @@ struct PortalSwarmModel: Decodable, Equatable, Identifiable {
     /// A model a host added that EdgeCoder hasn't reviewed (the server says so).
     var isCommunity: Bool { curated == false }
 
-    /// cSats per message the picker shows (the network's floor of 0.5).
-    var cost: Double { max(0.5, paramSize) }
+    /// Price per million tokens (GET /portal/api/models?cloud=1); absent from older portals.
+    var cSatsPerMTokens: TokenPrice? = nil
+    /// An EdgeCoder cloud model (always available while its cloud host is online).
+    var cloud: Bool? = nil
+    /// "Cloud", "Cloud · recommended", "Cloud · premium" for cloud models.
+    var label: String? = nil
     var available: Bool { agentCount > 0 }
+    var isCloud: Bool { cloud == true }
+
+    struct TokenPrice: Decodable, Equatable {
+        let input: Double
+        let output: Double
+        var cachedInput: Double? = nil
+    }
+
+    /// The picker's cost line, as the desktop shows it (src/common/reply-cost.ts REFERENCE_REPLY:
+    /// 200K input tokens, half cached, and 5K output): "~80 cSats per long reply"; nil without a price.
+    var costLine: String? {
+        guard let p = cSatsPerMTokens, p.input > 0 else { return nil }
+        let cachedRate = (p.cachedInput ?? -1) >= 0 ? p.cachedInput! : p.input
+        let amount = (100_000 * p.input + 100_000 * cachedRate + 5_000 * p.output) / 1_000_000
+        let v = amount >= 100 ? (amount / 10).rounded() * 10 : max(1, amount.rounded())
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.maximumFractionDigits = 0
+        return "~\(f.string(from: NSNumber(value: v)) ?? String(Int(v))) cSats per long reply"
+    }
+
+    /// What sits under the name: "Cloud · recommended" or "1 machine".
+    var whereLine: String {
+        if isCloud { return label ?? "Cloud" }
+        return "\(agentCount) machine\(agentCount == 1 ? "" : "s")"
+    }
 }
 
 /// One "My machines" row: a model one of your online machines can run, free.
@@ -102,7 +130,11 @@ enum ModelPickerSections {
 
     /// The network section: models with agents first, then by name.
     static func network(_ models: PortalModelsResponse) -> [PortalSwarmModel] {
-        (models.swarm ?? []).sorted { ($0.available ? 0 : 1, $0.model.lowercased()) < ($1.available ? 0 : 1, $1.model.lowercased()) }
+        // Cloud models first, in the server's order (it ranks them); then the rest, available first, by name.
+        let rows = models.swarm ?? []
+        let cloud = rows.filter { $0.isCloud }
+        let rest = rows.filter { !$0.isCloud }.sorted { ($0.available ? 0 : 1, $0.model.lowercased()) < ($1.available ? 0 : 1, $1.model.lowercased()) }
+        return cloud + rest
     }
 
     static func build(models: PortalModelsResponse?, machines: MachinesListResponse?, bots: BotsListResponse? = nil) -> ModelPickerRemote {
