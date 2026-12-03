@@ -619,6 +619,25 @@ extension ChatE2EClient: ChatSyncSealer {
     func refreshAfterRefusal() async { _ = try? await refresh() }
 }
 
+// MARK: - Code session copies (CodeSessionE2E)
+
+extension ChatE2EClient {
+    /// The chat keys this iPhone holds, to open a Code session's encrypted account copy (a key id it
+    /// doesn't hold refreshes the account's state, at most once a minute). None without the switch.
+    func codeKeyRing(kids: Set<String>) async -> CodeSessionE2E.Keys {
+        guard ChatE2EFeature.isAvailable, let userId else { return { _ in nil } }
+        await ensureLoaded(userId: userId, kids: kids)
+        let ring = keys
+        return { ring[$0] }
+    }
+
+    /// The key to seal a write for an away Mac's encrypted session; nil: E2E is off here (write as before).
+    func codeSealingKey() async -> ChatE2EKey? {
+        guard ChatE2EFeature.isAvailable, let userId, case .sealed = await pushMode(userId: userId) else { return nil }
+        return current
+    }
+}
+
 // MARK: - Portal and keychain
 
 struct PortalChatE2EAPI: ChatE2EAPI {

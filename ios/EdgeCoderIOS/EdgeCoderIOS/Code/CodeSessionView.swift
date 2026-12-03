@@ -481,6 +481,13 @@ struct CodeSessionView: View {
                     }
                     .padding(.horizontal, 4)
                 }
+                if let line = encryptedAwayLine {
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundColor(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                }
                 ComposerPill(
                     text: $draft,
                     placeholder: status.isActive ? "Queue a message\u{2026}" : "Message\u{2026}",
@@ -490,7 +497,7 @@ struct CodeSessionView: View {
                         // The box empties at once; the text comes back only if the send fails.
                         guard let text = ComposerSend.take(&draft) else { return }
                         Task {
-                            if await act({ try await store.api.send(agentId: agentId, sessionId: sessionId, text: text) }) {
+                            if await act({ try await sendMessage(text) }) {
                                 follow.replyStarted()
                                 scrollToEndTick += 1
                             } else {
@@ -554,6 +561,21 @@ struct CodeSessionView: View {
                 blePeers: [],
                 isSignedIn: sessionStore.isAuthenticated
             )
+        }
+    }
+
+    /// An end-to-end encrypted session whose Mac is away: the cloud can't run it, so messages wait for the Mac.
+    private var encryptedAwayLine: String? {
+        guard snapshot?.session.e2e == true, agentId != CodeCloud.agentId, machine?.online == false else { return nil }
+        return CodeSessionE2E.awayLine
+    }
+
+    /// Sealed for the Mac while an encrypted session's Mac is away; otherwise as before.
+    private func sendMessage(_ text: String) async throws {
+        if encryptedAwayLine != nil, let cid = snapshot?.conversationId {
+            try await store.api.sendEncryptedWhileAway(agentId: agentId, sessionId: sessionId, conversationId: cid, text: text)
+        } else {
+            try await store.api.send(agentId: agentId, sessionId: sessionId, text: text)
         }
     }
 

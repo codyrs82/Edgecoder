@@ -38,6 +38,7 @@ import { githubHttp, type GithubHttp } from "../cloud-bots/github.js";
 import { sessionRunnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import type { CodeFailover, CodeMachineLike } from "../cloud-workspaces/code-failover.js";
 import { CLOUD_SESSIONS_AGENT_ID } from "../cloud-workspaces/logic.js";
+import { fieldEnvelope, messageEnvelope } from "../chat-e2e.js";
 import type { LocalSteps } from "../cloud-bots/local-steps.js";
 import { appRelayFor, hostAgentsOf, isAppAgentId, type AppMachine, type AppRelay } from "../app-relay.js";
 import { asksFullAccess, macCodeCommandNeedsStepUp, type CodeStepUpGate, type StepUpScope } from "../code-step-up.js";
@@ -215,6 +216,33 @@ export function oneRowPerSession(machines: CodeMachineView[]): CodeMachineView[]
 }
 
 const COMMAND_STATUS: Record<string, "pending" | "done" | "failed" | "expired"> ={ sent: "pending", done: "done", refused: "failed", failed: "failed", expired: "expired" };
+
+/** How far a sealed message's time may be from the portal's (its envelope binds it). */
+const SEALED_CLOCK_SKEW_MS = 10 * 60_000;
+const sealedMessageSchema = z.object({
+  sessionId: z.string().uuid(),
+  e2e: z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), createdAtMs: z.number().int().nonnegative(), envelope: messageEnvelope }).strict(),
+  via: z.string().optional(),
+}).strict();
+
+/**
+ * An end-to-end encrypted session's sealed command (docs/chat-e2e.md): a message (`e2e`, no `text`)
+ * or a title (`e2eTitle`, a field envelope, instead of `title`). null: not one; "bad": malformed.
+ * The envelope's time must be the message's time (it's in the AAD) and near the portal's clock.
+ */
+export function sealedCommand(action: unknown, args: Record<string, unknown>, nowMs: number): null | "bad" | { sessionId: string; message?: { messageId: string; createdAtMs: number; e2e: Record<string, unknown> }; title?: Record<string, unknown> } {
+  if (action === "message" && args.e2e !== undefined) {
+    const r = sealedMessageSchema.safeParse(args);
+    if (!r.success || r.data.e2e.envelope.t !== r.data.e2e.createdAtMs || Math.abs(r.data.e2e.createdAtMs - nowMs) > SEALED_CLOCK_SKEW_MS) return "bad";
+    return { sessionId: r.data.sessionId, message: { messageId: r.data.e2e.messageId, createdAtMs: r.data.e2e.createdAtMs, e2e: r.data.e2e.envelope } };
+  }
+  if (action === "settings" && args.e2eTitle !== undefined) {
+    const t = fieldEnvelope.safeParse(args.e2eTitle);
+    if (!t.success || args.title !== undefined || typeof args.sessionId !== "string") return "bad";
+    return { sessionId: args.sessionId, title: t.data };
+  }
+  return null;
+}
 
 /** A command for a Mac that's away (and that the cloud doesn't take): said at once, never a wait. */
 export const AWAY_MESSAGE = "That computer is away; this can run once it's back online.";
@@ -560,12 +588,27 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // run_step comes only from the cloud runner (local-steps.ts), never from a client.
     if (!args || action === "run_step" || !z.enum(CODE_CONTROL_ACTIONS).safeParse(action).success) return reply.code(400).send({ error: "bad_request" });
     for (const k of ACCOUNT_FIELDS) delete args[k];
+    // End-to-end encrypted sessions (docs/chat-e2e.md): a message or title sealed by a device with the
+    // key, kept for the session's Mac while it's away. Never sent on to a Mac (its provider has no key).
+    const sealed = sealedCommand(action, args, nowMs());
+    if (sealed === "bad") return reply.code(400).send({ error: "bad_request" });
+    if (sealed?.message) {
+      if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
+      if (!(await agentNodes(userId)).includes(p.data.agentId)) return reply.code(403).send({ error: "not_your_machine" });
+      const m = (await coordinatorView(`acct-${userId}`, [p.data.agentId])).get(p.data.agentId);
+      if (m?.connected) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: send it again." });
+      if (!deps.codeFailover || !m?.snapshot) return reply.code(409).send({ error: "agent_not_connected", message: AWAY_MESSAGE });
+      const r = await deps.codeFailover.command(userId, codeMachineView(p.data.agentId, m), "message", { sessionId: sealed.sessionId, e2e: sealed.message }).catch(() => null);
+      return r ? reply.code(r.status).send(r.body) : reply.code(404).send({ error: "unknown_session" });
+    }
+    if (sealed?.title) delete args.e2eTitle;
     const parsed = codeControlRequestSchema.safeParse({ action, args });
     if (!parsed.success) return reply.code(400).send({ error: "bad_request", message: parsed.error.issues[0] ? `${parsed.error.issues[0].path.join(".")}: ${parsed.error.issues[0].message}`.slice(0, 300) : undefined });
     // Full access, wherever the session runs (a Mac, or the cloud while it's away, or a cloud session).
     if (asksFullAccess(parsed.data.action, parsed.data.args) && !(await steppedUp(req, reply, userId, "full_access", parsed.data.action, p.data.agentId))) return reply;
     // Sessions started in the cloud belong to no machine: the cloud answers everything about them.
     if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
+      if (sealed?.title) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
       const view = deps.codeFailover ? await deps.codeFailover.cloudView(userId) : null;
       if (!view) return reply.code(404).send({ error: "cloud_sessions_off" });
       const r = await deps.codeFailover!.command(userId, view.machine, parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) });
@@ -588,9 +631,11 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // Reads of an away Mac's session are answered here at once, failover on or off (code-failover.ts command).
     // Settings while it's away are kept on the account's copy too (applied on the Mac when it's back).
     const awayRead = !m?.connected && (parsed.data.action === "snapshot" || parsed.data.action === "messages" || parsed.data.action === "settings");
+    // A sealed title is only for the account's copy while the Mac is away (its provider can't open it).
+    if (sealed?.title && m?.connected) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: change it again." });
     if (deps.codeFailover && m?.snapshot && (deps.codeFailover.enabled || awayRead)) {
       const cloud = await deps.codeFailover
-        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) })
+        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(sealed?.title ? { e2eTitle: sealed.title } : {}), via: codeClientOf(req.headers as Record<string, unknown>) })
         .catch(() => null);
       if (isRead) {
         steps.push(["account", performance.now() - t0]);
@@ -600,6 +645,7 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     }
     // Away: answered now. Asking each coordinator in turn could take longer than the app waits.
     if (!m?.connected) return reply.code(409).send({ error: "agent_not_connected", message: AWAY_MESSAGE });
+    if (sealed) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: change it again." });
     if (m?.connected && !m.snapshot) return reply.code(409).send({ error: "relay_off", message: "Code from your phone is off on this Mac." });
     if (m?.connected && m.snapshot?.controls !== "on") return reply.code(409).send({ error: "view_only", message: "This Mac shows its sessions on the phone but takes no commands." });
     if (parsed.data.action === "stop_task") {
@@ -683,6 +729,28 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const r = await deps.codeFailover.accountRead(userId, target.machine, target.session, { beforeId: q.data.beforeId, limit: q.data.limit });
     slowRead("account", [["total", performance.now() - t0]], t0);
     return reply.code(r.status).send(r.body);
+  });
+
+  /**
+   * End-to-end encrypted sessions (docs/chat-e2e.md): what was sent while their Macs were away, sealed.
+   * Read by the desktop app on the Mac (it holds the key; its provider doesn't), which applies it and
+   * says so (POST …/done). The portal can't open any of it.
+   */
+  app.get("/portal/api/code/e2e-inbox", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const userId = await signedIn(req, reply);
+    if (!userId) return reply;
+    if (!deps.codeFailover) return reply.send({ items: [] });
+    return reply.send({ items: await deps.codeFailover.e2eInbox(userId) });
+  });
+  app.post("/portal/api/code/e2e-inbox/:sessionId/done", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const userId = await signedIn(req, reply);
+    if (!userId) return reply;
+    const p = z.object({ sessionId: z.string().uuid() }).safeParse(req.params);
+    const b = z.object({ messageIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{8,64}$/)).max(100).default([]), titleAtMs: z.number().int().nonnegative().optional() }).strict().safeParse(req.body ?? {});
+    if (!p.success || !b.success) return reply.code(400).send({ error: "bad_request" });
+    if (!deps.codeFailover) return reply.send({ ok: true, changed: false });
+    const changed = await deps.codeFailover.e2eInboxDone(userId, p.data.sessionId, b.data);
+    return reply.send({ ok: true, changed });
   });
 
   app.get("/portal/api/code/commands/:commandId", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
