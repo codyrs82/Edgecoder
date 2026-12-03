@@ -16,6 +16,13 @@ struct PortalLocalModel: Decodable, Equatable {
 }
 
 /// One network model: its size (billions of parameters) and how many agents serve it.
+/// A network model's price per million tokens (GET /portal/api/models?cloud=1).
+struct SwarmTokenPrice: Decodable, Equatable {
+    let input: Double
+    let output: Double
+    var cachedInput: Double? = nil
+}
+
 struct PortalSwarmModel: Decodable, Equatable, Identifiable {
     let model: String
     let paramSize: Double
@@ -28,19 +35,13 @@ struct PortalSwarmModel: Decodable, Equatable, Identifiable {
     var isCommunity: Bool { curated == false }
 
     /// Price per million tokens (GET /portal/api/models?cloud=1); absent from older portals.
-    var cSatsPerMTokens: TokenPrice? = nil
+    var cSatsPerMTokens: SwarmTokenPrice? = nil
     /// An EdgeCoder cloud model (always available while its cloud host is online).
     var cloud: Bool? = nil
     /// "Cloud", "Cloud · recommended", "Cloud · premium" for cloud models.
     var label: String? = nil
     var available: Bool { agentCount > 0 }
     var isCloud: Bool { cloud == true }
-
-    struct TokenPrice: Decodable, Equatable {
-        let input: Double
-        let output: Double
-        var cachedInput: Double? = nil
-    }
 
     /// The picker's cost line, as the desktop shows it (src/common/reply-cost.ts REFERENCE_REPLY:
     /// 200K input tokens, half cached, and 5K output): "~80 cSats per long reply"; nil without a price.
