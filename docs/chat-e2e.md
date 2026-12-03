@@ -231,11 +231,64 @@ arrives. Plaintext still exists in **database backups and old row versions** unt
 the doc for users should say so. Chats made in the web app (`source` null) are not synced by the
 desktop and stay encrypted at rest only.
 
+## Code sessions (account copies)
+
+Every Code session's transcript is kept in the account (docs/cloud-workspaces.md, "Every Code
+session's transcript lives in the account"). With E2E on, those copies are sealed exactly like a
+synced chat, so iOS and other desktops open them with the code they already have.
+
+- **Who seals.** The desktop app on the session's Mac (`desktop/src/lib/session-e2e-sync.ts`), not
+  the local provider. The app already holds the chat key (unwrapped in memory with its non-extractable
+  device key); the provider is a separate Node process that runs agent turns and shell commands and
+  writes logs, and it never receives the key: no key on its disk, in its memory or in its logs, and no
+  new way for a key to leave the app. The app reads each session's transcript from the provider over
+  the authenticated local API (`GET /v1/ide/code/remote/transcript`, the same scrubbed form the phone
+  gets) every 5 s while it runs, and sends it with `PUT /portal/api/conversations/:sessionId/sync`:
+  one message envelope per message (content and `extra`: tool steps, changed files, turn id, who sent
+  it), the title as `e2eTitle`, the meta (model, mode, project name, branch) as `e2eMeta`, and
+  `codeSession: true` in the clear so the copy is listed with sessions, not chats. Same envelope, AAD
+  (conversation id = session id) and labels as a chat; the first sealed send of each message carries a
+  newer time, so it replaces any plaintext copy sent before E2E was on.
+- **The provider's own copy** (`src/apps/ide/session-account-sync.ts`) is unchanged: for an E2E account
+  the portal refuses it (409 `e2e_required`) and it asks again every 10 minutes (in case E2E was turned
+  off). Off, or on a device without the current key ("locked"), the app sends nothing.
+- **Reading.** `GET /portal/api/code/sessions/:id/account` (and the relayed snapshot/messages reads)
+  returns sealed messages as `{ e2e, e2eRole, content: <placeholder> }`, the snapshot's
+  `conversationId`, and `session.e2e` / `session.e2eTitle`. The iPhone (`CodeSessionE2E` in
+  `Code/CodeAPI.swift`) and other desktops (`openAccountRead`, `MachineSessionPanel.svelte`) open them
+  and read the result exactly as a plain copy. Without the key (the web, a device not approved) the
+  placeholder text shows, as for an E2E chat.
+- **Settings while its Mac is away.** The title only sealed: a client with the key sends `e2eTitle`
+  (a field envelope) instead of `title`; a plain `title` is refused (409 `e2e_required`). The model
+  id and permission mode are kept in the clear: the Mac's session list already sends them to the
+  portal, its provider applies them, and they say nothing about the content. They're applied on the
+  Mac by the sweep as before; the sealed title waits for the Mac's app (below).
+- **Messages while its Mac is away.** The cloud can't run an E2E session (it can't read it), so a
+  message waits for the Mac. A client with the key seals it (`{ action: "message", sessionId, e2e:
+  { messageId, createdAtMs, envelope } }`, no `text`; the envelope's time must be the message's and
+  within 10 minutes of the portal's clock); the portal adds it to the session's conversation sealed
+  and keeps only its id in the account's failover row (`codeE2E`, at most 20 per session). A plain
+  message for such a session is refused. Clients say it in one line: "End-to-end encrypted: new
+  turns run when its computer is back." If the Mac is back by then, the portal answers 409
+  `agent_connected` and the client sends it as usual.
+- **Applying them.** The Mac's app reads `GET /portal/api/code/e2e-inbox` on each pass (envelopes
+  from the conversation, the sealed title), opens them, runs the messages as one turn and renames
+  the session through the provider's local command route, then clears them
+  (`POST /portal/api/code/e2e-inbox/:sessionId/done`). One it can't open is cleared without running.
+- **Still in the clear** (as for chats, plus): the session id, that it is a Code session, message
+  times and sizes, and the model id and mode. The Mac's live session list (the relay snapshot the
+  coordinator holds while the Mac is connected) still carries session titles in the clear; that
+  list isn't stored by the portal and is unchanged here.
+
 ## What breaks or changes when E2E is on
 
 - **Web app history:** E2E chats list as "Encrypted chat" and messages read "[End-to-end encrypted:
   open this chat in the EdgeCoder app …]". The web app can't rename (409 `e2e_chat`) or continue them:
-  web chat sends history to the model from the portal, which can't read it.
+  web chat sends history to the model from the portal, which can't read it. A Code session's sealed
+  messages read the same on the web's Code page; while its Mac is away the web can't send to it or
+  rename it (the portal refuses plaintext for it).
+- **Cloud workspaces:** an E2E chat or Code session never continues in the cloud (the portal can't
+  read it). Its messages wait for its Mac, sealed (above).
 - **Web chat itself is not E2E** and can't be: the portal runs the inference for web chat.
 - **iOS:** with the switch on, an approved (or recovered) iPhone opens E2E chats when it pulls them
   and shows their real titles; placeholders it stored earlier are replaced once they open. It seals

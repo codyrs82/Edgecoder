@@ -60,6 +60,18 @@ describe("sync with E2E envelopes", () => {
     expect(conversationSync.sync).not.toHaveBeenCalled();
   });
 
+  it("a Code session's sealed account copy: accepted and listed as a session (codeSession); its plaintext copy refused", async () => {
+    const { a, conversationSync } = app({ e2eOn: true });
+    const put = (payload: unknown) => a.inject({ method: "PUT", url: `/portal/api/conversations/${CONV}/sync`, payload: payload as object });
+    const sealed = await put({ source: "editor", codeSession: true, e2eTitle: field(), e2eMeta: field(), createdAtMs: 1, messages: [encMsg("m1aaaaaa")] });
+    expect(sealed.statusCode).toBe(200);
+    expect(conversationSync.sync.mock.calls[0][0]).toMatchObject({ codeSession: true, e2eTitle: field(), e2eMeta: field() });
+    // The provider's plain copy (meta.codeSession) for an E2E account: refused, nothing stored.
+    expect((await put({ source: "editor", title: "Fix the tests", meta: { codeSession: { sessionId: CONV } }, messages: [plainMsg("m2aaaaaa")] })).json()).toEqual({ error: "e2e_required" });
+    expect(conversationSync.sync).toHaveBeenCalledTimes(1);
+    expect((await put({ source: "editor", codeSession: "yes", messages: [] })).statusCode).toBe(400);
+  });
+
   it("with the setting off, plain sync is unchanged and envelopes are accepted too", async () => {
     const { a } = app({ e2eOn: false });
     const put = (payload: unknown) => a.inject({ method: "PUT", url: `/portal/api/conversations/${CONV}/sync`, payload: payload as object });

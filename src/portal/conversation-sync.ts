@@ -291,7 +291,7 @@ export class ConversationSyncStore {
   }
 
   /** A conversation's title and meta (plaintext ones; null meta for an end-to-end encrypted head), or null when `userId` doesn't own it. */
-  async head(userId: string, conversationId: string): Promise<{ title: string; meta: Record<string, unknown> | null; e2e: boolean } | null> {
+  async head(userId: string, conversationId: string): Promise<{ title: string; meta: Record<string, unknown> | null; e2e: boolean; e2eTitle: Record<string, unknown> | null } | null> {
     const r = await this.pool.query(`SELECT user_id, title, meta, e2e_title, e2e_meta FROM portal_conversations WHERE conversation_id = $1`, [conversationId]);
     const h = r.rows[0];
     if (!h || h.user_id !== userId) return null;
@@ -300,6 +300,8 @@ export class ConversationSyncStore {
       title: h.e2e_title ? CHAT_E2E_TITLE : this.cipher.openOrPlaceholder(h.title, titleAad(conversationId)),
       meta: h.meta && !h.e2e_meta ? parseJsonObject(this.cipher.openOrPlaceholder(h.meta, metaAad(conversationId))) : null,
       e2e,
+      // The sealed title as stored (devices with the key open it; never opened here).
+      e2eTitle: h.e2e_title ? parseJsonObject(h.e2e_title) : null,
     };
   }
 

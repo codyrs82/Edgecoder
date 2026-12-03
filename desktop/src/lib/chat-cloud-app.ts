@@ -3,6 +3,7 @@
 import { portalArchiveConversation, portalSyncIndex, portalSyncPull, portalSyncPush, portalSyncRemove } from "./api";
 import { ChatCloud } from "./chat-cloud";
 import { chatE2E, chatE2EAvailable } from "./chat-e2e-app";
+import { startSessionE2ESync, stopSessionE2ESync } from "./session-e2e-sync-app";
 import {
   deleteConversation, deleteSyncRecord, getSyncRecord, listConversations, loadConversation, putSyncRecord,
   setChatStoreListener, writeSyncedConversation,
@@ -71,6 +72,8 @@ export function startChatCloud(userId: string): void {
   void (async () => {
     // This device's E2E keys for the account first: until they load, pushes wait (never plain by mistake).
     if (e2eWired) await chatE2E.load(userId).then(() => chatE2E.refresh()).catch(() => {});
+    // This Mac's Code sessions, sealed (the provider here has no key): only with E2E wired.
+    if (e2eWired && startingFor === userId) startSessionE2ESync(userId);
     if (startingFor === userId) await chatCloud.start(userId);
   })().catch(() => {}).finally(() => { if (startingFor === userId) startingFor = null; });
 }
@@ -79,6 +82,7 @@ let startingFor: string | null = null;
 /** Signed out: nothing syncs until the next sign-in. */
 export function stopChatCloud(): void {
   startingFor = null;
+  stopSessionE2ESync();
   chatCloud.stop();
   if (e2eWired) chatE2E.unload();
 }

@@ -295,7 +295,7 @@ describe("Code sessions in the cloud: who can", () => {
     // Refused at once (nothing of an encrypted chat is stored in the clear), never a wait.
     expect(await t.send("hi")).toMatchObject({ status: 409, body: { error: "e2e" } });
     const st = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
-    expect(st).toMatchObject({ state: "waiting", text: "Runs when its computer is back: this chat is end-to-end encrypted" });
+    expect(st).toMatchObject({ state: "waiting", text: "End-to-end encrypted: new turns run when its computer is back." });
   });
 
   it("verified and funded accounts only", async () => {
