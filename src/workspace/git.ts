@@ -3,8 +3,16 @@
 
 /**
  * git in a cloud workspace (docs/cloud-workspaces.md, Phase 2): clone, status, diff, commit, and the
- * push helper. Runs as root (the executor), never as the sandboxed shell user, with hooks off and no
- * config from the repository that could run a program.
+ * push helper, with hooks off and no config from the repository that could run a program.
+ *
+ * Who runs git: once the checkout belongs to the shell user (`runAs`), every call runs as that
+ * user (setpriv, no new privileges, no capabilities), except the one that carries the GitHub token
+ * (clone, fetch, ls-remote, push), which stays root so the shell user can't read the token. Before
+ * that root call the repository's own config is checked against a short allowlist.
+ *
+ * Nested repositories: the shell user can make a folder with its own `.git` (and a config naming a
+ * filter or fsmonitor program). git must never run inside one: every call ignores submodules, and a
+ * commit refuses (and unstages) any new gitlink or nested git directory instead of recording it.
  *
  * The GitHub token comes with each clone or push request, is held only in this process's memory and
  * given to git through a credential helper that reads it from the git child's environment (a root
@@ -16,6 +24,8 @@
  */
 
 import { spawn } from "node:child_process";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 
 export const CLOUD_REF_PREFIX = "refs/heads/edgecoder/cloud/";
 const BRANCH_RE = /^edgecoder\/cloud\/[a-z0-9][a-z0-9._-]{0,60}$/;
@@ -36,6 +46,10 @@ export interface GitOptions {
   /** Allow file:// remotes (tests only). */
   allowFile?: boolean;
   timeoutMs?: number;
+  /** Run git as this user (the shell user, who owns the checkout) except for calls with a token. */
+  runAs?: { uid: number; gid: number };
+  /** setpriv's path (tests). */
+  setpriv?: string;
 }
 
 /** Config that keeps a repository's own settings from running anything, on every git call. */
@@ -45,8 +59,18 @@ export const SAFE_GIT_CONFIG = [
   "-c", "core.sshCommand=false",
   "-c", "protocol.allow=never",
   "-c", "protocol.https.allow=always",
-  "-c", "safe.directory=*",
   "-c", "submodule.recurse=false",
+  "-c", "diff.ignoreSubmodules=all",
+  "-c", "status.submoduleSummary=false",
+  "-c", "fetch.recurseSubmodules=false",
+  "-c", "push.recurseSubmodules=no",
+  "-c", "diff.external=",
+  "-c", "core.pager=cat",
+  "-c", "core.editor=false",
+  "-c", "core.attributesFile=/dev/null",
+  "-c", "core.askPass=",
+  "-c", "gc.auto=0",
+  "-c", "maintenance.auto=false",
   "-c", "push.followTags=false",
   "-c", "commit.gpgSign=false",
   "-c", "user.name=EdgeCoder Cloud",
@@ -56,12 +80,42 @@ export const SAFE_GIT_CONFIG = [
 /** A credential helper that answers with the token from the git child's environment (no file). */
 const CREDENTIAL_HELPER = `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$EDGECODER_GIT_TOKEN"; }; f`;
 
-export function runGit(cwd: string, args: string[], opts: GitOptions & { token?: string } = {}): Promise<GitResult> {
+/** setpriv's arguments that drop to `owner` (the shell user) with no way back. */
+export function dropPrivilegeArgv(owner: { uid: number; gid: number }, setpriv = "/usr/bin/setpriv"): string[] {
+  return [setpriv, `--reuid=${owner.uid}`, `--regid=${owner.gid}`, "--clear-groups", "--no-new-privs", "--inh-caps=-all", "--bounding-set=-all"];
+}
+
+/**
+ * The program and arguments for one git call. With a token (the credentialed network step) git
+ * runs as root and trusts this one folder only (safe.directory: it belongs to the shell user);
+ * otherwise, when `runAs` is set, git runs as the shell user and needs no trust at all.
+ */
+export function gitInvocation(cwd: string, args: string[], opts: GitOptions & { token?: string } = {}): { file: string; args: string[] } {
   const cred = opts.token ? ["-c", "credential.helper=", "-c", `credential.helper=${CREDENTIAL_HELPER}`] : ["-c", "credential.helper="];
   const proxy = opts.proxy ? ["-c", `http.proxy=${opts.proxy}`] : [];
   const file = opts.allowFile ? ["-c", "protocol.file.allow=always"] : [];
+  const asUser = opts.runAs && !opts.token ? opts.runAs : null;
+  let trust: string[] = [];
+  if (!asUser && opts.runAs) {
+    let real = cwd;
+    try {
+      real = realpathSync(cwd);
+    } catch {
+      /* not there (yet) */
+    }
+    trust = ["-c", `safe.directory=${real}`];
+  }
+  const gitArgs = [...SAFE_GIT_CONFIG, ...trust, ...cred, ...proxy, ...file, ...args];
+  const git = opts.bin ?? "git";
+  if (!asUser) return { file: git, args: gitArgs };
+  const [setpriv, ...drop] = dropPrivilegeArgv(asUser, opts.setpriv);
+  return { file: setpriv, args: [...drop, git, ...gitArgs] };
+}
+
+export function runGit(cwd: string, args: string[], opts: GitOptions & { token?: string } = {}): Promise<GitResult> {
+  const inv = gitInvocation(cwd, args, opts);
   return new Promise((resolve) => {
-    const child = spawn(opts.bin ?? "git", [...SAFE_GIT_CONFIG, ...cred, ...proxy, ...file, ...args], {
+    const child = spawn(inv.file, inv.args, {
       cwd,
       env: {
         PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
@@ -71,6 +125,7 @@ export function runGit(cwd: string, args: string[], opts: GitOptions & { token?:
         GIT_TERMINAL_PROMPT: "0",
         GIT_ASKPASS: "",
         SSH_ASKPASS: "",
+        GIT_NO_REPLACE_OBJECTS: "1",
         LC_ALL: "C",
         ...(opts.token ? { EDGECODER_GIT_TOKEN: opts.token } : {}),
       },
@@ -94,6 +149,44 @@ export function runGit(cwd: string, args: string[], opts: GitOptions & { token?:
       resolve({ code: code ?? -1, out: scrub(out), err: scrub(err) });
     });
   });
+}
+
+/** Repository config keys a root git call may meet (what clone, init and `remote add` write). */
+const ROOT_CONFIG_ALLOWED = [
+  /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)$/,
+  /^remote\.origin\.(url|fetch|promisor|partialclonefilter|tagopt)$/,
+  /^branch\.[^=\n]+\.(remote|merge)$/,
+  /^extensions\.partialclone$/,
+];
+
+/**
+ * Before a root git call with the token in a checkout the shell user owns: the repository's own
+ * config holds only what clone/init wrote (no url rewrites, proxies, credential helpers, includes
+ * or programs), and no file in .git points git at other config or objects.
+ */
+export async function checkRepoConfigForRoot(dir: string, opts: GitOptions & { remoteBase?: string } = {}): Promise<string | null> {
+  const gitDir = join(dir, ".git");
+  try {
+    if (!lstatSync(gitDir).isDirectory()) return ".git is not a folder";
+    if (!lstatSync(join(gitDir, "config")).isFile()) return ".git/config is not a file";
+  } catch {
+    return "no .git/config";
+  }
+  for (const f of ["commondir", "config.worktree", "objects/info/alternates", "info/grafts"]) if (existsSync(join(gitDir, f))) return `.git/${f} isn't allowed`;
+  // --file reads that one file as data (no repository discovery: cwd is /).
+  const r = await runGit("/", ["config", "--file", join(gitDir, "config"), "--no-includes", "--list", "-z"], { bin: opts.bin, timeoutMs: 10_000 });
+  if (r.code !== 0) return "unreadable .git/config";
+  const base = `${(opts.remoteBase ?? "https://github.com").replace(/\/$/, "")}/`;
+  for (const entry of r.out.split("\0").filter(Boolean)) {
+    const nl = entry.indexOf("\n");
+    const key = (nl < 0 ? entry : entry.slice(0, nl)).toLowerCase();
+    const value = nl < 0 ? "" : entry.slice(nl + 1);
+    if (!ROOT_CONFIG_ALLOWED.some((re) => re.test(key))) return `.git/config sets ${key.slice(0, 80)}`;
+    if (key === "core.bare" && value !== "false") return ".git/config sets core.bare";
+    if (key === "remote.origin.url" && !(value.startsWith(base) && validRepo(value.slice(base.length).replace(/\.git$/, "")))) return "origin isn't a GitHub repository";
+    if (key === "extensions.partialclone" && value !== "origin") return ".git/config sets extensions.partialclone";
+  }
+  return null;
 }
 
 export function validRepo(repo: unknown): repo is string {
@@ -191,7 +284,7 @@ export interface StatusFile {
 export async function gitStatus(dir: string, opts: GitOptions = {}): Promise<{ branch: string | null; files: StatusFile[]; commits: number }> {
   const [b, s, n] = await Promise.all([
     runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"], opts),
-    runGit(dir, ["status", "--porcelain=v1", "-uall", "--no-renames"], opts),
+    runGit(dir, ["status", "--porcelain=v1", "-uall", "--no-renames", "--ignore-submodules=all"], opts),
     runGit(dir, ["rev-list", "--count", "refs/edgecoder/base..HEAD"], opts),
   ]);
   const files = s.out
@@ -203,7 +296,7 @@ export async function gitStatus(dir: string, opts: GitOptions = {}): Promise<{ b
 }
 
 export async function gitDiff(dir: string, path: string | null, opts: GitOptions = {}): Promise<string> {
-  const r = await runGit(dir, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--", ...(path ? [path] : [])], opts);
+  const r = await runGit(dir, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--", ...(path ? [path] : [])], opts);
   return r.out.length > 200_000 ? `${r.out.slice(0, 200_000)}\n… (diff cut at 200000 characters)` : r.out;
 }
 
@@ -212,36 +305,73 @@ export function githubPaths(files: string[]): string[] {
   return files.filter((f) => f.replace(/^"|"$/g, "").split("/")[0].toLowerCase() === ".github");
 }
 
-/** Stage everything and commit; refuses when a change touches .github/. */
+/** gitlinks (mode 160000) by path, from `git ls-files -s -z` or `git ls-tree -r -z` output. */
+function gitlinks(out: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const e of out.split("\0")) {
+    const tab = e.indexOf("\t");
+    if (tab < 0 || !e.startsWith("160000 ")) continue;
+    const meta = e.slice(0, tab).split(" ");
+    m.set(e.slice(tab + 1), meta.find((x) => /^[0-9a-f]{40,64}$/.test(x)) ?? "");
+  }
+  return m;
+}
+
+const NESTED_REFUSED = (paths: string[]) => `nested git repositories aren't committed in the cloud (${paths.slice(0, 3).join(", ")}); remove their .git folder or copy the files in`;
+
+/**
+ * Stage everything and commit; refuses when a change touches .github/ or when the checkout holds a
+ * nested git repository (a new gitlink, or a .git inside a submodule folder). Existing gitlinks
+ * from the clone (uninitialised submodules) are left as they are.
+ */
 export async function gitCommit(dir: string, message: string, opts: GitOptions = {}): Promise<{ committed: boolean; sha?: string; refused?: string }> {
   const st = await gitStatus(dir, opts);
   if (!st.files.length) return { committed: false };
   const gh = githubPaths(st.files.map((f) => f.path));
   if (gh.length) return { committed: false, refused: `changes to .github/ aren't allowed in the cloud (${gh.slice(0, 3).join(", ")})` };
+  // Before `git add` touches them: an untracked nested repository shows as one entry ending in "/",
+  // and a tracked gitlink's folder must not have become a repository.
+  const [others, staged0] = await Promise.all([runGit(dir, ["ls-files", "--others", "--exclude-standard", "-z"], opts), runGit(dir, ["ls-files", "-s", "-z"], opts)]);
+  const nested = others.out.split("\0").filter((p) => p.endsWith("/"));
+  for (const p of gitlinks(staged0.out).keys()) if (existsSync(join(dir, p, ".git"))) nested.push(p);
+  if (nested.length) return { committed: false, refused: NESTED_REFUSED(nested) };
   const add = await runGit(dir, ["add", "-A", "--", "."], opts);
   if (add.code !== 0) return { committed: false, refused: `git add failed: ${lastLine(add.err)}` };
+  // After: the index holds exactly HEAD's gitlinks; anything else is unstaged and refused.
+  const [staged, head] = await Promise.all([runGit(dir, ["ls-files", "-s", "-z"], opts), runGit(dir, ["ls-tree", "-r", "-z", "HEAD"], opts)]);
+  if (staged.code !== 0 || head.code !== 0) return { committed: false, refused: "git ls-files failed" };
+  const want = gitlinks(head.out);
+  const got = gitlinks(staged.out);
+  const bad = [...got].filter(([p, sha]) => want.get(p) !== sha).map(([p]) => p);
+  if (bad.length) {
+    await runGit(dir, ["reset", "-q", "HEAD", "--", ...bad.slice(0, 1_000)], opts);
+    return { committed: false, refused: NESTED_REFUSED(bad) };
+  }
   const msg = message.replace(/\0/g, "").slice(0, 2_000).trim() || "Changes from EdgeCoder in the cloud";
   const c = await runGit(dir, ["commit", "--no-verify", "-q", "-m", msg], opts);
   if (c.code !== 0) return { committed: false, refused: `git commit failed: ${lastLine(c.err)}` };
-  const head = await runGit(dir, ["rev-parse", "HEAD"], opts);
-  return { committed: true, sha: head.out.trim() };
+  const headSha = await runGit(dir, ["rev-parse", "HEAD"], opts);
+  return { committed: true, sha: headSha.out.trim() };
 }
 
 /**
  * The push helper: HEAD to `refs/heads/<branch>` on origin, only for an edgecoder/cloud/* branch,
  * only when the commits since the base don't touch .github/. Never forces.
  */
-export async function pushCloudBranch(dir: string, input: { branch: string; token: string }, opts: GitOptions = {}): Promise<{ ok: true; commits: number } | { ok: false; message: string }> {
+export async function pushCloudBranch(dir: string, input: { branch: string; token: string }, opts: GitOptions & { remoteBase?: string } = {}): Promise<{ ok: true; commits: number } | { ok: false; message: string }> {
   if (!validCloudBranch(input.branch)) return { ok: false, message: "pushes go only to edgecoder/cloud/* branches" };
   const ref = `refs/heads/${input.branch}`;
   if (!ref.startsWith(CLOUD_REF_PREFIX)) return { ok: false, message: "pushes go only to edgecoder/cloud/* branches" };
   const origin = await runGit(dir, ["remote", "get-url", "origin"], opts);
   if (origin.code !== 0) return { ok: false, message: "choose a repo to push" };
-  const changed = await runGit(dir, ["diff", "--name-only", "--no-renames", "refs/edgecoder/base", "HEAD"], opts);
+  const changed = await runGit(dir, ["diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "refs/edgecoder/base", "HEAD"], opts);
   if (changed.code !== 0) return { ok: false, message: `git diff failed: ${lastLine(changed.err)}` };
   const gh = githubPaths(changed.out.split("\n").filter(Boolean));
   if (gh.length) return { ok: false, message: `changes to .github/ aren't allowed in the cloud (${gh.slice(0, 3).join(", ")})` };
   const count = await runGit(dir, ["rev-list", "--count", "refs/edgecoder/base..HEAD"], opts);
+  // The push runs as root with the token: the repository's config must not redirect or wrap it.
+  const bad = await checkRepoConfigForRoot(dir, opts);
+  if (bad) return { ok: false, message: `push refused: ${bad}` };
   const p = await runGit(dir, ["push", "--no-verify", "--porcelain", "origin", `HEAD:${ref}`], { ...opts, token: input.token, timeoutMs: 120_000 });
   if (p.code !== 0) return { ok: false, message: `push failed: ${lastLine(p.err)}` };
   return { ok: true, commits: Number(count.out.trim()) || 0 };

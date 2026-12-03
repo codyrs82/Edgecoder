@@ -316,6 +316,9 @@ small and the portal is pinned to one build.
 - **Secrets**: the user's GitHub connection is sealed in the portal (`secrets.ts`). The executor gets
   a short-lived copy only for `git clone` and `git push`, which a root-owned helper runs; the
   sandboxed shell user can't read it, and the helper pushes only to `refs/heads/edgecoder/cloud/*`.
+  Every other git call (status, diff, add, commit) runs as the shell user, ignores submodules, and
+  a commit refuses nested git repositories; before the root push the repository's config is
+  checked against an allowlist. File writes and edits never follow a symlink.
   Phase 2 also seals `portal_github_tokens.access_token` at rest (today it's plaintext).
 
 ### Repo state
