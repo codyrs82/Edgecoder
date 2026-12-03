@@ -959,6 +959,7 @@ These are not service configuration, so no schema lists them and the docs test s
 | Variable | Read by | Description |
 |---|---|---|
 | `FLY_APP_NAME`, `FLY_REGION` | coordinator, portal | Set by the Fly runtime. |
+| `EDGECODER_TLS_GROUPS` | every process (src/security/pq-tls.ts) | TLS key-exchange groups for every connection the process makes or accepts, read before any service configuration loads. Unset: `*X25519MLKEM768:*X25519:P-256:P-384` (hybrid post-quantum first) when the runtime's OpenSSL supports it, else Node's default. `auto` keeps Node's default. |
 | `NVM_DIR`, `FNM_DIR`, `VOLTA_HOME`, `ASDF_DATA_DIR`, `MISE_DATA_DIR` | IDE provider (src/apps/ide/toolchain.ts) | Read only to find Node versions the user's version managers have installed, so the coding agent can run a project's commands under the Node version the project asks for. Set by those tools, not by EdgeCoder. |
 | `EDGECODER_INSTANCE` | agent (src/swarm/worker-runner.ts) | Written by `edgecoder-install` into each `agent-<n>.env`; when set, the agent writes `agent-status.json` in its HOME and handles the `SIGUSR2` / `SIGHUP` update drain (src/swarm/update-drain.ts). |
 | `EDGECODER_AUTO_UPDATE` | `edgecoder-install update` (src/install/update-schedule.ts), agent (src/swarm/worker-runner.ts) | `off` (in `/etc/edgecoder/auto-update.env`, written by `apply --auto-update off`, or any `/etc/edgecoder/*.env`) turns scheduled updates off; the agent then also ignores the coordinator's update nudge (src/swarm/update-nudge.ts). Default on. |

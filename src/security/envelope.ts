@@ -32,7 +32,28 @@ export interface EnvelopeMetadata {
   onlyAccountId?: string;
 }
 
+/**
+ * Crypto agility (docs/security/post-quantum.md): which construction sealed an envelope or result.
+ * Today there is one, X25519 ECDH -> HKDF-SHA256 -> AES-256-GCM. A hybrid ML-KEM construction is
+ * added as a new identifier (Phase 2) without a flag day: an absent `alg` means this one, so
+ * envelopes from older coordinators and results from older agents still open, and an identifier this
+ * build doesn't know is refused instead of being opened with the wrong algorithm.
+ */
+export const ENVELOPE_ALG_X25519_AES256GCM = "x25519-hkdf-sha256-aes-256-gcm" as const;
+export const SUPPORTED_ENVELOPE_ALGS: readonly string[] = [ENVELOPE_ALG_X25519_AES256GCM];
+export type EnvelopeAlg = typeof ENVELOPE_ALG_X25519_AES256GCM;
+
+/** Throws envelope_alg_unsupported for an identifier this build can't open; absent = the original. */
+export function assertEnvelopeAlg(alg: unknown): void {
+  if (alg === undefined || alg === null) return;
+  if (typeof alg !== "string" || !SUPPORTED_ENVELOPE_ALGS.includes(alg)) {
+    throw new Error(`envelope_alg_unsupported:${String(alg).slice(0, 64)}`);
+  }
+}
+
 export interface TaskEnvelope {
+  /** The sealing construction (absent on envelopes from coordinators before crypto agility). */
+  alg?: EnvelopeAlg;
   subtaskId: string;
   ephemeralPublicKey: string;        // base64
   encryptedPayload: string;          // base64
@@ -42,6 +63,8 @@ export interface TaskEnvelope {
 }
 
 export interface EncryptedResult {
+  /** The sealing construction (absent on results from agents before crypto agility). */
+  alg?: EnvelopeAlg;
   subtaskId: string;
   encryptedPayload: string;          // base64
   nonce: string;                     // hex
@@ -153,6 +176,7 @@ export function createTaskEnvelope(
 
   return {
     envelope: {
+      alg: ENVELOPE_ALG_X25519_AES256GCM,
       subtaskId,
       ephemeralPublicKey: ephemeral.publicKey.toString("base64"),
       encryptedPayload: ciphertext.toString("base64"),
@@ -171,6 +195,7 @@ export function decryptTaskEnvelope(
   envelope: TaskEnvelope,
   agentPrivateKey: Buffer
 ): { input: string; snapshotRef: string; kind: string } {
+  assertEnvelopeAlg(envelope.alg);
   const ephPub = Buffer.from(envelope.ephemeralPublicKey, "base64");
   const symKey = deriveSharedKey(agentPrivateKey, ephPub, envelope.subtaskId);
   const plaintext = aesGcmDecrypt(
@@ -190,12 +215,14 @@ export function encryptResult(
   envelope: TaskEnvelope,
   agentPrivateKey: Buffer
 ): EncryptedResult {
+  assertEnvelopeAlg(envelope.alg);
   const ephPub = Buffer.from(envelope.ephemeralPublicKey, "base64");
   const symKey = deriveSharedKey(agentPrivateKey, ephPub, envelope.subtaskId);
   const plaintext = Buffer.from(JSON.stringify(result), "utf8");
   const { ciphertext, nonce, tag } = aesGcmEncrypt(symKey, plaintext);
 
   return {
+    alg: ENVELOPE_ALG_X25519_AES256GCM,
     subtaskId: envelope.subtaskId,
     encryptedPayload: ciphertext.toString("base64"),
     nonce: nonce.toString("hex"),
@@ -210,6 +237,7 @@ export function decryptResult(
   encResult: EncryptedResult,
   sharedKey: Buffer
 ): { ok: boolean; output: string; error?: string; durationMs: number } {
+  assertEnvelopeAlg(encResult.alg);
   const plaintext = aesGcmDecrypt(
     sharedKey,
     Buffer.from(encResult.encryptedPayload, "base64"),

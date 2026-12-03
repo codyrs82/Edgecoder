@@ -1,6 +1,7 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
+import "../security/pq-tls-init.js"; // hybrid post-quantum TLS before any connection (docs/security/post-quantum.md)
 import { DESKTOP_APP_ORIGINS } from "../common/desktop-origins.js";
 import { writeSseHead } from "../common/sse.js";
 import Fastify from "fastify";

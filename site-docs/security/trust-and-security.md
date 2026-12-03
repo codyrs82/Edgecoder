@@ -104,6 +104,11 @@ are emitted to a structured audit log. Events include timestamps, actor
 identities, and outcome codes for post-incident analysis. See
 `src/audit/security-events.ts`.
 
+### Post-Quantum Readiness
+
+Connections EdgeCoder makes or accepts prefer hybrid post-quantum key exchange (X25519MLKEM768)
+where the runtime supports it. The full plan is in `docs/security/post-quantum.md` in the repository.
+
 ## Envelope Encryption
 
 Task payloads are protected with envelope encryption using **X25519 ECDH key

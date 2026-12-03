@@ -1,6 +1,7 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
+import "../security/pq-tls-init.js"; // hybrid post-quantum TLS before any connection (docs/security/post-quantum.md)
 import { randomUUID } from "node:crypto";
 import { tokenSet, matchesTokenSet } from "../common/token-rotation.js";
 import { socketAddressOf } from "../common/admin-origin.js";

@@ -16,6 +16,7 @@
  *
  * The global request hooks stay in this file so the order they run in is visible in one place.
  */
+import "../security/pq-tls-init.js"; // hybrid post-quantum TLS before any connection (docs/security/post-quantum.md)
 import "./coordinator/load-order.js";
 import { registerCoordinatorMetrics } from "./coordinator-metrics.js";
 import { registerRobotRoutes } from "./robot-routes.js";
