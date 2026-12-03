@@ -48,7 +48,8 @@ struct ModelPickerSheet: View {
                     }
                 }
 
-                // On This Device
+                // On This Device (not for a Code session: its turns run from the Mac or the cloud)
+                if !catalogModels.isEmpty {
                 Section("On This Device") {
                     ForEach(catalogModels) { catalog in
                         let installed = localModels.first(where: { $0.modelId == catalog.modelId })
@@ -87,6 +88,8 @@ struct ModelPickerSheet: View {
                         }
                         .disabled(!isAvailable)
                     }
+                }
+
                 }
 
                 // Nearby Devices

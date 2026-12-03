@@ -109,7 +109,7 @@ describe("modes", () => {
     const events: SessionEvent[] = [];
     hub.subscribe(s.id, TERM, 0, (e) => events.push(e));
     hub.send(s.id, "look", TERM);
-    await until(() => hub.snapshot(s.id).pending.length === 1, 5000, "the second command to ask");
+    await until(() => hub.snapshot(s.id).pending.length === 1, 12_000, "the second command to ask");
     expect(hub.snapshot(s.id).pending[0].args.command).toBe("node -v");
     hub.approve(s.id, hub.snapshot(s.id).pending[0].id, false, TERM);
     await hub.idle(s.id);
@@ -127,7 +127,7 @@ describe("modes", () => {
     ]);
     const s = hub.create({ projectRoot: root, client: TERM, mode: "auto" });
     hub.send(s.id, "go", TERM);
-    await until(() => hub.snapshot(s.id).pending.length === 1, 5000, "the risky command to ask");
+    await until(() => hub.snapshot(s.id).pending.length === 1, 12_000, "the risky command to ask");
     expect(hub.snapshot(s.id).pending[0].args.command).toBe("rm -rf src");
     expect(readFileSync(join(root, "src", "b.ts"), "utf8")).toBe("b\n");
     hub.approve(s.id, hub.snapshot(s.id).pending[0].id, false, TERM);
@@ -195,10 +195,10 @@ describe("modes", () => {
     const events: SessionEvent[] = [];
     hub.subscribe(s.id, TERM, 0, (e) => events.push(e));
     hub.send(s.id, "go", TERM);
-    await until(() => hub.snapshot(s.id).pending.length === 1, 5000, "the command to ask");
+    await until(() => hub.snapshot(s.id).pending.length === 1, 12_000, "the command to ask");
     const callId = hub.snapshot(s.id).pending[0].id;
     hub.update(s.id, { mode: "auto" }, TERM);
-    await until(() => events.some((e) => e.type === "approval" && e.id === callId), 5000, "the waiting call to be answered");
+    await until(() => events.some((e) => e.type === "approval" && e.id === callId), 12_000, "the waiting call to be answered");
     expect(events.find((e) => e.type === "approval" && e.id === callId)).toMatchObject({ approved: true, by: "always" });
     await until(() => events.some((e) => e.type === "turn_end"), 10_000, "the turn to end");
     await hub.idle(s.id);

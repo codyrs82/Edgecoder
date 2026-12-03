@@ -96,6 +96,8 @@ final class ConversationSync: ObservableObject {
     @Published private(set) var userId: String?
     /// Chats whose messages are being fetched (the chat screen says so while it has none).
     @Published private(set) var fetching: Set<String> = []
+    /// Chats whose last fetch from your account failed (the chat screen offers Retry).
+    @Published private(set) var pullFailed: Set<String> = []
 
     private let store: ConversationStore
     private let api: ConversationSyncAPI
@@ -496,11 +498,19 @@ final class ConversationSync: ObservableObject {
         guard let user = userId else { return false }
         if let rec = store.record(id), rec.userId != user { return false }
         var changed = false
+        var failed = false
         fetching.insert(id)
+        pullFailed.remove(id)
         await serial(id) { [weak self] in
-            changed = (try? await self?.pullAndMerge(id, user: user)) ?? false
+            do {
+                changed = try await self?.pullAndMerge(id, user: user) ?? false
+            } catch {
+                failed = !(error is CancellationError)
+            }
         }
         fetching.remove(id)
+        // The chat screen shows "Couldn't load" with Retry instead of an empty chat.
+        if failed { pullFailed.insert(id) }
         return changed
     }
 

@@ -357,48 +357,10 @@ struct MessageBubble: View {
 
     // MARK: - Content Parsing
 
-    private enum ContentSegment {
-        case text(String)
-        case code(String, String) // code, language
-    }
+    private typealias ContentSegment = MessageSegments.Segment
 
     private func parseContent(_ content: String) -> [ContentSegment] {
-        var segments: [ContentSegment] = []
-        let pattern = "```(\\w*)\\n([\\s\\S]*?)```"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else {
-            return [.text(content)]
-        }
-
-        let nsContent = content as NSString
-        let matches = regex.matches(in: content, range: NSRange(location: 0, length: nsContent.length))
-
-        if matches.isEmpty {
-            return [.text(content)]
-        }
-
-        var lastEnd = 0
-        for match in matches {
-            let matchRange = match.range
-            if matchRange.location > lastEnd {
-                let textBefore = nsContent.substring(with: NSRange(location: lastEnd, length: matchRange.location - lastEnd))
-                let trimmed = textBefore.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    segments.append(.text(trimmed))
-                }
-            }
-            let lang = match.numberOfRanges > 1 ? nsContent.substring(with: match.range(at: 1)) : ""
-            let code = match.numberOfRanges > 2 ? nsContent.substring(with: match.range(at: 2)).trimmingCharacters(in: .newlines) : ""
-            segments.append(.code(code, lang))
-            lastEnd = matchRange.location + matchRange.length
-        }
-
-        if lastEnd < nsContent.length {
-            let remaining = nsContent.substring(from: lastEnd).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !remaining.isEmpty {
-                segments.append(.text(remaining))
-            }
-        }
-
-        return segments
+        MessageSegments.parse(content)
     }
 }
+

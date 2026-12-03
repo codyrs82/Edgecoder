@@ -94,6 +94,12 @@ struct CodeAPI {
         _ = try await backend.run(agentId: agentId, action: "settings", args: args)
     }
 
+    /// The session's model (later turns), as the web and the desktop set it: `choice` is the Chat
+    /// model picker's (nil: Auto).
+    func setModel(agentId: String, sessionId: String, choice: String?) async throws {
+        _ = try await backend.run(agentId: agentId, action: "settings", args: ["sessionId": .string(sessionId), "model": .string(CodeModelChoice.sessionModel(choice))])
+    }
+
     func unqueue(agentId: String, sessionId: String, queuedId: String) async throws {
         _ = try await backend.run(agentId: agentId, action: "unqueue", args: ["sessionId": .string(sessionId), "queuedId": .string(queuedId)])
     }

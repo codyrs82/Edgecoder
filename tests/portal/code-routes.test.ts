@@ -156,7 +156,7 @@ describe("portal code API", () => {
       projects: [],
       sessions: [],
       updatedAtMs: 0,
-      runner: { state: "waiting", text: "Waiting for its desktop app: open it to continue", lastHeardMs: null, reason: "code_later", canMessage: false },
+      runner: { state: "waiting", text: "Runs when its computer is back: the cloud isn't on for this server", lastHeardMs: null, reason: "code_later", canMessage: false },
     });
     expect(JSON.stringify(machines)).not.toMatch(/offline/i);
     expect(machines[2]).toMatchObject({ name: "Viewer", online: true, controls: "view" });
@@ -300,11 +300,11 @@ describe("portal code API", () => {
     expect(seen.filter((s) => s.url.endsWith("/code-commands"))).toEqual([]);
   });
 
-  it("409 agent_not_connected when no coordinator holds the machine", async () => {
+  it("409 agent_not_connected at once when no coordinator holds the machine (no coordinator is asked to send)", async () => {
     const r = await app.inject({ method: "POST", url: "/portal/api/code/mac-2/commands", headers: as("u1"), payload: { action: "sessions" } });
     expect(r.statusCode).toBe(409);
-    expect(r.json().error).toBe("agent_not_connected");
-    expect(seen.filter((s) => s.url.endsWith("/code-commands")).map((s) => s.coord)).toEqual(["A", "B"]);
+    expect(r.json()).toEqual({ error: "agent_not_connected", message: "That computer is away; this can run once it's back online." });
+    expect(seen.filter((s) => s.url.endsWith("/code-commands"))).toEqual([]);
   });
 
   it("409 view_only / relay_off from the machine's own setting, without sending", async () => {

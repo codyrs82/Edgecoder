@@ -102,7 +102,7 @@ describe("portal bots API", () => {
   it("each desktop bit carries its status line: on its Mac, or waiting for it (never \"offline\")", async () => {
     const j = (await app.inject({ url: "/portal/api/bots", headers: as("u1") })).json();
     expect(j.bots[0].runner).toMatchObject({ state: "machine", text: "Desktop connected" });
-    expect(j.bots[1].runner).toMatchObject({ state: "waiting", text: "Waiting for its desktop app: open it to continue", lastHeardMs: expect.any(Number) });
+    expect(j.bots[1].runner).toMatchObject({ state: "waiting", text: "Runs when its computer is back: the cloud isn't on for this server", lastHeardMs: expect.any(Number) });
     const one = (await app.inject({ url: "/portal/api/bots/mac-2/bot_s", headers: as("u1") })).json();
     expect(one.runner).toMatchObject({ state: "waiting", canMessage: false });
     expect(JSON.stringify(j.bots.map((b: any) => b.runner))).not.toMatch(/offline/i);

@@ -145,6 +145,11 @@ struct CodeMachine: Decodable, Identifiable, Equatable {
     }
 
     var canDrive: Bool { availability == .ready }
+    /// Messages to this session are taken now: its computer is here, or the portal takes them while
+    /// it's away (the cloud runs them, or keeps them for when it's back).
+    func canMessage(_ sessionId: String) -> Bool {
+        canDrive || (!online && controls == .on && sessions.first { $0.sessionId == sessionId }?.canMessage == true)
+    }
     /// Sessions can be read (snapshot, changes) from a machine that is online and not off.
     var canRead: Bool { availability == .ready || availability == .viewOnly }
 
@@ -243,13 +248,29 @@ struct CodeSessionSummary: Decodable, Identifiable, Equatable {
     let startedFrom: String
     /// ask | auto-edits | plan | auto | full (newer portals; nil otherwise).
     let mode: String?
+    /// While its computer is away, the portal's `runner` for this session: "cloud" when it runs in
+    /// the cloud, and whether messages are taken (the cloud runs them, or keeps them for the Mac).
+    let runnerState: String?
+    let runnerText: String?
+    let canMessage: Bool
 
     var id: String { sessionId }
+
+    /// The row's line while its computer is away: the session's own status, or the cloud running it;
+    /// never a waiting line (owner, 2026-12-02: nothing waits on the desktop).
+    var awayLine: String {
+        if runnerState == "cloud", let t = runnerText, !t.isEmpty { return t }
+        return statusLine
+    }
     var updatedAt: Date { Date(timeIntervalSince1970: updatedAtMs / 1000) }
 
-    enum CodingKeys: String, CodingKey { case sessionId, projectId, title, status, updatedAtMs, pendingApprovals, startedFrom, mode }
+    enum CodingKeys: String, CodingKey { case sessionId, projectId, title, status, updatedAtMs, pendingApprovals, startedFrom, mode, runner }
+    private struct Runner: Decodable { let state: String?; let text: String?; let canMessage: Bool? }
 
-    init(sessionId: String, projectId: String, title: String, status: CodeSessionStatus = .idle, updatedAtMs: Double = 0, pendingApprovals: Int = 0, startedFrom: String = "phone", mode: String? = nil) {
+    init(sessionId: String, projectId: String, title: String, status: CodeSessionStatus = .idle, updatedAtMs: Double = 0, pendingApprovals: Int = 0, startedFrom: String = "phone", mode: String? = nil, runnerState: String? = nil, runnerText: String? = nil, canMessage: Bool = false) {
+        self.runnerState = runnerState
+        self.runnerText = runnerText
+        self.canMessage = canMessage
         self.sessionId = sessionId
         self.projectId = projectId
         self.title = FilesNote.sessionTitle(title)
@@ -272,6 +293,10 @@ struct CodeSessionSummary: Decodable, Identifiable, Equatable {
         startedFrom = c.lenient(.startedFrom, "mac")
         let m: String? = c.lenient(.mode)
         mode = (m?.isEmpty ?? true) ? nil : m
+        let r = try? c.decodeIfPresent(Runner.self, forKey: .runner)
+        runnerState = r?.state
+        runnerText = r?.text.flatMap { $0.isEmpty ? nil : $0 }
+        canMessage = r?.canMessage ?? false
     }
 
     /// The mode's short label for the session row ("Accept edits"), when the portal sent one.
@@ -904,7 +929,7 @@ enum CodeError: Error, Equatable, LocalizedError {
         case .notYourMachine:
             return "That computer belongs to another account."
         case .offline:
-            return "Waiting for that computer: open the EdgeCoder desktop app on it and try again."
+            return "That computer is away; this can run once it's back online."
         case .relayOff:
             return "Code from your phone looks off on this computer, or it just reconnected. Try again in a minute, or turn on 'Code from your phone' in the EdgeCoder desktop app."
         case .viewOnly:
@@ -956,7 +981,7 @@ enum CodeMachineCopy {
         case .ready: return "Online"
         case .viewOnly: return "View only"
         case .off: return "Off"
-        case .offline: return "Waiting for it"
+        case .offline: return "Away"
         }
     }
 
@@ -965,7 +990,7 @@ enum CodeMachineCopy {
         case .ready: return nil
         case .viewOnly: return "Read only. \(turnOnHint)"
         case .off: return turnOnHint
-        case .offline: return "Open EdgeCoder on this computer to reach it."
+        case .offline: return "Away: messages run in the cloud or once it's back online."
         }
     }
 }
@@ -1058,5 +1083,54 @@ enum RanNote {
     static func forCodeReply(agentId: String, machineIsCloud: Bool, message: CodeMessage) -> String {
         if agentId == CodeCloud.agentId || machineIsCloud { return cloud }
         return message.ranIn == "cloud" || message.id.hasPrefix("cloud-") ? cloud : desktop
+    }
+}
+
+/// A Code session's model and the Chat model picker's choice (ModelPickerSheet): nil is Auto, "mine/<m>"
+/// your own machines, anything else a network model. The Mac keeps ids as sessions.ts modelIdOf writes them.
+enum CodeModelChoice {
+    /// The id the "settings" command sends for a picker choice.
+    static func sessionModel(_ choice: String?) -> String {
+        guard let c = choice?.trimmingCharacters(in: .whitespaces), !c.isEmpty else { return "auto" }
+        if c.hasPrefix(ModelChoice.minePrefix) || c.hasPrefix("network/") { return c }
+        return "network/\(c)"
+    }
+
+    /// The picker's choice for the session's model (its checkmark): nil for Auto.
+    static func choice(_ sessionModel: String?) -> String? {
+        guard let m = sessionModel, !m.isEmpty, m != "auto" else { return nil }
+        if m.hasPrefix("network/") {
+            let rest = String(m.dropFirst("network/".count))
+            // "model@class": the picker lists the model.
+            if let at = rest.lastIndex(of: "@"), at > rest.startIndex { return String(rest[..<at]) }
+            return rest
+        }
+        return m
+    }
+
+    /// The model chip under the composer.
+    static func label(_ sessionModel: String?) -> String {
+        guard let m = sessionModel, !m.isEmpty, m != "auto" else { return "Auto" }
+        if m.hasPrefix("frontier/") { return m.split(separator: "/").last.map(String.init) ?? m }
+        return ModelChoice.label(choice(m))
+    }
+
+    /// Cloud sessions run on Auto; their model isn't changed from here.
+    static func canChange(agentId: String) -> Bool { agentId != CodeCloud.agentId }
+}
+
+/// Where Code mode's navigation stack is.
+enum CodeRoute: Hashable {
+    case machine(String)
+    case session(agentId: String, sessionId: String)
+    case diff(agentId: String, sessionId: String, turnId: String)
+
+    /// The screen's identity (`.id`): a different session is a different screen, with its own state.
+    var viewIdentity: String {
+        switch self {
+        case .machine(let a): return "machine|\(a)"
+        case .session(let a, let s): return "session|\(a)|\(s)"
+        case .diff(let a, let s, let t): return "diff|\(a)|\(s)|\(t)"
+        }
     }
 }

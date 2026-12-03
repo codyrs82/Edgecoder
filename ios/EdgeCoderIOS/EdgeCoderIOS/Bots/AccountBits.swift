@@ -125,7 +125,9 @@ enum AccountBits {
             if b.status == "running" { return activity ?? "Working…" }
             return b.enabled ? "Idle" : "Paused"
         }
-        if let r = b.runner, r.isAway { return r.text }
+        // Its computer away: the cloud running it (or about to) shows; otherwise the bit's own status,
+        // never a waiting line (owner, 2026-12-02: nothing waits on the desktop).
+        if let r = b.runner, r.state == "cloud" || r.state == "grace" { return r.text }
         if b.status == "running" {
             if let a = activity, !a.hasPrefix("Auto: "), !a.hasPrefix("Compute: ") { return "Working: \(a)" }
             return "Working…"

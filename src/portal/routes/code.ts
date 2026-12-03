@@ -213,6 +213,9 @@ export function oneRowPerSession(machines: CodeMachineView[]): CodeMachineView[]
 
 const COMMAND_STATUS: Record<string, "pending" | "done" | "failed" | "expired"> ={ sent: "pending", done: "done", refused: "failed", failed: "failed", expired: "expired" };
 
+/** A command for a Mac that's away (and that the cloud doesn't take): said at once, never a wait. */
+export const AWAY_MESSAGE = "That computer is away; this can run once it's back online.";
+
 export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): void {
   const headers = (): Record<string, string> => ({
     "content-type": "application/json",
@@ -336,6 +339,8 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       const known = await coordinatorView(`acct-${userId}`, agentIds);
       return agentIds.map((id) => codeMachineView(id, known.get(id)));
     },
+    // Messages kept while the Mac was away (the session couldn't continue in the cloud).
+    send: (userId, agentId, action, args) => sendCommand(agentId, { accountId: `acct-${userId}`, action, args }),
   });
   // Cloud bits' steps that need a computer (local-steps.ts): the account's desktops, run_step, its result.
   deps.localSteps?.attach({
@@ -538,12 +543,16 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // The machine's own setting, from its latest snapshot (the Mac refuses the same way if this is stale).
     const m = (await coordinatorView(accountId, [p.data.agentId])).get(p.data.agentId);
     // The Mac away (or the cloud holding the session): the cloud takes the session's messages, reads and approvals.
-    if (deps.codeFailover?.enabled && m?.snapshot) {
+    // Reads of an away Mac's session are answered here at once, failover on or off (code-failover.ts command).
+    const awayRead = !m?.connected && (parsed.data.action === "snapshot" || parsed.data.action === "messages");
+    if (deps.codeFailover && m?.snapshot && (deps.codeFailover.enabled || awayRead)) {
       const cloud = await deps.codeFailover
         .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) })
         .catch(() => null);
       if (cloud) return reply.code(cloud.status).send(cloud.body);
     }
+    // Away: answered now. Asking each coordinator in turn could take longer than the app waits.
+    if (!m?.connected) return reply.code(409).send({ error: "agent_not_connected", message: AWAY_MESSAGE });
     if (m?.connected && !m.snapshot) return reply.code(409).send({ error: "relay_off", message: "Code from your phone is off on this Mac." });
     if (m?.connected && m.snapshot?.controls !== "on") return reply.code(409).send({ error: "view_only", message: "This Mac shows its sessions on the phone but takes no commands." });
     if (parsed.data.action === "stop_task") {

@@ -102,6 +102,23 @@ extension FloatingTitlePill where Leading == EmptyView {
 
 // MARK: - Composer pill
 
+/// A composer's text across a send: the box empties the moment you send, and the text comes back only
+/// when the send fails and nothing new was typed meanwhile.
+enum ComposerSend {
+    /// The text to send (trimmed), with the box emptied; nil when there's nothing to send.
+    static func take(_ draft: inout String) -> String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        draft = ""
+        return text
+    }
+
+    /// The send failed: the text goes back unless something new was typed.
+    static func restore(_ draft: inout String, sent text: String) {
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = text }
+    }
+}
+
 /// One fully rounded, raised message box: an optional "+" menu on the left, the text, and a round
 /// accent send button on the right (dimmed until there is something to send).
 struct ComposerPill<PlusMenu: View>: View {

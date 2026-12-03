@@ -42,7 +42,6 @@ final class ConversationStore: ObservableObject {
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .millisecondsSince1970
-        e.outputFormatting = .prettyPrinted
         return e
     }()
 
@@ -148,20 +147,34 @@ final class ConversationStore: ObservableObject {
 
     // MARK: - Load all from disk
 
+    /// Decoded chats by file, with the file's modification date: a reload (the drawer opening, every
+    /// sync pull) decodes only the chats that changed on disk, not every chat each time.
+    private var decoded: [String: (modified: Date, conversation: Conversation)] = [:]
+
     func loadAll() {
         loadRecordsIfNeeded()
         guard let files = try? fileManager.contentsOfDirectory(
             at: conversationsDirectory,
-            includingPropertiesForKeys: nil
+            includingPropertiesForKeys: [.contentModificationDateKey]
         ) else { return }
 
         var loaded: [Conversation] = []
+        var seen = Set<String>()
         for file in files where file.pathExtension == "json" {
+            let name = file.lastPathComponent
+            seen.insert(name)
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if let hit = decoded[name], hit.modified == modified, modified != .distantPast {
+                loaded.append(hit.conversation)
+                continue
+            }
             if let data = try? Data(contentsOf: file),
                let convo = try? decoder.decode(Conversation.self, from: data) {
                 loaded.append(convo)
+                decoded[name] = (modified, convo)
             }
         }
+        for name in decoded.keys where !seen.contains(name) { decoded[name] = nil }
         conversations = loaded.sorted { $0.updatedAt > $1.updatedAt }
     }
 

@@ -34,8 +34,14 @@ export type FailoverBlock =
   | "budget"
   | "code_later";
 
+/**
+ * The status of a bit or session that can't continue in the cloud while its computer is away: never a
+ * wait (owner, 2026-12-02). It opens and takes messages; they run on that computer once it's back.
+ */
+export const AWAY_PREFIX = "Runs when its computer is back";
+
 export const BLOCK_TEXT: Record<FailoverBlock, string> = {
-  server_off: "open it to continue",
+  server_off: "the cloud isn't on for this server",
   account_off: "cloud failover is off",
   paused: "paused",
   needs_folder: "it needs a folder",
@@ -44,7 +50,7 @@ export const BLOCK_TEXT: Record<FailoverBlock, string> = {
   no_token: "connect GitHub to continue in the cloud",
   github_off: "cloud GitHub isn't set up on this server",
   budget: "today's cloud budget is spent",
-  code_later: "open it to continue",
+  code_later: "the cloud isn't on for this server",
 };
 
 export interface RunnerStatus {
@@ -129,7 +135,7 @@ export function runnerStatus(i: StatusInput): RunnerStatus {
   // While the cloud holds the lease (also while handing back to a Mac that just came online).
   if (i.cloudLease) return { state: "cloud", text: "Running in the cloud", lastHeardMs, canMessage: true };
   if (i.online) return { state: "machine", text: "Desktop connected", lastHeardMs, canMessage: false };
-  if (i.block) return { state: "waiting", text: `Waiting for its desktop app: ${BLOCK_TEXT[i.block]}`, lastHeardMs, reason: i.block, canMessage: false };
+  if (i.block) return { state: "waiting", text: `${AWAY_PREFIX}: ${BLOCK_TEXT[i.block]}`, lastHeardMs, reason: i.block, canMessage: false };
   const failoverAtMs = (lastHeardMs ?? i.nowMs) + effectiveGraceMs(i);
   if (i.nowMs < failoverAtMs) {
     return { state: "grace", text: `Continues in the cloud in ${minutesLeft(failoverAtMs - i.nowMs)} min`, lastHeardMs, failoverAtMs, canMessage: true };
@@ -240,6 +246,8 @@ export interface CodeQueued {
   agentId: string;
   sessionId: string;
   atMs: number;
+  /** Messages the cloud couldn't run (the session is blocked): sent to its Mac when it's back. */
+  forMac?: string[];
 }
 
 export function emptyAccountState(): FailoverAccountState {
@@ -264,7 +272,10 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
   const codeQueue: Record<string, CodeQueued> = {};
   if (s.codeQueue && typeof s.codeQueue === "object") {
     for (const [k, q] of Object.entries(s.codeQueue)) {
-      if (q && typeof q === "object" && typeof q.agentId === "string" && typeof q.sessionId === "string" && Number.isFinite(q.atMs)) codeQueue[k] = q;
+      if (q && typeof q === "object" && typeof q.agentId === "string" && typeof q.sessionId === "string" && Number.isFinite(q.atMs)) {
+        const forMac = Array.isArray(q.forMac) ? q.forMac.filter((t: unknown): t is string => typeof t === "string").slice(-20) : [];
+        codeQueue[k] = { agentId: q.agentId, sessionId: q.sessionId, atMs: q.atMs, ...(forMac.length ? { forMac } : {}) };
+      }
     }
   }
   const cloudSessions: Record<string, CloudSession> = {};
