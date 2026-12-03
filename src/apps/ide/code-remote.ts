@@ -185,7 +185,8 @@ function cap(text: string, n: number): string {
 // ---- What the phone sees ----
 
 function projectName(root: string): string {
-  return root.split("/").filter(Boolean).pop() ?? "";
+  // Either separator: on Windows the root is C:\\Users\\…\\site, and only its last part may leave this computer.
+  return root.split(/[\\/]+/).filter(Boolean).pop() ?? "";
 }
 
 /** The sessions `account` may see from its phone: its own, in a folder open to it, phone-started, published or a desktop chat. */
