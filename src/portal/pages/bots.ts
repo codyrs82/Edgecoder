@@ -7,6 +7,7 @@ import { icon } from "./design-system.js";
 import { DOCS_SITE_URL } from "./urls.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { CLIENT_SAFE_MARKDOWN_JS } from "./safe-markdown.js";
+import { SOURCES_DISPLAY_CSS, SOURCES_DISPLAY_JS } from "../../web-tool/sources-display.js";
 import { CLOUD_FIELDS, CLOUD_BOTS_PAGE_JS, REPO_PICKER } from "./bots-cloud.js";
 import { COMMUNITY_ASK_CSS, COMMUNITY_ASK_JS } from "./community-ask.js";
 import { BOT_FRONTIER_PAGE_JS } from "./bots-frontier.js";
@@ -69,7 +70,7 @@ export function registerBotsPage(app: FastifyInstance): void {
 
       /* ── One bit (the desktop's BotView layout) ── */
       .bot-view { display:flex; }
-      .bot-main { flex:1; min-width:0; display:flex; flex-direction:column; padding-top:var(--topbar-h); }${QUOTE_SELECTION_CSS}${COMMUNITY_ASK_CSS}      .bot-head { display:flex; gap:12px; align-items:center; width:100%; max-width:820px; margin:0 auto; padding:6px 24px 8px; }
+      .bot-main { flex:1; min-width:0; display:flex; flex-direction:column; padding-top:var(--topbar-h); }${QUOTE_SELECTION_CSS}${COMMUNITY_ASK_CSS}${SOURCES_DISPLAY_CSS}      .bot-head { display:flex; gap:12px; align-items:center; width:100%; max-width:820px; margin:0 auto; padding:6px 24px 8px; }
       .bot-head .who { flex:1; min-width:0; }
       .bot-head .line1 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       .bot-head h2 { font-size:16px; margin:0; }
@@ -291,6 +292,7 @@ export function registerBotsPage(app: FastifyInstance): void {
     `;
     const script = `
     ${CLIENT_SAFE_MARKDOWN_JS}
+    ${SOURCES_DISPLAY_JS}
     var BOT_ICONS = ${JSON.stringify(icons)};
     ${CLOUD_BOTS_PAGE_JS}
     ${COMMUNITY_ASK_JS}
@@ -617,10 +619,17 @@ const BOTS_PAGE_JS = String.raw`
       paintBotAvatars(document.getElementById("botPage"));
     }
 
-    function messageHtml(m) {
+    function messageHtml(m, i, all) {
       if (m.role === "event") return '<div class="msg sleek-msg event">' + escapeHtml(m.content) + " · " + escapeHtml(when(m.atMs)) + "</div>";
       var who = m.role === "user" ? "You" : state.bot.name;
-      return '<article class="msg sleek-msg ' + escapeHtml(m.role) + '"><div class="msg-head"><span class="msg-who">' + escapeHtml(who) + "</span><time>" + escapeHtml(when(m.atMs)) + '</time></div>' + stepsHtml(m.steps) + '<div class="msg-body" data-quotable>' + renderMarkdown(m.content || "") + "</div>" + botServedHtml(m, BOT_ICONS.cpu) + botRanHtml(m, isCloud) + "</article>";
+      // A web reply's sources are kept after its text: a quiet "Sources" link, open only when asked for.
+      var body = m.role === "user" ? { text: m.content || "", sources: [] } : splitStoredSources(m.content || "");
+      return '<article class="msg sleek-msg ' + escapeHtml(m.role) + '"><div class="msg-head"><span class="msg-who">' + escapeHtml(who) + "</span><time>" + escapeHtml(when(m.atMs)) + '</time></div>' + stepsHtml(m.steps) + '<div class="msg-body" data-quotable>' + renderMarkdown(body.text) + "</div>" + (body.sources.length ? webSourcesHtml(body.sources, asksForSources(askedBefore(all || [], i))) : "") + botServedHtml(m, BOT_ICONS.cpu) + botRanHtml(m, isCloud) + "</article>";
+    }
+    /** The text of the user's message before the i-th one (the one a reply answers). */
+    function askedBefore(all, i) {
+      for (var j = i - 1; j >= 0; j--) if (all[j] && all[j].role === "user") return all[j].content || "";
+      return "";
     }
     function renderConversation() {
       var b = state.bot, tail = b.tail || [];
@@ -640,10 +649,12 @@ const BOTS_PAGE_JS = String.raw`
       var box = document.getElementById("bpMessages");
       // Tool lines the reader opened stay open across redraws (matched by position).
       var opened = Array.prototype.map.call(box.querySelectorAll("details.tool-line"), function(d) { return d.open; });
+      var srcOpened = Array.prototype.map.call(box.querySelectorAll("details.msg-sources"), function(d) { return d.open; });
       box.innerHTML = all.length
         ? all.map(messageHtml).join("") + askCardsHtml()
         : '<div class="bots-empty"><p>' + escapeHtml(b.lastRun ? "No messages yet. Its last run: " + (b.lastRun.summary || BOT_RUN_STATUS_TEXT[b.lastRun.status] || b.lastRun.status) : "No messages yet. Message " + b.name + " to get it started.") + "</p></div>" + askCardsHtml();
       box.querySelectorAll("details.tool-line").forEach(function(d, i) { if (opened[i]) d.open = true; });
+      box.querySelectorAll("details.msg-sources").forEach(function(d, i) { if (srcOpened[i] !== undefined) d.open = srcOpened[i]; });
       // Reading pace (pages/sleek.ts): a new reply scrolls once to its start instead of to the bottom.
       if (!state.follow) state.follow = streamScroller(scroll, document.querySelector("#bpComposer .composer-inner"));
       var last = all.length ? all[all.length - 1] : null, lastId = last ? last.id : "";

@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/plugin-shell", () => shell);
 import WebIndicator from "../src/components/WebIndicator.svelte";
 import WebSources from "../src/components/WebSources.svelte";
 import ChatMessage from "../src/components/ChatMessage.svelte";
-import { UNAVAILABLE_TITLE, WEB_AUTO_KEY, chatWebMode, webAutoDefault, webFooter, webIndicatorView, webOffered, type WebStatus } from "../src/lib/web-tool";
+import { UNAVAILABLE_TITLE, WEB_AUTO_KEY, askedBefore, asksForSources, splitStoredSources, chatWebMode, webAutoDefault, webFooter, webIndicatorView, webOffered, type WebStatus } from "../src/lib/web-tool";
 import { applyAgentEvent } from "../src/lib/agent-events";
 
 afterEach(() => {
@@ -108,7 +108,7 @@ describe("a chat's web mode", () => {
   });
 });
 
-describe("citations under a web answer", () => {
+describe("sources under a web answer (shown on request)", () => {
   const web = {
     searches: 2,
     pages: 1,
@@ -120,32 +120,59 @@ describe("citations under a web answer", () => {
     ],
   };
 
-  it("lists the cited sources, numbered, as links, with the footer", async () => {
-    render(WebSources, { web, text: "Rust 1.80 adds LazyLock [3] and exclusive ranges [1]." });
+  it("hides the sources by default: the web line has a Sources link that opens and closes them", async () => {
+    render(WebSources, { web, text: "Rust 1.80 adds LazyLock and exclusive ranges." });
+    expect(screen.getByText("2 searches · 1 page · 1.2 cSats")).toBeTruthy();
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    const toggle = screen.getByRole("button", { name: "Sources" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    await fireEvent.click(toggle);
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("asked for: lists the cited sources open, numbered, as links", async () => {
+    render(WebSources, { web, text: "Rust 1.80 adds LazyLock [3] and exclusive ranges [1].", open: true });
     const items = screen.getAllByRole("listitem");
     expect(items.map((li) => li.getAttribute("value"))).toEqual(["1", "3"]);
     const link = screen.getByRole("link", { name: "LazyLock docs" });
     expect(link.getAttribute("href")).toBe("https://doc.rust-lang.org/std/sync/struct.LazyLock.html");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(screen.queryByText("Unused result")).toBeNull();
-    expect(screen.getByText("2 searches · 1 page · 1.2 cSats")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sources" }).getAttribute("aria-expanded")).toBe("true");
     await fireEvent.click(link);
     expect(shell.open).toHaveBeenCalledWith("https://doc.rust-lang.org/std/sync/struct.LazyLock.html");
   });
 
   it("lists every source when the answer cites none", () => {
-    render(WebSources, { web, text: "It's out." });
+    render(WebSources, { web, text: "It's out.", open: true });
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
-    expect(screen.getByText("www.example.com".replace(/^www\./, ""))).toBeTruthy();
+    expect(screen.getByText("example.com")).toBeTruthy();
   });
 
-  it("a finished reply shows them; while streaming the web status line shows instead", () => {
-    const { container } = render(ChatMessage, { role: "assistant", content: "Answer [1].", web });
+  it("a finished reply shows the web line (sources closed unless asked); while streaming the status line shows instead", async () => {
+    const { container } = render(ChatMessage, { role: "assistant", content: "Answer.", web });
     expect(container.querySelector("[data-testid=web-sources]")).toBeTruthy();
+    expect(screen.queryByTestId("web-sources-list")).toBeNull();
+    cleanup();
+    render(ChatMessage, { role: "assistant", content: "Answer [1].", web, sourcesAsked: true });
+    expect(screen.getByTestId("web-sources-list")).toBeTruthy();
     cleanup();
     render(ChatMessage, { role: "assistant", content: "", streaming: true, web, activity: "Reading example.com…" });
     expect(screen.getByRole("status").textContent).toBe("Reading example.com…");
     expect(screen.queryByTestId("web-sources")).toBeNull();
+  });
+
+  it("a reply saved with its sources after the text (web chat, cloud bit) hides them behind Sources", async () => {
+    const content = "It shipped in July.\n\n**Sources**\n1. [Rust 1.80 notes](https://blog.rust-lang.org/2024/07/25/Rust-1.80.0.html)\n2. [LazyLock docs](https://doc.rust-lang.org/std/sync/struct.LazyLock.html)";
+    const { container } = render(ChatMessage, { role: "assistant", content });
+    expect(container.textContent).toContain("It shipped in July.");
+    expect(container.textContent).not.toContain("**Sources**");
+    expect(screen.queryByRole("link", { name: "LazyLock docs" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Sources" }));
+    expect(screen.getByRole("link", { name: "LazyLock docs" })).toBeTruthy();
   });
 
   it("the stream's web events and status lines fold into the turn", () => {
@@ -181,5 +208,28 @@ describe("free web on your own machine (indicator)", () => {
     const v = webIndicatorView(local, "auto");
     expect(v.title).toContain("Free on your machine, searched from your machine (no daily limit).");
     expect(v.title).not.toContain("left today");
+  });
+});
+
+describe("asking for sources (lib/web-tool.ts)", () => {
+  it("opens them only when the user's message asks for sources, citations, links or references", () => {
+    for (const q of ["What's new in Rust 1.80? Cite your sources", "give me links", "any references?", "with citations please", "source?"]) expect(asksForSources(q)).toBe(true);
+    for (const q of ["What's new in Rust 1.80?", "open source licences", "linked list in C", "what's the weather"]) expect(asksForSources(q)).toBe(q === "open source licences");
+    expect(asksForSources(undefined)).toBe(false);
+  });
+
+  it("finds the message a reply answers", () => {
+    const msgs = [{ role: "user", content: "a" }, { role: "assistant", content: "x" }, { role: "user", content: "b with links" }, { role: "assistant", content: "y" }];
+    expect(askedBefore(msgs, 3)).toBe("b with links");
+    expect(askedBefore(msgs, 1)).toBe("a");
+    expect(askedBefore(msgs, 0)).toBe("");
+  });
+
+  it("splits the stored sources list off a saved reply, and leaves other text alone", () => {
+    expect(splitStoredSources("Hi.\n\n**Sources**\n1. [A](https://a.example/)\n3. [B](https://b.example/x?y=1)")).toEqual({ text: "Hi.", sources: [{ n: 1, title: "A", url: "https://a.example/" }, { n: 3, title: "B", url: "https://b.example/x?y=1" }] });
+    expect(splitStoredSources("Hi.\n\n**Sources**\n1. [](https://a.example/)\n").sources).toEqual([{ n: 1, title: "https://a.example/", url: "https://a.example/" }]);
+    const prose = "Here are the **Sources**\n1. [A](https://a.example/) and more text after";
+    expect(splitStoredSources(prose)).toEqual({ text: prose, sources: [] });
+    expect(splitStoredSources("**Sources**\n1. [A](javascript:alert(1))").sources).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 # Web tool
 
 Live, real-world information for chats and bits: the model can **search the web** (`web_search`)
-and **read a page** (`read_page`), and its answer cites the sources it used.
+and **read a page** (`read_page`). The sources it used are kept with the answer and shown when you ask.
 
 - **Automatic in chats** (desktop app and web chat). When web search is set up, the chat's model
   can call tools and the account has cSats, every chat offers the web tools and **the model decides**
@@ -11,9 +11,15 @@ and **read a page** (`read_page`), and its answer cites the sources it used.
   `webSystemNote()` in `src/web-tool/tools.ts`, which also tells the model it has live web access,
   gives today's date in UTC and says never to claim it has no internet or real-time access). A
   question that plainly needs fresh facts is also **searched by the server first** (Grounding,
-  below), because small open models often don't call the tool on their own. Answers list their numbered sources under the
-  reply, with links, and a footer such as `2 searches · 1 page · 1.2 cSats`. While it works the
-  reply shows "Searching the web…" and "Reading example.com…".
+  below), because small open models often don't call the tool on their own. Under the reply is a
+  quiet line such as `2 searches · 1 page · 1.2 cSats` with a **Sources** link: one tap opens the
+  numbered sources (links) in place, another closes it. They're hidden by default on every client
+  (web chat and bits, desktop, iPhone and iPad) and stay saved with the reply, so they open later
+  and on other devices too. When your message asks for them in so many words (*sources*,
+  *citations*, *cite*, *references*, *links*), that reply shows them open and the model cites them
+  inline as [1]; otherwise it's told not to put [n] numbers in its answer
+  (`src/web-tool/sources-display.ts`). While it works the reply shows "Searching the web…" and
+  "Reading example.com…".
 - **A quiet indicator, not a toggle.** Under the message box the composer shows **Web: Auto**. Its
   small menu has **Auto** and **Off for this chat** (kept per chat). **Settings → General → Search
   the web automatically** (on by default) sets it for chats that haven't chosen; it's kept on that

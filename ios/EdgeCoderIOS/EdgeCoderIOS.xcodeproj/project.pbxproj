@@ -24,6 +24,7 @@
 		0FB18BE0035D2E40866853AA /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 886F776460D1ACBCEEE0FF3E /* APIClient.swift */; };
 		100892882C2D73514A926714 /* DiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 085A6CF36591EE22B41321E6 /* DiffView.swift */; };
 		1037946F990BAA02CF08731E /* SyncCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE681ED6ECE2DBF80AE73186 /* SyncCheck.swift */; };
+		10E32C603F2809AFCA19A7E2 /* WebSourcesDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7533A9F267F5F655F99706A /* WebSourcesDisplay.swift */; };
 		1196DE6B01AC41E3B4958DF1 /* SwarmChatProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC921912AA2E33EB97BE002E /* SwarmChatProtocolTests.swift */; };
 		11AA206FEF8298761E98DFFC /* CodeAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 984CE548571308288509B0EE /* CodeAPI.swift */; };
 		132E121ADEAA15D31E1C64A7 /* ChatE2EVectorsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2931AE21366F67A363C4C891 /* ChatE2EVectorsTests.swift */; };
@@ -31,6 +32,7 @@
 		13ED689E127B2952CBA018B1 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B2D03BEBEB092AA1E44BC0A /* AppConfig.swift */; };
 		14CAA0AE958AD1BB645F2BC2 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 779E2AB1376A5FBD38731F04 /* Models.swift */; };
 		14D38C13DE9358728B5BF452 /* AccountDeletionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8048D6AACCF262E2FC6B9AA /* AccountDeletionView.swift */; };
+		169FE590651589FB2814166F /* WebSourcesDisplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC56B2482BFEC37F8CB7026C /* WebSourcesDisplayTests.swift */; };
 		185992B9806925366D3A4258 /* CodeFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8031DDE788FAE97AC6F54031 /* CodeFixture.swift */; };
 		19DD56837B15699DEC3346B4 /* EdgeCoderIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD6A52065D67AE6D4BF8759 /* EdgeCoderIOSApp.swift */; };
 		1B16A10E05AC8CDDE469EA28 /* PasskeyProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0BDF006DD7B1DA4499F2BAD /* PasskeyProtocol.swift */; };
@@ -75,6 +77,7 @@
 		43DCA57917A5A823432B1EDA /* ModelPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE9F90245668AC49DA620D8 /* ModelPickerTests.swift */; };
 		46B6E029E58D411799FA3F9E /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFBBA5E0D5A24AB740C7769D /* ChatView.swift */; };
 		47A3D4913CAB036595D354AD /* ChatE2EClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3C631D73B563F8544DFE62 /* ChatE2EClient.swift */; };
+		4A8F903BE175F219A800B009 /* WebSourcesDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7533A9F267F5F655F99706A /* WebSourcesDisplay.swift */; };
 		537F9EC0FFBB1C276088AA8A /* UnifiedDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = B56B7A9E3DF1E1FDF5ED2A8B /* UnifiedDiff.swift */; };
 		54FABEFDD2AF6B9E97B6AF1A /* BotsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3B78A3B23F283C27C578B68 /* BotsView.swift */; };
 		5819D8BED14524519BF8CBCC /* ConversationSyncLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8770726724E7FE34A6D9076D /* ConversationSyncLogic.swift */; };
@@ -335,6 +338,7 @@
 		B10DAC1310BC95E99485B1D2 /* OfflineLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineLedger.swift; sourceTree = "<group>"; };
 		B19B2FB61BE0D7E3386F6D9F /* ConversationSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSync.swift; sourceTree = "<group>"; };
 		B56B7A9E3DF1E1FDF5ED2A8B /* UnifiedDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedDiff.swift; sourceTree = "<group>"; };
+		B7533A9F267F5F655F99706A /* WebSourcesDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSourcesDisplay.swift; sourceTree = "<group>"; };
 		B79575DD8A20DD4FF2BC73C3 /* CloudBotsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudBotsTests.swift; sourceTree = "<group>"; };
 		B8048D6AACCF262E2FC6B9AA /* AccountDeletionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletionView.swift; sourceTree = "<group>"; };
 		BE8E161A0ADC90132E5B3989 /* EdgeCoderIOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EdgeCoderIOS.entitlements; sourceTree = "<group>"; };
@@ -342,6 +346,7 @@
 		C3A4C3E5BF20EF662B00D426 /* BLEConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEConstants.swift; sourceTree = "<group>"; };
 		C6BE416546073B2C1681065D /* AttachmentChips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentChips.swift; sourceTree = "<group>"; };
 		CB1979D8FAA68903D88DFEF7 /* BLEPairCodeVectorsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEPairCodeVectorsTests.swift; sourceTree = "<group>"; };
+		CC56B2482BFEC37F8CB7026C /* WebSourcesDisplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSourcesDisplayTests.swift; sourceTree = "<group>"; };
 		CD8C2A04E5807B27DB37C8A1 /* CodeCloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeCloud.swift; sourceTree = "<group>"; };
 		CE09A7E75A5F39B1749B6A92 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CFCA2D7AB2EA836D5C6A0FF6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -515,6 +520,7 @@
 				ADAD6F89D04BD9949B6BCBBD /* ModelPickerModels.swift */,
 				D72B65674A570E6D64251082 /* ModelPickerSheet.swift */,
 				617BD54C4B03438812E960F9 /* ShareInbox.swift */,
+				B7533A9F267F5F655F99706A /* WebSourcesDisplay.swift */,
 				512DC39F392611E315DD4BA2 /* WorkspaceMode.swift */,
 			);
 			path = Chat;
@@ -605,6 +611,7 @@
 				9C39E09DE717DC21D82E4A85 /* StepUpTests.swift */,
 				FC921912AA2E33EB97BE002E /* SwarmChatProtocolTests.swift */,
 				2A2BA46A6963820FD4991AD8 /* SyncCheckTests.swift */,
+				CC56B2482BFEC37F8CB7026C /* WebSourcesDisplayTests.swift */,
 			);
 			path = EdgeCoderIOSTests;
 			sourceTree = "<group>";
@@ -894,6 +901,8 @@
 				B263F8DC8BFCDBFE9C07BBDC /* Theme.swift in Sources */,
 				232F379E51D18CDFC787631A /* UnifiedDiff.swift in Sources */,
 				699E021A7F3312792F223DA1 /* WalletActivity.swift in Sources */,
+				10E32C603F2809AFCA19A7E2 /* WebSourcesDisplay.swift in Sources */,
+				169FE590651589FB2814166F /* WebSourcesDisplayTests.swift in Sources */,
 				21EFF844FEB91A2758856D54 /* WorkspaceMode.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -996,6 +1005,7 @@
 				537F9EC0FFBB1C276088AA8A /* UnifiedDiff.swift in Sources */,
 				C400A78722E2BA232E5CF732 /* WalletActivity.swift in Sources */,
 				B016C5F9FAFAD95844D7FF05 /* WalletView.swift in Sources */,
+				4A8F903BE175F219A800B009 /* WebSourcesDisplay.swift in Sources */,
 				5932F0F483F872B0E15BEDD7 /* WorkspaceMode.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

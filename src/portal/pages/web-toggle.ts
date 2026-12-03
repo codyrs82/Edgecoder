@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * The web chat's Web indicator and the numbered sources under a web answer (docs/web-tool.md), for
+ * The web chat's Web indicator and the sources under a web answer (docs/web-tool.md), for
  * pages/chat.ts. Web is automatic: when web search is set up, the chat's model can call tools and
  * the account has cSats, the model may search on its own ("Web: Auto"); the quiet indicator's menu
  * turns it off for one chat, and Settings → General sets the default (WEB_AUTO_KEY, this browser).
  * The script expects the page's api(), selectedCompute, selectedModel, activeConvId and WEB_KEY /
  * webMode / webState variables, and the #webToggle, #webLabel, #webMenu elements.
  */
+
+import { SOURCES_DISPLAY_JS } from "../../web-tool/sources-display.js";
 
 /** Settings → General "Search the web automatically" (this browser): "off" turns it off by default. */
 export const WEB_AUTO_KEY = "edgecoder.web.auto";
@@ -41,11 +43,13 @@ export const WEB_TOGGLE_CSS = `      /* ── Web toggle (docs/web-tool.md) and
       .web-menu button:hover { background:var(--bg-elevated); }
       .web-menu button[aria-checked="true"] .wm-title::after { content:" ✓"; color:var(--brand); }
       .web-menu .wm-desc { font-size:11.5px; color:var(--muted); }
-      .msg-sources { margin-top:10px; font-size:12.5px; line-height:1.5; }
-      .msg-sources .msg-sources-title { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; color:var(--muted); }
+      .msg-sources { margin-top:8px; font-size:12.5px; line-height:1.5; }
       .msg-sources ol { margin:4px 0 0; padding-left:22px; }
+      .msg-sources ol[hidden] { display:none; }
       .msg-sources a { color:var(--brand); word-break:break-word; }
       .msg-sources .src-host { color:var(--muted); margin-left:6px; }
+      .msg-sources-toggle { background:none; border:none; padding:0; min-height:0; font:inherit; color:var(--muted); text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+      .msg-sources-toggle:hover { color:var(--text); }
       .chat-msg .msg-body a { color:var(--brand); }
 `;
 
@@ -86,8 +90,8 @@ export const WEB_TOGGLE_SCRIPT = `    // ── Web: automatic by default (the m
       else if (webMode === "off") btn.title = "Web is off for this chat. Click to change.";
       else if (reason === "needs_csats" && !free) btn.title = "${WEB_NEEDS_CSATS}" + prices + ". This chat answers without the web until you top up.";
       else if (reason) btn.title = webState.message || "Web search isn't available right now.";
-      else if (free) btn.title = "Web: Auto. The model searches the web when a question needs fresh information, and cites its sources. Free on your machine" + (webState.localSearch === true ? ", searched from your machine (no daily limit)" : typeof webState.freeSearchesLeftToday === "number" ? " (" + webState.freeSearchesLeftToday + " free searches left today)" : "") + ".";
-      else btn.title = "Web: Auto. The model searches the web when a question needs fresh information, and cites its sources" + prices + ".";
+      else if (free) btn.title = "Web: Auto. The model searches the web when a question needs fresh information. Free on your machine" + (webState.localSearch === true ? ", searched from your machine (no daily limit)" : typeof webState.freeSearchesLeftToday === "number" ? " (" + webState.freeSearchesLeftToday + " free searches left today)" : "") + ".";
+      else btn.title = "Web: Auto. The model searches the web when a question needs fresh information" + prices + ".";
       var items = document.querySelectorAll("#webMenu [data-web-mode]");
       for (var i = 0; i < items.length; i++) items[i].setAttribute("aria-checked", items[i].getAttribute("data-web-mode") === webMode ? "true" : "false");
     }
@@ -136,41 +140,13 @@ export const WEB_TOGGLE_SCRIPT = `    // ── Web: automatic by default (the m
       line.textContent = message || "${WEB_NEEDS_CSATS}";
       bubble.appendChild(line);
     }
-    /** Numbered sources (links) and "2 searches · 1 page · 1.2 cSats" under a web answer. */
-    function renderWebSources(bubble, w) {
-      var sources = (w && w.sources) || [];
-      if (sources.length) {
-        var box = document.createElement("div");
-        box.className = "msg-sources";
-        var title = document.createElement("div");
-        title.className = "msg-sources-title";
-        title.textContent = "Sources";
-        box.appendChild(title);
-        var ol = document.createElement("ol");
-        for (var i = 0; i < sources.length; i++) {
-          var src = sources[i];
-          if (!/^https?:\\/\\//i.test(String(src.url || ""))) continue;
-          var li = document.createElement("li");
-          li.value = Number(src.n) || (i + 1);
-          var a = document.createElement("a");
-          a.href = src.url; a.target = "_blank"; a.rel = "noopener noreferrer";
-          a.textContent = src.title || src.url;
-          li.appendChild(a);
-          var host = document.createElement("span");
-          host.className = "src-host";
-          try { host.textContent = new URL(src.url).hostname.replace(/^www\\./, ""); } catch (e) {}
-          li.appendChild(host);
-          ol.appendChild(li);
-        }
-        box.appendChild(ol);
-        bubble.appendChild(box);
-      }
-      if (w && w.footer) {
-        var line = document.createElement("div");
-        line.className = "msg-meta";
-        line.textContent = w.footer;
-        bubble.appendChild(line);
-      }
+    /**
+     * "2 searches · 1 page · 1.2 cSats" under a web answer, with a quiet "Sources" link that opens the
+     * numbered sources in place. Hidden by default; open when the user's message asked for them.
+     */
+    function renderWebSources(bubble, w, open) {
+      var box = webSourcesBox((w && w.sources) || [], (w && w.footer) || "", !!open);
+      if (box) bubble.appendChild(box);
     }
-
+${SOURCES_DISPLAY_JS}
 `;

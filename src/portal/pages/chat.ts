@@ -160,7 +160,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
                     ${icon("globe", 14)}<span id="webLabel">Web: Auto</span><span class="web-note" id="webNote"></span>
                   </button>
                   <div class="web-menu hidden" id="webMenu" role="menu" aria-label="Web search">
-                    <button type="button" role="menuitemradio" aria-checked="true" data-web-mode="auto"><span class="wm-title">Auto</span><span class="wm-desc">Searches when a question needs fresh information, and cites sources.</span></button>
+                    <button type="button" role="menuitemradio" aria-checked="true" data-web-mode="auto"><span class="wm-title">Auto</span><span class="wm-desc">Searches when a question needs fresh information.</span></button>
                     <button type="button" role="menuitemradio" aria-checked="false" data-web-mode="off"><span class="wm-title">Off for this chat</span><span class="wm-desc">Answers from the model alone.</span></button>
                   </div>
                 </div>
@@ -464,7 +464,9 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
         var role = m.role === "user" ? "user" : "assistant";
         var label = m.role === "user" ? "You" : "EdgeCoder";
         var timeStr = m.createdAt || m.timestamp ? formatMsgTime(m.createdAt || m.timestamp) : "";
-        html += "<div class=\\"chat-msg sleek-msg " + role + "\\"><div class=\\"msg-header\\"><div class=\\"msg-role\\">" + label + "</div>" + (timeStr ? "<div class=\\"msg-time\\">" + timeStr + "</div>" : "") + "</div><div class=\\"msg-body\\" data-quotable>" + renderMarkdown(m.content || "") + "</div></div>";
+        // A web reply's sources are kept after its text ("**Sources**" list): shown only on request.
+        var shown = m.role === "user" ? m.content || "" : splitStoredSources(m.content || "").text;
+        html += "<div class=\\"chat-msg sleek-msg " + role + "\\"><div class=\\"msg-header\\"><div class=\\"msg-role\\">" + label + "</div>" + (timeStr ? "<div class=\\"msg-time\\">" + timeStr + "</div>" : "") + "</div><div class=\\"msg-body\\" data-quotable>" + renderMarkdown(shown) + "</div></div>";
       }
       container.innerHTML = html;
       // Each saved reply: Copy, and its footer (saved usage; older replies show cost only).
@@ -472,7 +474,14 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
       for (var bi = 0; bi < bubbles.length && bi < messages.length; bi++) {
         if (messages[bi].role === "user") continue;
         var saved = messages[bi];
-        appendReplyFooter(bubbles[bi], saved.content || "", saved.usageMeta && Array.isArray(saved.usageMeta.calls) ? saved.usageMeta : Number(saved.creditsSpent) > 0 ? { cSats: Number(saved.creditsSpent), calls: [] } : null);
+        var split = splitStoredSources(saved.content || "");
+        appendReplyFooter(bubbles[bi], split.text, saved.usageMeta && Array.isArray(saved.usageMeta.calls) ? saved.usageMeta : Number(saved.creditsSpent) > 0 ? { cSats: Number(saved.creditsSpent), calls: [] } : null);
+        if (split.sources.length) {
+          var asked = "";
+          for (var ui = bi - 1; ui >= 0; ui--) if (messages[ui].role === "user") { asked = messages[ui].content || ""; break; }
+          var srcBox = webSourcesBox(split.sources, "", asksForSources(asked));
+          if (srcBox) bubbles[bi].appendChild(srcBox);
+        }
       }
       chatFollow.toBottom();
     }
@@ -734,7 +743,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
           // Text, then the stream closed without the terminator: finished (noted only if it stops mid-sentence).
           else if (!failed && !gotDone && looksTruncated(fullContent)) showCutShort(assistantBubble, text);
           if (!failed && fullContent) appendReplyFooter(assistantBubble, fullContent, doneUsage, doneCompute);
-          if (!failed && fullContent && doneWeb) renderWebSources(assistantBubble, doneWeb);
+          if (!failed && fullContent && doneWeb) renderWebSources(assistantBubble, doneWeb, asksForSources(text));
           if (!failed && fullContent && webAsked && (webOff ? webOff.reason === "needs_csats" : webState && webState.reason === "needs_csats")) noteWebOffOnce(assistantBubble, webOff && webOff.message);
         }
       } catch (err) {

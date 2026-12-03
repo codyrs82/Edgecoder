@@ -462,8 +462,8 @@ struct BotDetailView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 }
-                ForEach(tail) { m in
-                    BitMessageRow(message: m, botName: bot.name, ranNote: RanNote.forBitReply(agentId: agentId, messageId: m.id))
+                ForEach(Array(tail.enumerated()), id: \.element.id) { index, m in
+                    BitMessageRow(message: m, botName: bot.name, ranNote: RanNote.forBitReply(agentId: agentId, messageId: m.id), sourcesOpen: m.role != "user" && WebSourcesDisplay.asksForSources(tail[..<index].last(where: { $0.role == "user" })?.content))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
@@ -1309,6 +1309,8 @@ private struct BitMessageRow: View {
     let botName: String
     /// "Ran on Desktop" / "Ran in the cloud" (RanNote), under the bit's replies.
     var ranNote: String? = nil
+    /// The user's message asked for sources: a web reply's sources start open.
+    var sourcesOpen: Bool = false
 
     var body: some View {
         switch message.role {
@@ -1345,12 +1347,17 @@ private struct BitMessageRow: View {
                         }
                     }
                 }
-                Text(message.content)
+                // A web reply's sources are saved after its text: behind a "Sources" tap unless asked for.
+                let reply = WebSourcesDisplay.splitStoredSources(message.content)
+                Text(reply.text)
                     .font(.body)
                     .lineSpacing(5)
                     .foregroundColor(Theme.textPrimary)
                     .textSelection(.enabled)
-                    .accessibilityLabel("\(botName): \(message.content)")
+                    .accessibilityLabel("\(botName): \(reply.text)")
+                if !reply.sources.isEmpty {
+                    WebSourcesLine(sources: reply.sources, footer: nil, startsOpen: sourcesOpen)
+                }
                 if let ranNote {
                     Text(ranNote)
                         .font(.caption2)

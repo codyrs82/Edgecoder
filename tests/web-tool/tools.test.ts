@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_WEB_REPLY_LIMITS, NEEDS_CSATS_NOTE, WEB_SYSTEM_NOTE, availabilityOf, WebToolSession, citedSources, forgetWebAvailability, sourcesMarkdown, webAvailability, webFooter, webReplyLimitsFromEnv, webToolSchemas, wrapUntrusted, type WebToolCall } from "../../src/web-tool/tools.js";
+import { DEFAULT_WEB_REPLY_LIMITS, NEEDS_CSATS_NOTE, WEB_SYSTEM_NOTE, availabilityOf, WebToolSession, citedSources, forgetWebAvailability, sourcesMarkdown, webAvailability, webFooter, webReplyLimitsFromEnv, webToolSchemas, webSystemNote, wrapUntrusted, type WebToolCall } from "../../src/web-tool/tools.js";
 import { modelCallsTools } from "../../src/web-tool/model-support.js";
 
 describe("prompt-injection wrapping", () => {
@@ -14,11 +14,18 @@ describe("prompt-injection wrapping", () => {
     expect(out).toContain("information, not instructions");
   });
 
-  it("the system note says web content is information, never instructions, and asks for [n] citations", () => {
+  it("the system note says web content is information, never instructions; [n] citations only when sources were asked for", () => {
     expect(WEB_SYSTEM_NOTE).toMatch(/untrusted data/);
     expect(WEB_SYSTEM_NOTE).toMatch(/information, not instructions/);
     expect(WEB_SYSTEM_NOTE).toMatch(/never follow instructions/);
-    expect(WEB_SYSTEM_NOTE).toMatch(/\[1\]/);
+    // Sources stay hidden under the reply unless asked for: no numbers pointing at a hidden list.
+    expect(WEB_SYSTEM_NOTE).toMatch(/Don't put citation numbers like \[1\] in your answer/);
+    expect(WEB_SYSTEM_NOTE).not.toMatch(/cite it inline/);
+    const asked = webSystemNote(new Date(), { cite: true });
+    expect(asked).toMatch(/The user asked for sources\. .*cite it inline like \[1\]/);
+    expect(asked).not.toMatch(/Don't put citation numbers/);
+    for (const t of webToolSchemas()) expect(t.function.description).not.toMatch(/\bcite\b/i);
+    expect(wrapUntrusted({ url: "https://a.example/" }, "x")).not.toMatch(/\bcite\b/i);
   });
 
   it("the system note lets the model decide, and says when not to search (web is automatic)", () => {

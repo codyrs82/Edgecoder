@@ -22,6 +22,7 @@ import { backendChat, runAgentLoop, makeToolRunner } from "../../apps/ide/agent-
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { IdeStreamEvent } from "../../apps/ide/tool-types.js";
 import { chatAppPrompt, chatClientOf, isAboutEdgeCoderApp, type ChatClient } from "../../model/app-help.js";
+import { asksForSources, lastUserMessage } from "../../web-tool/sources-display.js";
 import { FREE_USED_NOTE, webSystemNote, webGrounding, WebToolSession, citedSources, forgetWebAvailability, isWebTool, sourcesMarkdown, webAvailability, webFooter, webReplyLimitsFromEnv, webStatusReason, webToolSchemas, type WebToolCall } from "../../web-tool/tools.js";
 import { modelCallsTools } from "../../web-tool/model-support.js";
 import { portalCoordinatorTransport } from "./compute.js";
@@ -678,7 +679,7 @@ export function registerChatApiRoutes(
     try {
       await runAgentLoop({
         chat: chatFn,
-        systemPrompt: () => `${chatAppPrompt(client)}\n\n${webSystemNote()}`,
+        systemPrompt: () => `${chatAppPrompt(client)}\n\n${webSystemNote(new Date(), { cite: asksForSources(lastUserMessage(messages)) })}`,
         messages,
         ...grounding,
         sendEvent,

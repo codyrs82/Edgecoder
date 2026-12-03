@@ -71,6 +71,7 @@ import { isFrontierModelId } from "../../inference-api/frontier-models.js";
 import { servedFromWhere, type CloudHandbackArgs } from "../../common/bot-relay.js";
 import { FRONTIER_ASK_TIMEOUT_MS, FRONTIER_ASK_TOOL, frontierAskQuestion, type BotFrontierHooks, type FrontierAnswer, type FrontierAsk, type FrontierChoice } from "./bot-frontier.js";
 import { frontierLeadName } from "./frontier-access.js";
+import { asksForSources, lastUserMessage } from "../../web-tool/sources-display.js";
 import { webSystemNote, webGrounding, isWebTool, webToolSchemas, type WebToolSession } from "../../web-tool/tools.js";
 import { ALL_AVATAR_SHAPES, randomBitAvatarId } from "../../common/bit-avatars.js";
 
@@ -2989,7 +2990,7 @@ export function agentBotRunner(d: {
       // Led by the owner's frontier key: compaction summaries run on the bot's own compute (the worker).
       ...(chat.summarize ? { summarize: chat.summarize } : {}),
       ...(chat.capacityFallback ? { capacityFallback: chat.capacityFallback } : {}),
-      systemPrompt: (format) => [basePrompt(format), ctx.systemAddition, webTools.length ? webSystemNote() : ""].filter(Boolean).join("\n\n"),
+      systemPrompt: (format) => [basePrompt(format), ctx.systemAddition, webTools.length ? webSystemNote(new Date(), { cite: asksForSources(lastUserMessage(ctx.messages)) }) : ""].filter(Boolean).join("\n\n"),
       messages: ctx.messages,
       // Web grounding for a bot allowed to search, on a message the owner wrote (a schedule's or
       // GitHub's prompt never becomes a search on its own), and not in Manual, where web calls ask first.
