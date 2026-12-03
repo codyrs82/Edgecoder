@@ -5,6 +5,7 @@ import { z } from "zod";
 import { envEnum, envEnumCi, envFlag, envInt, envJson, envNumber, envUrl } from "../common/config.js";
 import { previousUntilProblem } from "../common/token-rotation.js";
 import { allowedCidrsProblem } from "../common/admin-origin.js";
+import { cloudflareExtraRangesProblem } from "../common/client-ip.js";
 import { parseCloudCatalog } from "../cloud-host/catalog.js";
 
 /*
@@ -378,6 +379,14 @@ const checked = (problem: (v: string | undefined) => string | null) =>
  */
 export const rotationEnv = {
   TOKEN_PREVIOUS_UNTIL: checked((v) => previousUntilProblem(v))
+};
+
+/**
+ * Cloudflare in front of a Fly app (src/common/client-ip.ts, docs/security/cloudflare.md): CIDRs
+ * added to the embedded list of Cloudflare ranges whose CF-Connecting-IP is believed.
+ */
+export const edgeEnv = {
+  CLOUDFLARE_EXTRA_IP_RANGES: checked(cloudflareExtraRangesProblem)
 };
 
 /** Extra socket CIDRs allowed to use admin-token routes (src/common/admin-origin.ts). */

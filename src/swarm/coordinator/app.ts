@@ -14,9 +14,30 @@ import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import { installRawBodyCapture } from "../../security/request-signing.js";
 import { isAgentRateLimitedError } from "../../security/agent-rate-limiter.js";
+import { edgeTrustFromEnv } from "../../common/client-ip.js";
+import { parseOriginLockTokens, registerOriginLock } from "../../common/origin-lock.js";
 
 export const app = Fastify({ ...serviceLoggerOptions("coordinator") });
 exposeRequestId(app);
+
+// Origin lock (docs/security/cloudflare.md): with COORDINATOR_ORIGIN_LOCK_TOKEN set, a request from
+// the internet must carry the secret Cloudflare adds, so <app>.fly.dev cannot go around the edge.
+// First hook on the app, before metrics, CORS and every route. Health checks and private-network
+// calls do not pass Fly's public edge and are not checked. Read from the environment here because
+// this module loads before the validated config (declared in coordinator-config.ts).
+const envOn = (v: string | undefined) => ["true", "1", "on"].includes((v ?? "").trim().toLowerCase());
+registerOriginLock(
+  app,
+  {
+    tokens: parseOriginLockTokens(process.env.COORDINATOR_ORIGIN_LOCK_TOKEN),
+    requireCloudflarePeer: envOn(process.env.COORDINATOR_ORIGIN_LOCK_REQUIRE_CF_PEER),
+    reportOnly: envOn(process.env.COORDINATOR_ORIGIN_LOCK_REPORT_ONLY),
+    trust: edgeTrustFromEnv(process.env),
+    // Unauthenticated and already public; .github/workflows/deploy-fly.yml smokes it on <app>.fly.dev.
+    exemptPaths: new Set(["/health/runtime"])
+  },
+  "coordinator"
+);
 
 // The coordinator gauges are attached in coordinator.ts, once the modules they read are loaded.
 export const metrics = registerMetrics(app, "coordinator");

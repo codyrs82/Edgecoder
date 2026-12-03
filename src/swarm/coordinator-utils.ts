@@ -3,6 +3,7 @@
 
 export { safeTokenEqual } from "../common/crypto-utils.js";
 import { carriesProxyHeaders } from "../common/proxy-headers.js";
+import { edgeClient, edgeTrustFromEnv, type EdgeTrust } from "../common/client-ip.js";
 
 export function normalizeIpCandidate(raw: string): string | undefined {
   const value = raw.trim();
@@ -40,7 +41,9 @@ export function isLoopbackAddress(address: string | undefined): boolean {
  *   coordinator. Only a request whose TCP peer is one of them has its X-Forwarded-For /
  *   X-Real-IP / CF-Connecting-IP / True-Client-IP read.
  * - On Fly (FLY_APP_NAME set by the Fly runtime) the edge proxy sets Fly-Client-IP, and that one
- *   header is read; the others are ignored.
+ *   header is read; the others are ignored, with one exception: when Fly-Client-IP is a Cloudflare
+ *   address (the coordinator is behind Cloudflare, docs/security/cloudflare.md) the client is
+ *   CF-Connecting-IP. From any other peer CF-Connecting-IP is ignored (src/common/client-ip.ts).
  * The result is for display, geolocation and audit only. It never grants trust: the loopback
  * self-registration exemption is decided from the socket (see isLoopbackSocket), and proxy
  * headers can only take loopback status away.
@@ -48,6 +51,8 @@ export function isLoopbackAddress(address: string | undefined): boolean {
 export interface ClientIpTrust {
   trustedProxies: string[];
   onFly: boolean;
+  /** Cloudflare's ranges, for CF-Connecting-IP on Fly. Unset: CF-Connecting-IP is never read on Fly. */
+  edge?: EdgeTrust;
 }
 
 export function clientIpTrustFromEnv(env: NodeJS.ProcessEnv = process.env): ClientIpTrust {
@@ -55,7 +60,8 @@ export function clientIpTrustFromEnv(env: NodeJS.ProcessEnv = process.env): Clie
     .split(",")
     .map((item) => normalizeIpCandidate(item))
     .filter((item): item is string => Boolean(item));
-  return { trustedProxies, onFly: Boolean((env.FLY_APP_NAME ?? "").trim()) };
+  const edge = edgeTrustFromEnv(env);
+  return { trustedProxies, onFly: edge.onFly, edge };
 }
 
 const NO_PROXY_TRUST: ClientIpTrust = { trustedProxies: [], onFly: false };
@@ -116,6 +122,10 @@ export function extractClientIp(
 ): string | undefined {
   const peer = typeof socketIp === "string" ? normalizeIpCandidate(socketIp) : undefined;
   if (trust.onFly) {
+    if (trust.edge) {
+      const client = edgeClient(headers, trust.edge);
+      if (client.via === "cloudflare") return client.ip;
+    }
     const fly = readHeaderValue(headers, "fly-client-ip");
     const normalized = fly ? normalizeIpCandidate(fly) : undefined;
     return normalized ?? peer;

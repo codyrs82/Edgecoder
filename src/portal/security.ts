@@ -9,13 +9,15 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ServerResponse } from "node:http";
 import { chartLibStyleHashes } from "./chart-lib.js";
 import { applyCspNonce, newCspNonce } from "./csp-nonce.js";
+import { edgeClient, edgeTrustFromEnv, type EdgeTrust } from "../common/client-ip.js";
 import { createPgRateLimitStore, type PgRateLimitStoreOptions, type RateLimitPool } from "./rate-limit-store.js";
 
 /**
  * Edge in front of the portal. With "cloudflare" the client IP for rate limiting is taken from
  * `cf-connecting-ip` (Fly's proxy would otherwise report Cloudflare's edge IP for everyone).
- * That header is only trusted when the request provably came through Cloudflare, i.e. when an
- * origin-lock token is configured and present.
+ * That header is only trusted when the request provably came through Cloudflare: it carries the
+ * configured origin-lock token, or (on Fly) the peer Fly's proxy reports in Fly-Client-IP is inside
+ * Cloudflare's published ranges (src/common/client-ip.ts, shared with the coordinator).
  */
 export type EdgeMode = "none" | "cloudflare";
 export function edgeModeFrom(raw: string | undefined): EdgeMode {
@@ -45,17 +47,33 @@ export function cameThroughEdge(req: Pick<FastifyRequest, "headers">, originLock
   return Boolean(originLockToken) && headerEquals(req.headers[ORIGIN_LOCK_HEADER], originLockToken as string);
 }
 
+const edgeTrustCache = new Map<string, EdgeTrust>();
+function portalEdgeTrust(env: NodeJS.ProcessEnv): EdgeTrust {
+  const key = `${env.FLY_APP_NAME ?? ""}\n${env.CLOUDFLARE_EXTRA_IP_RANGES ?? ""}`;
+  let t = edgeTrustCache.get(key);
+  if (!t) {
+    if (edgeTrustCache.size > 16) edgeTrustCache.clear();
+    t = edgeTrustFromEnv(env);
+    edgeTrustCache.set(key, t);
+  }
+  return t;
+}
+
 /** The address rate limits key on: cf-connecting-ip behind a locked Cloudflare edge, else req.ip. */
 export function clientIp(
   req: Pick<FastifyRequest, "headers" | "ip">,
   opts: { edge?: EdgeMode; originLockToken?: string } & NodeJS.ProcessEnv = {}
 ): string {
-  // Cloudflare: trust cf-connecting-ip only when the origin lock proves the request came through
-  // Cloudflare. Without a configured lock token the header is attacker-spoofable on the Fly origin,
-  // so fall back to req.ip rather than let it forge the rate-limit key (audit auth#4).
-  if (opts.edge === "cloudflare" && opts.originLockToken) {
+  // Cloudflare: trust cf-connecting-ip only when the request provably came through Cloudflare (the
+  // origin-lock token, or a Cloudflare peer address reported by Fly). Otherwise the header is
+  // attacker-spoofable on the Fly origin, so fall back to req.ip rather than let it forge the
+  // rate-limit key (audit auth#4).
+  if (opts.edge === "cloudflare") {
     const cf = req.headers["cf-connecting-ip"];
-    if (typeof cf === "string" && cf && cameThroughEdge(req, opts.originLockToken)) return cf;
+    if (opts.originLockToken && typeof cf === "string" && cf && cameThroughEdge(req, opts.originLockToken)) return cf;
+    // Second proof, independent of the token: Fly reports a Cloudflare address as the peer.
+    const client = edgeClient(req.headers as Record<string, unknown>, portalEdgeTrust(opts));
+    if (client.via === "cloudflare") return client.ip;
   }
   // Fly: trust fly-client-ip only when PORTAL_TRUST_FLY_CLIENT_IP=true and running on Fly.
   if (flyClientIpEnabled(opts)) {
@@ -248,7 +266,7 @@ export async function registerPortalSecurity(app: FastifyInstance, opts: PortalS
     }
   });
   if (opts.edge === "cloudflare" && !opts.originLockToken) {
-    app.log.warn("PORTAL_EDGE=cloudflare without PORTAL_ORIGIN_LOCK_TOKEN: cf-connecting-ip is trusted unverified; set the lock token (scripts/cloudflare-bootstrap.sh)");
+    app.log.warn("PORTAL_EDGE=cloudflare without PORTAL_ORIGIN_LOCK_TOKEN: the Fly hostname bypasses the edge (cf-connecting-ip is read only from Cloudflare addresses); set the lock token (scripts/cloudflare-bootstrap.sh)");
   }
   if (opts.originLockToken) {
     const lock = opts.originLockToken;

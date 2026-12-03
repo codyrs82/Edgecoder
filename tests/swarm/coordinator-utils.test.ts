@@ -173,8 +173,8 @@ describe("loopback detection", () => {
   });
 
   test("clientIpTrustFromEnv", () => {
-    expect(clientIpTrustFromEnv({})).toEqual({ trustedProxies: [], onFly: false });
-    expect(clientIpTrustFromEnv({ COORDINATOR_TRUST_PROXY: " 10.0.0.1, ::ffff:10.0.0.2 ,", FLY_APP_NAME: "seed" })).toEqual({
+    expect(clientIpTrustFromEnv({})).toMatchObject({ trustedProxies: [], onFly: false });
+    expect(clientIpTrustFromEnv({ COORDINATOR_TRUST_PROXY: " 10.0.0.1, ::ffff:10.0.0.2 ,", FLY_APP_NAME: "seed" })).toMatchObject({
       trustedProxies: ["10.0.0.1", "10.0.0.2"],
       onFly: true,
     });
