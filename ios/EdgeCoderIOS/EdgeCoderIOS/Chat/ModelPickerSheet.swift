@@ -180,7 +180,6 @@ struct ModelPickerSheet: View {
                 if !remote.network.isEmpty {
                     Section("EdgeCoder Network") {
                         ForEach(remote.network) { model in
-                            let cost = model.cost
                             let available = model.available
                             Button {
                                 if available {
@@ -208,15 +207,14 @@ struct ModelPickerSheet: View {
                                             }
                                         }
                                         HStack(spacing: 8) {
-                                            Text("\(String(format: "%.1f", model.paramSize))B")
+                                            Text(model.whereLine)
                                                 .font(.caption)
                                                 .foregroundColor(Theme.textMuted)
-                                            Text("\(String(format: "%.1f", cost)) cSats")
-                                                .font(.caption)
-                                                .foregroundColor(Theme.accent)
-                                            Text("\(model.agentCount) agent\(model.agentCount == 1 ? "" : "s")")
-                                                .font(.caption2)
-                                                .foregroundColor(Theme.textMuted)
+                                            if let line = model.costLine {
+                                                Text(line)
+                                                    .font(.caption)
+                                                    .foregroundColor(Theme.accent)
+                                            }
                                         }
                                     }
                                     Spacer()
@@ -303,7 +301,7 @@ struct ModelPickerSheet: View {
         let api = APIClient.shared
         let portal = api.config.portalBaseURL
         async let machines: MachinesListResponse = api.request(baseURL: portal, path: "/portal/api/machines")
-        async let models: PortalModelsResponse = api.request(baseURL: portal, path: "/portal/api/models")
+        async let models: PortalModelsResponse = api.request(baseURL: portal, path: "/portal/api/models?cloud=1")
         // Machine names only; the rows still show without them.
         async let bots: BotsListResponse? = try? api.request(baseURL: portal, path: "/portal/api/bots") as BotsListResponse
         async let community: Bool? = CommunityModels.load()
