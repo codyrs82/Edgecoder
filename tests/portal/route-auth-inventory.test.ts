@@ -410,6 +410,8 @@ describe("portal route inventory (#17)", () => {
       // Adding the first second factor also asks for the password or an emailed code (A4): a 403
       // reauth_required means the session was accepted.
       if (res.statusCode === 403 && FIRST_FACTOR_ROUTES.has(key(route)) && res.json().error === "reauth_required") continue;
+      // The GitHub token goes only to the desktop app or after a step-up (A6): that 403 means the session was accepted.
+      if (res.statusCode === 403 && route.url === "/portal/api/github/token" && (route.method === "HEAD" || res.json().error === "github_token_desktop_only")) continue;
       if (res.statusCode === 401 || res.statusCode === 403) failures.push(`${key(route)}: ${res.statusCode} ${res.body.slice(0, 80)}`);
     }
     expect(failures).toEqual([]);
