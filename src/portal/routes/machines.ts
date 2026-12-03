@@ -28,7 +28,7 @@ export interface MachineRoutesDeps {
   EXTERNAL_HTTP_TIMEOUT_MS: number;
   discoverCoordinatorUrlsForPortal: () => Promise<string[]>;
   getCurrentUser: (req: { headers: Record<string, unknown> }) => Promise<{ userId: string } | null | undefined>;
-  store: { listNodesByOwner(userId: string): Promise<Array<{ nodeId: string; nodeKind: string; active?: boolean; lastSeenMs?: number }>> } | null | undefined;
+  store: { listNodesByOwner(userId: string): Promise<Array<{ nodeId: string; nodeKind: string; active?: boolean; lastSeenMs?: number; machineName?: string }>> } | null | undefined;
   /** Cloud bots on the bots API (routes/cloud-bots.ts). */
   cloud?: import("./cloud-bots.js").CloudBotService | null;
   /** Cloud failover for desktop bits (cloud-failover/service.ts, docs/cloud-workspaces.md). */
@@ -182,7 +182,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
     });
     return { status: res.statusCode, body: await res.body.json().catch(() => ({})) };
   }
-  async function agentNodes(userId: string): Promise<Array<{ nodeId: string; active?: boolean; lastSeenMs?: number }>> {
+  async function agentNodes(userId: string): Promise<Array<{ nodeId: string; active?: boolean; lastSeenMs?: number; machineName?: string }>> {
     if (!deps.store) return [];
     return (await deps.store.listNodesByOwner(userId)).filter((n) => n.nodeKind === "agent");
   }
@@ -222,6 +222,8 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
       return {
         agentId,
         enrolled: Boolean(node),
+        // The computer's name from enrollment (routes/node-transfer.ts); clients may fall back to it.
+        ...(node?.machineName ? { machineName: node.machineName } : {}),
         connected: m?.connected ?? false,
         state: m?.state ?? null,
         stateAtMs: m?.stateAtMs ?? null,

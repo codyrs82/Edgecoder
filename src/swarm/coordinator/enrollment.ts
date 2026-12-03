@@ -35,7 +35,8 @@ async function linkPortalOwnership(agentId: string, ownerUserId: string): Promis
  * and the coordinator links ownership to the agent id the caller named, so without this check a
  * user's own valid token could take over another user's agent id: its key, its in-flight claims and
  * every later accrual. Refused:
- *  - an agent already linked to another portal user (ownership never moves between users here);
+ *  - an agent already linked to another portal user (ownership never moves between users here: a
+ *    move goes through the portal's POST /nodes/claim, which re-points agent_ownership itself);
  *  - a known agent bound through another node's token (the device fallback) without proof of the
  *    key this coordinator holds for it.
  */

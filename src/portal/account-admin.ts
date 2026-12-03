@@ -128,6 +128,8 @@ export const USER_DELETE_PLAN: readonly DeleteStep[] = [
 export const RETAINED_USER_COLUMNS: Readonly<Record<string, string>> = {
   "portal_users.email": "same row as portal_users.user_id",
   "portal_node_enrollments.owner_email": "same row as owner_user_id",
+  "portal_node_enrollments.machine_name_set_by": "'computer' or 'user', not a person (same row as owner_user_id)",
+  "portal_node_transfers.new_owner_user_id": "machine move audit history, kept by design (routes/node-transfer.ts; the previous owner is only a hash)",
   "portal_oauth_links.email_snapshot": "same row as user_id",
   "portal_oauth_pending_links.email": "same row as user_id",
   "portal_passkey_credentials.webauthn_user_id": "same row as user_id (a random WebAuthn handle)",

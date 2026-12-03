@@ -89,6 +89,7 @@ order book and ledger plumbing); those are omitted here.
 | POST | `/auth/passkey/login/options` | passkey login options |
 | POST | `/auth/passkey/login/verify` | passkey login verify |
 | POST | `/nodes/enroll` | enroll new node |
+| POST | `/nodes/claim` | move an agent to the signed-in account (session + the machine's registration token; `confirmMove` when the old account has unpaid earnings) |
 | GET | `/dashboard/summary` | account dashboard summary |
 | GET | `/portal/coordinator-ops` | legacy URL: redirects (302) to `/portal/settings/admin`, keeping the query string |
 | GET | `/wallet/payout-destination` | where payouts go (the user's own Lightning address) |
