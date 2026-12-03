@@ -102,7 +102,7 @@ export interface CodeMachineView {
   /** remote: the folder's GitHub origin (owner/repo); ahead/dirty: commits not on it and uncommitted changes (newer Macs). */
   projects: Array<{ projectId: string; name: string; parent: string; branch?: string; remote?: string; ahead?: number; dirty?: boolean }>;
   /** chatId: the desktop Code chat a session mirrors (its synced conversation); runner: the session's own status line. */
-  sessions: Array<{ sessionId: string; projectId: string; title: string; status: "idle" | "running" | "waiting"; updatedAtMs: number; pendingApprovals: number; startedFrom: "phone" | "mac"; mode?: string; chatId?: string; runner?: RunnerStatus }>;
+  sessions: Array<{ sessionId: string; projectId: string; title: string; status: "idle" | "running" | "waiting"; updatedAtMs: number; pendingApprovals: number; startedFrom: "phone" | "mac"; mode?: string; model?: string; chatId?: string; runner?: RunnerStatus }>;
   /** Where the sessions run: the hosted cloud machine, or one of the owner's computers. */
   hosting: "cloud" | "machine";
   updatedAtMs: number;
@@ -155,6 +155,7 @@ export function codeMachineView(agentId: string, m: CoordinatorCodeMachine | und
         pendingApprovals: pending,
         startedFrom: (x.origin === "remote" ? "phone" : "mac") as "phone" | "mac",
         ...(typeof x.mode === "string" && SESSION_MODES.has(x.mode) ? { mode: x.mode } : {}),
+        ...(typeof x.model === "string" && x.model ? { model: x.model.slice(0, 200) } : {}),
         ...(typeof x.chatId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(x.chatId) ? { chatId: x.chatId } : {}),
       };
     });
@@ -585,7 +586,8 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     if (isRead && m?.snapshot && typeof readSession === "string") rememberTarget(userId, codeMachineView(p.data.agentId, m), readSession);
     // The Mac away (or the cloud holding the session): the cloud takes the session's messages, reads and approvals.
     // Reads of an away Mac's session are answered here at once, failover on or off (code-failover.ts command).
-    const awayRead = !m?.connected && (parsed.data.action === "snapshot" || parsed.data.action === "messages");
+    // Settings while it's away are kept on the account's copy too (applied on the Mac when it's back).
+    const awayRead = !m?.connected && (parsed.data.action === "snapshot" || parsed.data.action === "messages" || parsed.data.action === "settings");
     if (deps.codeFailover && m?.snapshot && (deps.codeFailover.enabled || awayRead)) {
       const cloud = await deps.codeFailover
         .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) })
@@ -645,6 +647,42 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     if (r.status === 400) return reply.code(400).send({ error: "bad_request", message: r.body?.detail ?? r.body?.message });
     const status = [403, 409, 429, 503].includes(r.status) ? r.status : 502;
     return reply.code(status).send({ error: r.body?.error ?? "command_failed", ...(r.body?.message ? { message: String(r.body.message).slice(0, 300) } : {}) });
+  });
+
+  /**
+   * A session from the account's copy, at once (owner, 2026-12-02: sessions are account items; nothing
+   * waits on a Mac). Without `beforeId`: the snapshot clients render first, with its newest messages
+   * (`more`: earlier ones exist); the Mac, when online, adds its live state through a relayed snapshot.
+   * With `beforeId`: the page of messages before it ("Load earlier messages").
+   */
+  app.get("/portal/api/code/sessions/:sessionId/account", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const userId = await signedIn(req, reply);
+    if (!userId) return reply;
+    const p = z.object({ sessionId: z.string().uuid() }).safeParse(req.params);
+    const q = z.object({ agentId: agentIdSchema, beforeId: z.string().min(1).max(128).optional(), limit: z.coerce.number().int().min(1).max(200).optional() }).safeParse(req.query ?? {});
+    if (!p.success || !q.success) return reply.code(400).send({ error: "bad_request" });
+    if (!deps.codeFailover) return reply.code(404).send({ error: "unknown_session" });
+    const t0 = performance.now();
+    let target = knownTarget(userId, p.data.sessionId);
+    if (!target || target.machine.agentId !== q.data.agentId) {
+      target = null;
+      if (q.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
+        const cloud = await deps.codeFailover.cloudView(userId).catch(() => null);
+        const session = cloud?.machine.sessions.find((x) => x.sessionId === p.data.sessionId);
+        if (cloud && session) target = { machine: cloud.machine as unknown as CodeMachineView, session: session as CodeMachineView["sessions"][number] };
+      } else if ((await agentNodes(userId)).includes(q.data.agentId)) {
+        const m = (await coordinatorView(`acct-${userId}`, [q.data.agentId])).get(q.data.agentId);
+        if (m?.snapshot) {
+          const machine = codeMachineView(q.data.agentId, m);
+          rememberTarget(userId, machine, p.data.sessionId);
+          target = knownTarget(userId, p.data.sessionId);
+        }
+      }
+    }
+    if (!target) return reply.code(404).send({ error: "unknown_session" });
+    const r = await deps.codeFailover.accountRead(userId, target.machine, target.session, { beforeId: q.data.beforeId, limit: q.data.limit });
+    slowRead("account", [["total", performance.now() - t0]], t0);
+    return reply.code(r.status).send(r.body);
   });
 
   app.get("/portal/api/code/commands/:commandId", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {

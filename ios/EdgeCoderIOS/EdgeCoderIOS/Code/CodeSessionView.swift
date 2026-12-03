@@ -11,6 +11,8 @@ struct CodeSessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var snapshot: CodeSessionSnapshot?
     @State private var older: [CodeMessage] = []
+    /// The account's copy of the thread (read first, at once; the computer adds its live state).
+    @State private var account: [CodeMessage] = []
     @State private var moreOlder = true
     @State private var loadError: String?
     @State private var note: String?
@@ -60,13 +62,13 @@ struct CodeSessionView: View {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if let snapshot {
                         header(snapshot)
-                        if moreOlder && !snapshot.tail.isEmpty {
+                        let all = CodeTranscript.merged(older: older, account: account, live: snapshot.tail)
+                        if moreOlder && !all.isEmpty {
                             Button("Load earlier messages") { Task { await loadOlder() } }
                                 .font(.callout)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
-                        let all = older + snapshot.tail
                         ForEach(Array(all.enumerated()), id: \.element.id) { i, m in
                             messageView(m, seconds: m.role == "assistant" ? CodeWork.turnSeconds(all, i) : nil)
                         }
@@ -195,7 +197,7 @@ struct CodeSessionView: View {
     /// The newest turn that changed files (the "N files changed" chip above the composer).
     private var lastChangedTurn: CodeMessage? {
         guard let s = snapshot else { return nil }
-        return (older + s.tail).last { $0.turnId != nil && !$0.changedFiles.isEmpty && !$0.undone }
+        return CodeTranscript.merged(older: older, account: account, live: s.tail).last { $0.turnId != nil && !$0.changedFiles.isEmpty && !$0.undone }
     }
 
     private func header(_ s: CodeSessionSnapshot) -> some View {
@@ -566,8 +568,38 @@ struct CodeSessionView: View {
         refreshing = true
         defer { refreshing = false }
         do {
-            let s = try await store.api.snapshot(agentId: agentId, sessionId: sessionId)
-            if s != snapshot { snapshot = s }
+            // The account's copy first: on screen at once, whatever its computer is doing (owner,
+            // 2026-12-02: nothing waits on a Mac). Earlier messages page from it too.
+            let online = machine?.online ?? true
+            var fromAccount = false
+            if snapshot == nil || !online || kick > 0 {
+                do {
+                    if let a = try await store.api.accountSnapshot(agentId: agentId, sessionId: sessionId) {
+                        fromAccount = true
+                        if a.snapshot.tail != account { account = a.snapshot.tail }
+                        if older.isEmpty { moreOlder = a.more }
+                        if snapshot == nil || !online { snapshot = a.snapshot }
+                        loadError = nil
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // The computer may still answer below.
+                }
+            }
+            // Its computer adds the live state (a running turn, approvals) in the background: a few
+            // seconds at most when the account's copy is already showing, then it's left for the next poll.
+            if online || !fromAccount {
+                if fromAccount {
+                    // Shown already: a computer that's slow or gone is no error here.
+                    if let live = try? await store.api.liveSnapshot(agentId: agentId, sessionId: sessionId, within: 5), live != snapshot { snapshot = live }
+                } else if snapshot != nil {
+                    if let live = try await store.api.liveSnapshot(agentId: agentId, sessionId: sessionId, within: 5), live != snapshot { snapshot = live }
+                } else {
+                    let s = try await store.api.snapshot(agentId: agentId, sessionId: sessionId)
+                    if s != snapshot { snapshot = s }
+                }
+            }
             loadError = nil
         } catch is CancellationError {
         } catch {
@@ -589,9 +621,9 @@ struct CodeSessionView: View {
     }
 
     private func loadOlder() async {
-        let first = (older + (snapshot?.tail ?? [])).first?.id
+        let first = CodeTranscript.merged(older: older, account: account, live: snapshot?.tail ?? []).first?.id
         do {
-            let page = try await store.api.messages(agentId: agentId, sessionId: sessionId, beforeId: first)
+            let page = try await store.api.earlierMessages(agentId: agentId, sessionId: sessionId, beforeId: first)
             older = page.items.filter { m in !older.contains { $0.id == m.id } } + older
             moreOlder = page.more
         } catch {

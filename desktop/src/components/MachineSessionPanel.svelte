@@ -1,13 +1,15 @@
 <script lang="ts">
   // A Code session on another of the account's machines (account-code.ts): its transcript, what it
-  // is doing, approvals, Stop and a composer, followed through the portal relay the web's Code page
-  // and the iPhone use (POST /portal/api/code/:agentId/commands). Nothing runs here; the session
-  // runs on its own Mac (or in the cloud while that Mac is away).
+  // is doing, approvals, Stop and a composer. The transcript comes from the account's copy first
+  // (GET /portal/api/code/sessions/:id/account, at once, whatever the Mac is doing); the Mac adds
+  // its live state through the portal relay the web's Code page and the iPhone use (POST
+  // /portal/api/code/:agentId/commands). Nothing runs here; the session runs on its own Mac (or in
+  // the cloud while that Mac is away).
   import { onDestroy } from "svelte";
   import { Laptop, Square } from "@lucide/svelte";
   import MarkdownRenderer from "./MarkdownRenderer.svelte";
-  import { codeStepUpWithCode, machineCommandResult } from "../lib/api";
-  import { parseCloudSnapshot, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
+  import { codeStepUpWithCode, machineCommandResult, machineSessionAccount } from "../lib/api";
+  import { mergeTails, parseCloudSnapshot, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { machineLine, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
   import JumpToLatest from "./JumpToLatest.svelte";
   import { createFollower, type FollowState } from "../lib/follow-bottom";
@@ -19,6 +21,8 @@
   let { machine, session }: Props = $props();
 
   let snap = $state<CloudSnapshot | null>(null);
+  /** The account's copy of the thread (read first; the Mac's live snapshot adds the newest). */
+  let accountTail = $state<CloudTailItem[]>([]);
   let loadError = $state<string | null>(null);
   let draft = $state("");
   let sending = $state(false);
@@ -34,7 +38,7 @@
 
   const canSend = $derived(machine.controls === "on" || !machine.online);
   const working = $derived(!!snap?.running || (snap?.session.queued ?? 0) > 0);
-  const tail = $derived(snap?.tail ?? []);
+  const tail = $derived(mergeTails(accountTail, snap?.tail ?? []));
   const messages = $derived([...tail, ...local.filter((m) => !tail.some((t) => t.role === "user" && t.content === m.content))]);
   const statusLine = $derived(
     snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
@@ -83,13 +87,29 @@
   }
 
   async function load(agentId: string, id: string) {
+    // The account's copy first: shown at once, whether or not its Mac is online.
+    let fromAccount = false;
     try {
-      const s = parseCloudSnapshot(await machineCommandResult(agentId, "snapshot", { sessionId: id }));
+      const a = parseCloudSnapshot(await machineSessionAccount(agentId, id));
+      if (!alive || id !== session.sessionId) return;
+      if (a) {
+        fromAccount = true;
+        accountTail = a.tail;
+        if (!snap || !machine.online) snap = a;
+        loadError = null;
+      }
+    } catch {
+      // The Mac may still answer below.
+    }
+    if (fromAccount && !machine.online) return;
+    try {
+      // With the account's copy on screen, the Mac's live state gets a few seconds, then waits for the next poll.
+      const s = parseCloudSnapshot(await machineCommandResult(agentId, "snapshot", { sessionId: id }, fromAccount ? 6_000 : 20_000));
       if (!alive || id !== session.sessionId) return;
       if (s) snap = s;
       loadError = null;
     } catch (err) {
-      if (alive && id === session.sessionId) loadError = errorText(err);
+      if (alive && id === session.sessionId && !fromAccount) loadError = errorText(err);
     }
   }
   function schedule(agentId: string, id: string) {
@@ -112,6 +132,7 @@
     const a = agentId;
     const id = sessionId;
     snap = null;
+    accountTail = [];
     local = [];
     follower.reset();
     void load(a, id).then(() => schedule(a, id));

@@ -74,9 +74,13 @@ describe("the Code page", () => {
     const html = (await page("/portal/code")).body;
     expect(html).not.toMatch(/data-approve-always|always:\s*true/);
     expect(html).toContain("Always-allow rules are set on the Mac.");
-    // An older Mac's Auto / Full access is shown, not offered.
-    expect(html).toContain("Auto (set on the Mac)");
-    expect(html).toContain("Full access (set on the Mac)");
+    // An older Mac's Auto / Full access is shown, not offered (and not as the Mac's: the session's own setting).
+    expect(html).toContain('<option value="auto" selected disabled>Auto</option>');
+    expect(html).toContain('<option value="full" selected disabled>Full access</option>');
+    expect(html).not.toContain("(set on the Mac)");
+    // The session reads from the account's copy first; earlier messages page from it too.
+    expect(html).toContain("/portal/api/code/sessions/");
+    expect(html).not.toContain('codeCommand(cs.agentId, "messages"');
     // A newer Mac: Full access is sent only from the confirm dialog, with confirmFull.
     expect(html).toContain('id="csFullDialog"');
     expect(html).toContain("Turn on Full access?");

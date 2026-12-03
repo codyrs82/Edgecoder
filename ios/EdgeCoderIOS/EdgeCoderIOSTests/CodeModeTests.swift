@@ -271,8 +271,9 @@ final class CodeModeTests: XCTestCase {
         XCTAssertEqual(CodeMode.choices(remoteModes: false), [.ask, .autoEdits, .plan], "an older Mac: no Auto or Full access")
         XCTAssertEqual(CodeMode.choices(remoteModes: true), CodeMode.allCases)
         XCTAssertEqual(CodeMode.label(for: "ask"), "Manual")
-        XCTAssertEqual(CodeMode.label(for: "auto"), "Auto (set on the Mac)")
-        XCTAssertEqual(CodeMode.label(for: "full"), "Full access (set on the Mac)")
+        // The session's own setting, not the Mac's (owner, 2026-12-02): no "(set on the Mac)".
+        XCTAssertEqual(CodeMode.label(for: "auto"), "Auto")
+        XCTAssertEqual(CodeMode.label(for: "full"), "Full access")
         XCTAssertEqual(CodeMode.label(for: "auto", remoteModes: true), "Auto")
         XCTAssertEqual(CodeMode.label(for: "full", remoteModes: true), "Full access")
         XCTAssertEqual(CodeMode.label(for: "weird"), "Weird")
@@ -294,7 +295,7 @@ final class CodeModeTests: XCTestCase {
         XCTAssertFalse(s.session.remoteModes)
         XCTAssertTrue(s.session.allowances.isEmpty, "a malformed list is ignored")
         XCTAssertNil(s.session.allowancesLine)
-        XCTAssertEqual(s.session.modeLabel, "Auto (set on the Mac)")
+        XCTAssertEqual(s.session.modeLabel, "Auto")
         XCTAssertNil(s.pending[0].allowSession, "a blank label offers no session button")
         XCTAssertNil(s.pending[0].allowSessionCaption)
     }
@@ -563,5 +564,82 @@ final class RanNoteTests: XCTestCase {
         XCTAssertEqual(RanNote.forCodeReply(agentId: "agent-mac", machineIsCloud: false, message: cloudId), "Ran in the cloud")
         XCTAssertEqual(RanNote.forCodeReply(agentId: CodeCloud.agentId, machineIsCloud: false, message: mac), "Ran in the cloud")
         XCTAssertEqual(RanNote.forCodeReply(agentId: "hosted", machineIsCloud: true, message: mac), "Ran in the cloud")
+    }
+}
+
+/// Sessions load from the account's copy (owner, 2026-12-02: "These should be in the cloud and not
+/// on the machine alone"): at once, whether the Mac answers or not; earlier pages come from it too.
+@MainActor
+final class CodeAccountCopyTests: XCTestCase {
+    static let sid = "11111111-1111-4111-8111-111111111111"
+    static let accountJSON = #"{"seq":1,"session":{"id":"11111111-1111-4111-8111-111111111111","title":"Set up X conversion tracking","projectId":"p","projectName":"site","model":"network/qwen3-coder:30b","mode":"auto","running":false,"pending":0,"queued":0,"cSats":0,"updatedAt":1,"accountCopy":true},"tail":[{"id":"m1","role":"user","content":"Add the pixel","at":10},{"id":"m2","role":"assistant","content":"Added it.","at":11,"turnId":"t1"}],"pending":[],"queue":[],"more":true,"synced":true}"#
+
+    func testAccountReadDecodesTheSessionItsSettingsAndPaging() throws {
+        let read = try JSONDecoder().decode(CodeAccountRead.self, from: Data(Self.accountJSON.utf8))
+        XCTAssertTrue(read.more)
+        XCTAssertTrue(read.synced)
+        XCTAssertEqual(read.snapshot.session.title, "Set up X conversion tracking")
+        XCTAssertEqual(read.snapshot.session.modeLabel, "Auto", "the session's mode, not \"set on the Mac\"")
+        XCTAssertEqual(read.snapshot.tail.map(\.id), ["m1", "m2"])
+    }
+
+    func testAMacThatNeverAnswersDoesNotHoldUpTheSession() async throws {
+        let backend = AccountBackend(macAnswers: false)
+        let api = CodeAPI(backend: backend)
+        let start = Date()
+        let read = try await api.accountSnapshot(agentId: "app-mac", sessionId: Self.sid)
+        XCTAssertEqual(read?.snapshot.tail.count, 2)
+        // The live snapshot is given up after its bound; the account's copy stays.
+        let live = try await api.liveSnapshot(agentId: "app-mac", sessionId: Self.sid, within: 0.3)
+        XCTAssertNil(live)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
+
+    func testEarlierMessagesComeFromTheAccountNotTheMac() async throws {
+        let backend = AccountBackend(macAnswers: true)
+        let page = try await CodeAPI(backend: backend).earlierMessages(agentId: "app-mac", sessionId: Self.sid, beforeId: "m1")
+        XCTAssertEqual(page.items.map(\.id), ["m0"])
+        XCTAssertFalse(page.more)
+        XCTAssertEqual(backend.accountReads, ["m1"])
+        XCTAssertTrue(backend.macActions.isEmpty, "the Mac isn't asked for earlier messages")
+    }
+
+    func testABackendWithoutAnAccountCopyFallsBackToTheMac() async throws {
+        let backend = RecordingCodeBackend()
+        let api = CodeAPI(backend: backend)
+        let read = try await api.accountSnapshot(agentId: "a", sessionId: Self.sid)
+        XCTAssertNil(read)
+        _ = try? await api.earlierMessages(agentId: "a", sessionId: Self.sid, beforeId: "m1")
+        XCTAssertEqual(backend.calls.map(\.action), ["messages"])
+    }
+
+    func testTheThreadMergesTheAccountCopyAndTheMacsNewestOnceEach() {
+        func msg(_ id: String, _ at: Double, _ text: String = "x") -> CodeMessage {
+            try! JSONDecoder().decode(CodeMessage.self, from: Data(#"{"id":"\#(id)","role":"user","content":"\#(text)","at":\#(at)}"#.utf8))
+        }
+        let merged = CodeTranscript.merged(older: [msg("a", 1)], account: [msg("b", 2), msg("c", 3, "old")], live: [msg("c", 3, "new"), msg("d", 4)])
+        XCTAssertEqual(merged.map(\.id), ["a", "b", "c", "d"])
+        XCTAssertEqual(merged[2].content, "new", "the Mac's newest copy of a message wins")
+    }
+}
+
+/// The portal's account copy, and a Mac that answers (or never does).
+private final class AccountBackend: CodeBackend {
+    let macAnswers: Bool
+    private(set) var accountReads: [String] = []
+    private(set) var macActions: [String] = []
+    init(macAnswers: Bool) { self.macAnswers = macAnswers }
+    func machines() async throws -> [CodeMachine] { [] }
+    func run(agentId: String, action: String, args: [String: CodeJSON]) async throws -> CodeJSON {
+        macActions.append(action)
+        if !macAnswers { try await Task.sleep(nanoseconds: 30_000_000_000) }
+        return .object([:])
+    }
+    func account(agentId: String, sessionId: String, beforeId: String?) async throws -> Data? {
+        if let beforeId {
+            accountReads.append(beforeId)
+            return Data(#"{"items":[{"id":"m0","role":"user","content":"First","at":5}],"more":false}"#.utf8)
+        }
+        return Data(CodeAccountCopyTests.accountJSON.utf8)
     }
 }

@@ -363,6 +363,35 @@ export function codeRemoteSnapshot(hub: SessionHub, account: string, salt: strin
   return { v: 1, generatedAtMs: now, projects, sessions };
 }
 
+// ---- The account's copy (session-account-sync.ts) ----
+
+/** Messages a session's account copy holds at most (the portal's SYNC_CONVERSATION_MAX_MESSAGES). */
+export const ACCOUNT_COPY_MAX_MESSAGES = 5_000;
+/** Longest message the account copy takes (the portal's SYNC_MESSAGE_MAX_CHARS). */
+export const ACCOUNT_COPY_MESSAGE_CHARS = 200_000;
+
+export interface AccountTranscript {
+  session: { id: string; title: string; model: string; mode: SessionData["mode"]; projectName: string; branch: string | null; origin: ClientKind; createdAt: number; updatedAt: number };
+  /** Oldest first, the newest ACCOUNT_COPY_MAX_MESSAGES; paths kept on the Mac as in every remote answer. */
+  messages: RemoteMessage[];
+}
+
+/**
+ * A session's whole transcript for its account copy (owner, 2026-12-02: Code sessions are account
+ * items, in the cloud and not on the machine alone). The sessions the account sees from its phone
+ * without a desktop chat (a desktop chat's account copy is the chat itself, synced by the app).
+ */
+export function accountTranscript(hub: SessionHub, account: string, sessionId: string): AccountTranscript | null {
+  const s = visible(hub, account).find((x) => x.id === sessionId);
+  if (!s || s.chatId) return null;
+  const root = s.projectRoot;
+  const pendingIds = new Set(hub.snapshot(s.id).pending.map((p) => p.id));
+  return {
+    session: { id: s.id, title: scrubPaths(cap(s.title, 120), root), model: modelIdOf(s), mode: s.mode, projectName: projectName(root), branch: s.branch, origin: s.origin, createdAt: s.createdAt, updatedAt: s.updatedAt },
+    messages: s.transcript.slice(-ACCOUNT_COPY_MAX_MESSAGES).map((e) => messageOf(e, root, pendingIds, ACCOUNT_COPY_MESSAGE_CHARS)),
+  };
+}
+
 /** Keeps a read's data within MAX_RESULT_BYTES (drops the oldest items first). */
 function fitList<T>(items: T[], extra: Record<string, unknown> = {}): Record<string, unknown> {
   let list = items;
@@ -582,6 +611,15 @@ export function registerCodeRemoteRoutes(app: FastifyInstance, hub: SessionHub, 
     const signedIn = await deps.account().catch(() => null);
     if (!signedIn || signedIn !== q.data.account) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
     return codeRemoteSnapshot(hub, signedIn, deps.machineSalt(), deps.branch, Date.now(), deps.gitInfo);
+  });
+  // One session's whole transcript for the account's copy (the app relay's session sync; never relayed from the portal).
+  app.get("/v1/ide/code/remote/transcript", async (req, reply) => {
+    const q = z.object({ account, sessionId }).safeParse(req.query ?? {});
+    if (!q.success) return reply.status(400).send({ status: "refused", error: "malformed" });
+    const signedIn = await deps.account().catch(() => null);
+    if (!signedIn || signedIn !== q.data.account) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
+    const t = accountTranscript(hub, signedIn, q.data.sessionId);
+    return t ? reply.send(t) : reply.status(404).send({ status: "refused", error: "no_such_session" });
   });
   // A message may carry images (CODE_COMMAND_BODY_LIMIT; each image is checked again by codeImagesSchema).
   app.post("/v1/ide/code/remote/command", { bodyLimit: CODE_COMMAND_BODY_LIMIT }, async (req, reply) => {

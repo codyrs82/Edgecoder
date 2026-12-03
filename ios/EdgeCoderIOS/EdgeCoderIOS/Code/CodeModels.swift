@@ -358,11 +358,10 @@ enum CodeMode: String, CaseIterable, Identifiable {
     static let fullAccessConfirmTitle = "Turn on Full access?"
     static let fullAccessConfirmMessage = "Full access runs every command without asking, except hard refusals (sudo, wiping a disk or the project, piping a download into a shell, writing secrets). It applies to this session only and is noted in the session with who turned it on."
 
-    /// The label for any mode the Mac reports. On a Mac without `remoteModes`, Auto and Full access
-    /// can't be picked here, so they read "(set on the Mac)".
+    /// The label for any mode a session reports: the session's own setting, wherever it is kept (on
+    /// a Mac without `remoteModes`, Auto and Full access are shown but can't be picked here).
     static func label(for raw: String, remoteModes: Bool = false) -> String {
         guard let m = CodeMode(rawValue: raw) else { return raw.capitalized }
-        if m.needsRemoteModes && !remoteModes { return "\(m.label) (set on the Mac)" }
         return m.label
     }
 }
@@ -777,6 +776,38 @@ struct CodeChanges: Decodable, Equatable {
         items = c.lenientList(.items)
         total = c.lenient(.total, items.count)
         truncated = c.lenient(.truncated, false)
+    }
+}
+
+/// A session read from the account's copy (GET /portal/api/code/sessions/:id/account): the snapshot
+/// shape, with whether earlier messages exist and whether its computer has sent its copy yet.
+struct CodeAccountRead: Decodable {
+    let snapshot: CodeSessionSnapshot
+    let more: Bool
+    let synced: Bool
+
+    enum CodingKeys: String, CodingKey { case more, synced }
+    init(from decoder: Decoder) throws {
+        snapshot = try CodeSessionSnapshot(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        more = c.lenient(.more, false)
+        synced = c.lenient(.synced, false)
+    }
+}
+
+/// A session's thread: pages loaded back, the account's copy and the computer's newest, one of each
+/// message by id (the newest copy of it), oldest first.
+enum CodeTranscript {
+    static func merged(older: [CodeMessage], account: [CodeMessage], live: [CodeMessage]) -> [CodeMessage] {
+        var byId: [String: CodeMessage] = [:]
+        var order: [String] = []
+        for m in older + account + live {
+            if byId[m.id] == nil { order.append(m.id) }
+            byId[m.id] = m
+        }
+        let list = order.compactMap { byId[$0] }
+        // Stable by time: messages with the same time keep their order.
+        return list.enumerated().sorted { a, b in a.element.at == b.element.at ? a.offset < b.offset : a.element.at < b.element.at }.map(\.element)
     }
 }
 

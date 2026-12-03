@@ -2491,6 +2491,12 @@ export const chooseCloudSessionRepo = (sessionId: string, repo: string) =>
 export const cloudSessionCommand = (action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
   portalCode<{ commandId: string }>("POST", "/portal/api/code/cloud-workspaces/commands", { action, ...args });
 /** A command for a session on another of the account's machines, through the portal relay the web and the iPhone use. */
+/**
+ * A session from the account's copy, at once (portal GET /portal/api/code/sessions/:id/account): the
+ * snapshot shape with its newest messages, whatever its Mac is doing (owner, 2026-12-02).
+ */
+export const machineSessionAccount = (agentId: string, sessionId: string) =>
+  portalCode<unknown>("GET", `/portal/api/code/sessions/${encodeURIComponent(sessionId)}/account?agentId=${encodeURIComponent(agentId)}`);
 export const machineSessionCommand = (agentId: string, action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
   portalCode<{ commandId: string }>("POST", `/portal/api/code/${encodeURIComponent(agentId)}/commands`, { action, ...args });
 /**

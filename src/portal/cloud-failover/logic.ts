@@ -201,6 +201,16 @@ export interface FailoverAccountState {
   codeQueue?: Record<string, CodeQueued>;
   /** Code sessions started in the cloud (no Mac), by their conversation id (= session id). */
   cloudSessions?: Record<string, CloudSession>;
+  /** Settings changed while a Code session's Mac was away, by conversation id: applied on the Mac when it's back. */
+  codeSettings?: Record<string, CodeSettingsQueued>;
+}
+
+/** A Code session's settings changed from the web or the iPhone while its Mac was away. */
+export interface CodeSettingsQueued {
+  agentId: string;
+  sessionId: string;
+  atMs: number;
+  settings: { title?: string; model?: string; mode?: string; confirmFull?: true };
 }
 
 /** A Code session that belongs to no machine: a GitHub repository and branch, run in a cloud workspace. */
@@ -284,6 +294,20 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
       if (c && typeof c === "object" && typeof c.repo === "string" && typeof c.title === "string" && Number.isFinite(c.createdAtMs)) cloudSessions[k] = c;
     }
   }
+  const codeSettings: Record<string, CodeSettingsQueued> = {};
+  if (s.codeSettings && typeof s.codeSettings === "object") {
+    for (const [k, q] of Object.entries(s.codeSettings)) {
+      if (!q || typeof q !== "object" || typeof q.agentId !== "string" || typeof q.sessionId !== "string" || !Number.isFinite(q.atMs) || !q.settings || typeof q.settings !== "object") continue;
+      const st = q.settings;
+      const settings = {
+        ...(typeof st.title === "string" ? { title: st.title.slice(0, 120) } : {}),
+        ...(typeof st.model === "string" ? { model: st.model.slice(0, 200) } : {}),
+        ...(typeof st.mode === "string" ? { mode: st.mode } : {}),
+        ...(st.confirmFull === true ? { confirmFull: true as const } : {}),
+      };
+      codeSettings[k] = { agentId: q.agentId, sessionId: q.sessionId, atMs: q.atMs, settings };
+    }
+  }
   return {
     v: 1,
     enabled: s.enabled !== false,
@@ -292,6 +316,7 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
     ...(Object.keys(code).length ? { code } : {}),
     ...(Object.keys(codeQueue).length ? { codeQueue } : {}),
     ...(Object.keys(cloudSessions).length ? { cloudSessions } : {}),
+    ...(Object.keys(codeSettings).length ? { codeSettings } : {}),
   };
 }
 

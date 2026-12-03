@@ -22,7 +22,7 @@ import { PgWorkspaceStore } from "./store.js";
 
 export interface CloudWorkspacesStore {
   pool: Pool;
-  conversationSync: Pick<ConversationSyncStore, "pull" | "sync" | "latest">;
+  conversationSync: Pick<ConversationSyncStore, "pull" | "sync" | "latest" | "head">;
   getConversationOwner(conversationId: string): Promise<string | null>;
   isE2EConversation(conversationId: string): Promise<boolean>;
   chatE2E: { isEnabled(userId: string): Promise<boolean> };
@@ -35,7 +35,7 @@ export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "g
     owner: (id) => store.getConversationOwner(id),
     accountE2E: (userId) => store.chatE2E.isEnabled(userId),
     create: async (userId, id, title) => {
-      const r = await store.conversationSync.sync({ conversationId: id, userId, title: title.slice(0, 200) || "New session", source: "editor", messages: [] });
+      const r = await store.conversationSync.sync({ conversationId: id, userId, title: title.slice(0, 200) || "New session", source: "editor", codeSession: true, messages: [] });
       if (!r.ok) throw new Error(`conversation ${r.error}`);
     },
     // End-to-end encrypted chats (the chat, or the account's setting) stay out of the cloud: the portal can't read them and mustn't write plaintext.
@@ -48,6 +48,21 @@ export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "g
     latest: async (userId, id, max) => {
       const page = await store.conversationSync.latest(userId, id, Math.max(1, max));
       return (page?.messages ?? []).filter((m) => !m.e2e).map((m) => ({ messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.extra }));
+    },
+    page: async (userId, id, max, beforeId) => {
+      const page = await store.conversationSync.latest(userId, id, Math.max(1, max), { messageId: beforeId });
+      return {
+        messages: (page?.messages ?? []).filter((m) => !m.e2e).map((m) => ({ messageId: m.messageId, role: m.role, content: m.content, createdAtMs: m.createdAtMs, extra: m.extra })),
+        more: !!page?.earlier,
+      };
+    },
+    head: async (userId, id) => {
+      const h = await store.conversationSync.head(userId, id);
+      return h && !h.e2e ? { title: h.title, meta: h.meta } : null;
+    },
+    setHead: async (userId, id, head) => {
+      const r = await store.conversationSync.sync({ conversationId: id, userId, source: "editor", codeSession: true, ...(head.title ? { title: head.title.slice(0, 200) } : {}), ...(head.meta ? { meta: head.meta } : {}), messages: [] });
+      if (!r.ok) throw new Error(`conversation ${r.error}`);
     },
     append: async (userId, id, messages) => {
       const nowMs = Date.now();

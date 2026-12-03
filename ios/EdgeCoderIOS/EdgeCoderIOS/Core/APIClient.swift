@@ -129,8 +129,10 @@ extension APIClient {
     /// data the screen shows (a withdrawal asking for an emailed code, a refusal with its reason).
     /// A 403 step_up_required shows the step-up sheet and, after a step-up, sends the request once
     /// more (StepUp.perform); `stepUp: false` for the step-up's own calls.
-    func requestRaw(baseURL: URL, path: String, method: String = "GET", body: Encodable? = nil, stepUp: Bool = true) async throws -> (status: Int, data: Data) {
-        var request = URLRequest(url: baseURL.appending(path: path))
+    func requestRaw(baseURL: URL, path: String, method: String = "GET", body: Encodable? = nil, stepUp: Bool = true, query: [URLQueryItem] = []) async throws -> (status: Int, data: Data) {
+        var url = baseURL.appending(path: path)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 15
         request.httpShouldHandleCookies = true

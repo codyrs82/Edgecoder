@@ -47,7 +47,7 @@ export function registerConversationRoutes(app: FastifyInstance, { store, getCur
     const user = await getCurrentUser(req as any);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const { archived } = (req.query ?? {}) as { archived?: string };
-    const conversations = await store.listConversations(user.userId, 50, { archived: archived === "1" || archived === "true" });
+    const conversations = await store.listConversations(user.userId, 50, { archived: archived === "1" || archived === "true", chatsOnly: true });
     return reply.send({ conversations });
   });
 
@@ -135,6 +135,8 @@ export function registerConversationRoutes(app: FastifyInstance, { store, getCur
     const r = await store.conversationSync.sync({
       conversationId: id, userId: user.userId, title: b.title, source: b.source, createdAtMs: b.createdAtMs, meta: b.meta,
       e2eTitle: b.e2eTitle, e2eMeta: b.e2eMeta, messages: b.messages,
+      // A Code session's account copy (its Mac's session-account-sync.ts names it in the meta).
+      ...(b.meta && typeof b.meta.codeSession === "object" && b.meta.codeSession !== null ? { codeSession: true } : {}),
     });
     if (!r.ok) return reply.code(r.error === "not_found" ? 404 : 413).send({ error: r.error, ...(r.error === "conversation_full" ? { maxMessages: SYNC_CONVERSATION_MAX_MESSAGES } : {}) });
     return reply.send(r);

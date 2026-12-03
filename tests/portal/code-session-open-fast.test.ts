@@ -187,4 +187,15 @@ describe("opening a Code session never waits on its Mac", () => {
     const r = await app.inject({ url: `/portal/api/code/commands/${CMD}`, headers: as });
     expect(r.json()).toMatchObject({ status: "pending" });
   });
+
+  it("the account's copy of an online Mac's session: at once, with paging, never waiting on the Mac", async () => {
+    const started = performance.now();
+    const r = await app.inject({ url: `/portal/api/code/sessions/${SLOW}/account?agentId=mac-slow`, headers: as });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ synced: true, more: true, session: { id: SLOW, accountCopy: true } });
+    expect(r.json().tail).toHaveLength(50);
+    expect((await app.inject({ url: `/portal/api/code/sessions/${SLOW}/account?agentId=mac-slow`, headers: { "x-test-user": "u2" } })).statusCode).toBe(404);
+    expect((await app.inject({ url: `/portal/api/code/sessions/${SLOW}/account?agentId=not-mine`, headers: as })).statusCode).toBe(404);
+  });
 });
