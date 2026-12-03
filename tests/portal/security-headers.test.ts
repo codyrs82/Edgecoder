@@ -217,6 +217,17 @@ describe("Cloudflare edge: client IP and origin lock", () => {
     expect((await app.inject({ method: "GET", url: "/health?x=1" })).statusCode).toBe(200);
   });
 
+  it("the deprecated coordinator token does not pass the origin lock (only the platform service token does)", async () => {
+    const app = Fastify({ trustProxy: 1 });
+    await registerPortalSecurity(app, { publicOrigin: "https://edgecoder.io", trustedOrigins: [], edge: "cloudflare", originLockToken: "lock-123", serviceToken: "svc-token", coordinatorToken: "coord-token" });
+    app.get("/internal/stats/counts", async () => ({ ok: true }));
+    await app.ready();
+    expect((await app.inject({ method: "GET", url: "/internal/stats/counts", headers: { "x-portal-service-token": "coord-token" } })).statusCode).toBe(403);
+    // Through the edge it still reaches the route (whose own auth then decides).
+    expect((await app.inject({ method: "GET", url: "/internal/stats/counts", headers: { "x-portal-service-token": "coord-token", [ORIGIN_LOCK_HEADER]: "lock-123" } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/internal/stats/counts", headers: { "x-portal-service-token": "svc-token" } })).statusCode).toBe(200);
+  });
+
   it("#14: /metrics is exempt from the origin lock and keeps its own guard", async () => {
     const build = async (env: NodeJS.ProcessEnv) => {
       const app = Fastify({ trustProxy: 1 });

@@ -259,6 +259,20 @@ describe("PORTAL_COORDINATOR_TOKEN migration flag", () => {
     expect((await app.inject(signed("coord-a", keypair(), "POST", "/internal/nodes/lookup", { nodeIds: [] }, enrolHeaders("coord-a")))).statusCode).toBe(200);
   });
 
+  test("the deprecated token reaches only the routes a coordinator credential is scoped to", async () => {
+    const { app } = buildPortal();
+    const token = { "x-portal-service-token": COORD };
+    expect((await app.inject({ method: "GET", url: "/internal/security-research/entitlements", headers: token })).statusCode).toBe(403);
+    // Also when it stands in for a signature that failed.
+    const bad = signed("coord-a", keypair(), "GET", "/internal/security-research/entitlements", undefined, token);
+    (bad.headers as Record<string, string>)["x-coord-signature"] = "AAAA";
+    expect((await app.inject(bad)).statusCode).toBe(403);
+    // A route the credential scopes still answers (scoped).
+    expect((await app.inject({ method: "GET", url: "/internal/stats/counts", headers: token })).statusCode).toBe(200);
+    // The platform service token reaches every route.
+    expect((await app.inject({ method: "GET", url: "/internal/security-research/entitlements", headers: { "x-portal-service-token": SERVICE } })).statusCode).toBe(200);
+  });
+
   test("the platform service token keeps the full answer", async () => {
     const { app } = buildPortal();
     const res = await app.inject({ method: "POST", url: "/internal/nodes/lookup", headers: { "x-portal-service-token": SERVICE }, payload: { nodeIds: ["agent-1"] } });

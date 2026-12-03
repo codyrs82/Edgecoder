@@ -18,8 +18,11 @@ import { scopeForRoute, verifyCoordinatorCredential, type CoordinatorCaller, typ
  *   Verified in full once the body is in (verifyInternalCaller, preValidation).
  * - The shared coordinator token (PORTAL_COORDINATOR_TOKEN), deprecated: accepted while
  *   PORTAL_COORDINATOR_TOKEN_ACCEPTED is on (the default during the migration), with a warning in the
- *   log. Scoped like before: /internal/nodes/lookup answers only about nodes its own coordinator
- *   validated (x-coordinator-node-id + registration token), without owner email, IP or country.
+ *   log, on the same routes a coordinator credential is scoped to (INTERNAL_ROUTE_SCOPES) and no
+ *   others. /internal/nodes/lookup answers only about nodes its own coordinator validated
+ *   (x-coordinator-node-id + registration token), without owner email, IP or country. It never
+ *   passes the origin lock (security.ts).
+ * - Every route outside INTERNAL_ROUTE_SCOPES is the platform's own: the service token only.
  * - Mutation routes (node approval, coordinator credentials) also need the control-plane admin
  *   credential (CONTROL_PLANE_ADMIN_TOKEN, sent as x-admin-token or Authorization: Bearer). A service
  *   or coordinator credential alone is refused.
@@ -122,6 +125,7 @@ export function createInternalAuth(cfg: InternalAuthConfig) {
       });
       if (!decision.ok) {
         if (hasLegacyCoordinatorToken(req)) {
+          if (!legacyScopeOk(req, reply)) return false;
           warnLegacy(req, decision.error);
           return true;
         }
@@ -137,8 +141,18 @@ export function createInternalAuth(cfg: InternalAuthConfig) {
       signed.set(req, caller);
       return true;
     }
-    if (hasLegacyCoordinatorToken(req)) warnLegacy(req, "token_only");
+    if (hasLegacyCoordinatorToken(req)) {
+      if (!legacyScopeOk(req, reply)) return false;
+      warnLegacy(req, "token_only");
+    }
     return true;
+  }
+
+  /** The deprecated token: only the routes a coordinator credential could be scoped to. */
+  function legacyScopeOk(req: HookReq, reply: Reply): boolean {
+    if (scopeForRoute(String(req.method ?? "GET"), String(req.routeOptions?.url ?? ""))) return true;
+    reply.code(403).send({ error: "coordinator_scope_denied" });
+    return false;
   }
 
   /** Mutation access: the control-plane admin credential, whatever service token is presented. */
