@@ -498,6 +498,9 @@ struct BotDetailView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Theme.bgBase)
+        .scrollDismissesKeyboard(.interactively)
+        // A tap on the conversation puts the keyboard away (its buttons still work).
+        .simultaneousGesture(TapGesture().onEnded { draftFocused = false })
         .transcriptScrollTracking($scrollState, follow: $follow)
         .onChange(of: bot?.tail?.last?.id) { old, _ in
             guard let last = bot?.tail?.last else { return }
@@ -580,9 +583,11 @@ struct BotDetailView: View {
                         focused: $draftFocused,
                         canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending,
                         onSend: {
-                            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            // The box empties at once (the reply is followed for a while after);
+                            // the text comes back only if the message didn't go through.
+                            guard let text = ComposerSend.take(&draft) else { return }
                             Task {
-                                if await command("message", args: ["content": text]) { draft = "" }
+                                if !(await command("message", args: ["content": text])) { ComposerSend.restore(&draft, sent: text) }
                             }
                         }
                     )
@@ -669,10 +674,12 @@ struct BotDetailView: View {
         }
         do {
             let r: BotDetailResponse = try await APIClient.shared.request(baseURL: portal, path: basePath)
-            bot = r.bot
-            machine = r.machine
-            runner = r.runner
-            loadError = ""
+            // Only what changed: a reload every 2 s while following a reply would otherwise redraw
+            // the whole conversation each time.
+            if bot != r.bot { bot = r.bot }
+            if machine != r.machine { machine = r.machine }
+            if runner != r.runner { runner = r.runner }
+            if !loadError.isEmpty { loadError = "" }
         } catch {
             loadError = BotsFormat.commandError((error as? APIClientError).flatMap { if case .serverError(let s) = $0 { return s } else { return nil } }, message: error.localizedDescription)
         }

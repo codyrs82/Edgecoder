@@ -114,12 +114,12 @@ export type CodeBlock =
   | "service_full";
 
 export const CODE_BLOCK_TEXT: Record<CodeBlock, string> = {
-  server_off: "open it to continue",
-  workspaces_off: "open it to continue",
+  server_off: "the cloud isn't on for this server",
+  workspaces_off: "the cloud isn't on for this server",
   account_off: "cloud failover is off",
   view_only: "it shares sessions read-only",
   no_github: "this folder isn't on GitHub",
-  no_sync: "this session isn't synced to your account",
+  no_sync: "this session belongs to another account",
   e2e: "this chat is end-to-end encrypted",
   no_token: "connect GitHub to continue in the cloud",
   github_off: "cloud GitHub isn't set up on this server",

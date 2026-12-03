@@ -51,8 +51,8 @@ describe("status words", () => {
     expect(runnerStatus({ ...base, nowMs: T0 + 10 * MIN - 1_000 }).text).toContain("in 1 min");
     expect(runnerStatus({ ...base, nowMs: T0 + 11 * MIN })).toMatchObject({ state: "cloud", text: "Running in the cloud", canMessage: true });
     expect(runnerStatus({ ...base, cloudLease: true, online: true })).toMatchObject({ state: "cloud", text: "Running in the cloud" });
-    expect(runnerStatus({ ...base, block: "no_github" })).toMatchObject({ state: "waiting", text: "Waiting for its desktop app: this folder isn't on GitHub", reason: "no_github", canMessage: false });
-    expect(runnerStatus({ ...base, block: "server_off" }).text).toBe("Waiting for its desktop app: open it to continue");
+    expect(runnerStatus({ ...base, block: "no_github" })).toMatchObject({ state: "waiting", text: "Runs when its computer is back: this folder isn't on GitHub", reason: "no_github", canMessage: false });
+    expect(runnerStatus({ ...base, block: "server_off" }).text).toBe("Runs when its computer is back: the cloud isn't on for this server");
   });
 
   it("a message from the web or the phone shortens the countdown to the message grace period", () => {
@@ -70,7 +70,7 @@ describe("status words", () => {
   });
 
   it("Code sessions wait for their Mac until Phase 2", () => {
-    expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: false, lastHeardMs: T0, nowMs: T0 })).toMatchObject({ state: "waiting", text: "Waiting for its desktop app: open it to continue", reason: "code_later" });
+    expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: false, lastHeardMs: T0, nowMs: T0 })).toMatchObject({ state: "waiting", text: "Runs when its computer is back: the cloud isn't on for this server", reason: "code_later" });
     expect(sessionRunnerStatus({ machineName: "MAW-MB-02", online: true, lastHeardMs: T0, nowMs: T0 }).state).toBe("machine");
   });
 });
@@ -419,14 +419,14 @@ describe("failover, end to end", () => {
 
   it("can't fail over: says why, and messages aren't taken", async () => {
     const noRepo = setup({ bot: { remote: undefined } });
-    expect((await noRepo.f.statuses(noRepo.userId, noRepo.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: this folder isn't on GitHub");
+    expect((await noRepo.f.statuses(noRepo.userId, noRepo.world.machines)).get("mac-1/bot_harry")?.text).toBe("Runs when its computer is back: this folder isn't on GitHub");
     expect(await noRepo.f.message(noRepo.userId, noRepo.machine, bot({ remote: undefined }), "hi")).toBeNull();
 
     const noToken = setup({ token: null });
-    expect((await noToken.f.statuses(noToken.userId, noToken.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: connect GitHub to continue in the cloud");
+    expect((await noToken.f.statuses(noToken.userId, noToken.world.machines)).get("mac-1/bot_harry")?.text).toBe("Runs when its computer is back: connect GitHub to continue in the cloud");
 
     const off = setup({ enabled: false });
-    expect((await off.f.statuses(off.userId, off.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: open it to continue");
+    expect((await off.f.statuses(off.userId, off.world.machines)).get("mac-1/bot_harry")?.text).toBe("Runs when its computer is back: the cloud isn't on for this server");
     expect(await off.f.message(off.userId, off.machine, bot(), "hi")).toBeNull();
     // Flag off: nothing is registered or swept.
     expect(off.rows.rows.size).toBe(0);
@@ -435,6 +435,6 @@ describe("failover, end to end", () => {
   it("the account can turn it off", async () => {
     const t = setup();
     expect((await t.f.saveSettings(t.userId, false)).body).toMatchObject({ serverEnabled: true, enabled: false, github: true });
-    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Waiting for its desktop app: cloud failover is off");
+    expect((await t.f.statuses(t.userId, t.world.machines)).get("mac-1/bot_harry")?.text).toBe("Runs when its computer is back: cloud failover is off");
   });
 });

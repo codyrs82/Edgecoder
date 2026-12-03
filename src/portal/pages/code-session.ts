@@ -25,7 +25,7 @@ export const CODE_SESSION_JS = String.raw`
       if (cs.machine.online) return "Desktop connected";
       var r = (cs.summary && cs.summary.runner) || cs.machine.runner;
       if (r && r.state === "cloud") return "";
-      return (r && r.text) || "Waiting for its desktop app";
+      return (r && r.text) || "Runs when its computer is back";
     }
     function sessionStatus() {
       if (cs.snap) return cs.snap.pending.length ? "waiting" : (cs.snap.running || cs.snap.session.running) ? "running" : "idle";
@@ -272,7 +272,7 @@ export const CODE_SESSION_JS = String.raw`
       var atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120;
       var before = scroll.scrollHeight;
       if (!cs.snap) {
-        box.innerHTML = cs.summary || cs.machine ? '<div class="code-wait muted">' + escapeHtml(canDrive() && !cs.error ? (cs.machine && cs.machine.online ? "Loading…" : "Loading…") : "The conversation shows here once its Mac or the cloud has it.") + "</div>" : "";
+        box.innerHTML = cs.summary || cs.machine ? '<div class="code-wait muted">' + escapeHtml(canDrive() && !cs.error ? "Loading…" : "No messages yet.") + "</div>" : "";
         live.innerHTML = "";
         document.getElementById("csOlder").hidden = true;
         return;

@@ -1,12 +1,5 @@
 import SwiftUI
 
-/// Where Code mode's navigation stack is.
-enum CodeRoute: Hashable {
-    case machine(String)
-    case session(agentId: String, sessionId: String)
-    case diff(agentId: String, sessionId: String, turnId: String)
-}
-
 /// Code mode: a start screen (sessions are in the drawer) -> a session (-> a turn's diff).
 struct CodeHomeView: View {
     @ObservedObject var store: CodeStore
@@ -23,7 +16,10 @@ struct CodeHomeView: View {
                     case .machine(let agentId):
                         CodeMachineView(store: store, agentId: agentId, path: $path)
                     case .session(let agentId, let sessionId):
+                        // A new identity per session: picking another session in the list replaces the
+                        // stack's root in place, and SwiftUI would otherwise keep the old one's state.
                         CodeSessionView(store: store, agentId: agentId, sessionId: sessionId)
+                            .id(route.viewIdentity)
                     case .diff(let agentId, let sessionId, let turnId):
                         DiffView(api: store.api, agentId: agentId, sessionId: sessionId, turnId: turnId)
                     }

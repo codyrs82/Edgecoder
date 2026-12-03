@@ -33,7 +33,7 @@ export const CLIENT_BOT_HELPERS_JS = String.raw`
     }
     /* A bit's runner line (docs/cloud-workspaces.md), never a machine's name and never "offline": null while
        a desktop app runs it or the cloud does (cloud is the default, so it isn't labeled); else the server's
-       neutral line ("Continues in the cloud in 3 min", "Waiting for its desktop app: …"). */
+       neutral line ("Continues in the cloud in 3 min", "Runs when its computer is back: …"). */
     function botRunnerText(b) {
       if (!b || b.runtime === "cloud") return null;
       var r = b.runner;

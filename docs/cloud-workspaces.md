@@ -16,7 +16,7 @@ on the same GitHub repository. Nothing says "offline". The status is always one 
 | `machine` | (its usual status) | The Mac is online and no cloud runner holds the lease. |
 | `grace` | Waiting for MAW-MB-02 — continues in the cloud in 4 min | The Mac is away, less than the grace period, and the work can fail over. |
 | `cloud` | Running in the cloud | A cloud runner holds the lease, or the grace period is over and the cloud is on duty. |
-| `waiting` | Waiting for MAW-MB-02: this folder isn't on GitHub | The work can't fail over; the reason is the part after the colon. |
+| `waiting` | Runs when its computer is back: this folder isn't on GitHub | The work can't fail over; the reason is the part after the colon. |
 
 The last-heard time stays as secondary detail ("last heard 14 h ago"). The server derives the status
 (`src/portal/cloud-failover/logic.ts`, `runnerStatus`) and sends it as `runner` on every bit and Code
@@ -24,9 +24,13 @@ machine; the web, iOS and desktop show `runner.text` instead of composing their 
 
 Reasons a bit can't fail over, in the order they are checked:
 
-| Reason | Text after "Waiting for <Mac>:" |
+A bit or session that can't continue in the cloud never just waits: its status is "Runs when its computer
+is back: <reason>", it still opens from the web and the iPhone, and (Code sessions) messages sent meanwhile
+are kept and sent to its Mac when it reconnects.
+
+| Reason | Text after "Runs when its computer is back:" |
 | --- | --- |
-| Failover is off on the server (`CLOUD_FAILOVER_ENABLED`) | open EdgeCoder on it to continue |
+| Failover is off on the server (`CLOUD_FAILOVER_ENABLED`) | the cloud isn't on for this server |
 | The account turned it off | cloud failover is off |
 | The bit is paused | paused |
 | The bit has no folder yet | it needs a folder |
@@ -36,17 +40,17 @@ Reasons a bit can't fail over, in the order they are checked:
 | `PORTAL_BOT_SECRETS_KEY` is unset on the server | cloud GitHub isn't set up on this server |
 | Today's cloud budget for this bit is spent | today's cloud budget is spent |
 
-Code sessions say "Waiting for <Mac>: open EdgeCoder on it to continue" while `CLOUD_WORKSPACES_ENABLED`
-is off. With it on, each session gets its own `runner`, and its reasons are, in order:
+Code sessions say "Runs when its computer is back: the cloud isn't on for this server" while
+`CLOUD_WORKSPACES_ENABLED` is off. With it on, each session gets its own `runner`, and its reasons are, in order:
 
-| Reason | Text after "Waiting for <Mac>:" |
+| Reason | Text after "Runs when its computer is back:" |
 | --- | --- |
-| Failover or workspaces off on the server | open EdgeCoder on it to continue |
+| Failover or workspaces off on the server | the cloud isn't on for this server |
 | The account turned it off | cloud failover is off |
 | The Mac shares its sessions read-only | it shares sessions read-only |
 | The project folder has no GitHub `origin` | this folder isn't on GitHub |
-| The session has no synced conversation (it doesn't mirror a desktop Code chat) | this session isn't synced to your account |
-| The chat (or the account) uses end-to-end encryption | this chat is end-to-end encrypted |
+| The session's conversation belongs to another account | this session belongs to another account |
+| The chat (or, for a session with no synced chat yet, the account) uses end-to-end encryption | this chat is end-to-end encrypted |
 | GitHub isn't connected on the account | connect GitHub to continue in the cloud |
 | `PORTAL_BOT_SECRETS_KEY` is unset | cloud GitHub isn't set up on this server |
 | The email isn't verified | verify your email to continue in the cloud |
@@ -54,6 +58,18 @@ is off. With it on, each session gets its own `runner`, and its reasons are, in 
 | Today's session or account budget is spent | today's cloud budget is spent |
 | The account has 2 workspaces already | your other sessions are using the cloud |
 | `CLOUD_WORKSPACES_MAX_TOTAL` reached | the cloud is full right now |
+
+A session with no synced conversation (started on a Mac from the web or the iPhone, so it doesn't
+mirror a desktop Code chat) still continues in the cloud: its first cloud message starts the account's
+copy (key = the session id) with the line "Earlier messages in this session are on its Mac."
+
+While its Mac is away, opening a session never waits for the Mac: `snapshot` and `messages` are
+answered at once from the account's copy (none yet: the session with that one line), and any other
+command for the away Mac is refused at once ("That computer is away; this can run once it's back
+online.") instead of trying every coordinator. A message the cloud can't run (one of the reasons
+above) is added to the conversation with "This needs <Mac>; it will run once that machine is back
+online." and kept in the account's failover row (`codeQueue[...].forMac`); the sweep sends it to the
+Mac as one message when the Mac reconnects.
 
 ## Failover trigger
 
@@ -283,7 +299,7 @@ small and the portal is pinned to one build.
   first cloud message of the session says: "Continuing from origin/feature-x. Your Mac had 2 commits
   and uncommitted changes that aren't on GitHub, so they aren't here." The session page shows the
   same line above the composer.
-- A project folder without a GitHub remote can't fail over: "Waiting for MAW-MB-02: this folder isn't
+- A project folder without a GitHub remote can't fail over: "Runs when its computer is back: this folder isn't
   on GitHub".
 
 ### Results and handing back
@@ -337,8 +353,8 @@ billed as below).
 - An empty wallet: the ledger charges what is left, down to 0 (the time was already used, as a
   job's overflow is taken up to what the buyer holds), and never more. The rest is recorded as short
   and not charged later. The portal then suspends the workspace, the running turn stops with "Your
-  cSats balance is spent. Add cSats to continue in the cloud.", and the session says "Waiting for
-  MAW-MB-02: your cSats balance is spent; add cSats to continue" until the balance is back above
+  cSats balance is spent. Add cSats to continue in the cloud.", and the session says "Runs when its
+  computer is back: your cSats balance is spent; add cSats to continue" until the balance is back above
   `CLOUD_WORKSPACES_MIN_BALANCE_CSATS`.
 - Caps: per session (default 100 cSats a day), per account (default 500 cSats a day and 2 workspaces
   at once), and `CLOUD_WORKSPACES_MAX_TOTAL` across the service. At a cap the status says "Waiting

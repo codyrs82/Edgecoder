@@ -146,8 +146,8 @@ describe("the Code page's browser helpers", () => {
     expect(note({ ...base, controls: "off" })).toContain("Settings, Code from your phone, and choose On");
     expect(note({ ...base, controls: "view" })).toContain("View only");
     // Never "offline": the server's status line (docs/cloud-workspaces.md); Code from your phone being off isn't a blocker.
-    expect(note({ ...base, online: false })).toContain("Waiting for its desktop app (last heard");
-    expect(note({ ...base, online: false, runner: { state: "waiting", text: "Waiting for its desktop app: this folder isn't on GitHub" } })).toContain("Waiting for its desktop app: this folder isn't on GitHub (last heard");
+    expect(note({ ...base, online: false })).toContain("Runs when its computer is back (last heard");
+    expect(note({ ...base, online: false, runner: { state: "waiting", text: "Runs when its computer is back: this folder isn't on GitHub" } })).toContain("Runs when its computer is back: this folder isn't on GitHub (last heard");
     for (const m of [base, { ...base, controls: "off" }, { ...base, controls: "view" }, { ...base, online: false }]) expect(String(note(m))).not.toContain("MAW-MB-02");
     expect(note({ ...base, online: false, controls: "off" })).not.toContain("Settings, Code from your phone");
     expect(note({ ...base, online: false, runner: { state: "cloud", text: "Running in the cloud" } })).toBeNull();

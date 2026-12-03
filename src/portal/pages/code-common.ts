@@ -107,7 +107,7 @@ export const CODE_COMMON_JS = String.raw`
       // Never "offline": the server's status line for it (docs/cloud-workspaces.md), with when it was last heard.
       if (!m.online) {
         if (m.runner && m.runner.state === "cloud") return null;
-        var line = (m.runner && m.runner.text) || "Waiting for its desktop app";
+        var line = (m.runner && m.runner.text) || "Runs when its computer is back";
         return line + (m.updatedAtMs ? " (last heard " + codeAgo(m.updatedAtMs) + ")" : "") + (inSession ? "." : "; what's below is from its last report.");
       }
       if (m.controls === "off") return "Code from your phone is off in the EdgeCoder desktop app running " + (inSession ? "this session" : "some sessions") + ". In the app, open Settings, Code from your phone, and choose On.";

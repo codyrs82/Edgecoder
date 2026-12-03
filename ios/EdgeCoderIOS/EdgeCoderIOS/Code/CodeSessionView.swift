@@ -36,6 +36,9 @@ struct CodeSessionView: View {
     @State private var initialScrollDone = false
     /// The "Background tasks" sheet is up.
     @State private var showTasks = false
+    /// The model picker (Chat's) is up.
+    @State private var showModelPicker = false
+    @EnvironmentObject private var sessionStore: SessionStore
 
     static let pollInterval: UInt64 = 2_500_000_000
 
@@ -45,7 +48,9 @@ struct CodeSessionView: View {
         guard agentId == CodeCloud.agentId, let m = machine, let s = m.sessions.first(where: { $0.sessionId == sessionId }) else { return false }
         return m.project(s.projectId)?.remote == nil
     }
-    private var canDrive: Bool { machine?.canDrive ?? false }
+    /// Its computer is here, or away and the portal takes this session's messages meanwhile (the
+    /// cloud runs them, or keeps them for when it's back): the composer stays.
+    private var canDrive: Bool { machine.map { $0.canDrive || $0.canMessage(sessionId) } ?? false }
     private var status: CodeSessionStatus { snapshot?.status ?? .idle }
     private var pollKey: String { "\(scenePhase == .active)-\(status.isActive)-\(kick > 0)" }
 
@@ -90,15 +95,16 @@ struct CodeSessionView: View {
                     } else if let loadError {
                         CodeErrorBanner(text: loadError) { Task { await refresh() } }
                             .padding(16)
-                    } else {
-                        ProgressView("Asking your computer…")
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 60)
                     }
+                    // Before the first answer: the session's title is already up and the composer
+                    // works; the conversation appears when it comes (never "asking a computer").
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.vertical, 8)
             }
+            .scrollDismissesKeyboard(.interactively)
+            // A tap on the transcript puts the keyboard away (buttons in it still work).
+            .simultaneousGesture(TapGesture().onEnded { draftFocused = false })
             .transcriptScrollTracking($scrollState, follow: $follow)
             .onChange(of: snapshot?.seq) { old, _ in
                 if old == nil {
@@ -287,7 +293,7 @@ struct CodeSessionView: View {
         VStack(alignment: .leading, spacing: 4) {
             let parts = r.parts
             CodeWorkView(steps: r.steps, notes: parts.notes, running: true, live: parts.live).padding(.horizontal, 20)
-            MessageBubble(message: ChatMessage(role: .assistant, content: parts.answer), streaming: status == .running, statusText: status == .waiting ? "Waiting for your approval" : "Working on your computer…")
+            MessageBubble(message: ChatMessage(role: .assistant, content: parts.answer), streaming: status == .running, statusText: status == .waiting ? "Waiting for your approval" : "Working…")
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { runningHeight = $0 }
     }
@@ -475,20 +481,25 @@ struct CodeSessionView: View {
                 }
                 ComposerPill(
                     text: $draft,
-                    placeholder: status.isActive ? "Queue a message\u{2026}" : "Message your computer\u{2026}",
+                    placeholder: status.isActive ? "Queue a message\u{2026}" : "Message\u{2026}",
                     focused: $draftFocused,
                     canSend: !sendDisabled,
                     onSend: {
-                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        // The box empties at once; the text comes back only if the send fails.
+                        guard let text = ComposerSend.take(&draft) else { return }
                         Task {
                             if await act({ try await store.api.send(agentId: agentId, sessionId: sessionId, text: text) }) {
-                                draft = ""
                                 follow.replyStarted()
                                 scrollToEndTick += 1
+                            } else {
+                                ComposerSend.restore(&draft, sent: text)
                             }
                         }
                     }
                 )
+                if CodeModelChoice.canChange(agentId: agentId), let s = snapshot {
+                    modelButton(s.session)
+                }
             } else if let m = machine {
                 Text(CodeMachineCopy.hint(m) ?? CodeMachineCopy.turnOnHint)
                     .font(.callout)
@@ -506,6 +517,41 @@ struct CodeSessionView: View {
                 _ = await act { try await store.api.stopTask(agentId: agentId, sessionId: sessionId, taskId: t.id) }
             } : nil)
             .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// The session's model under the composer; picking one sets it for later turns ("settings").
+    private func modelButton(_ info: CodeSessionInfo) -> some View {
+        Button { showModelPicker = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "cpu").font(.caption2)
+                Text(CodeModelChoice.label(info.model)).font(.caption).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+            }
+            .foregroundColor(Theme.textMuted)
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .padding(.horizontal, 12)
+        .accessibilityLabel("Model: \(CodeModelChoice.label(info.model))")
+        .accessibilityHint("Choose the model for this session")
+        .accessibilityIdentifier("codeModelPicker")
+        .sheet(isPresented: $showModelPicker) {
+            ModelPickerSheet(
+                selectedModel: Binding(
+                    get: { CodeModelChoice.choice(info.model) },
+                    set: { choice in
+                        guard CodeModelChoice.sessionModel(choice) != (info.model.isEmpty ? "auto" : info.model) else { return }
+                        Task { await act { try await store.api.setModel(agentId: agentId, sessionId: sessionId, choice: choice) } }
+                    }
+                ),
+                isPresented: $showModelPicker,
+                localModels: [],
+                localActiveModel: "",
+                catalogModels: [],
+                blePeers: [],
+                isSignedIn: sessionStore.isAuthenticated
+            )
         }
     }
 

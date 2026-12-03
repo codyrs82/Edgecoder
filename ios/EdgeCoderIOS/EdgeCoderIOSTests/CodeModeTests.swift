@@ -63,7 +63,7 @@ final class CodeModeTests: XCTestCase {
         let on = CodeMachine(agentId: "d", name: "D", online: true, controls: .on)
         XCTAssertEqual(CodeMachineCopy.status(off), "Off")
         XCTAssertEqual(CodeMachineCopy.status(view), "View only")
-        XCTAssertEqual(CodeMachineCopy.status(gone), "Waiting for it")
+        XCTAssertEqual(CodeMachineCopy.status(gone), "Away")
         XCTAssertTrue(CodeMachineCopy.hint(off)!.contains("Code from your phone"))
         XCTAssertTrue(CodeMachineCopy.hint(view)!.contains("Code from your phone"))
         XCTAssertNil(CodeMachineCopy.hint(on))
@@ -238,7 +238,7 @@ final class CodeModeTests: XCTestCase {
         XCTAssertEqual(CodeError.from(code: "unknown_command", message: nil, status: 404), .expired)
         XCTAssertEqual(CodeError.from(code: nil, message: nil, status: 429), .rateLimited, "the status alone is enough")
 
-        XCTAssertTrue(CodeError.offline.sentence.hasPrefix("Waiting for that computer"))
+        XCTAssertEqual(CodeError.offline.sentence, "That computer is away; this can run once it's back online.")
         XCTAssertEqual(CodeError.relayOff.sentence, "Code from your phone looks off on this computer, or it just reconnected. Try again in a minute, or turn on 'Code from your phone' in the EdgeCoder desktop app.")
         XCTAssertTrue(CodeError.viewOnly.sentence.contains("View only"))
         XCTAssertTrue(CodeError.rateLimited.sentence.contains("Wait a few seconds"))
@@ -410,12 +410,16 @@ final class CodeModeTests: XCTestCase {
                             ])
         let all = CodeDrawerSource.sections([m], query: "")
         XCTAssertEqual(all.map(\.title), ["app", "Other project"])
-        XCTAssertEqual(all[0].rows[0].subtitle, "Waiting for its desktop app", "never \"Offline\" nor the machine's name (docs/cloud-workspaces.md)")
+        XCTAssertEqual(all[0].rows[0].subtitle, "Idle", "the session's own status: never \"Offline\", a waiting line or the machine's name (docs/cloud-workspaces.md)")
         let fromPortal = CodeMachine(agentId: "a", name: "Laptop", online: false, controls: .on,
                                      projects: [CodeProject(projectId: "p", name: "app")],
-                                     sessions: [CodeSessionSummary(sessionId: "s1", projectId: "p", title: "Fix login", updatedAtMs: 2)],
-                                     runnerText: "Waiting for its desktop app: open EdgeCoder on it to continue")
-        XCTAssertEqual(CodeDrawerSource.sections([fromPortal], query: "")[0].rows[0].subtitle, "Waiting for its desktop app: open EdgeCoder on it to continue")
+                                     sessions: [CodeSessionSummary(sessionId: "s1", projectId: "p", title: "Fix login", updatedAtMs: 2, runnerState: "waiting", runnerText: "Runs when its computer is back: this folder isn't on GitHub", canMessage: true),
+                                                CodeSessionSummary(sessionId: "s4", projectId: "p", title: "In the cloud", updatedAtMs: 1, runnerState: "cloud", runnerText: "Running in the cloud", canMessage: true)],
+                                     runnerText: "Runs when its computer is back: this folder isn't on GitHub")
+        let rows = CodeDrawerSource.sections([fromPortal], query: "")[0].rows
+        XCTAssertEqual(rows.map(\.subtitle), ["Idle", "Running in the cloud"], "no waiting line in the list")
+        XCTAssertTrue(fromPortal.canMessage("s1"), "messages are kept for it while it's away")
+        XCTAssertFalse(m.canMessage("s1"), "an older portal says nothing: not taken")
         XCTAssertEqual(CodeDrawerSource.sections([m], query: "LOGIN").flatMap(\.rows).map(\.title), ["Fix login"])
         XCTAssertTrue(CodeDrawerSource.sections([m], query: "laptop").isEmpty, "the computer's name isn't shown, so it doesn't match")
         // The same project on two computers is one section.

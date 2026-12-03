@@ -29,7 +29,7 @@ import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
 import { taskTitle, type BackgroundTask } from "../../common/background-tasks.js";
 import type { CloudInference } from "../cloud-bots/runner.js";
-import { LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
+import { AWAY_PREFIX, LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
 import { FAILOVER_KEY_PREFIX, type FailoverConfig, type KeyedRows } from "../cloud-failover/service.js";
 import { parseAccountState, emptyAccountState, DEFAULT_MESSAGE_GRACE_MS } from "../cloud-failover/logic.js";
 import { runCloudTurn, type TurnOutcome } from "./agent.js";
@@ -42,6 +42,15 @@ import type { CloudSession } from "../cloud-failover/logic.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { WorkspaceManager } from "./manager.js";
 import type { WorkspaceRow } from "./store.js";
+
+/** The first line of a Mac session's account copy, started by the cloud. */
+export const EARLIER_ON_MAC_TEXT = "Earlier messages in this session are on its Mac.";
+/** Messages kept for a Mac at most (oldest dropped). */
+const MAX_FOR_MAC = 20;
+/** A message the cloud can't run: it waits for the session's Mac. */
+export function forMacText(machineName: string): string {
+  return `This needs ${machineName || "its Mac"}; it will run once that machine is back online.`;
+}
 
 /** The cloud turn as a background task: "Cloud", stopped with the turn's Stop. */
 export function cloudTurnTask(turn: { id: string; startedAtMs: number; activity?: string }, stopping: boolean): BackgroundTask {
@@ -105,6 +114,8 @@ export interface CodeFailoverDeps {
 export interface CodeFailoverIo {
   /** The account's machines with their Code snapshots (the coordinators' view). */
   machinesFor(userId: string): Promise<CodeMachineLike[]>;
+  /** One command to a machine (routes/code.ts sendCommand): messages kept for a Mac while it was away. */
+  send?(userId: string, agentId: string, action: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>;
 }
 
 export interface Answer {
@@ -264,40 +275,41 @@ export class CodeFailover {
     if (quick) return quick;
     const [c, acct, walletSpent] = await Promise.all([this.conv(key), this.eligible(userId), this.walletSpent(userId)]);
     const token = acct.github;
+    // No conversation yet: the cloud starts one on the first message, unless the account's chats are end-to-end encrypted.
+    const e2e = c.owner === null ? await this.d.conversations.accountE2E(userId).catch(() => true) : c.e2e;
     const mgr = this.d.manager!;
     const [spent, counts, live] = await Promise.all([mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key)]);
     return codeBlock({
       failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo,
-      synced: c.owner === userId, e2e: c.e2e, hasGithubConnection: repoless || !!token, secretsEnabled: repoless || this.d.secretsEnabled,
+      synced: c.owner === userId || c.owner === null, e2e, hasGithubConnection: repoless || !!token, secretsEnabled: repoless || this.d.secretsEnabled,
       verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: spent.session, accountSpentToday: spent.account,
       accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: await this.caps(userId),
     });
   }
 
-  /** `runner` for each session of these machines (by session id). */
+  /** `runner` for each session of these machines (by session id); the sessions' checks run side by side. */
   async statuses(userId: string, machines: CodeMachineLike[]): Promise<Map<string, RunnerStatus>> {
     const out = new Map<string, RunnerStatus>();
     const { state } = await this.load(userId);
     const nowMs = this.now();
-    for (const m of machines) {
-      for (const s of m.sessions) {
-        const key = sessionKeyOf(s);
-        const lease = state.code?.[key];
-        if (m.agentId === CLOUD_SESSIONS_AGENT_ID) {
-          // A session that belongs to no Mac: it runs in the cloud whenever there's work.
-          const running = !!lease?.turn && lease.turn.untilMs > nowMs;
-          out.set(s.sessionId, { state: "cloud", text: running ? "Running in the cloud" : "In the cloud", lastHeardMs: null, canMessage: true });
-          continue;
-        }
-        const block = m.online || lease ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
-        const st = runnerStatus({
-          machineName: m.name, online: m.online, lastHeardMs: m.updatedAtMs || null, nowMs, graceMs: this.messageGraceMs, messageGraceMs: this.messageGraceMs,
-          pendingMessage: !!state.codeQueue?.[key], block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
-        });
-        // The session's own reason (CodeBlock), in the same words as bits.
-        out.set(s.sessionId, block ? { ...st, text: `Waiting for its desktop app: ${CODE_BLOCK_TEXT[block]}`, reason: block as never } : st);
+    const all = machines.flatMap((m) => m.sessions.map((s) => ({ m, s })));
+    const found = await Promise.all(all.map(async ({ m, s }) => {
+      const key = sessionKeyOf(s);
+      const lease = state.code?.[key];
+      if (m.agentId === CLOUD_SESSIONS_AGENT_ID) {
+        // A session that belongs to no Mac: it runs in the cloud whenever there's work.
+        const running = !!lease?.turn && lease.turn.untilMs > nowMs;
+        return [s.sessionId, { state: "cloud", text: running ? "Running in the cloud" : "In the cloud", lastHeardMs: null, canMessage: true }] as const;
       }
-    }
+      const block = m.online || lease ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
+      const st = runnerStatus({
+        machineName: m.name, online: m.online, lastHeardMs: m.updatedAtMs || null, nowMs, graceMs: this.messageGraceMs, messageGraceMs: this.messageGraceMs,
+        pendingMessage: !!state.codeQueue?.[key], block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
+      });
+      // The session's own reason (CodeBlock). Never a wait: messages are kept and run on its computer when it's back.
+      return [s.sessionId, block ? { ...st, text: `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never, canMessage: true } : st] as const;
+    }));
+    for (const [id, st] of found) out.set(id, st as RunnerStatus);
     return out;
   }
 
@@ -308,11 +320,19 @@ export class CodeFailover {
    * cloud's (the caller sends it to the Mac as before).
    */
   async command(userId: string, m: CodeMachineLike, action: string, args: Record<string, unknown>): Promise<Answer | null> {
-    if (!this.enabled) return null;
     const sessionId = typeof args.sessionId === "string" ? args.sessionId : null;
     const s = sessionId ? m.sessions.find((x) => x.sessionId === sessionId) : undefined;
     if (!s) return null;
     const key = sessionKeyOf(s);
+    const id = (kind: string) => `${CLOUD_CMD_PREFIX}${kind}-${s.sessionId}`;
+    // Reading a session never waits for its Mac: while it's away the account's copy answers at once
+    // (its synced conversation; none yet: the session with no messages), whether or not the cloud can run it.
+    if ((action === "snapshot" || action === "messages") && !m.online && m.agentId !== CLOUD_SESSIONS_AGENT_ID) {
+      const owner = (await this.conv(key)).owner;
+      if (owner !== null && owner !== userId) return null;
+      return { status: 202, body: { commandId: id(action === "snapshot" ? "snap" : "msgs") } };
+    }
+    if (!this.enabled) return null;
     const { state } = await this.load(userId);
     const lease = state.code?.[key];
     if (this.turnFor(m, this.now()).where === "desktop") {
@@ -326,9 +346,11 @@ export class CodeFailover {
       await this.handBack(userId, key, lease, m).catch(() => undefined);
       return null;
     }
-    const status = (await this.statuses(userId, [m])).get(s.sessionId);
+    // This session only (not every session of the machine).
+    const status = (await this.statuses(userId, [{ ...m, sessions: [s] }])).get(s.sessionId);
     if (!lease && !status?.canMessage) return null;
-    const id = (kind: string) => `${CLOUD_CMD_PREFIX}${kind}-${s.sessionId}`;
+    // It can't continue in the cloud: a message is kept for its Mac; anything else goes to the Mac (which is away).
+    if (!lease && status?.reason && action !== "message") return null;
     switch (action) {
       case "snapshot":
       case "messages":
@@ -365,10 +387,14 @@ export class CodeFailover {
     const found = await findSession(m[2]);
     if (!found) return { status: 404, body: { error: "unknown_command" } };
     const key = sessionKeyOf(found.session);
-    if ((await this.conv(key)).owner !== userId) return { status: 404, body: { error: "unknown_command" } };
+    const owner = (await this.conv(key)).owner;
+    if (owner !== userId && owner !== null) return { status: 404, body: { error: "unknown_command" } };
     const { state } = await this.load(userId);
     const lease = state.code?.[key] ?? null;
-    const items = await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : 50);
+    // No account copy yet (a Mac session started from the web or the iPhone): the session, no messages.
+    const items = owner === null
+      ? [{ id: `earlier-${found.session.sessionId}`, role: "event" as const, content: EARLIER_ON_MAC_TEXT, at: found.session.updatedAtMs || this.now() }]
+      : await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : 50);
     if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { items } } };
     return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, !!state.codeQueue?.[key]) } };
   }
@@ -414,7 +440,30 @@ export class CodeFailover {
     this.sent.set(userId, [...recent, nowMs]);
     if (this.sent.size > 10_000) this.sent.delete(this.sent.keys().next().value!);
     const key = sessionKeyOf(s);
-    await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "user", content: text.slice(0, 32_000), createdAtMs: nowMs, extra: { ranIn: "cloud", via: via === "iphone" ? "iphone" : "web" } }]);
+    const cloudOwned = m.agentId === CLOUD_SESSIONS_AGENT_ID;
+    // It can't continue in the cloud: kept for its Mac, sent there when it's back (sweepAccount).
+    const { state: before } = await this.load(userId);
+    const blocked = !cloudOwned && !before.code?.[key] ? await this.blockFor(userId, before, m, s).catch(() => "server_off" as const) : null;
+    // Nothing of an encrypted chat (or another account's) is stored here in the clear.
+    if (blocked === "e2e" || blocked === "no_sync") return { status: 409, body: { error: blocked, message: blocked === "e2e" ? "This chat is end-to-end encrypted: send it once its computer is back online." : "This session belongs to another account." } };
+    // A Mac session with no synced conversation (started from the web or the iPhone): the account's copy starts here.
+    if (!cloudOwned && (await this.conv(key)).owner === null) {
+      await this.d.conversations.create(userId, key, s.title);
+      this.convCache.delete(key);
+      await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content: EARLIER_ON_MAC_TEXT, createdAtMs: nowMs - 1, extra: { cloudNotice: "earlier" } }]);
+    }
+    const forMac = blocked ? (before.codeQueue?.[key]?.forMac ?? []) : [];
+    await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "user", content: text.slice(0, 32_000), createdAtMs: nowMs, extra: { ...(blocked ? {} : { ranIn: "cloud" }), via: via === "iphone" ? "iphone" : "web" } }]);
+    if (blocked && !forMac.length) {
+      await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content: forMacText(m.name), createdAtMs: nowMs + 1, extra: { cloudNotice: "for_mac" } }]).catch(() => undefined);
+    }
+    if (blocked) {
+      await this.mutate(userId, (st) => ({
+        ...st,
+        codeQueue: { ...st.codeQueue, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: st.codeQueue?.[key]?.atMs ?? nowMs, forMac: [...(st.codeQueue?.[key]?.forMac ?? []), text.slice(0, 32_000)].slice(-MAX_FOR_MAC) } },
+      }));
+      return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}msg-${s.sessionId}` } };
+    }
     await this.mutate(userId, (st0) => {
       // A cloud session: newest first in the list, and named after its first message.
       const cs = st0.cloudSessions?.[key];
@@ -700,6 +749,12 @@ export class CodeFailover {
       const m = byAgent.get(q.agentId);
       const s = m?.sessions.find((x) => x.sessionId === q.sessionId);
       if (!m || !s || this.turnFor(m, nowMs).where === "desktop") {
+        // Messages the cloud couldn't run go to the Mac now that it's back (one turn); tried again next sweep if it went away again.
+        if (m && s && q.forMac?.length && this.io.send) {
+          const r = await this.io.send(userId, m.agentId, "message", { sessionId: s.sessionId, text: q.forMac.join("\n\n").slice(0, 32_000) }).catch(() => ({ status: 502, body: {} }));
+          if (r.status === 409 && (r.body as { error?: string })?.error === "agent_not_connected") continue;
+          if (r.status !== 200 && r.status !== 202) this.d.log?.warn({ userId, sessionId: s.sessionId, status: r.status }, "code_for_mac_send_failed");
+        }
         // The Mac came back within the grace period (the message is in the conversation) or the session is gone.
         await this.mutate(userId, (st) => {
           if (!st.codeQueue?.[key]) return null;

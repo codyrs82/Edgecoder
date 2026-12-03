@@ -173,8 +173,8 @@ ${IMAGE_ATTACH_CSS}      @media (max-width:700px) {
             <div class="composer-pill" id="csPill">
               <button type="button" class="img-attach pill-plus" id="csAttach" aria-label="Attach images" title="Attach images (or paste or drop them)" hidden>${icons.image}</button>
               <input type="file" id="csFile" accept="image/png,image/jpeg,image/webp" multiple hidden>
-              <label for="csInput" class="visually-hidden">Message your Mac</label>
-              <textarea id="csInput" rows="1" placeholder="Message your Mac…" autocomplete="off" disabled></textarea>
+              <label for="csInput" class="visually-hidden">Message</label>
+              <textarea id="csInput" rows="1" placeholder="Message…" autocomplete="off" disabled></textarea>
               <button type="button" class="primary send pill-send" id="csSend" aria-label="Send" title="Send (Enter)" disabled>${icons.send}</button>
             </div>
             <div class="composer-chips controls">

@@ -212,3 +212,57 @@ struct StreamProgress {
         verbs.randomElement() ?? "Thinking"
     }
 }
+
+/// A reply split into text and fenced code blocks. Parsed once per text: every redraw of a
+/// conversation (a poll, a streamed token) asks again for every message on screen, so the regex
+/// is compiled once and results are kept by content.
+enum MessageSegments {
+    enum Segment: Equatable {
+        case text(String)
+        case code(String, String) // code, language
+    }
+
+    private static let regex = try? NSRegularExpression(pattern: "```(\\w*)\\n([\\s\\S]*?)```")
+    private final class Box { let segments: [Segment]; init(_ s: [Segment]) { segments = s } }
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 400
+        return c
+    }()
+
+    static func parse(_ content: String) -> [Segment] {
+        // Short text (and a reply still streaming in small steps) isn't worth keeping.
+        guard content.count >= 64 else { return compute(content) }
+        let key = content as NSString
+        if let hit = cache.object(forKey: key) { return hit.segments }
+        let out = compute(content)
+        cache.setObject(Box(out), forKey: key)
+        return out
+    }
+
+    static func compute(_ content: String) -> [Segment] {
+        guard content.contains("```"), let regex else { return [.text(content)] }
+        var segments: [Segment] = []
+        let nsContent = content as NSString
+        let matches = regex.matches(in: content, range: NSRange(location: 0, length: nsContent.length))
+        if matches.isEmpty { return [.text(content)] }
+        var lastEnd = 0
+        for match in matches {
+            let matchRange = match.range
+            if matchRange.location > lastEnd {
+                let textBefore = nsContent.substring(with: NSRange(location: lastEnd, length: matchRange.location - lastEnd))
+                let trimmed = textBefore.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { segments.append(.text(trimmed)) }
+            }
+            let lang = match.numberOfRanges > 1 ? nsContent.substring(with: match.range(at: 1)) : ""
+            let code = match.numberOfRanges > 2 ? nsContent.substring(with: match.range(at: 2)).trimmingCharacters(in: .newlines) : ""
+            segments.append(.code(code, lang))
+            lastEnd = matchRange.location + matchRange.length
+        }
+        if lastEnd < nsContent.length {
+            let remaining = nsContent.substring(from: lastEnd).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remaining.isEmpty { segments.append(.text(remaining)) }
+        }
+        return segments
+    }
+}

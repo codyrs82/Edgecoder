@@ -261,16 +261,24 @@ struct ChatView: View {
         .frame(minHeight: 300)
     }
 
-    /// A synced chat whose messages are still on the portal.
+    /// A synced chat whose messages are still on the portal: loading, couldn't load (Retry), or empty.
     private var syncedLoadingState: some View {
-        VStack(spacing: 10) {
+        let id = conversation.id
+        let loading = conversationSync.fetching.contains(id)
+        let failed = !loading && conversationSync.pullFailed.contains(id)
+        return VStack(spacing: 10) {
             Spacer()
-            if conversationSync.fetching.contains(conversation.id) {
+            if loading {
                 ProgressView()
             }
-            Text(conversationSync.fetching.contains(conversation.id) ? "Loading from your account\u{2026}" : "No messages yet.")
+            Text(loading ? "Loading from your account\u{2026}" : failed ? "Couldn't load this chat." : "No messages yet.")
                 .font(.footnote)
                 .foregroundColor(Theme.textMuted)
+            if failed {
+                Button("Retry") { Task { await conversationSync.pullOne(id) } }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("chatLoadRetry")
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity, minHeight: 300)
@@ -530,14 +538,19 @@ struct ChatView: View {
         replyTasks = .empty
         follow.replyStarted()
 
+        // The chat this reply is for: another chat opened meanwhile is never written to.
+        let owner = conversation.id
         replyTask = Task {
             if ChatFixture.streamsDemo {
                 await streamDemoReply()
             } else if usesPortal {
-                await sendViaPortal(text, resend: isRetry)
+                await sendViaPortal(text, resend: isRetry, owner: owner)
             } else {
-                await sendOnDevice()
+                await sendOnDevice(owner: owner)
             }
+            // You opened another chat meanwhile: that one is left as it is (a synced chat's reply
+            // reaches its own chat through your account).
+            guard conversation.id == owner else { return }
             conversationStore.save(conversation)
             conversationStore.saveLastId(conversation.id, source: .chat)
             streamingContent = ""
@@ -550,7 +563,7 @@ struct ChatView: View {
     }
 
     /// Local model, a nearby device, or the offline note (ChatRouter).
-    private func sendOnDevice() async {
+    private func sendOnDevice(owner: String) async {
         let session = chatRouter.routeChatStreaming(
             messages: conversation.messages,
             requestedModel: conversation.selectedModel
@@ -558,20 +571,24 @@ struct ChatView: View {
         streamProgress = session.getProgress()
         do {
             for try await chunk in session.tokens {
+                // Another chat opened: this screen's streaming state is that chat's now.
+                guard conversation.id == owner else { continue }
                 streamingContent += chunk
                 streamProgress = session.getProgress()
             }
+            guard conversation.id == owner else { return }
             let p = session.getProgress()
             let footer = p.routeLabel.isEmpty ? nil : [p.model.isEmpty ? nil : p.model, p.routeLabel, p.route == .local || p.route == .blePeer ? "free" : nil].compactMap { $0 }.joined(separator: " \u{00B7} ")
             conversation.addMessage(role: .assistant, content: streamingContent, footer: footer)
         } catch {
+            guard conversation.id == owner else { return }
             conversation.addMessage(role: .assistant, content: "", failure: ChatFailureInfo(message: error.localizedDescription, retryText: lastUserText))
         }
     }
 
     /// The web chat API: the reply streams in, then its footer (cSats spent and where it ran), or
     /// the shared failure line with Buy cSats / Retry (src/portal/pages/chat.ts).
-    private func sendViaPortal(_ text: String, resend: Bool) async {
+    private func sendViaPortal(_ text: String, resend: Bool, owner: String) async {
         let started = Date()
         var failure: ChatFailureInfo?
         var footer: String?
@@ -607,6 +624,8 @@ struct ChatView: View {
             }
             streamProgress = StreamProgress(route: .swarm, routeLabel: routeLabel)
             for try await event in PortalChatClient.shared.send(conversationId: convId, message: text, compute: compute, resend: resend, web: web) {
+                // Another chat opened: read to the end (the portal keeps a synced chat's reply), shown nowhere here.
+                guard conversation.id == owner else { continue }
                 switch event {
                 case .content(let c):
                     streamingContent += c
@@ -645,6 +664,7 @@ struct ChatView: View {
                 streamProgress = p
             }
         } catch {
+            guard conversation.id == owner else { return }
             if streamingContent.isEmpty {
                 if (error as? APIClientError).map({ if case .serverError("not_authenticated") = $0 { return true } else { return false } }) == true {
                     await sessionStore.refreshSession()
@@ -660,6 +680,7 @@ struct ChatView: View {
                 }
             }
         }
+        guard conversation.id == owner else { return }
         if let failure, streamingContent.isEmpty {
             conversation.addMessage(role: .assistant, content: "", failure: failure)
         } else if streamingContent.isEmpty {
@@ -746,13 +767,13 @@ struct ChatView: View {
         if !conversation.messages.isEmpty {
             conversationStore.save(conversation)
         }
-        if let loaded = conversationStore.load(id: id) {
-            conversation = loaded
-            streamingContent = ""
-            isStreaming = false
-            if loaded.synced == true {
-                Task { await conversationSync.pullOne(id) }
-            }
+        guard let loaded = conversationStore.load(id: id) ?? conversationStore.conversations.first(where: { $0.id == id }) else { return }
+        // A reply still coming in the chat you left is never written into this one (sendMessage).
+        conversation = loaded
+        streamingContent = ""
+        isStreaming = false
+        if loaded.synced == true {
+            Task { await conversationSync.pullOne(id) }
         }
     }
 
