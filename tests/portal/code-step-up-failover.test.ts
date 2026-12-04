@@ -109,6 +109,17 @@ describe("A3: step-up before the cloud failover", () => {
     expect(audit).toEqual([]);
   });
 
+  it("a sealed message (end-to-end encrypted session) for an away Mac's Full-access session needs the step-up too", async () => {
+    const t = Date.now();
+    const envelope = { v: 1, kid: "k_abcdefghijkl", t, n: "A".repeat(16), c: "Q".repeat(40) };
+    const r = await command("tokB", { action: "message", sessionId: FULL, e2e: { messageId: "cq-abcdefgh", createdAtMs: t, envelope } });
+    expect(r.statusCode).toBe(403);
+    expect(r.json().error).toBe("step_up_required");
+    expect(toCloud).toEqual([]);
+    const ask = await command("tokB", { action: "message", sessionId: ASK, e2e: { messageId: "cq-abcdefgi", createdAtMs: t, envelope } });
+    expect(ask.statusCode).toBe(202);
+  });
+
   it("a client can't claim a step-up itself (its stepUp field is dropped)", async () => {
     const r = await command("tokB", { action: "message", sessionId: ASK, text: "hi", stepUp: true });
     expect(r.statusCode).toBe(202);
