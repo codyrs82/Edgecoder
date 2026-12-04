@@ -51,6 +51,21 @@ export type PendingDestination = {
   cancelTokenHash?: string;
 };
 
+export type PendingPayoutProfile = {
+  id: string;
+  /** The fields to set, as JSON: encrypted (the 2FA codec) when a key is configured. */
+  setEnc: string;
+  /** sha256 of the set's JSON: the emailed code is for this profile only. */
+  setHash: string;
+  first: boolean;
+  createdAtMs: number;
+  codeHash: string;
+  attempts: number;
+  confirmExpiresAtMs: number;
+  confirmedAtMs?: number;
+  activatesAtMs?: number;
+};
+
 export type AccountSecurityState = {
   v: 1;
   twoFactor: {
@@ -74,6 +89,8 @@ export type AccountSecurityState = {
   reauth?: { code?: { hash: string; expiresAtMs: number; attempts: number }; passwordFailures?: { count: number; sinceMs: number } };
   /** When emailed one-time codes were sent, per purpose (the per-account caps, emailCodeAllowed). */
   emailCodes?: Record<string, number[]>;
+  /** A requested direct-payments payout profile (E1): confirmed by an emailed code, then cooling off. */
+  payoutProfile?: PendingPayoutProfile;
   /** Wrong passwords at sign-in, from any address (C1: the per-account backoff). */
   signInFailures?: { count: number; sinceMs: number };
 };
@@ -600,6 +617,84 @@ export class AccountSecurity {
   async listPendingUserIds(): Promise<string[]> {
     const rows = await this.cfg.store.listKeyedRows(SECURITY_KEY_PREFIX);
     return rows.filter((r) => normalize(r.state).payout?.confirmedAtMs).map((r) => r.key.slice(SECURITY_KEY_PREFIX.length));
+  }
+
+  // ── Direct-payments payout profile (E1) ──
+
+  private profileText(userId: string, json: string, encode: boolean): string {
+    if (!this.encryptionConfigured) return json;
+    return encode ? this.cfg.codec.encodeText(json, `payoutprofile:${userId}`) : this.cfg.codec.decodeText(json, `payoutprofile:${userId}`);
+  }
+
+  /** Records a requested payout profile (replacing any earlier request) and returns the emailed code. */
+  async requestPayoutProfile(userId: string, set: Record<string, string>, first: boolean): Promise<{ id: string; code: string; expiresAtMs: number }> {
+    const now = this.now();
+    const json = JSON.stringify(set);
+    const id = randomUUID();
+    const code = String(100000 + (randomBytes(4).readUInt32BE() % 900000));
+    const expiresAtMs = now + this.cfg.confirmTtlMs;
+    const setEnc = this.profileText(userId, json, true);
+    await this.update(userId, (s) => {
+      s.payoutProfile = { id, setEnc, setHash: sha256(json), first, createdAtMs: now, codeHash: sha256(`profile:${id}:${code}`), attempts: 0, confirmExpiresAtMs: expiresAtMs };
+      return { write: true, result: undefined };
+    });
+    return { id, code, expiresAtMs };
+  }
+
+  /** The emailed code for this request and this exact profile: starts the cooling-off. Five wrong tries end the request. */
+  async confirmPayoutProfile(userId: string, id: string, code: string, set: Record<string, string>): Promise<PendingPayoutProfile | null> {
+    const now = this.now();
+    const h = sha256(`profile:${id}:${code.trim()}`);
+    const setHash = sha256(JSON.stringify(set));
+    return this.update<PendingPayoutProfile | null>(userId, (s) => {
+      const p = s.payoutProfile;
+      if (!p || p.confirmedAtMs || p.id !== id || p.confirmExpiresAtMs <= now || p.attempts >= 5 || s.lock) return { write: false, result: null };
+      if (!eq(p.codeHash, h) || !eq(p.setHash, setHash)) {
+        p.attempts += 1;
+        return { write: true, result: null };
+      }
+      p.confirmedAtMs = now;
+      p.activatesAtMs = now + (p.first ? this.cfg.firstCooldownMs : this.cfg.cooldownMs);
+      return { write: true, result: { ...p } };
+    });
+  }
+
+  /** The profile whose cooling-off is over (taken off the row), with its fields. Not while locked. */
+  async takeDuePayoutProfile(userId: string): Promise<Record<string, string> | null> {
+    const now = this.now();
+    const p = await this.update<PendingPayoutProfile | null>(userId, (s) => {
+      const q = s.payoutProfile;
+      if (!q || !q.confirmedAtMs || !q.activatesAtMs || q.activatesAtMs > now || s.lock) return { write: false, result: null };
+      delete s.payoutProfile;
+      return { write: true, result: q };
+    });
+    return p ? (JSON.parse(this.profileText(userId, p.setEnc, false)) as Record<string, string>) : null;
+  }
+
+  /** Puts a taken profile back (its activation failed), unless another request replaced it. */
+  async restorePayoutProfile(userId: string, set: Record<string, string>): Promise<void> {
+    const now = this.now();
+    const json = JSON.stringify(set);
+    const setEnc = this.profileText(userId, json, true);
+    await this.update(userId, (s) => {
+      if (s.payoutProfile) return { write: false, result: undefined };
+      s.payoutProfile = { id: randomUUID(), setEnc, setHash: sha256(json), first: false, createdAtMs: now, codeHash: "", attempts: 0, confirmExpiresAtMs: now, confirmedAtMs: now, activatesAtMs: now };
+      return { write: true, result: undefined };
+    });
+  }
+
+  async cancelPayoutProfile(userId: string): Promise<boolean> {
+    return this.update(userId, (s) => {
+      if (!s.payoutProfile) return { write: false, result: false };
+      delete s.payoutProfile;
+      return { write: true, result: true };
+    });
+  }
+
+  /** Accounts with a confirmed profile change cooling off (the activation sweep). */
+  async listPendingProfileUserIds(): Promise<string[]> {
+    const rows = await this.cfg.store.listKeyedRows(SECURITY_KEY_PREFIX);
+    return rows.filter((r) => normalize(r.state).payoutProfile?.confirmedAtMs).map((r) => r.key.slice(SECURITY_KEY_PREFIX.length));
   }
 
   // ── Lock ──
