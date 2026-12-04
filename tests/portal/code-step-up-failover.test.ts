@@ -109,9 +109,9 @@ describe("A3: step-up before the cloud failover", () => {
     expect(audit).toEqual([]);
   });
 
-  it("a client can't claim a step-up itself", async () => {
+  it("a client can't claim a step-up itself (its stepUp field is dropped)", async () => {
     const r = await command("tokB", { action: "message", sessionId: ASK, text: "hi", stepUp: true });
-    expect(r.statusCode).toBe(400);
-    expect(toCloud).toEqual([]);
+    expect(r.statusCode).toBe(202);
+    expect(toCloud.map((c) => c.args.stepUp)).toEqual([false]);
   });
 });
