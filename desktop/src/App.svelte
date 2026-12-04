@@ -5,6 +5,7 @@
   import { desktopDeviceId } from "./lib/account-bits";
   import { botsMachine, ideSetAppIdentity, listLocalSessionIds } from "./lib/api";
   import MachineSessionPanel from "./components/MachineSessionPanel.svelte";
+  import MoveMachineDialog from "./components/MoveMachineDialog.svelte";
   import { openWalletRequest } from "./lib/buy-csats";
   import { openSettingsRequest } from "./lib/model-unavailable";
   import { isProjectMissing, markFound, markMissing, relocateProject, removeProjectFromList } from "./lib/missing-projects";
@@ -266,14 +267,37 @@
   $effect(() => setBusy("app:chat-stream", chatStreaming && "streaming"));
   $effect(() => setBusy("app:local-compute-install", needsSetupScreen(computeStatus) && computeStatus?.state !== "error" && "install"));
 
-  // Join this machine to the network once someone is signed in (no-op when already enrolled).
+  // Join this machine to the network once someone is signed in, and keep its hosting agent with the
+  // signed-in account (on sign-in, every start and identity refresh): enrolled to another account, it
+  // moves here; when that account has unpaid earnings, one dialog asks first (lib/network-enrollment.ts).
+  let moveAsk: { userId: string } | null = $state(null);
+  let moveBusy = $state(false);
+  const moveDeclined = new Set<string>();
+  function enrollmentDone(status: Awaited<ReturnType<typeof ensureNetworkEnrollment>>, userId: string) {
+    if (status.state === "error") console.warn("[network] enrollment failed:", status.message);
+    if (status.state === "enrolled" && status.moved) console.info("[network] this computer's agent moved to the signed-in account");
+    moveAsk = status.state === "confirm_move" && !moveDeclined.has(userId) ? { userId } : null;
+  }
   $effect(() => {
-    if (user) {
-      ensureNetworkEnrollment(user).then((status) => {
-        if (status.state === "error") console.warn("[network] enrollment failed:", status.message);
-      });
-    }
+    const u = user;
+    if (u) ensureNetworkEnrollment(u).then((status) => enrollmentDone(status, u.userId));
+    else moveAsk = null;
   });
+  async function moveMachineNow() {
+    const u = user;
+    if (!u || moveBusy) return;
+    moveBusy = true;
+    try {
+      enrollmentDone(await ensureNetworkEnrollment(u, undefined, { confirmMove: true }), u.userId);
+    } finally {
+      moveBusy = false;
+    }
+  }
+  function moveMachineLater() {
+    // Asked again on the next start, not on every identity refresh of this one.
+    if (moveAsk) moveDeclined.add(moveAsk.userId);
+    moveAsk = null;
+  }
 
   // Restore existing IDE project on startup
   $effect(() => {
@@ -642,8 +666,8 @@
   }
 
   // The account signed in here is this computer's identity (owner, 2026-12-01): the provider relays
-  // this Mac's bits and Code sessions to it with this app's session (src/apps/ide/app-relay-client.ts),
-  // whatever account the hosting agent is enrolled to. Said again every minute (a provider restart).
+  // this Mac's bits and Code sessions to it with this app's session (src/apps/ide/app-relay-client.ts).
+  // The hosting agent follows it too (ensureNetworkEnrollment above). Said again every minute (a provider restart).
   $effect(() => {
     const u = user as AuthUser | null;
     if (!u) return;
@@ -1038,6 +1062,10 @@
         </div>
       </div>
     </main>
+
+    {#if moveAsk && user}
+      <MoveMachineDialog accountEmail={user.email} busy={moveBusy} onMove={() => void moveMachineNow()} onLater={moveMachineLater} />
+    {/if}
 
     {#if cloudSheet}
       <NewCloudSessionDialog onClose={() => (cloudSheet = false)} onStarted={cloudSessionStarted} onThisMac={() => { cloudSheet = false; void newCodingChat(null); }} onConnectGitHub={() => { cloudSheet = false; openSettings("integrations"); }} />

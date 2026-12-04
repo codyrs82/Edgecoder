@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import "../../security/pq-tls-init.js"; // hybrid post-quantum TLS before any connection (docs/security/post-quantum.md)
+import { claimMachine } from "./machine-claim.js";
 import { refreshOllamaCapabilities } from "../../model/tool-support.js";
 import { writeSseHead } from "../../common/sse.js";
 import Fastify, { type FastifyReply } from "fastify";
@@ -51,7 +52,7 @@ import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { cleanSpendOrigin, helperOrigin, type SpendOrigin } from "../../common/spend-origin.js";
 import { capacityFallbackBackend, withSpendOrigin } from "../../inference-api/backends.js";
 import { capacityFallbackFor } from "../../common/capacity-fallback.js";
-import { hostname } from "node:os";
+import { machineName } from "../../common/machine-name.js";
 import { routingHintsFrom } from "../../inference-api/job-descriptor.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
 import { defaultDeviceName, loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
@@ -1086,6 +1087,18 @@ app.post("/v1/ide/github/agent-token", async (req, reply) => {
   const body = z.object({ token: z.string().min(1).max(500).regex(/^[\x21-\x7e]+$/).nullable(), reason: z.string().max(200).optional() }).parse(req.body);
   agentGitHub = body.token ? { token: body.token, why: "" } : { token: null, why: body.reason?.trim() || "not connected" };
   return reply.send({ ok: true, connected: Boolean(body.token) });
+});
+
+// POST /nodes/claim for this computer's hosting agent (machine-claim.ts): the machine key and the
+// registration token stay in this process; the app hands over its session and gets the portal's answer.
+app.post("/v1/ide/network/claim", async (req, reply) => {
+  const body = z.object({
+    portal: z.string().url().max(256),
+    sessionToken: z.string().min(1).max(500).regex(/^[\x21-\x7e]+$/),
+    machineName: z.string().max(200).optional(),
+    confirmMove: z.boolean().optional(),
+  }).parse(req.body);
+  return reply.send(await claimMachine(body));
 });
 
 // Sign in to GitHub with the GitHub CLI's device flow (github-device.ts): the code is shown in the
@@ -2272,7 +2285,7 @@ const chatHelperOrigins = new Map<string, SpendOrigin>();
 
 /** This machine's name as the Activity shows it ("Code on Codys Mac Studio"). */
 function machineLabel(): string {
-  return hostname().replace(/\.local$/i, "").replace(/-/g, " ").slice(0, 40);
+  return machineName().replace(/-/g, " ").slice(0, 40);
 }
 
 /** A desktop chat's or Code chat's spend descriptor (src/common/spend-origin.ts). */

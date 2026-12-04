@@ -121,6 +121,39 @@ fn write_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
+/// A generated or placeholder name, not one anyone chose (mirrors src/common/machine-name.ts).
+pub fn is_placeholder_name(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    let n = lower.strip_suffix(".local").unwrap_or(&lower);
+    n.is_empty() || n.contains("example") || ["localhost", "localhost.localdomain", "unknown", "mac", "computer", "none"].contains(&n)
+}
+
+/// This computer's real name: macOS ComputerName (else LocalHostName), else the host name, skipping
+/// placeholders (a host name like `mac-example.local` left by a tool or a test).
+pub fn computer_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    for key in ["ComputerName", "LocalHostName"] {
+        if let Ok(out) = std::process::Command::new("/usr/sbin/scutil").args(["--get", key]).output() {
+            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && !is_placeholder_name(&v) {
+                return Some(v);
+            }
+        }
+    }
+    sysinfo::System::host_name().filter(|h| !is_placeholder_name(h)).map(|h| h.trim_end_matches(".local").to_string())
+}
+
+/// Forget the proposed node id (~/.edgecoder/node-id) and make a new one. Only while not enrolled:
+/// used when the proposal is enrolled to another account and this computer has no token to prove it.
+pub fn reset_node_id() -> Result<String, String> {
+    if load().is_some() {
+        return Err("enrolled: the node id is the enrolled one".into());
+    }
+    let path = edgecoder_dir().ok_or("home directory not found")?.join("node-id");
+    let _ = fs::remove_file(&path);
+    node_id()
+}
+
 /// The enrolled node id, else a stable proposal (`desktop-<host>-<8 hex>`) kept in ~/.edgecoder/node-id.
 pub fn node_id() -> Result<String, String> {
     if let Some(e) = load() {
@@ -134,7 +167,7 @@ pub fn node_id() -> Result<String, String> {
             return Ok(id);
         }
     }
-    let host: String = sysinfo::System::host_name()
+    let host: String = computer_name()
         .unwrap_or_else(|| "mac".into())
         .to_lowercase()
         .chars()
@@ -181,6 +214,15 @@ mod tests {
         assert!(!e.agent_env().iter().any(|(k, _)| k == "EDGECODER_TRUST_MODE"));
         assert!(!is_edgecoder_network("https://edgecoder.io.evil.example"));
         assert!(is_edgecoder_network("https://coordinator-eu.edgecoder.io/"));
+    }
+
+    #[test]
+    fn placeholder_names_are_recognised() {
+        assert!(is_placeholder_name("mac-example.local"));
+        assert!(is_placeholder_name("localhost"));
+        assert!(is_placeholder_name(""));
+        assert!(!is_placeholder_name("Codys-Mac-Studio-2"));
+        assert!(!is_placeholder_name("Cody's Mac Studio"));
     }
 
     #[test]

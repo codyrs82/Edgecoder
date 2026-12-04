@@ -12,6 +12,7 @@ import { dnsLabelConflicts } from "../dns-manager.js";
 import { rejectedAttemptsForOwner } from "../rejected-attempts.js";
 import { moduleLogger } from "../../common/logger.js";
 import { registerChatSharingRoutes } from "./chat-sharing.js";
+import { nextMachineName } from "./node-transfer.js";
 import { registerCommunityModelsRoutes } from "./community-models.js";
 import { registerChatE2ERoutes } from "./chat-e2e.js";
 import { askEveryCoordinator, getCoordinatorJson } from "../coordinator-fanout.js";
@@ -188,7 +189,9 @@ export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus,
       .object({
         nodeId: z.string().regex(NODE_ID_PATTERN),
         nodeKind: z.enum(["agent", "coordinator"]),
-        deviceId: z.string().min(3).max(128).optional()
+        deviceId: z.string().min(3).max(128).optional(),
+        // The computer's own name (desktop app); stored unless the owner named the machine.
+        machineName: z.string().max(200).optional()
       })
       .parse(req.body);
     const enrollmentDeviceId =
@@ -230,6 +233,10 @@ export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus,
       if (approved) {
         record = approved;
       }
+    }
+    if (body.nodeKind === "agent" && body.machineName && typeof store.getNodeMachineName === "function") {
+      const next = nextMachineName(await store.getNodeMachineName(record.nodeId).catch(() => null), body.machineName);
+      if (next) await store.setNodeMachineName(record.nodeId, next, "computer").catch(() => undefined);
     }
     // Link agent ownership so credits earned by this node flow to the user's account. Only the
     // enrollment the caller owns (record.nodeId, which a device redirect may have changed) is linked.
