@@ -57,7 +57,7 @@ export const RESEND_VERIFICATION_RESPONSE = {
 } as const;
 
 /** #16: Email/password and OAuth sign-in, GitHub link (/auth/*, /portal/api/github/*). Moved unchanged from server.ts; server.ts passes in what it needs. */
-export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, clientIp }: AuthRoutesDeps): void {
+export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, clientIp, githubTokenStepUp, signInSecurity }: AuthRoutesDeps): void {
   registerPasswordResetRoutes(app, { store, hashPassword, normalizeEmail, sha256Hex, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail });
   // #88: HMAC key for the browser-bound OAuth state cookie (OAUTH_STATE_SECRET, or per process).
   const oauthStateHmacKey = oauthStateKey();
@@ -160,18 +160,44 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIF
     });
   });
 
+  // C1: with PORTAL_SIGNIN_REQUIRE_2FA=1 an account with an authenticator app gives its code (or a
+  // recovery code) to sign in with a password. Off by default: the web, desktop and iOS sign-in
+  // screens don't ask for it yet. Passkey-only accounts are not asked (their passkey is a sign-in).
+  const signInRequires2fa = process.env.PORTAL_SIGNIN_REQUIRE_2FA === "1";
   app.post("/auth/login", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    const body = z.object({ email: z.string().email(), password: z.string().min(1) }).parse(req.body);
+    const body = z.object({ email: z.string().email(), password: z.string().min(1), twoFactorCode: z.string().max(64).optional() }).parse(req.body);
     const user = await store.getUserByEmail(normalizeEmail(body.email));
     if (!user || !user.passwordHash) {
       dummyPasswordHash ??= hashPassword(randomUUID());
       verifyPassword(body.password, dummyPasswordHash);
       return reply.code(401).send({ error: "invalid_credentials" });
     }
+    // Per-account backoff (C1), on top of the per-IP route limit: 5 wrong passwords in 15 minutes,
+    // from any addresses, pause password sign-in for this account until the window ends. Answered
+    // like the per-IP limiter, before the password is checked (the right one gets no session either).
+    const allowed = signInSecurity ? await signInSecurity.signInAllowed(user.userId).catch(() => ({ ok: true as const })) : { ok: true as const };
+    if (!allowed.ok) {
+      const after = Math.ceil(allowed.retryAfterMs / 1000);
+      return reply.code(429).header("retry-after", String(after)).send({ statusCode: 429, error: "rate_limited", retryAfter: `${Math.ceil(after / 60)} minutes` });
+    }
     if (!verifyPassword(body.password, user.passwordHash)) {
+      await signInSecurity?.recordSignIn(user.userId, false).catch(() => undefined);
       return reply.code(401).send({ error: "invalid_credentials" });
     }
+    if (signInRequires2fa && signInSecurity) {
+      const state = await signInSecurity.load(user.userId);
+      if (state.twoFactor.totp) {
+        const methods = signInSecurity.methods(state, 0).filter((m) => m !== "passkey");
+        if (!body.twoFactorCode) return reply.code(401).send({ error: "two_factor_required", detail: "Enter the code from your authenticator app (or a recovery code).", methods });
+        const v = await signInSecurity.verifyCode(user.userId, body.twoFactorCode, null);
+        if (!v.ok) {
+          if (v.error === "two_factor_rate_limited") return reply.code(429).send({ error: v.error, detail: "Too many wrong codes. Wait 15 minutes and try again." });
+          return reply.code(401).send({ error: "two_factor_code_invalid", detail: "That code is not right.", methods });
+        }
+      }
+    }
+    await signInSecurity?.recordSignIn(user.userId, true).catch(() => undefined);
 
     const sessionToken = await createSessionForUser(user.userId, reply);
     return reply.send({ ok: true, sessionToken, user: authUserJson(user) });
@@ -698,10 +724,23 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIF
     return reply.send({ connected: true, login: token.githubLogin, avatarUrl: token.githubAvatarUrl });
   });
 
+  /*
+   * The account's GitHub token itself (repo scope). Only the desktop app needs it: its local Code
+   * server runs git with it. The desktop calls with its Bearer session token from its webview origin
+   * (DESKTOP_APP_ORIGINS) and no portal cookie. Every other caller (a browser session, a script with
+   * a session token) gets it only after a fresh step-up made in that session. This tells clients
+   * apart; it does not stop someone holding a stolen desktop token who forges the Origin header.
+   */
   app.get("/portal/api/github/token", async (req, reply) => {
     const user = await getCurrentUser(req as any);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
+    const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+    // A browser can't set Origin, so a web page's session never looks like the desktop app.
+    const desktop = auth.startsWith("Bearer ") && Boolean(desktopOriginOf(req.headers.origin));
+    if (!desktop && !(githubTokenStepUp && (await githubTokenStepUp(req, user.userId)))) {
+      return reply.code(403).send({ error: "github_token_desktop_only", detail: "The GitHub token is only given to the EdgeCoder desktop app, or after you confirm it's you (passkey or authenticator code)." });
+    }
     const token = await store.getGitHubToken(user.userId);
     if (!token) return reply.code(404).send({ error: "github_not_connected" });
     return reply.send({ accessToken: token.accessToken });

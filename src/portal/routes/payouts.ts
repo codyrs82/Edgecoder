@@ -22,7 +22,7 @@ export const WITHDRAW_CODES_PER_HOUR = 10;
 export type WithdrawStore = {
   createWithdrawChallenge(input: { challengeId: string; userId: string; bolt11Hash: string; amountMsat: number; emailCodeHash: string; expiresAtMs: number }): Promise<void>;
   countWithdrawChallengesSince(userId: string, sinceMs: number): Promise<number>;
-  consumeWithdrawChallenge(challengeId: string): Promise<WithdrawChallenge | null>;
+  consumeWithdrawChallenge(challengeId: string, userId: string): Promise<WithdrawChallenge | null>;
   withdrawnMsatSince(userId: string, sinceMs: number): Promise<number>;
   approveWithdrawChallenge(input: { challengeId: string; userId: string; capMsat: number; sinceMs: number }): Promise<boolean>;
   releaseWithdrawChallenge(challengeId: string): Promise<void>;
@@ -184,7 +184,7 @@ export function registerPayoutRoutes(
       return reply.code(202).send({ verificationRequired: true, challengeId, amountMsat: amount, expiresAtMs, detail: `We emailed a code to ${user.email}. Enter it to confirm the withdrawal.` });
     }
 
-    const challenge = await store.consumeWithdrawChallenge(body.challengeId);
+    const challenge = await store.consumeWithdrawChallenge(body.challengeId, user.userId);
     if (!challenge || challenge.userId !== user.userId || !step.secureCompare(challenge.bolt11Hash, bolt11Hash) || challenge.amountMsat !== amount) {
       return reply.code(400).send({ ok: false, code: "withdraw_challenge_invalid", detail: "That code has expired, was already used or was for a different invoice. Withdraw again to get a new code." });
     }

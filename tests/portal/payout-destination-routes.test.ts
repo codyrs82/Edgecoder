@@ -187,6 +187,9 @@ describe("/wallet/payout-destination", () => {
     const reused = await s.put({ destination: "alice@strike.me", challengeId, emailCode: code });
     expect(reused.statusCode).toBe(400);
 
+    // E5: one emailed code a minute per account.
+    expect((await s.put({ destination: "alice@strike.me" })).statusCode).toBe(429);
+    s.t.clock.now += 61_000;
     const again = await s.put({ destination: "alice@strike.me" });
     const ok = await s.put({ destination: "alice@strike.me", challengeId: again.json().challengeId, emailCode: s.confirmEmails.at(-1)!.code });
     expect(ok.statusCode).toBe(200);
@@ -254,6 +257,7 @@ describe("/wallet/payout-destination", () => {
     const ok = await s.put({ destination: "alice@getalby.com" }, { "x-edgecoder-2fa-code": hotp(secret, totpStep(s.t.clock.now)) });
     expect(ok.statusCode).toBe(202);
     // The code made a step-up for this session: the next protected call needs no new code.
+    s.t.clock.now += 61_000;
     expect((await s.put({ destination: "bob@getalby.com" })).statusCode).toBe(202);
   });
 

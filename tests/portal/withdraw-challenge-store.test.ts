@@ -19,9 +19,11 @@ describe.skipIf(!PG_URL)("withdraw challenges against real Postgres", () => {
       await mk("b", 3_000_000);
       expect(await store.countWithdrawChallengesSince(userId, t - 1000)).toBe(2);
 
-      const a = await store.consumeWithdrawChallenge(`a-${t}`);
+      // E6: another account can't consume (burn) it.
+      expect(await store.consumeWithdrawChallenge(`a-${t}`, `${userId}-other`)).toBeNull();
+      const a = await store.consumeWithdrawChallenge(`a-${t}`, userId);
       expect(a).toMatchObject({ userId, bolt11Hash: "hash-a", amountMsat: 3_000_000 });
-      expect(await store.consumeWithdrawChallenge(`a-${t}`)).toBeNull();
+      expect(await store.consumeWithdrawChallenge(`a-${t}`, userId)).toBeNull();
 
       expect(await store.approveWithdrawChallenge({ challengeId: `a-${t}`, userId, capMsat: 5_000_000, sinceMs: since })).toBe(true);
       expect(await store.withdrawnMsatSince(userId, since)).toBe(3_000_000);

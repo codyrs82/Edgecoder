@@ -31,13 +31,36 @@ import { z } from "zod";
 import { computeOverview } from "../../apps/ide/network-inference.js";
 import { withAddressQr, withInvoiceQr } from "../invoice-qr.js";
 import { accountIdFor, portalCoordinatorTransport, portalNetworkDeps, type ComputeRoutesDeps } from "./compute.js";
+import type { AccountSecurity } from "../account-security.js";
+import type { SecondFactorGate } from "./account-security.js";
 
 export interface WalletApiDeps extends ComputeRoutesDeps {
   /** The portal's configured network (WALLET_DEFAULT_NETWORK), used only when the coordinator does not say. */
   fallbackNetwork: string;
   /** The user's own chats and cloud workspaces, to name what spent each Activity item (wallet-activity.ts). */
   activity?: ActivityLookups;
+  /**
+   * E1: setting the direct-payments payout profile is confirmed like a payout destination change:
+   * the second factor (with 2FA on), a code emailed to the account, then a cooling-off. Without it
+   * (no portal database) a set is refused.
+   */
+  payoutProfile?: {
+    security: AccountSecurity;
+    secondFactor: SecondFactorGate;
+    emailConfigured: boolean;
+    sendCode: (input: { email: string; code: string; ttlMinutes: number; cooldownHours: number }) => Promise<void>;
+  };
 }
+
+const PROFILE_SWEEP_MS = 60_000;
+const profileSet = z.object({
+  lightningAddress: z.string().max(200).optional(),
+  btcAddress: z.string().max(120).optional(),
+  btcXpub: z.string().max(200).optional(),
+  zcashAddress: z.string().max(600).optional(),
+  zcashViewingKey: z.string().max(600).optional(),
+});
+const profileBody = z.object({ set: profileSet.optional(), challengeId: z.string().min(10).max(64).optional(), emailCode: z.string().min(6).max(8).optional() });
 
 /** Portal action → coordinator route for the direct payment paths (flag-gated on the coordinator). */
 export const DIRECT_PAYMENT_ACTIONS: Record<string, string> = {
@@ -182,6 +205,88 @@ export function registerWalletApiRoutes(app: FastifyInstance, deps: WalletApiDep
     const r = await portalCoordinatorTransport(deps, accountIdFor(user.userId))("GET", "/payments/paths").catch(() => unreachable);
     return reply.code(r.status).send(r.status === 404 ? { prepaid: true, directReservations: false, nwc: false } : r.json);
   });
+  // E1: a confirmed payout profile is sent to the coordinator once its cooling-off is over: on the
+  // account's own reads and by this sweep.
+  const guard = deps.payoutProfile;
+  const activateProfile = async (userId: string): Promise<void> => {
+    if (!guard) return;
+    const set = await guard.security.takeDuePayoutProfile(userId);
+    if (!set) return;
+    const r = await portalCoordinatorTransport(deps, accountIdFor(userId))("POST", "/account/payout-profile", { set }).catch(() => unreachable);
+    if (r.status !== 200) await guard.security.restorePayoutProfile(userId, set).catch(() => undefined);
+  };
+  if (guard) {
+    const sweep = setInterval(() => {
+      void guard.security
+        .listPendingProfileUserIds()
+        .then(async (ids) => {
+          for (const id of ids) await activateProfile(id).catch(() => undefined);
+        })
+        .catch(() => undefined);
+    }, PROFILE_SWEEP_MS);
+    sweep.unref();
+    app.addHook("onClose", async () => clearInterval(sweep));
+  }
+  const pendingProfileView = async (userId: string) => {
+    const p = guard ? (await guard.security.load(userId)).payoutProfile : undefined;
+    return p ? { confirmed: Boolean(p.confirmedAtMs), first: p.first, confirmExpiresAtMs: p.confirmExpiresAtMs, activatesAtMs: p.activatesAtMs ?? null } : null;
+  };
+  const hours = (ms: number) => Math.round((ms / 3_600_000) * 100) / 100;
+
+  app.post("/portal/api/payments/payout-profile-cancel", async (req, reply) => {
+    const user = await userOf(req, reply);
+    if (!user) return reply;
+    if (!guard || !(await guard.security.cancelPayoutProfile(user.userId))) return reply.code(409).send({ error: "no_pending_profile" });
+    return reply.send({ ok: true, pendingProfile: null });
+  });
+
+  app.post("/portal/api/payments/payout-profile", async (req, reply) => {
+    const user = (await userOf(req, reply)) as { userId: string; email?: string; emailVerified?: boolean } | null;
+    if (!user) return reply;
+    const parsed = profileBody.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
+    const transport = portalCoordinatorTransport(deps, accountIdFor(user.userId));
+    const set = parsed.data.set ? (Object.fromEntries(Object.entries(parsed.data.set).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]).filter(([, v]) => v)) as Record<string, string>) : null;
+    if (!set || Object.keys(set).length === 0) {
+      await activateProfile(user.userId).catch(() => undefined);
+      const r = await transport("POST", "/account/payout-profile", {}).catch(() => unreachable);
+      return reply.code(r.status === 0 ? 502 : r.status).send({ ...(r.json as Json), pendingProfile: await pendingProfileView(user.userId) });
+    }
+    if (!guard) return reply.code(503).send({ error: "payout_profile_confirmation_unavailable", detail: "Payout profile changes are confirmed by email, which this portal can't do." });
+    const sec = guard.security;
+    const state = await sec.load(user.userId);
+    if (state.lock) return reply.code(423).send({ error: "account_locked", detail: "This account is locked: payouts and payout address changes are paused. Contact support to unlock it." });
+
+    if (parsed.data.challengeId && parsed.data.emailCode) {
+      const p = await sec.confirmPayoutProfile(user.userId, parsed.data.challengeId, parsed.data.emailCode, set);
+      if (!p) return reply.code(400).send({ error: "payout_profile_challenge_invalid", detail: "That code has expired, was already used, is not right, or was for different addresses. Save again to get a new one." });
+      req.log.info({ accountId: accountIdFor(user.userId), activatesAtMs: p.activatesAtMs }, "payout_profile_confirmed");
+      return reply.send({ ok: true, pendingProfile: await pendingProfileView(user.userId) });
+    }
+
+    const check = await guard.secondFactor(req, user);
+    if (!check.ok) return reply.code(check.status).send(check.body);
+    if (user.emailVerified === false) return reply.code(403).send({ error: "email_not_verified", detail: "Verify your email first: payout addresses are confirmed by email." });
+    if (!guard.emailConfigured || !user.email) return reply.code(503).send({ error: "email_mfa_not_configured", detail: "Payout addresses are confirmed by email, and email is not configured on this portal." });
+    const current = await transport("POST", "/account/payout-profile", {}).catch(() => unreachable);
+    if (current.status !== 200) return reply.code(current.status === 0 ? 502 : current.status).send(current.json);
+    const cur = ((current.json as Json).profile ?? {}) as Json;
+    const first = !["lightningAddress", "btcAddress", "btcXpubSet", "zcashAddress"].some((k) => Boolean(cur[k]));
+    const allowed = await sec.emailCodeAllowed(user.userId, "payout_profile");
+    if (!allowed.ok) return reply.code(429).header("retry-after", String(Math.ceil(allowed.retryAfterMs / 1000))).send({ error: "email_code_rate_limited", detail: "A code was sent recently. Use that one, or wait and try again." });
+    const request = await sec.requestPayoutProfile(user.userId, set, first);
+    const cooldownHours = hours(first ? sec.cfg.firstCooldownMs : sec.cfg.cooldownMs);
+    await guard.sendCode({ email: user.email, code: request.code, ttlMinutes: Math.round(sec.cfg.confirmTtlMs / 60000), cooldownHours });
+    req.log.info({ accountId: accountIdFor(user.userId), first }, "payout_profile_requested");
+    return reply.code(202).send({
+      verificationRequired: true,
+      challengeId: request.id,
+      expiresAtMs: request.expiresAtMs,
+      cooldownHours,
+      detail: `We emailed a code to ${user.email}. After you enter it, payments go to these addresses in ${cooldownHours} ${cooldownHours === 1 ? "hour" : "hours"}.`,
+    });
+  });
+
   app.post<{ Params: { action: string } }>("/portal/api/payments/:action", async (req, reply) => {
     const user = await userOf(req, reply);
     if (!user) return reply;

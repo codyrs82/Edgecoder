@@ -4,9 +4,9 @@
 import type { FastifyInstance } from "fastify";
 import type { BitcoinNetwork } from "../common/types.js";
 import { AccountSecurity, twoFactorCodecFromEnv } from "./account-security.js";
-import { createSecondFactorGate, registerAccountSecurityRoutes, registerAdminTwoFactorHook, type AccountSecurityRouteDeps, type PasskeyStepUpDeps } from "./routes/account-security.js";
+import { createFactorEnrolGate, createSecondFactorGate, registerAccountSecurityRoutes, sessionHashOf, registerAdminTwoFactorHook, type AccountSecurityRouteDeps, type PasskeyStepUpDeps } from "./routes/account-security.js";
 import { createDestinationActivator, createPayoutRegistrar } from "./routes/payout-destination.js";
-import { createCodeStepUpGate } from "./code-step-up.js";
+import { CODE_CONTROL_STEP_UP_TTL_MS, createCodeStepUpGate } from "./code-step-up.js";
 import type { PortalStore } from "./store.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -36,7 +36,9 @@ export function setupAccountSecurity(
     buildAccessContext: AccountSecurityRouteDeps["buildAccessContext"];
     registrar: Parameters<typeof createPayoutRegistrar>[0];
     passkey: PasskeyStepUpDeps;
-    mail: Pick<AccountSecurityRouteDeps, "sendDestinationAdded" | "sendAccountLocked" | "sendTwoFactorChanged">;
+    mail: Pick<AccountSecurityRouteDeps, "sendDestinationAdded" | "sendAccountLocked" | "sendTwoFactorChanged" | "sendSecurityCode">;
+    /** Re-authentication before the first second factor (createFactorEnrolGate). */
+    verifyPassword: (password: string, encoded: string) => boolean;
   }
 ) {
   const { store, config: c } = d;
@@ -52,6 +54,8 @@ export function setupAccountSecurity(
       })
     : null;
   const secondFactor = createSecondFactorGate(accountSecurity, store);
+  // Adding a second factor: the existing one, or for the first one the password / an emailed code (A4).
+  const factorEnrolGate = createFactorEnrolGate({ security: accountSecurity, store, verifyPassword: d.verifyPassword });
   // Full access and Mac commands from the web, iPhone or another desktop (code-step-up.ts): each
   // elevation and refusal goes to the audit log (the actor is the account itself; no secrets).
   const codeStepUp = createCodeStepUpGate({
@@ -74,6 +78,7 @@ export function setupAccountSecurity(
     buildAccessContext: d.buildAccessContext,
     passkey: d.passkey,
     ...d.mail,
+    verifyPassword: d.verifyPassword,
     pausePayouts: (userId) => payoutRegistrar.clear(`acct-${userId}`),
     resumePayouts: async (userId) => {
       const current = await store?.getPayoutDestination(userId);
@@ -94,5 +99,9 @@ export function setupAccountSecurity(
   sweep.unref();
   app.addHook("onClose", async () => clearInterval(sweep));
 
-  return { accountSecurity, secondFactor, payoutRegistrar, codeStepUp };
+  // GET /portal/api/github/token for anything but the desktop app (A6): a step-up made in this session in the last 5 minutes.
+  const githubTokenStepUp = async (req: { headers: Record<string, unknown> }, userId: string) =>
+    accountSecurity ? Boolean(await accountSecurity.freshStepUp(userId, sessionHashOf(req), CODE_CONTROL_STEP_UP_TTL_MS)) : false;
+
+  return { accountSecurity, secondFactor, factorEnrolGate, payoutRegistrar, codeStepUp, githubTokenStepUp };
 }

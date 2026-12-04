@@ -1753,14 +1753,14 @@ export class PortalStore {
     return Number(r.rows[0]?.n ?? 0);
   }
 
-  /** Single use: marks the challenge consumed and returns it, or null when unknown, used or expired. */
-  async consumeWithdrawChallenge(challengeId: string): Promise<WithdrawChallenge | null> {
+  /** Single use: marks the challenge consumed and returns it, or null when unknown, used, expired or another account's (E6: one can't burn another's). */
+  async consumeWithdrawChallenge(challengeId: string, userId: string): Promise<WithdrawChallenge | null> {
     const now = Date.now();
     const r = await this.pool.query(
       `UPDATE portal_withdraw_challenges SET consumed_at_ms = $2
-       WHERE challenge_id = $1 AND consumed_at_ms IS NULL AND expires_at_ms > $2
+       WHERE challenge_id = $1 AND user_id = $3 AND consumed_at_ms IS NULL AND expires_at_ms > $2
        RETURNING challenge_id, user_id, bolt11_hash, amount_msat, email_code_hash, expires_at_ms`,
-      [challengeId, now]
+      [challengeId, now, userId]
     );
     const row = r.rows[0];
     if (!row) return null;

@@ -32,6 +32,17 @@ import { sessionHashOf } from "./routes/account-security.js";
 /** How long a step-up lets this session drive the account's computers. */
 export const CODE_CONTROL_STEP_UP_TTL_MS = 5 * 60 * 1000;
 
+/**
+ * A second factor added less than this long ago does not satisfy this step-up (it still works for
+ * withdrawals and the other protected actions): a taken-over session that managed to add a factor
+ * cannot use it to drive a Mac at once. CODE_STEP_UP_MIN_FACTOR_AGE_HOURS overrides (0 turns it off).
+ */
+export const CODE_STEP_UP_MIN_FACTOR_AGE_MS = 24 * 60 * 60 * 1000;
+export function minFactorAgeMsFromEnv(env: Record<string, string | undefined> = process.env): number {
+  const h = Number(env.CODE_STEP_UP_MIN_FACTOR_AGE_HOURS);
+  return env.CODE_STEP_UP_MIN_FACTOR_AGE_HOURS !== undefined && env.CODE_STEP_UP_MIN_FACTOR_AGE_HOURS !== "" && Number.isFinite(h) && h >= 0 ? h * 60 * 60 * 1000 : CODE_STEP_UP_MIN_FACTOR_AGE_MS;
+}
+
 /** Sent as "1" by clients that show their own step-up screen (the iPhone app from build 67). */
 export const STEP_UP_CLIENT_HEADER = "x-edgecoder-step-up";
 
@@ -49,7 +60,7 @@ export interface StepUpAuditEntry {
   action: string;
   agentId: string | null;
   /** Why it was refused: no recent step-up in this session, no factor on the account, or no account security here. */
-  reason?: "step_up_missing_or_expired" | "no_second_factor" | "unavailable";
+  reason?: "step_up_missing_or_expired" | "no_second_factor" | "unavailable" | "factor_too_new";
 }
 
 export type CodeStepUpResult =
@@ -101,13 +112,16 @@ const WHAT: Record<StepUpScope, string> = {
 
 export function createCodeStepUpGate(d: {
   security: AccountSecurity | null;
-  store: { listPasskeysByUserId(userId: string): Promise<unknown[]> } | null | undefined;
+  store: { listPasskeysByUserId(userId: string): Promise<Array<{ createdAtMs?: number } | unknown>> } | null | undefined;
   /** The persistent audit log; failures are logged, never thrown. */
   audit?: ((e: StepUpAuditEntry) => Promise<unknown>) | null;
   log?: { info(obj: unknown, msg?: string): void; warn(obj: unknown, msg?: string): void } | null;
   ttlMs?: number;
+  /** See CODE_STEP_UP_MIN_FACTOR_AGE_MS (default: from the environment). */
+  minFactorAgeMs?: number;
 }): CodeStepUpGate {
   const ttlMs = d.ttlMs ?? CODE_CONTROL_STEP_UP_TTL_MS;
+  const minFactorAgeMs = d.minFactorAgeMs ?? minFactorAgeMsFromEnv();
   const record = async (e: StepUpAuditEntry) => {
     (e.outcome === "blocked" ? d.log?.warn : d.log?.info)?.call(d.log, { event: "code_control_step_up", ...e }, `code_control_step_up_${e.outcome}`);
     if (d.audit) await d.audit(e).catch((error) => d.log?.warn({ error: String(error) }, "code_control_step_up_audit_failed"));
@@ -132,6 +146,8 @@ export function createCodeStepUpGate(d: {
             ? `To ${WHAT[what.scope]}, confirm it's you first. The iPhone app can't do that yet: use the web or the desktop app.`
             : reason === "no_second_factor"
             ? `To ${WHAT[what.scope]} from here, add a passkey or an authenticator app in Settings > Profile first.`
+            : reason === "factor_too_new"
+            ? `Your passkey or authenticator app was added less than ${Math.round(minFactorAgeMs / 3_600_000)} hours ago. To ${WHAT[what.scope]} from here, confirm with an older one, try again later, or do it on the Mac.`
             : reason === "unavailable"
               ? `Confirming it's you isn't available on this server, so you can't ${WHAT[what.scope]} from here.`
               : `Confirm it's you (passkey or authenticator code) to ${WHAT[what.scope]}. It lasts ${Math.round(ttlMs / 60_000)} minutes.`;
@@ -140,6 +156,18 @@ export function createCodeStepUpGate(d: {
       if (!d.security || !d.store) return refuse("unavailable", [], Date.now());
       const fresh = await d.security.freshStepUp(user.userId, sessionHash, ttlMs);
       const atMs = d.security.now();
+      if (fresh && minFactorAgeMs > 0) {
+        // Rows without the factor's age (made before it was kept): a passkey step-up counts as the newest passkey.
+        let since = fresh.factorSinceMs;
+        if (since === null && fresh.factor === "passkey") {
+          const created = (await d.store.listPasskeysByUserId(user.userId)).map((p) => (p as { createdAtMs?: unknown })?.createdAtMs).filter((t): t is number => typeof t === "number");
+          since = created.length ? Math.max(...created) : null;
+        }
+        if (since !== null && atMs - since < minFactorAgeMs) {
+          const [state, passkeys] = await Promise.all([d.security.load(user.userId), d.store.listPasskeysByUserId(user.userId)]);
+          return refuse("factor_too_new", d.security.methods(state, passkeys.length), atMs);
+        }
+      }
       if (fresh) {
         await record({ ...base, outcome: "elevated", factor: fresh.factor, atMs });
         return { ok: true, factor: fresh.factor };
