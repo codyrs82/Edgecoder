@@ -12,6 +12,12 @@ pub struct AgentSettings {
     pub ble_enabled: bool,
     /// "Code from your phone" (AGENT_CODE_RELAY): "off" (default), "view" or "on".
     pub code_relay: String,
+    /// The owner chose "Code from your phone" here: the app's own relay honours it from then on
+    /// (before that it works as it always did). Security audit 2026-12-03, A5.
+    pub code_relay_set: bool,
+    /// "Allow Auto and Full access from the web and iPhone" (off by default, A5): read by the IDE
+    /// provider (src/apps/ide/agent-settings-file.ts), which refuses those switches without it.
+    pub remote_elevation: bool,
 }
 
 /// The values AGENT_CODE_RELAY takes; anything else is read as "off".
@@ -21,7 +27,7 @@ impl Default for AgentSettings {
     fn default() -> Self {
         // On by default: the agent always started BLE before this setting existed.
         // Code from your phone is off until the user turns it on.
-        Self { ble_enabled: true, code_relay: "off".into() }
+        Self { ble_enabled: true, code_relay: "off".into(), code_relay_set: false, remote_elevation: false }
     }
 }
 
@@ -100,6 +106,22 @@ mod tests {
         assert!(load_from(&p).agent_env().contains(&("AGENT_CODE_RELAY".to_string(), "view".to_string())));
         save_to(&p, &AgentSettings { code_relay: "everything".into(), ..Default::default() }).unwrap();
         assert_eq!(load_from(&p).code_relay_mode(), "off");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_elevation_is_off_until_turned_on_and_old_files_keep_it_off() {
+        let dir = std::env::temp_dir().join(format!("ec-agent-settings-elev-{}", std::process::id()));
+        let p = dir.join("agent-settings.json");
+        let _ = fs::remove_file(&p);
+        assert!(!load_from(&p).remote_elevation);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&p, "{\"bleEnabled\":true,\"codeRelay\":\"on\"}").unwrap();
+        let s = load_from(&p);
+        assert!(!s.remote_elevation && !s.code_relay_set);
+        save_to(&p, &AgentSettings { remote_elevation: true, code_relay_set: true, ..Default::default() }).unwrap();
+        let raw = fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("\"remoteElevation\": true") && raw.contains("\"codeRelaySet\": true"), "{raw}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

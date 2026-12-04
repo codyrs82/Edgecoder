@@ -72,11 +72,26 @@ export const asksFullAccess = (action: string, args: unknown): boolean =>
 const approves = (action: string, args: unknown) => action === "approve" && !!args && typeof args === "object" && (args as { approved?: unknown }).approved === true;
 
 /**
+ * CODE_STEP_UP_STRICT (owner decision 2026-12-03, A1; on unless set to "0"/"false"/"off"): also a
+ * step-up for approving a call from the web or iPhone in any mode (approving runs it), and for
+ * switching a session to Auto. Messages in the limited modes stay free.
+ */
+export function codeStepUpStrict(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !/^(0|false|off|no)$/i.test((env.CODE_STEP_UP_STRICT ?? "").trim());
+}
+
+/**
  * A Code command for a Mac that needs the step-up: one that makes the Mac act (approving a call runs
  * it; denying one doesn't) in a session whose mode, from the Mac's latest snapshot, is Full access.
+ * Strict (A1): any approval, and switching to Auto, wherever the session is.
  */
-export const macCodeCommandNeedsStepUp = (action: string, args: unknown, sessionMode: string | undefined): boolean =>
-  sessionMode === "full" && (MAC_CODE_ACTIONS.has(action) || approves(action, args));
+export const macCodeCommandNeedsStepUp = (action: string, args: unknown, sessionMode: string | undefined, strict = false): boolean =>
+  (sessionMode === "full" && (MAC_CODE_ACTIONS.has(action) || approves(action, args))) ||
+  (strict && (approves(action, args) || asksAuto(action, args, sessionMode)));
+
+/** Switching a session to Auto (or starting one in it). */
+const asksAuto = (action: string, args: unknown, sessionMode: string | undefined): boolean =>
+  (action === "settings" || action === "create") && !!args && typeof args === "object" && (args as { mode?: unknown }).mode === "auto" && sessionMode !== "auto";
 
 const WHAT: Record<StepUpScope, string> = {
   full_access: "switch a session to Full access",

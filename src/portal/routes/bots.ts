@@ -49,6 +49,7 @@ import type { CloudFailover } from "../cloud-failover/service.js";
 import { leaseKey, runnerStatus, type RunnerStatus } from "../cloud-failover/logic.js";
 import { pickRunner } from "../run-routing.js";
 import type { CodeStepUpGate } from "../code-step-up.js";
+import { codeStepUpPublicKeys } from "../code-step-up-signer.js";
 import { BOT_CONTROL_ACTIONS, botControlRequestSchema, botIdSchema, botRequestIdSchema, remoteBotCreateSchema, webBotId, type BotsSnapshot, type RemoteBotCreate, type RemoteBotSummary } from "../../common/bot-relay.js";
 
 /** A new bot from the web that no machine has made yet (stored per account: PendingBotStore). */
@@ -229,7 +230,7 @@ export function registerBotRoutes(app: FastifyInstance, deps: BotRoutesDeps): vo
   }
   let relayStore: AppRelay | null | undefined;
   const appRelay = () => (relayStore === undefined ? (relayStore = appRelayFor(deps.store)) : relayStore);
-  registerAppRelayRoutes(app, { getCurrentUser: deps.getCurrentUser, appRelay, store: deps.store });
+  registerAppRelayRoutes(app, { getCurrentUser: deps.getCurrentUser, appRelay, store: deps.store, stepUpKeys: codeStepUpPublicKeys });
   async function appMachines(userId: string): Promise<AppMachine[]> {
     return (await appRelay()?.machines(userId).catch(() => [])) ?? [];
   }

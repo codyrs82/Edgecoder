@@ -27,7 +27,7 @@
  * delete removes both rows (account-admin.ts USER_DELETE_PLAN).
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { ChatCipher } from "./chat-crypto.js";
 import { APP_CONN_KEY_PREFIX, APP_SNAP_KEY_PREFIX } from "./account-admin.js";
@@ -53,6 +53,21 @@ export const APP_MAX_QUEUED_BYTES = 12 * 1024 * 1024;
 export const APP_SYNC_BODY_LIMIT = 2 * MAX_SNAPSHOT_BYTES + 4 * MAX_RESULT_BYTES + 64 * 1024;
 
 export const appDeviceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
+
+/**
+ * A device's own secret (security audit 2026-12-03, A2): the app sends it with every sync and
+ * sign-out (APP_DEVICE_SECRET_HEADER). The first sync that carries one pins its sha256 to that
+ * device id; from then on a sync, a command drain, a result or a sign-out for that id needs the
+ * same secret (409 device_secret_mismatch otherwise), so another session of the account can no
+ * longer speak for that device (forge its sessions' modes, take its commands, post its results).
+ * Apps from before this send none: their syncs are taken as before until a secret is pinned for
+ * the id. If someone pinned a device's id first, the real app picks a new device id on the 409
+ * (app-relay-client.ts), so the race can't lock it out or capture its commands.
+ */
+export const APP_DEVICE_SECRET_HEADER = "x-edgecoder-device-secret";
+export const appDeviceSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
+const secretHash = (secret: string) => createHash("sha256").update(`edgecoder-app-device\n${secret}`).digest("hex");
+const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const agentIdSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
 
 const resultSchema = z.object({
@@ -105,7 +120,12 @@ export interface AppCommand {
 interface ConnState {
   seen: Record<string, number>;
   commands: AppCommand[];
+  /** Each device's pinned secret (sha256), A2. Dropped with the device. */
+  keys?: Record<string, string>;
 }
+
+/** sync()/forget() refused: this device id's pinned secret doesn't match. */
+export const DEVICE_SECRET_MISMATCH = "device_secret_mismatch" as const;
 
 /** portal_onboarding keyed rows (PortalStore.getKeyedRow / compareAndSetKeyedRow / deleteKeyedRow). */
 export interface AppRelayRows {
@@ -192,8 +212,11 @@ export class AppRelay {
    * One app's sync: its snapshot (when sent), its results, its last-seen time; answers the commands
    * waiting for it (marked sent: each runs once). null: the portal was too busy to save it.
    */
-  async sync(userId: string, s: AppSync): Promise<{ commands: Array<Pick<AppCommand, "commandId" | "kind" | "body" | "requestedBy">> } | null> {
+  async sync(userId: string, s: AppSync, deviceSecret?: string): Promise<{ commands: Array<Pick<AppCommand, "commandId" | "kind" | "body" | "requestedBy">> } | typeof DEVICE_SECRET_MISMATCH | null> {
     const t = this.now();
+    // The device's secret first (pinned on first sight), before anything of this sync is kept.
+    const pin = await this.pin(userId, s.deviceId, deviceSecret);
+    if (pin !== "ok") return pin;
     if (s.code || s.bots || s.machineName !== undefined || s.agentId !== undefined) {
       const saved = await this.update<AppDeviceSnapshot[], true>("snap", userId, () => [], (devices) => {
         const prev = devices.find((d) => d.deviceId === s.deviceId);
@@ -212,7 +235,7 @@ export class AppRelay {
       });
       if (!saved) return null;
     }
-    return this.update<ConnState, { commands: Array<Pick<AppCommand, "commandId" | "kind" | "body" | "requestedBy">> }>("conn", userId, () => ({ seen: {}, commands: [] }), (conn) => {
+    return this.update<ConnState, { commands: Array<Pick<AppCommand, "commandId" | "kind" | "body" | "requestedBy">> } | typeof DEVICE_SECRET_MISMATCH>("conn", userId, () => ({ seen: {}, commands: [] }), (conn) => {
       let changed = false;
       const commands = prune(conn.commands, t);
       if (commands.length !== conn.commands.length) changed = true;
@@ -237,19 +260,37 @@ export class AppRelay {
       }
       const lastSeen = conn.seen[s.deviceId] ?? 0;
       if (t - lastSeen >= APP_SEEN_WRITE_MS) changed = true;
+      // Checked again in this write: a secret pinned since pin() above wins.
+      const pinned = conn.keys?.[s.deviceId];
+      if (pinned && !(deviceSecret && sameHash(pinned, secretHash(deviceSecret)))) return { next: null, out: DEVICE_SECRET_MISMATCH };
       const seen = Object.fromEntries(Object.entries({ ...conn.seen, [s.deviceId]: t }).filter(([, at]) => at > t - APP_DEVICE_TTL_MS).sort((a, b) => b[1] - a[1]).slice(0, APP_MAX_DEVICES * 2));
+      const keys = keysFor(conn.keys, seen);
       const reply = { commands: out.map((c) => ({ commandId: c.commandId, kind: c.kind, body: c.body, requestedBy: c.requestedBy })) };
-      return { next: changed ? { seen, commands } : null, out: reply };
+      return { next: changed ? { seen, commands, ...(keys ? { keys } : {}) } : null, out: reply };
     });
   }
 
-  /** The app signed out: it leaves the account's lists (its queued commands fail). */
-  async forget(userId: string, deviceId: string): Promise<boolean> {
+  /** "ok" (pinned now, already this secret's, or an app from before secrets on an unpinned id), a mismatch, or null (busy). */
+  private async pin(userId: string, deviceId: string, deviceSecret: string | undefined): Promise<"ok" | typeof DEVICE_SECRET_MISMATCH | null> {
+    return this.update<ConnState, "ok" | typeof DEVICE_SECRET_MISMATCH>("conn", userId, () => ({ seen: {}, commands: [] }), (conn) => {
+      const pinned = conn.keys?.[deviceId];
+      if (pinned) return { next: null, out: deviceSecret && sameHash(pinned, secretHash(deviceSecret)) ? "ok" : DEVICE_SECRET_MISMATCH };
+      if (!deviceSecret) return { next: null, out: "ok" };
+      return { next: { ...conn, keys: { ...(conn.keys ?? {}), [deviceId]: secretHash(deviceSecret) } }, out: "ok" };
+    });
+  }
+
+  /** The app signed out: it leaves the account's lists (its queued commands fail). A device with a pinned secret needs it. */
+  async forget(userId: string, deviceId: string, deviceSecret?: string): Promise<boolean | typeof DEVICE_SECRET_MISMATCH> {
+    const { value } = await this.read<ConnState>("conn", userId, { seen: {}, commands: [] });
+    const pinned = value.keys?.[deviceId];
+    if (pinned && !(deviceSecret && sameHash(pinned, secretHash(deviceSecret)))) return DEVICE_SECRET_MISMATCH;
     const a = await this.update<AppDeviceSnapshot[], true>("snap", userId, () => [], (devices) => (devices.some((d) => d.deviceId === deviceId) ? { next: devices.filter((d) => d.deviceId !== deviceId), out: true } : { next: null, out: true }));
     const b = await this.update<ConnState, true>("conn", userId, () => ({ seen: {}, commands: [] }), (conn) => {
-      if (!(deviceId in conn.seen) && !conn.commands.some((c) => c.deviceId === deviceId)) return { next: null, out: true };
+      if (!(deviceId in conn.seen) && !conn.commands.some((c) => c.deviceId === deviceId) && !conn.keys?.[deviceId]) return { next: null, out: true };
       const { [deviceId]: _gone, ...seen } = conn.seen;
-      return { next: { seen, commands: conn.commands.filter((c) => c.deviceId !== deviceId) }, out: true };
+      const { [deviceId]: _key, ...keys } = conn.keys ?? {};
+      return { next: { seen, commands: conn.commands.filter((c) => c.deviceId !== deviceId), ...(Object.keys(keys).length ? { keys } : {}) }, out: true };
     });
     return !!a && !!b;
   }
@@ -273,7 +314,7 @@ export class AppRelay {
       if (commands.length >= APP_MAX_COMMANDS) return { next: null, out: { status: 429, body: { error: "too_many_commands", message: "Too many commands are waiting for that app. Try again in a minute." } } };
       if (queued + bytes > APP_MAX_QUEUED_BYTES) return { next: null, out: { status: 413, body: { error: "too_large", message: "That's too much to send at once. Try smaller images." } } };
       commands.push({ commandId, deviceId, kind, body: rest, requestedBy: `acct-${userId}`, state: "queued", createdAtMs: t, bytes });
-      return { next: { seen: conn.seen, commands }, out: { status: 200, body: { commandId } } };
+      return { next: { ...conn, commands }, out: { status: 200, body: { commandId } } };
     });
     return r ?? { status: 503, body: { error: "busy", message: "Try again." } };
   }
@@ -287,6 +328,13 @@ export class AppRelay {
     const expired = (c.state === "queued" || c.state === "sent") && t - (c.sentAtMs ?? c.createdAtMs) > APP_COMMAND_TTL_MS;
     return { commandId, agentId: APP_AGENT_PREFIX + c.deviceId, status: expired ? "expired" : c.state === "queued" ? "sent" : c.state, ...(c.result ? { result: c.result } : {}) };
   }
+}
+
+/** The pinned secrets of devices still listed (a device dropped after APP_DEVICE_TTL_MS takes its pin with it). */
+function keysFor(keys: Record<string, string> | undefined, seen: Record<string, number>): Record<string, string> | undefined {
+  if (!keys) return undefined;
+  const kept = Object.fromEntries(Object.entries(keys).filter(([id]) => id in seen));
+  return Object.keys(kept).length ? kept : undefined;
 }
 
 /** Expired and long-answered commands go; the rest stay in order. */
