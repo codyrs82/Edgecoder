@@ -718,10 +718,7 @@
         <div class="sp-text">
           <span class="sp-title">Code from your phone</span>
           <span class="sp-desc" data-testid="code-relay-description">
-            Lets the EdgeCoder app on your iPhone, signed in to this same account, see your trusted projects and the sessions you share, and start or drive sessions here. Projects are named by folder only; no path leaves this Mac.
-          </span>
-          <span class="sp-desc">
-            View only shows sessions without driving them. With On, every command that changes something still asks you, and Auto mode can only be turned on here.
+            Lets the web and your iPhone, signed in to this account, see and drive your Code sessions and bits on this Mac. View only shows them without driving them.
           </span>
           {#if codeRelayNote}<span class="sp-desc" role="status">{codeRelayNote}</span>{/if}
         </div>
