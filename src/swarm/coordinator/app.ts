@@ -15,7 +15,7 @@ import websocket from "@fastify/websocket";
 import { installRawBodyCapture } from "../../security/request-signing.js";
 import { isAgentRateLimitedError } from "../../security/agent-rate-limiter.js";
 import { edgeTrustFromEnv } from "../../common/client-ip.js";
-import { parseOriginLockTokens, registerOriginLock } from "../../common/origin-lock.js";
+import { hostOfUrl, parseOriginLockTokens, registerOriginLock } from "../../common/origin-lock.js";
 
 export const app = Fastify({ ...serviceLoggerOptions("coordinator") });
 exposeRequestId(app);
@@ -33,6 +33,8 @@ registerOriginLock(
     requireCloudflarePeer: envOn(process.env.COORDINATOR_ORIGIN_LOCK_REQUIRE_CF_PEER),
     reportOnly: envOn(process.env.COORDINATOR_ORIGIN_LOCK_REPORT_ONLY),
     trust: edgeTrustFromEnv(process.env),
+    // Its public name: a stale connection to it gets 421 and reconnects through the edge.
+    publicHosts: [hostOfUrl(process.env.COORDINATOR_PUBLIC_URL)].filter(Boolean),
     // Unauthenticated and already public; .github/workflows/deploy-fly.yml smokes it on <app>.fly.dev.
     exemptPaths: new Set(["/health/runtime"])
   },

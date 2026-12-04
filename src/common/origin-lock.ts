@@ -27,6 +27,11 @@ export interface OriginLockPolicy {
    * unauthenticated health check, which the deploy smoke test reads on <app>.fly.dev.
    */
   exemptPaths?: ReadonlySet<string>;
+  /**
+   * This service's public hostnames (behind Cloudflare). A refused request naming one of them is
+   * a connection from before the move behind the edge: it gets 421 so the client reconnects.
+   */
+  publicHosts?: readonly string[];
   /** Also require the peer Fly reports to be a Cloudflare address. */
   requireCloudflarePeer: boolean;
   /** Log what would be refused (origin_lock_would_refuse) and serve it: a dry run before enforcing. */
@@ -71,14 +76,22 @@ function hostOnly(host: unknown): string {
 }
 
 /**
- * The status for a request the lock refuses: 403 when it named the origin directly
- * (`<app>.fly.dev`, or no Host), 421 when it named a public hostname, i.e. it reached the origin
- * on a connection that predates the move behind Cloudflare and should be retried on a new one.
+ * The status for a request the lock refuses: 421 when it named one of the service's public
+ * hostnames (it reached the origin on a connection that predates the move behind Cloudflare and
+ * should be retried on a new one), 403 otherwise (the origin's own name, an address, no Host).
  */
-export function lockedStatus(host: unknown): 403 | 421 {
+export function lockedStatus(host: unknown, publicHosts: readonly string[] = []): 403 | 421 {
   const h = hostOnly(host);
-  if (!h || h === "localhost" || h.endsWith(".fly.dev") || h.endsWith(".internal") || /^[\d.]+$/.test(h) || h.startsWith("[")) return 403;
-  return 421;
+  return h && publicHosts.some((p) => hostOnly(p) === h) ? 421 : 403;
+}
+
+/** The hostname of a URL, lower case, or "" (e.g. for publicHosts from COORDINATOR_PUBLIC_URL). */
+export function hostOfUrl(url: string | undefined): string {
+  try {
+    return url ? new URL(url).hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
 }
 
 interface LockApp {
@@ -118,7 +131,7 @@ export function registerOriginLock(app: LockApp, policy: OriginLockPolicy, servi
       return;
     }
     if (!d.ok) {
-      const status = lockedStatus(req.headers?.host);
+      const status = lockedStatus(req.headers?.host, policy.publicHosts);
       if (oncePerHour(`locked:${status}:${edgeClient((req.headers ?? {}) as Record<string, unknown>, policy.trust).edgePeer ?? "unknown"}`)) {
         app.log.warn({ service, status, host: hostOnly(req.headers?.host), reason: d.reason }, "origin_lock_refused");
       }

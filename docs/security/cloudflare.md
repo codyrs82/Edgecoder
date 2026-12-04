@@ -41,11 +41,11 @@ The secret arriving from an address outside Cloudflare's ranges is served and lo
 `COORDINATOR_ORIGIN_LOCK_REQUIRE_CF_PEER=true` refuses it instead.
 `COORDINATOR_ORIGIN_LOCK_REPORT_ONLY=true` logs `origin_lock_would_refuse` and serves the request.
 
-A refused request gets **421 Misdirected Request** (with `Connection: close`) when it named a public
-hostname such as `coordinator-eu.edgecoder.io`: it reached the origin on a connection opened before the
+A refused request gets **421 Misdirected Request** (with `Connection: close`) when it named the coordinator's own
+public hostname (from `COORDINATOR_PUBLIC_URL`, e.g. `coordinator-eu.edgecoder.io`): it reached the origin on a connection opened before the
 name moved behind Cloudflare (HTTP/2 clients and long-running agents reuse one connection and never look
 the name up again). 421 tells them to retry on a new connection, which resolves the name afresh and goes
-through the edge. A request that named the origin itself (`<app>.fly.dev`, an IP, `.internal`) gets 403.
+through the edge. Any other refused request (the origin's own name `<app>.fly.dev`, an IP, no Host) gets 403.
 Refusals are logged once an hour per client as `origin_lock_refused` (status, host, peer).
 
 Cloud host and workspaces (`edgecoder-cloud-host`, `edgecoder-workspaces`) have no `[http_service]`
