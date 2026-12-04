@@ -485,7 +485,12 @@ export function registerTaskRoutes(app: CoordinatorApp): void {
           Buffer.from(agentX25519, "base64"),
           task.id,
           { taskId: task.taskId, resourceClass: task.projectMeta?.resourceClass, priority: task.projectMeta?.priority, language: task.language, timeoutMs: task.timeoutMs, kind: task.kind, requestedModel: task.requestedModel, ...(task.projectMeta?.onlyAccountId ? { onlyAccountId: task.projectMeta.onlyAccountId } : {}) },
-          { rootSecret: ENVELOPE_ROOT_SECRET }
+          {
+            rootSecret: ENVELOPE_ROOT_SECRET,
+            // Hybrid post-quantum (ML-KEM-768 + X25519) for an agent that registered an ML-KEM key;
+            // createTaskEnvelope falls back to X25519 on a coordinator runtime without ML-KEM.
+            ...(capability?.mlkem768PublicKey ? { agentMlKemPublicKey: Buffer.from(capability.mlkem768PublicKey, "base64") } : {})
+          }
         );
         envelope = built.envelope;
         envelopeSharedKeys.set(task.id, { key: built.sharedKey, createdAtMs: Date.now(), agentId: body.agentId });
@@ -591,6 +596,7 @@ export function registerTaskRoutes(app: CoordinatorApp): void {
         subtaskId,
         agentId,
         agentX25519: agentId ? agentCapabilities.get(agentId)?.x25519PublicKey : undefined,
+        kemSeal: typeof rawBody.kemSeal === "string" ? rawBody.kemSeal : undefined,
         rootSecret: ENVELOPE_ROOT_SECRET
       });
       // What the logs need to tell a stale or foreign key from a corrupt result.

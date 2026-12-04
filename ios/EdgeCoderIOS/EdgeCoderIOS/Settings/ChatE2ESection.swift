@@ -19,6 +19,7 @@ struct ChatE2ESection: View {
     @State private var info: String?
     @State private var confirmOff = false
     @State private var confirmNewCode = false
+    @State private var confirmPQ = false
     @State private var removing: (deviceId: String, label: String)?
     /// The passkey picked gave no PRF output: offer to make a new one that asks for it.
     @State private var offerNewPasskey = false
@@ -70,6 +71,11 @@ struct ChatE2ESection: View {
                     }
                 }
                 devicesRows
+                if on, e2e.canFinishPostQuantumUpgrade {
+                    Button("Finish post-quantum upgrade") { confirmPQ = true }
+                        .font(.caption).disabled(busy)
+                        .accessibilityIdentifier("e2eFinishPostQuantum")
+                }
                 if on {
                     Button("Make a new recovery code") { confirmNewCode = true }
                         .font(.caption).disabled(busy)
@@ -86,6 +92,9 @@ struct ChatE2ESection: View {
         }
         .confirmationDialog("Remove this device? A new key and recovery code are made.", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { d in
             Button("Remove \(d.label)", role: .destructive) { run { try await e2e.rotate(revoke: d.deviceId); passkeyInfo() } }
+        }
+        .confirmationDialog("Every device is post-quantum. Make a new chat key and recovery code? The old code stops working.", isPresented: $confirmPQ, titleVisibility: .visible) {
+            Button("Make new key") { run { try await e2e.rotate(); passkeyInfo() } }
         }
         .confirmationDialog("Make a new recovery code? The old one stops working.", isPresented: $confirmNewCode, titleVisibility: .visible) {
             Button("Make new code") { run { try await e2e.rotate(); passkeyInfo() } }
@@ -105,7 +114,11 @@ struct ChatE2ESection: View {
     @ViewBuilder private var devicesRows: some View {
         ForEach(e2e.activeDevices, id: \.deviceId) { d in
             HStack {
-                Text(d.me ? "\(d.label) (this device)" : d.label).font(.caption).foregroundColor(Theme.textPrimary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(d.me ? "\(d.label) (this device)" : d.label).font(.caption).foregroundColor(Theme.textPrimary)
+                    Text(ChatE2EClient.cryptoLabel(postQuantum: d.postQuantum, label: d.label)).font(.caption2).foregroundColor(Theme.textMuted)
+                        .accessibilityIdentifier("e2eDeviceCrypto")
+                }
                 Spacer()
                 if !d.me {
                     Button("Remove", role: .destructive) { removing = (d.deviceId, d.label) }.font(.caption).disabled(busy)

@@ -144,6 +144,8 @@ export const registerSchema = z.object({
     .optional(),
   publicKeyPem: z.string().optional(),
   x25519PublicKey: z.string().optional(),
+  /** Agents on Node 24.7+: ML-KEM-768 envelope key (base64 of 1184 bytes), for hybrid post-quantum envelopes. */
+  mlkem768PublicKey: z.string().length(1580).regex(/^[A-Za-z0-9+/]+=*$/).optional(),
   sandboxMode: z.enum(["none", "docker", "vm"]).default("none"),
   /** Hardware the agent runs on; classified into a compute class that prices its seconds. */
   hardwareProfile: hardwareProfileSchema.optional(),

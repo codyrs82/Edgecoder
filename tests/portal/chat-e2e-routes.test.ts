@@ -29,6 +29,7 @@ function app(opts: { e2eOn?: boolean; userId?: string | null } = {}) {
     approve: vi.fn(async () => ({ ok: false as const, error: "unknown_device" as const })),
     recovery: vi.fn(async () => []),
     revokeDevice: vi.fn(async () => true),
+    putKem: vi.fn(async () => ({ ok: true as const })),
   };
   const isE2EConversation = vi.fn(async () => true);
   const store = { conversationSync, chatE2E, isE2EConversation, getConversationOwner: vi.fn(async () => "u1"), renameConversation: vi.fn() };
@@ -145,5 +146,41 @@ describe("/me/chat-e2e", () => {
     const res = await a.inject({ method: "POST", url: "/me/chat-e2e/devices/d_device0002/approve", payload: { wraps: [{ keyId: "k_abcdefghijkl", wrapped: wrap }], cert: MAC, certKeyId: "k_abcdefghijkl" } });
     expect(res.statusCode).toBe(404);
     expect((await a.inject({ method: "DELETE", url: "/me/chat-e2e/devices/d_device0002" })).statusCode).toBe(200);
+  });
+});
+
+describe("/me/chat-e2e post-quantum (v2) wraps and ML-KEM keys", () => {
+  const P256 = "B" + "A".repeat(86);
+  const MAC = "A".repeat(43);
+  const v1 = { v: 1, kid: "k_abcdefghijkl", epk: P256, n: b64(16), c: b64(64) };
+  const v2 = { v: 2, kid: "k_abcdefghijkl", epk: P256, kct: b64(1451), n: b64(16), c: b64(64) };
+  const key = (wrapped: unknown) => ({ keyId: "k_abcdefghijkl", commit: MAC, wraps: [{ deviceId: "d_device0001", wrapped }], certs: [{ deviceId: "d_device0001", cert: MAC }], recovery: [{ keyId: "k_abcdefghijkl", wrapped: { v: 1, kid: "k_abcdefghijkl", n: b64(16), c: b64(64) } }] });
+
+  it("accepts v1 and v2 device wraps (stored as sent), and refuses malformed v2 ones", async () => {
+    const { a, chatE2E } = app();
+    const post = (wrapped: unknown) => a.inject({ method: "POST", url: "/me/chat-e2e/keys", payload: key(wrapped) });
+    expect((await post(v1)).statusCode).toBe(200);
+    expect((await post(v2)).statusCode).toBe(200);
+    expect((chatE2E.putKey.mock.calls[1] as unknown[])[1]).toMatchObject({ wraps: [{ wrapped: v2 }] });
+    expect((await post({ ...v2, kct: b64(1450) })).statusCode).toBe(400);
+    expect((await post({ ...v1, kct: b64(1451) })).statusCode).toBe(400); // v1 has no KEM ciphertext
+    expect((await post({ ...v2, kct: undefined })).statusCode).toBe(400);
+    expect((await post({ ...v2, v: 3 })).statusCode).toBe(400);
+    const approve = await a.inject({ method: "POST", url: "/me/chat-e2e/devices/d_device0002/approve", payload: { wraps: [{ keyId: "k_abcdefghijkl", wrapped: v2 }], cert: MAC, certKeyId: "k_abcdefghijkl" } });
+    expect(approve.statusCode).toBe(404); // the mock's unknown_device: the shape passed
+  });
+
+  it("a device publishes its ML-KEM-768 key with a certificate; malformed ones are refused", async () => {
+    const { a, chatE2E } = app();
+    const put = (payload: unknown, id = "d_device0001") => a.inject({ method: "PUT", url: `/me/chat-e2e/devices/${id}/kem`, payload: payload as object });
+    const body = { kemPublicKey: b64(1579), kemCert: MAC, kemCertKeyId: "k_abcdefghijkl" };
+    expect((await put(body)).statusCode).toBe(200);
+    expect(chatE2E.putKem).toHaveBeenCalledWith("u1", "d_device0001", body);
+    expect((await put({ ...body, kemPublicKey: b64(1578) })).statusCode).toBe(400);
+    expect((await put({ ...body, kemCert: "short" })).statusCode).toBe(400);
+    expect((await put({ kemPublicKey: b64(1579) })).statusCode).toBe(400);
+    expect((await put(body, "bad id")).statusCode).toBe(400);
+    chatE2E.putKem.mockResolvedValueOnce({ ok: false, error: "unknown_device" } as never);
+    expect((await put(body)).statusCode).toBe(404);
   });
 });

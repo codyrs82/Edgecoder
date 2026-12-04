@@ -20,6 +20,7 @@ const e2e = vi.hoisted(() => {
       deviceId: "d_me00000000",
       mySafetyCode: vi.fn(async () => "ABCD-EFGH-JKMN-PQRS"),
       pendingDevices: vi.fn(async () => []),
+      isPostQuantum: vi.fn(async () => false),
       get pendingRecoveryCode() { return state.pendingCode; },
       recoveryCodeSaved: vi.fn(() => { state.pendingCode = null; }),
       enable: vi.fn(async (): Promise<{ recoveryCode: string | null }> => {

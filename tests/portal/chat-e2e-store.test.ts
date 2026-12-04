@@ -149,4 +149,24 @@ describe.skipIf(!url)("E2E chat sync (Postgres)", () => {
     expect((await e.status(dana, "d_bbbbbbbbbbbb")).wraps).toEqual([]);
     expect(await e.registerDevice(dana, { deviceId: "d_bbbbbbbbbbbb", publicKey: P("B"), label: "Mac B" })).toEqual({ ok: false, error: "device_conflict" });
   });
+
+  it("post-quantum: a device's ML-KEM key and certificate; its v2 wrap replaces the v1 wrap for the same key", async () => {
+    const erin = await user("erin");
+    const e = store.chatE2E;
+    const P = "B" + "P".repeat(86);
+    const MAC = (c: string) => c.repeat(43);
+    const v1 = { v: 1 as const, kid: "k_pq000000000", epk: P, n: "A".repeat(16), c: "C".repeat(64) };
+    const v2 = { v: 2 as const, kid: "k_pq000000000", epk: P, kct: "K".repeat(1451), n: "A".repeat(16), c: "D".repeat(64) };
+    await e.registerDevice(erin, { deviceId: "d_pqphone0001", publicKey: P, label: "EdgeCoder iPhone" });
+    const kem = { kemPublicKey: "M".repeat(1579), kemCert: MAC("k"), kemCertKeyId: "k_pq000000000" };
+    expect(await e.putKem(erin, "d_pqphone0001", kem)).toEqual({ ok: false, error: "unknown_key" });
+    await e.putKey(erin, { keyId: "k_pq000000000", commit: MAC("1"), wraps: [{ deviceId: "d_pqphone0001", wrapped: v1 }], certs: [{ deviceId: "d_pqphone0001", cert: MAC("c") }], recovery: [{ keyId: "k_pq000000000", wrapped: { v: 1, kid: "k_pq000000000", n: "A".repeat(16), c: "R".repeat(64) } }] });
+    expect((await e.status(erin)).devices[0]).toMatchObject({ kemPublicKey: null, kemCert: null, kemCertKeyId: null });
+    expect(await e.putKem(erin, "d_pqphone0001", kem)).toEqual({ ok: true });
+    expect(await e.putKem(erin, "d_unknown0000", kem)).toEqual({ ok: false, error: "unknown_device" });
+    expect((await e.status(erin)).devices[0]).toMatchObject(kem);
+    // Self-migration: the device approves itself with v2 wraps; the v1 row is replaced, not kept beside it.
+    expect(await e.approve(erin, "d_pqphone0001", { wraps: [{ keyId: "k_pq000000000", wrapped: v2 }], cert: MAC("c"), certKeyId: "k_pq000000000" })).toEqual({ ok: true });
+    expect((await e.status(erin, "d_pqphone0001")).wraps).toEqual([{ keyId: "k_pq000000000", wrapped: v2 }]);
+  });
 });

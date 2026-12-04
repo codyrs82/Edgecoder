@@ -1,6 +1,6 @@
 # Post-quantum cryptography
 
-Status: **Phase 1 in progress** (December 2026). This page lists every place EdgeCoder uses
+Status: **Phase 1 in progress; Phase 2 (chat E2E wraps, task envelopes) in code** (December 2026). This page lists every place EdgeCoder uses
 cryptography, says what a large quantum computer would break in each, and sets out the order we
 move them to post-quantum (PQ) algorithms. Facts about third-party support were checked on
 2026-12-03; sources are listed at the end.
@@ -188,39 +188,62 @@ Still to do in Phase 1 (operations and small follow-ups):
 
 ### Phase 2: hybrid PQ for data at rest under public-key wraps (chat E2E, task payloads, BLE)
 
-Target: **X25519 + ML-KEM-768** combined in a KEM combiner (X-Wing on Apple and Node 26 WebCrypto
-`MLKEM768-X25519`, or our own HKDF combiner over both shared secrets with both ciphertexts and public
-keys in the info string). The format is new and versioned.
+Owner decisions (2026-12-04): keep the iOS deployment target at 17.0 (iOS 26+ gets PQ, older iPhones
+stay classical and say so); no new JS crypto dependency (no `@noble/post-quantum`): agents move to
+Node 26, whose node:crypto has ML-KEM and ML-DSA; rotate the chat key after the v2 wrap migration.
 
-- **Chat E2E (highest A).** Add a device key type `v:2` with an X25519 + ML-KEM-768 public key next to
-  the P-256 one. New wraps go out as `deviceWrap v:2` (combined secret → HKDF → AES-256-GCM). Migration:
-  each device re-wraps the current chat key to every approved device's v2 key the next time it
-  opens the key list. Once every device has a v2 wrap, it deletes the v1 wraps. **Then rotate the chat
-  key (a new kid)**, because any v1 wrap captured before deletion still exposes the old key. Old
-  messages stay under old kids, which is the accepted limit: anything already recorded under P-256
-  stays exposed to a future CRQC. Recovery-code and passkey-PRF wraps are symmetric (C) and stay.
-  Server schema (`src/portal/chat-e2e.ts`): accept `v: 1 | 2` and larger public keys (ML-KEM-768
-  public key 1184 bytes, ciphertext 1088 bytes).
+**Chat E2E (done in code, behind the existing E2E switch).** Design, format and flows:
+`docs/chat-e2e.md`, "Post-quantum device wraps (v2)".
 
-  | Client | ML-KEM source | Minimum |
-  |---|---|---|
-  | iOS app | CryptoKit `MLKEM768` / X-Wing | **iOS 26** (deployment target is 17.0 today) |
-  | macOS desktop (webview) | WebKit has no WebCrypto ML-KEM. Options: a Tauri command calling CryptoKit through Swift, or Rust `ml-kem` | macOS 26 for CryptoKit |
-  | Web app | No cross-browser WebCrypto ML-KEM. `@noble/post-quantum` would work, but the web app isn't an E2E client by design | n/a |
+| Client | Device wrap now | Notes |
+|---|---|---|
+| iPhone, iOS 26+ | **v2: P-256 ECDH + ML-KEM-768 (CryptoKit), HKDF over both secrets and the transcript** | ML-KEM key in the Secure Enclave where there is one; publishes it with a certificate; migrates its own wraps; offers the finishing rotation |
+| iPhone, iOS 17–25 | v1 (P-256) | "Classic encryption — update iOS for post-quantum" in both device lists |
+| macOS desktop | v1 (P-256) | No ML-KEM available without a new dependency (below). Shown as "Classic encryption". Reads v1, ignores v2 |
+| Web | n/a | not an E2E client |
+| Portal | stores v1 and v2 wraps, ML-KEM public keys and certificates; opens nothing | `src/portal/chat-e2e.ts` |
 
-  Devices that can't do v2 keep v1 until they update. The account shows whether every device is
-  quantum-safe.
-- **Task envelopes.** Agents publish an ML-KEM-768 public key next to `x25519PublicKey` at
-  registration. The coordinator picks `alg: "x25519mlkem768-hkdf-sha256-aes-256-gcm"` for agents that
-  published one: X25519 ECDH plus ML-KEM encapsulation, both secrets into HKDF, and the KEM
-  ciphertext in the envelope. Requires `crypto.encapsulate` (Node 24.7+), so agents on Node 22
-  either move to Node 26 (which the server images already run) or use `@noble/post-quantum`. The
-  re-derivable ephemeral key design (`deriveEnvelopeEphemeralKeyPair`) needs a change: ML-KEM
-  encapsulation is randomized, so the coordinator stores the KEM shared secret with the claim (or
-  derives the encapsulation randomness from the root secret through ML-KEM's deterministic
-  `encapsulate(seed)` API, if we accept that).
-- **BLE seal.** `v:2` sealed tasks with an ML-KEM-768 key next to the X25519 seal key. A larger
-  ciphertext (about 1.1 KB) costs a few extra BLE frames per request.
+Migration: each iOS 26 iPhone publishes a certified ML-KEM key and re-wraps every key it holds to
+itself as v2, which replaces its v1 wrap row. Devices wrap v2 to every device with a certified ML-KEM
+key. Rotation: once every active device is post-quantum, **Finish post-quantum upgrade** makes a new
+key (id `kq_…`) wrapped v2 only, with a new recovery code. Forward-only: old messages stay under old
+keys, which devices keep (re-encrypting history costs a full re-upload and protects nothing an
+attacker who recorded the v1 wraps doesn't already have). While the desktop is classic, an account
+with a desktop can't finish the upgrade: its wraps for the desktop stay P-256.
+
+Desktop blocked on a dependency (owner approval). Options, each a `desktop/src-tauri/Cargo.lock`
+change:
+- `aws-lc-rs` (`aws_lc_rs::kem::ML_KEM_768`), which is also what rustls needs for hybrid TLS (Phase 1
+  item). Adds `aws-lc-sys` (C, needs a C toolchain and CMake in the release build). Preferred: one
+  dependency covers both.
+- RustCrypto `ml-kem` (pure Rust, never independently audited).
+- CryptoKit through Swift (macOS 26+): needs a Swift bridge crate such as `swift-rs`.
+Then a Tauri command does encapsulate/decapsulate and the webview keeps everything else.
+
+**Task envelopes (done in code).** `alg: "x25519mlkem768-hkdf-sha256-aes-256-gcm"`
+(`src/security/envelope.ts`): X25519 ECDH plus ML-KEM-768 encapsulation to the agent's ML-KEM key;
+HKDF-SHA256 over both shared secrets, salted with a hash of the subtask id, ephemeral key, agent
+X25519 key, KEM ciphertext and agent ML-KEM key. node:crypto only, Node 24.7+.
+- Agents on Node 24.7+ register `mlkem768PublicKey` next to `x25519PublicKey`. On Node 22 they
+  register none and keep getting X25519 envelopes.
+- Coordinators advertise what they open (`envelopeAlgs` in the register response). The coordinator
+  picks the hybrid algorithm only for an agent that registered an ML-KEM key, and only when its own
+  runtime has ML-KEM (the server images run Node 26).
+- Re-derivation after a restart: ML-KEM encapsulation is randomized, so the hybrid key can't be
+  re-derived like the X25519 one. The envelope carries `kemSeal` (the envelope key under AES-256-GCM
+  with a key from the coordinator's envelope root, bound to the subtask and agent key); the agent
+  echoes it with its result, and a restarted coordinator opens it. Nothing classical protects it.
+- Mesh forwarding passes the symmetric key along, so it works for both algorithms.
+- Tests: `tests/security/envelope-hybrid.test.ts` (runs on Node 26, skips its hybrid half on 22).
+
+**BLE sealed tasks: documented, not built.** A `v:2` seal needs an ML-KEM-768 key next to the X25519
+seal key in each device's BLE identity characteristic (1184 bytes, several more GATT reads), and a
+1088-byte ciphertext per request (a few extra frames). Both ends need ML-KEM: iPhones on iOS 26+
+(CryptoKit) and agents on Node 24.7+. Pinned seal keys (`BLEOfflineConsent`) would need the ML-KEM key
+pinned too, so pairing changes. Plan: add `mlkemSealKey` to the identity characteristic, pin it with
+the seal key, seal `v:2` (same HKDF shape as the task envelope: both secrets, transcript salt) when
+both sides published one, and keep `v:1` otherwise. The data is local-range only (class A, low), so
+it waits until agents run Node 26 everywhere.
 
 ### Phase 3: hybrid signatures for long-lived keys, a period that checks both, then require them
 
@@ -273,23 +296,35 @@ Then rotate out every Ed25519-only long-lived key.
   ML-KEM (plan on Node 26); FIPS 206 (FN-DSA, smaller signatures); an independent audit of
   `@noble/post-quantum`; X-Wing RFC.
 
-## Owner decisions needed
+## Owner decisions
 
-1. **Minimum iOS version for PQ features.** PQ chat E2E on iPhone needs iOS 26 (CryptoKit ML-KEM).
-   Options: raise the deployment target from 17.0 to 26 for PQ features, or keep 17 and leave older
-   iPhones on P-256 wraps (shown in the device list).
-2. **New dependencies (lockfile changes):**
-   - `@noble/post-quantum` (JS ML-KEM and ML-DSA for Node 22 agents and the installer; self-audited only).
-   - Rust `rustls` `aws-lc-rs` + `prefer-post-quantum` features, or reqwest's default TLS, for the
-     desktop app (adds aws-lc-sys; needs a C toolchain in CI).
-   - Possibly RustCrypto `ml-dsa` for the desktop updater's pre-install check (unaudited) versus
-     CryptoKit through Swift (macOS 26 only).
-3. **Raise `engines.node` to `>=22.20`** (or to Node 24 or 26 for agents, which also brings node:crypto
-   ML-KEM and ML-DSA for Phases 2 and 3).
-4. **Chat-key rotation after the v2 migration.** It makes every device re-wrap and is the only way to
-   stop already-captured P-256 wraps from exposing future messages.
-5. **Whether to require PQ origin TLS at Cloudflare** ("post-quantum hybrid" requirement) once Fly
+Decided 2026-12-04:
+1. iOS deployment target stays 17.0; iOS 26+ gets PQ chat wraps, older iPhones show "Classic encryption".
+2. No new JS crypto dependency. Agents move to Node 26 (node:crypto ML-KEM and ML-DSA).
+3. Rotate the chat key after the v2 wrap migration (built: "Finish post-quantum upgrade").
+
+Still needed:
+1. **Node 26 for agents (protected and installer paths, prepared but not edited here).** Every place
+   that pins Node 22 today:
+   - `deploy/install.sh:53` `NODE_VERSION=22.23.4` and `deploy/install.ps1:54-55` (`$NodeVersion`,
+     `$NodeSha256`): move to the current Node 26 release and its SHA-256s (each tarball / zip).
+   - `.github/workflows/agent-release.yml:31` `NODE_VERSION: "22.23.4"` (must equal the installers;
+     `tests/install/signed-release.test.ts` checks that).
+   - `deploy/docker/Dockerfile.workspace:23,33` `node:22-bookworm-slim@sha256:…` → `node:26-bookworm-slim@sha256:…`.
+   - `package.json` `engines.node` `>=22.12 <27` → `>=24.7 <27` (or `>=26`). This also changes
+     `package-lock.json` (its root `packages[""].engines`), so it needs the lockfile edit too;
+     `tests/common/engines.test.ts` pins the current value.
+   - CI jobs that run the engines floor on Node 22: `.github/workflows/ci.yml:114` (debian-validation)
+     and `.github/workflows/release.yml:24,53,85`.
+   - Not agents, left alone: `scripts/regtest-money-loop/lnurl/Dockerfile` and `scripts/loadgen/fly.sh` (`node:22`).
+   Until then agents on Node 22 keep X25519 envelopes; nothing breaks. This also covers the Phase 1
+   `>=22.20` floor for ML-KEM TLS.
+2. **Desktop ML-KEM** (chat wraps) and PQ TLS: a `Cargo.lock` change, `aws-lc-rs` preferred (above).
+3. **Database change** for chat E2E: three nullable columns on `portal_chat_e2e_devices` (`docs/chat-e2e.md`).
+4. **Whether to require PQ origin TLS at Cloudflare** ("post-quantum hybrid" requirement) once Fly
    is confirmed to support it. If Fly doesn't support it, that requirement would cause 525 errors.
+5. Phase 3 dependencies: none in JS (node:crypto ML-DSA on Node 26). The desktop updater check needs
+   an ML-DSA crate (`aws-lc-rs` again) or CryptoKit through Swift.
 
 ## Sources (checked 2026-12-03)
 

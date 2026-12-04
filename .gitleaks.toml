@@ -28,6 +28,7 @@ regexes = [
   '''whsec_abc123xyz''',
   # Swift/CryptoKit type names that the generic rule reads as a "privateKey" value.
   '''Curve25519\.Signing\.PrivateKey''',
+  '''MLKEM768\.PrivateKey''',
   # Redacted placeholders in docs and .env.example.
   '''<(token|secret|key|id|hex|pepper)>''',
   '''\b(changeme|REDACTED|xxxxxxxx+)\b''',

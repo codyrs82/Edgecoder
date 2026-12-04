@@ -52,7 +52,7 @@ describe("envelope result keys", () => {
     const cands = envelopeResultKeyCandidates({ cached: { key: envA.sharedKey, createdAtMs: 0, agentId: "A" }, subtaskId: sid, agentId: "A", agentX25519: pubA, rootSecret: root });
     const opened = openEnvelopeResult(enc, cands);
     expect(opened.ok).toBe(false);
-    if (!opened.ok) expect(opened.error).toMatch(/authenticate/);
+    if (!opened.ok) expect(opened.error).toMatch(/authenticate|bad decrypt/); // OpenSSL 3.5 / 3.6 wording
     // Tampered ciphertext under the right key is refused too.
     const good = encryptResult({ ok: true, output: "from A", durationMs: 1 }, envA.envelope, a.privateKey);
     const bytes = Buffer.from(good.encryptedPayload, "base64");
