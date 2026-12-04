@@ -57,3 +57,7 @@ desktop/src-tauri/resources/agent/
 # Stress harness run artifacts and per-run throwaway secrets (scripts/stress/)
 .stress-runs/
 .money-loop/
+
+# Cloudflare Workers local state and secrets
+.wrangler/
+.dev.vars

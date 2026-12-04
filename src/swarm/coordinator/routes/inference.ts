@@ -64,6 +64,8 @@ import {
   inferenceCallExpectedMsat,
   inferenceCallReserve,
   orderBook,
+  outputTokensWithinCeiling,
+  CEILING_MIN_OUTPUT_TOKENS,
   MARKET_DEFAULT_BID_PREMIUM_BPS
 } from "../economy.js";
 import { registerRestrictedRoutes } from "./restricted.js";
@@ -1657,10 +1659,25 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       return noCapacityReply(reply as any, { reason: "busy", model: body.model });
     }
     // Every call has an output cap: what an agent can bill for a reply is bounded by it.
-    const maxTokens = body.maxTokens ?? INFERENCE_DEFAULT_MAX_TOKENS;
+    let maxTokens = body.maxTokens ?? INFERENCE_DEFAULT_MAX_TOKENS;
     const needTokens = contextNeeded(body.messages as ChatMessage[], body.tools, maxTokens);
     if (taskIdInUse(body.taskId)) return reply.code(409).send({ error: "duplicate_task", taskId: body.taskId });
     const billed = !reservationId && !onlyAccountId;
+    // The buyer's price ceiling for the call (maxCSats), which caps what it sets aside and is charged.
+    const maxCSats = cleanHints(body.routing).maxCSats ?? routed?.job.maxCSats;
+    // The ceiling also caps the reply at what it pays for: a call whose ceiling was far under its cost
+    // (maxCSats 0.001) ran in full while its host was paid the ceiling. Too low for the prompt and a
+    // short reply: refused before anything is reserved.
+    if (billed && maxCSats !== undefined) {
+      const minOutputTokens = Math.min(maxTokens, CEILING_MIN_OUTPUT_TOKENS);
+      const within = outputTokensWithinCeiling({ model: body.model, promptTokens: completionWork(body.messages as ChatMessage[], body.tools, body.maxTokens).promptTokens, maxCSats, minOutputTokens });
+      if (within.outputTokens < minOutputTokens) {
+        const neededCSats = msatToCSats(within.neededMsat);
+        req.log.info({ taskId: body.taskId, model: body.model, maxCSats, neededCSats }, "inference_ceiling_below_cost");
+        return reply.code(402).send({ error: "ceiling_below_cost", model: body.model, maxCSats, neededCSats, message: `This call's price ceiling (${maxCSats} cSats) does not cover its prompt and a short reply on ${body.model} (about ${neededCSats} cSats). Nothing was charged.` });
+      }
+      maxTokens = Math.min(maxTokens, within.outputTokens);
+    }
     const resolved = resolveRequestedClass(body.computeClass, body.maxBidMsatPerCredit, {}, rateOracleConfig.computeClasses);
     const taskClass = (billed ? resolved.computeClass ?? "any" : "any") as ComputeClassId | "any";
     // Agents hold the model, but none is paid at the requested class (matching is by granted class):
@@ -1686,7 +1703,6 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     // Size-aware reserve (2026-11-16): an upper bound on this call's own cost (its model's token
     // price for its input and output cap, or the class power floor for its timeout, × 1.5), capped
     // by the buyer's maxCSats; was 180 s at the top of the dearest band (~750 cSats) for every call.
-    const maxCSats = cleanHints(body.routing).maxCSats ?? routed?.job.maxCSats;
     // The prompt is held at its digit-aware estimate × 1.25 or bytes / 2, whichever is more (a local
     // model; a cloud model at bytes / 3): a cost past the hold is settled from the balance at settle.
     // Images are sized at their token estimate, not their base64 (media.ts).

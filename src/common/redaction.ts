@@ -63,10 +63,15 @@ export function redactApiKeys(text: string): string {
   return text.replace(API_KEY_RE, CENSOR);
 }
 
+// Other credentials seen in free text (Low hardening): EdgeCoder API keys `eck_...`, GitHub tokens
+// (ghp_/gho_/ghu_/ghs_/ghr_, github_pat_...), JWTs (eyJ... three segments), and LND macaroons in hex
+// (well past 120 hex digits; sha256 hashes, payment hashes and tx ids are 64 and stay readable).
+const OTHER_SECRET_RE = /\b(?:eck_[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|[0-9a-fA-F]{120,})\b/g;
+
 /** Mask credentials embedded in free text. */
 export function scrubText(text: string): string {
   if (text.length < 8) return text;
-  return redactApiKeys(text.replace(URL_USERINFO_RE, `//${CENSOR}@`).replace(BEARER_RE, `Bearer ${CENSOR}`));
+  return redactApiKeys(text.replace(URL_USERINFO_RE, `//${CENSOR}@`).replace(BEARER_RE, `Bearer ${CENSOR}`)).replace(OTHER_SECRET_RE, CENSOR);
 }
 
 function isSecretKey(key: string): boolean {

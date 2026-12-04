@@ -27,6 +27,9 @@ beforeAll(async () => {
       res.writeHead(200, { "content-type": "application/json" });
       if (body.registrationToken === VICTIM_TOKEN) {
         res.end(JSON.stringify({ allowed: true, reason: "ok", node: { nodeId: body.nodeId, ownerUserId: "victim-user" } }));
+      } else if (body.registrationToken === "same-id-token") {
+        // D5: another account enrolled the same node id elsewhere (no ownership row here).
+        res.end(JSON.stringify({ allowed: true, reason: "ok", node: { nodeId: body.nodeId, ownerUserId: "same-id-user" } }));
       } else if (body.registrationToken === ATTACKER_TOKEN) {
         // The device fallback: the attacker's own enrolled node answers for an unenrolled id.
         res.end(JSON.stringify({ allowed: true, reason: "ok", node: { nodeId: "attacker-node", ownerUserId: "attacker-user" } }));
@@ -88,7 +91,7 @@ describe("another user's token cannot take over a known agent id", () => {
 describe("portalBindDecision", () => {
   test("ownership never moves between portal users; another node needs proof of the stored key", async () => {
     const { portalBindDecision } = await import("../../src/swarm/coordinator/enrollment.js");
-    const base = { requestedAgentId: "a1", knownAgent: true, proofOfKey: false };
+    const base = { requestedAgentId: "a1", knownAgent: true, proofOfKey: false, ownershipTracked: true };
     expect(portalBindDecision({ ...base, validatedNodeId: "a1", validatedOwnerUserId: "u2", existingOwnerUserId: "u1" })).toEqual({ ok: false, reason: "agent_owned_by_another_account" });
     expect(portalBindDecision({ ...base, validatedNodeId: "a1", validatedOwnerUserId: "u2", existingOwnerUserId: "u1", proofOfKey: true })).toEqual({ ok: false, reason: "agent_owned_by_another_account" });
     expect(portalBindDecision({ ...base, validatedNodeId: "a1", validatedOwnerUserId: "u1", existingOwnerUserId: "u1" })).toEqual({ ok: true });
@@ -96,6 +99,20 @@ describe("portalBindDecision", () => {
     expect(portalBindDecision({ ...base, validatedNodeId: "dev-node", validatedOwnerUserId: "u1", proofOfKey: true })).toEqual({ ok: true });
     expect(portalBindDecision({ ...base, knownAgent: false, validatedNodeId: "dev-node", validatedOwnerUserId: "u1" })).toEqual({ ok: true });
     // Same node, a re-install with a new key and its own token: allowed (the portal owns that node).
-    expect(portalBindDecision({ ...base, validatedNodeId: "a1", validatedOwnerUserId: "u1" })).toEqual({ ok: true });
+    expect(portalBindDecision({ ...base, validatedNodeId: "a1", validatedOwnerUserId: "u1", existingOwnerUserId: "u1" })).toEqual({ ok: true });
+    // D5: a known agent with no ownership row is not re-keyed by whoever enrolled the same id.
+    expect(portalBindDecision({ ...base, validatedNodeId: "a1", validatedOwnerUserId: "u2" })).toEqual({ ok: false, reason: "known_agent_without_owner_needs_key" });
+    expect(portalBindDecision({ ...base, validatedNodeId: "a1", validatedOwnerUserId: "u2", proofOfKey: true })).toEqual({ ok: true });
+    // Without a database there are no ownership rows to go by (development): unchanged.
+    expect(portalBindDecision({ ...base, ownershipTracked: false, validatedNodeId: "a1", validatedOwnerUserId: "u2" })).toEqual({ ok: true });
+  });
+});
+
+describe("D5: agent ids", () => {
+  test("an id starting with acct- (a credit account's name) is refused", async () => {
+    const k = createPeerKeys("acct-u1");
+    const res = await register("acct-u1", k, VICTIM_TOKEN);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("invalid_agent_id");
   });
 });

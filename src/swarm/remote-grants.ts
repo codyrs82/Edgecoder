@@ -25,7 +25,8 @@ export interface RemoteGrant {
   inProgress: boolean;
 }
 
-export type GrantDecision = { granted: true; ttlMs: number } | { granted: false; reason: string };
+/** A grant carries the subtask input: offers may leave it out (D2), so only the granted peer receives it. */
+export type GrantDecision = { granted: true; ttlMs: number; input?: string } | { granted: false; reason: string };
 
 export type ForwardAdmission =
   | { kind: "accept"; grant: RemoteGrant }
@@ -64,7 +65,7 @@ export class RemoteGrantBook {
     const g = this.grants.get(subtaskId);
     if (!g) return this.settled.has(subtaskId) ? { granted: false, reason: "already_settled" } : undefined;
     if (g.peerId !== peerId) return { granted: false, reason: "granted_elsewhere" };
-    return { granted: true, ttlMs: Math.max(0, g.deadlineMs - nowMs) };
+    return { granted: true, ttlMs: Math.max(0, g.deadlineMs - nowMs), input: g.subtask.input };
   }
 
   /** Subtasks of `taskId` running on a peer (not yet settled): the task is not finished while any are. */

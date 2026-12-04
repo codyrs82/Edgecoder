@@ -36,6 +36,8 @@ const worker = createPeerKeys("agent-grants-worker");
 
 /** What the stand-in peer coordinator saw, and how it answers. */
 const peerState = {
+  /** D2: the input the stand-in origin returns with its grant (undefined: none, like an old origin). */
+  grantInput: undefined as string | undefined,
   ingested: [] as Array<Record<string, any>>,
   forwarded: [] as Array<Record<string, any>>,
   /** Raw requests the stand-in peer received (for checking the coordinator signed them). */
@@ -73,7 +75,7 @@ beforeAll(async () => {
     res.writeHead(200, { "content-type": "application/json" });
     if (req.url === "/mesh/ingest") {
       peerState.ingested.push(body);
-      if (body.type === "task_claim") return res.end(JSON.stringify(peerState.grant ? { ok: true, granted: true, grantTtlMs: 600_000 } : { ok: true, granted: false, reason: "granted_elsewhere" }));
+      if (body.type === "task_claim") return res.end(JSON.stringify(peerState.grant ? { ok: true, granted: true, grantTtlMs: 600_000, ...(peerState.grantInput !== undefined ? { input: peerState.grantInput } : {}) } : { ok: true, granted: false, reason: "granted_elsewhere" }));
       return res.end(JSON.stringify({ ok: true }));
     }
     if (req.url === "/result") {
@@ -167,6 +169,8 @@ describe("origin: a subtask offered to peers runs on one coordinator only", () =
     const claim = await fromPeer("task_claim", { subtaskId, taskId, claimedByCoordinator: PEER_ID });
     expect(claim.statusCode).toBe(200);
     expect(claim.json()).toMatchObject({ granted: true });
+    // D2: the grant carries the input, so offers can leave it out.
+    expect(claim.json().input).toBe("print(1)");
     // Asking again (a re-sent claim) gets the same grant.
     expect((await fromPeer("task_claim", { subtaskId, taskId, claimedByCoordinator: PEER_ID })).json()).toMatchObject({ granted: true });
 
@@ -296,6 +300,36 @@ describe("peer: an offered subtask is run only once granted, and paid only what 
       originCoordinatorId: PEER_ID, originCoordinatorUrl: "https://ignored.invalid"
     });
   }
+
+  test("D2: an offer without its input is queued with the input the grant carries", async () => {
+    peerState.grant = true;
+    peerState.grantInput = "print(3)";
+    const subtaskId = randomUUID();
+    const res = await fromPeer("task_offer", {
+      subtaskId, taskId: randomUUID(), kind: "single_step", language: "python", timeoutMs: 30_000, snapshotRef: "commit:test",
+      projectMeta: { projectId: "p-remote", resourceClass: "cpu", priority: 10 },
+      originCoordinatorId: PEER_ID, originCoordinatorUrl: "https://ignored.invalid"
+    });
+    expect(res.statusCode).toBe(200);
+    await sleep(200);
+    const st = (await pull()) as { id: string; input?: string } | null;
+    expect(st?.id).toBe(subtaskId);
+    expect(st?.input).toBe("print(3)");
+    peerState.grantInput = undefined;
+  });
+
+  test("D2: an offer without input whose grant has none (an old origin) is not queued", async () => {
+    peerState.grant = true;
+    peerState.grantInput = undefined;
+    const subtaskId = randomUUID();
+    await fromPeer("task_offer", {
+      subtaskId, taskId: randomUUID(), kind: "single_step", language: "python", timeoutMs: 30_000, snapshotRef: "commit:test",
+      projectMeta: { projectId: "p-remote", resourceClass: "cpu", priority: 10 },
+      originCoordinatorId: PEER_ID, originCoordinatorUrl: "https://ignored.invalid"
+    });
+    await sleep(200);
+    expect(await pull()).toBeNull();
+  });
 
   test("not granted: nothing is queued here", async () => {
     peerState.grant = false;

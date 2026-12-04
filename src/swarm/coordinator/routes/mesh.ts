@@ -328,7 +328,8 @@ async function handleMeshIngest(
       taskId: z.string(),
       kind: z.enum(["micro_loop", "single_step"]),
       language: z.enum(["python", "javascript"]),
-      input: z.string(),
+      // D2: absent when the origin sends it only with the grant (MESH_OFFER_INPUT_AFTER_GRANT).
+      input: z.string().optional(),
       timeoutMs: z.number(),
       snapshotRef: z.string(),
       projectMeta: z.object({
@@ -402,7 +403,7 @@ async function handleMeshIngest(
     // Only the origin answers: it grants the subtask to this peer or refuses (already granted to
     // another peer, already claimed by a local agent, done, or not ours).
     const decision = grantSubtaskToPeer(payload.data.subtaskId, peer.peerId);
-    if (decision.granted) return { ok: true, granted: true, grantTtlMs: decision.ttlMs };
+    if (decision.granted) return { ok: true, granted: true, grantTtlMs: decision.ttlMs, ...(decision.input !== undefined ? { input: decision.input } : {}) };
     return { ok: true, granted: false, reason: decision.reason };
   }
 

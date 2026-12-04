@@ -346,9 +346,9 @@ approving coordinator's `ADMIN_API_TOKEN`. In the all-in-one runtime the control
 
 - Peering without the network's `MESH_AUTH_TOKEN`: every coordinator signs its peer requests with its own
   key. A coordinator that sets `MESH_TOKEN_REQUIRED_FOR_PEERS=false` admits a peer whose key is on its
-  `MESH_PEER_ALLOWLIST` without the token. Coordinators still send their token to every peer unless
-  `MESH_TOKEN_PEER_URLS` lists the peers that may receive it, so the mesh operator sets that (to its own
-  coordinators' URLs) on each of its coordinators before allowlisting one run by another operator.
+  `MESH_PEER_ALLOWLIST` without the token. A production coordinator sends its token only to the peers
+  `MESH_TOKEN_PEER_URLS` lists (none when it is unset; `*` for every peer), so the mesh operator sets
+  it to its own coordinators' URLs on each of its coordinators.
 - Billing goes through EdgeCoder's ledger service. Buyers' balances live on the network's ledger, not in
   your coordinator's database, so set `LEDGER_SERVICE_URL=https://coordinator.edgecoder.io`: reserves,
   settles and refunds then go to the seeds, signed with your coordinator key. The seeds accept them only

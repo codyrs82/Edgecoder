@@ -11,7 +11,9 @@ import { agentPowerDecision, powerLimitReport } from "../power-limits.js";
 import type { CoordinatorApp } from "../app.js";
 import {
   queue,
+  requestOrigin,
   taskBilling,
+  settledBilling,
   OLLAMA_HOST,
   PROVIDER,
   networkMode,
@@ -49,19 +51,23 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
    */
   app.get("/tasks/:taskId/subtasks/:subtaskId/result", async (req, reply) => {
     const { taskId, subtaskId } = req.params as { taskId: string; subtaskId: string };
-    const billing = taskBilling.get(taskId);
+    // D8: the submitter is also known once the task settled (settledBilling), not only while open.
+    const billing = taskBilling.get(taskId) ?? settledBilling.get(taskId);
+    const result = queue.getResult(subtaskId);
     // A coordinator (mesh token) or the portal reads any result; an agent (its signature, which is
-    // how it passed the global hook) only results of tasks its own account submitted.
+    // how it passed the global hook) only results of tasks its own account submitted, or the result
+    // it produced itself. A task whose submitter is no longer known is readable by that agent only.
     const headers = ((req as any).headers ?? {}) as Record<string, unknown>;
     if (!hasMeshToken(headers) && !hasPortalServiceToken(headers)) {
       const signer = agentSignatureAtGate(headers, "GET", String(req.url ?? "").split("?")[0]);
       if (!signer) return reply.code(401).send({ error: "mesh_unauthorized" });
       const owner = billing?.accountId;
-      if (owner && owner !== "anonymous" && owner !== signer && owner !== (await agentAccount(signer))) {
+      const producedIt = result !== undefined && result.agentId === signer;
+      const submitted = owner !== undefined && (owner === "anonymous" || owner === signer || owner === (await agentAccount(signer)));
+      if (!producedIt && !submitted) {
         return reply.code(404).send({ error: "result_not_ready", taskId, subtaskId });
       }
     }
-    const result = queue.getResult(subtaskId);
     if (!result || result.taskId !== taskId) {
       return reply.code(404).send({ error: "result_not_ready", taskId, subtaskId });
     }
@@ -78,7 +84,7 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
     });
   });
 
-  app.get("/health/runtime", async (_req, reply) => {
+  app.get("/health/runtime", async (req, reply) => {
     // Stopping for a deploy or restart (../drain.ts): not ready, so the portal and probes pick another.
     if (coordinatorDrain.draining) return reply.code(503).send({ ok: false, draining: true });
     const status = queue.status();
@@ -110,6 +116,11 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
       if (!ollamaError) ollamaError = String(error);
     }
 
+    // Public callers (the portal's chat-capacity probe, agents' coordinator picker, Fly smoke) get
+    // what they read: ok, counts, and whether the model server is up. The model server's address,
+    // version and raw errors only to this machine, a peer (mesh token) or the portal.
+    const headers = ((req as any).headers ?? {}) as Record<string, unknown>;
+    const detail = requestOrigin(req as any).loopback || hasMeshToken(headers) || hasPortalServiceToken(headers);
     return {
       ok: true,
       coordinator: {
@@ -120,11 +131,9 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
       },
       ollama: {
         expectedProvider: PROVIDER,
-        host: ollamaHost,
         reachable: ollamaReachable,
-        version: ollamaVersion,
         modelCount: ollamaModelCount,
-        error: ollamaError
+        ...(detail ? { host: ollamaHost, version: ollamaVersion, error: ollamaError } : {})
       }
     };
   });

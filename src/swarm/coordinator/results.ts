@@ -66,7 +66,8 @@ import {
   peerOfferBudgetMsat,
   saveUsage,
   remoteGrants,
-  peerGrants
+  peerGrants,
+  MESH_OFFER_INPUT_AFTER_GRANT
 } from "./context.js";
 import { servedBy } from "./served-by-route.js";
 import type { UsageRecord } from "../../economy/usage.js";
@@ -115,7 +116,9 @@ export function offerSubtaskToPeers(subtask: Subtask): void {
       taskId: subtask.taskId,
       kind: subtask.kind,
       language: subtask.language,
-      input: subtask.input,
+      // D2: with MESH_OFFER_INPUT_AFTER_GRANT on, the input goes only to the peer granted the subtask
+      // (in the task_claim answer), not to every peer. Older peers then refuse the offer (input missing).
+      ...(MESH_OFFER_INPUT_AFTER_GRANT ? {} : { input: subtask.input }),
       timeoutMs: subtask.timeoutMs,
       snapshotRef: subtask.snapshotRef,
       projectMeta: subtask.projectMeta,
