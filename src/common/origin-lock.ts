@@ -27,6 +27,11 @@ export interface OriginLockPolicy {
    * unauthenticated health check, which the deploy smoke test reads on <app>.fly.dev.
    */
   exemptPaths?: ReadonlySet<string>;
+  /**
+   * This service's public hostnames (behind Cloudflare). A refused request naming one of them is
+   * a connection from before the move behind the edge: it gets 421 so the client reconnects.
+   */
+  publicHosts?: readonly string[];
   /** Also require the peer Fly reports to be a Cloudflare address. */
   requireCloudflarePeer: boolean;
   /** Log what would be refused (origin_lock_would_refuse) and serve it: a dry run before enforcing. */
@@ -63,6 +68,30 @@ export function originLockDecision(headers: Record<string, unknown>, policy: Ori
   if (isCloudflareAddress(client.edgePeer, policy.trust)) return { ok: true, via: "edge" };
   if (policy.requireCloudflarePeer) return { ok: false, reason: "not_cloudflare_peer" };
   return { ok: true, via: "edge", unexpectedPeer: client.edgePeer ?? "unknown" };
+}
+
+/** The Host header without a port, lower case. */
+function hostOnly(host: unknown): string {
+  return typeof host === "string" ? host.trim().toLowerCase().replace(/:\d+$/, "") : "";
+}
+
+/**
+ * The status for a request the lock refuses: 421 when it named one of the service's public
+ * hostnames (it reached the origin on a connection that predates the move behind Cloudflare and
+ * should be retried on a new one), 403 otherwise (the origin's own name, an address, no Host).
+ */
+export function lockedStatus(host: unknown, publicHosts: readonly string[] = []): 403 | 421 {
+  const h = hostOnly(host);
+  return h && publicHosts.some((p) => hostOnly(p) === h) ? 421 : 403;
+}
+
+/** The hostname of a URL, lower case, or "" (e.g. for publicHosts from COORDINATOR_PUBLIC_URL). */
+export function hostOfUrl(url: string | undefined): string {
+  try {
+    return url ? new URL(url).hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
 }
 
 interface LockApp {
@@ -102,7 +131,16 @@ export function registerOriginLock(app: LockApp, policy: OriginLockPolicy, servi
       return;
     }
     if (!d.ok) {
-      return reply.code(403).send({ error: "origin_locked", detail: "This service is only reachable through its public domain." });
+      const status = lockedStatus(req.headers?.host, policy.publicHosts);
+      if (oncePerHour(`locked:${status}:${edgeClient((req.headers ?? {}) as Record<string, unknown>, policy.trust).edgePeer ?? "unknown"}`)) {
+        app.log.warn({ service, status, host: hostOnly(req.headers?.host), reason: d.reason }, "origin_lock_refused");
+      }
+      // 421: a connection opened to the public name before it moved behind Cloudflare (HTTP/2
+      // clients keep one connection open for as long as they use it, so they never look the name
+      // up again). 421 Misdirected Request tells them to retry on a new connection, which
+      // resolves the name afresh and goes through the edge. Close this one too.
+      if (status === 421) reply.header("connection", "close");
+      return reply.code(status).send({ error: "origin_locked", detail: "This service is only reachable through its public domain." });
     }
     if (d.unexpectedPeer && oncePerHour(d.unexpectedPeer)) {
       app.log.warn({ service, peer: d.unexpectedPeer }, "origin_lock_token_from_non_cloudflare_peer");
