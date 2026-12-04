@@ -51,7 +51,7 @@ beforeAll(async () => {
   delete process.env.FLY_APP_NAME;
   ({ coordinatorServer: app } = await import("../../src/swarm/coordinator.js"));
   await app.ready();
-  for (const keys of [mine1, mine2, other, squatter]) {
+  for (const keys of [mine1, mine2, other]) {
     const res = await post(keys, "/register", { os: "macos", version: "1", mode: "swarm-only", agentId: keys.peerId, registrationToken: VALID_TOKEN, publicKeyPem: keys.publicKeyPem, localModelEnabled: true });
     expect(res.statusCode).toBe(200);
   }
@@ -81,9 +81,13 @@ describe("direct work is same-account only (coordinator relay)", () => {
   });
 
   test("an agent without a verified account can't offer work, even under an id equal to an account id", async () => {
+    // D5: such an id cannot even register now.
+    const reg = await post(squatter, "/register", { os: "macos", version: "1", mode: "swarm-only", agentId: squatter.peerId, registrationToken: VALID_TOKEN, publicKeyPem: squatter.publicKeyPem });
+    expect(reg.statusCode).toBe(400);
+    expect(reg.json().error).toBe("invalid_agent_id");
     const res = await post(squatter, "/agent-mesh/direct-work/offer", offer(squatter, mine1));
-    expect(res.statusCode).toBe(403);
-    expect(res.json().error).toBe("direct_work_account_unverified");
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(res.statusCode).toBeLessThan(500);
   });
 
   test("agents of one account share work; the target's heartbeat names the account", async () => {

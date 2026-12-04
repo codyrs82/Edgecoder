@@ -17,15 +17,19 @@ import { persistStatsLedgerRecord } from "./stats-ledger.js";
  * the enrolling user's account (acct-<userId>, as the portal names it). Linked on every validated
  * registration: re-enrolling a node is the owner's alone (portal upsertNodeEnrollment).
  */
-async function linkPortalOwnership(agentId: string, ownerUserId: string): Promise<void> {
-  if (!pgStore) return;
+async function linkPortalOwnership(agentId: string, ownerUserId: string): Promise<boolean> {
+  if (!pgStore) return true;
   const accountId = `acct-${ownerUserId}`;
   try {
     const existing = await pgStore.getAgentOwnership(agentId);
-    if (existing?.accountId === accountId && existing.ownerUserId === ownerUserId) return;
+    if (existing?.accountId === accountId && existing.ownerUserId === ownerUserId) return true;
     await pgStore.linkAgentOwnership({ agentId, accountId, ownerUserId });
+    return true;
   } catch (err) {
+    // D5: a registration whose ownership could not be recorded fails (the agent retries), so a
+    // validated agent never runs without an ownership row another account could later bind.
     app.log.warn({ err, agentId }, "agent_ownership_link_failed");
+    return false;
   }
 }
 
@@ -37,7 +41,9 @@ async function linkPortalOwnership(agentId: string, ownerUserId: string): Promis
  * every later accrual. Refused:
  *  - an agent already linked to another portal user (ownership never moves between users here);
  *  - a known agent bound through another node's token (the device fallback) without proof of the
- *    key this coordinator holds for it.
+ *    key this coordinator holds for it;
+ *  - D5: a known agent with no ownership row, re-keyed without proof of its stored key (whoever
+ *    enrolled the same id elsewhere would take it over).
  */
 export function portalBindDecision(input: {
   requestedAgentId: string;
@@ -48,6 +54,8 @@ export function portalBindDecision(input: {
   knownAgent: boolean;
   /** The request is signed by that stored key (registerProvesStoredKey). */
   proofOfKey: boolean;
+  /** Ownership rows are kept here (a database): a missing row means no owner, not "not tracked". */
+  ownershipTracked?: boolean;
 }): { ok: true } | { ok: false; reason: string } {
   if (input.existingOwnerUserId && input.validatedOwnerUserId && input.existingOwnerUserId !== input.validatedOwnerUserId) {
     return { ok: false, reason: "agent_owned_by_another_account" };
@@ -55,6 +63,7 @@ export function portalBindDecision(input: {
   // Another node's token speaks for a known agent only together with proof of its stored key.
   const otherNode = input.validatedNodeId !== undefined && input.validatedNodeId !== input.requestedAgentId;
   if (otherNode && input.knownAgent && !input.proofOfKey) return { ok: false, reason: "node_id_mismatch_for_known_agent" };
+  if (input.ownershipTracked && input.knownAgent && !input.proofOfKey && !input.existingOwnerUserId) return { ok: false, reason: "known_agent_without_owner_needs_key" };
   return { ok: true };
 }
 
@@ -220,8 +229,11 @@ export async function validatePortalNode(input: {
       let existingOwnerUserId: string | undefined;
       try {
         existingOwnerUserId = (await pgStore?.getAgentOwnership(input.nodeId))?.ownerUserId;
-      } catch {
-        existingOwnerUserId = undefined;
+      } catch (err) {
+        // D5: never fail open (an unreadable owner would let any account bind the id).
+        app.log.warn({ err, agentId: input.nodeId }, "agent_ownership_lookup_failed");
+        await appendValidationEvent({ allowed: false, reason: "ownership_lookup_failed" });
+        return { allowed: false, reason: "ownership_lookup_failed" };
       }
       const bind = portalBindDecision({
         requestedAgentId: input.nodeId,
@@ -229,14 +241,17 @@ export async function validatePortalNode(input: {
         validatedOwnerUserId: payload.node?.ownerUserId,
         existingOwnerUserId,
         knownAgent: Boolean(agentCapabilities.get(input.nodeId)?.publicKeyPem),
-        proofOfKey: input.proofOfKey === true
+        proofOfKey: input.proofOfKey === true,
+        ownershipTracked: Boolean(pgStore)
       });
       if (!bind.ok) {
         app.log.warn({ agentId: input.nodeId, validatedNodeId: payload.node?.nodeId, reason: bind.reason }, "agent_bind_refused");
         await appendValidationEvent({ allowed: false, reason: bind.reason });
         return { allowed: false, reason: bind.reason };
       }
-      if (payload.node?.ownerUserId) await linkPortalOwnership(input.nodeId, payload.node.ownerUserId);
+      if (payload.node?.ownerUserId && !(await linkPortalOwnership(input.nodeId, payload.node.ownerUserId))) {
+        return { allowed: false, reason: "ownership_link_failed" };
+      }
     }
     return {
       allowed: payload.allowed === true,
