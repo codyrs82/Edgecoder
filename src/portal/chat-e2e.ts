@@ -4,6 +4,9 @@
 // End-to-end encryption for synced chats (docs/chat-e2e.md). The portal's part is storage only: the
 // account setting, each device's public key, and the account chat key wrapped per device and for
 // the recovery code and for recovery passkeys (iOS 18+, WebAuthn PRF). Nothing here can unwrap or decrypt anything: there is no key on this side.
+// Post-quantum (docs/security/post-quantum.md, Phase 2): a device that can do ML-KEM-768 (iPhone on
+// iOS 26+) also publishes an ML-KEM-768 public key, certified by a key holder, and its wraps are `v: 2`
+// (P-256 ECDH + ML-KEM-768 combined with HKDF). Both versions are stored the same way.
 // The shapes are checked (sizes, base64url, versions) so a bad client can't store junk.
 
 import type { Pool, PoolClient } from "pg";
@@ -39,7 +42,16 @@ export const messageEnvelope = z.object({ v: z.literal(1), kid: id, t: z.number(
 export const fieldEnvelope = z.object({ v: z.literal(1), kid: id, n: nonce, c: b64u(22, CHAT_E2E_FIELD_MAX_CHARS) }).strict();
 /** A 32-byte key under AES-GCM: 48 bytes = 64 characters. */
 const keyCiphertext = z.string().length(64).regex(B64U);
-export const deviceWrap = z.object({ v: z.literal(1), kid: id, epk: p256, n: nonce, c: keyCiphertext }).strict();
+/** v1: ECDH P-256 + HKDF + AES-256-GCM. */
+export const deviceWrapV1 = z.object({ v: z.literal(1), kid: id, epk: p256, n: nonce, c: keyCiphertext }).strict();
+/** ML-KEM-768 public key (1184 bytes). */
+export const MLKEM768_PUBLIC_KEY_CHARS = 1579;
+const mlkem768Public = z.string().length(MLKEM768_PUBLIC_KEY_CHARS).regex(B64U);
+/** ML-KEM-768 ciphertext (1088 bytes). */
+const mlkem768Ciphertext = z.string().length(1451).regex(B64U);
+/** v2 (hybrid post-quantum): P-256 ECDH and ML-KEM-768, both secrets through HKDF, AES-256-GCM. */
+export const deviceWrapV2 = z.object({ v: z.literal(2), kid: id, epk: p256, kct: mlkem768Ciphertext, n: nonce, c: keyCiphertext }).strict();
+export const deviceWrap = z.discriminatedUnion("v", [deviceWrapV1, deviceWrapV2]);
 export const recoveryWrap = z.object({ v: z.literal(1), kid: id, n: nonce, c: keyCiphertext }).strict();
 /** A WebAuthn credential id, base64url (Apple's are 20 bytes; the spec allows up to 1023). */
 export const PASSKEY_CREDENTIAL_ID = /^[A-Za-z0-9_-]{16,342}$/;
@@ -50,6 +62,12 @@ export const passkeyWrap = z.object({ v: z.literal(1), kid: id, cid: credentialI
 export const CHAT_E2E_MAX_PASSKEYS = 10;
 
 export const registerDeviceBody = z.object({ deviceId: id, publicKey: p256, label: z.string().min(1).max(80) }).strict();
+/**
+ * PUT /me/chat-e2e/devices/:id/kem: a device's ML-KEM-768 public key, with a key holder's
+ * certificate over it (HMAC under the chat key, `kem:<deviceId>:<publicKey>:<kemPublicKey>`). The
+ * portal can't check the certificate; devices wrap v2 only to a key whose certificate verifies.
+ */
+export const putKemBody = z.object({ kemPublicKey: mlkem768Public, kemCert: mac32, kemCertKeyId: id }).strict();
 export const putKeyBody = z.object({
   keyId: id,
   commit: mac32,
@@ -71,6 +89,7 @@ export const putPasskeyBody = z.object({
 }).strict();
 
 export type RegisterDeviceInput = z.infer<typeof registerDeviceBody>;
+export type PutKemInput = z.infer<typeof putKemBody>;
 export type PutPasskeyInput = z.infer<typeof putPasskeyBody>;
 export type PutKeyInput = z.infer<typeof putKeyBody>;
 export type ApproveInput = z.infer<typeof approveBody>;
@@ -81,7 +100,11 @@ export interface ChatE2EStatus {
   /** A key holder's HMAC saying "off" for the current key: devices don't go back to plaintext without it. */
   offProof: string | null;
   keys: Array<{ keyId: string; commit: string; endorsedBy: string | null; endorsement: string | null; createdAtMs: number }>;
-  devices: Array<{ deviceId: string; publicKey: string; label: string; status: "pending" | "active" | "revoked"; cert: string | null; certKeyId: string | null; createdAtMs: number }>;
+  devices: Array<{
+    deviceId: string; publicKey: string; label: string; status: "pending" | "active" | "revoked"; cert: string | null; certKeyId: string | null; createdAtMs: number;
+    /** Post-quantum devices only: ML-KEM-768 public key and a key holder's certificate over it. */
+    kemPublicKey: string | null; kemCert: string | null; kemCertKeyId: string | null;
+  }>;
   wraps: Array<{ keyId: string; wrapped: unknown }>;
   /** Recovery passkeys (iOS 18+) and the keys each one opens; their wraps come from GET /me/chat-e2e/passkeys. */
   passkeys: Array<{ credentialId: string; keyIds: string[]; createdAtMs: number }>;
@@ -131,6 +154,9 @@ CREATE TABLE IF NOT EXISTS portal_chat_e2e_wraps (
   created_at_ms BIGINT NOT NULL,
   PRIMARY KEY (user_id, key_id, recipient)
 );
+ALTER TABLE portal_chat_e2e_devices ADD COLUMN IF NOT EXISTS kem_public_key TEXT;
+ALTER TABLE portal_chat_e2e_devices ADD COLUMN IF NOT EXISTS kem_cert TEXT;
+ALTER TABLE portal_chat_e2e_devices ADD COLUMN IF NOT EXISTS kem_cert_key_id TEXT;
 `;
 
 /** New nullable/defaulted columns and three new tables (no rewrite of existing rows). Owner approval needed. */
@@ -198,7 +224,7 @@ export class ChatE2EStore {
     const [u, keys, devices, wraps, passkeys] = await Promise.all([
       this.pool.query(`SELECT chat_e2e, chat_e2e_key_id, chat_e2e_off_proof FROM portal_users WHERE user_id = $1`, [userId]),
       this.pool.query(`SELECT key_id, key_commit, endorser_key_id, endorsement, created_at_ms FROM portal_chat_e2e_keys WHERE user_id = $1 ORDER BY created_at_ms, key_id`, [userId]),
-      this.pool.query(`SELECT device_id, public_key, label, status, cert, cert_key_id, created_at_ms FROM portal_chat_e2e_devices WHERE user_id = $1 ORDER BY created_at_ms, device_id`, [userId]),
+      this.pool.query(`SELECT device_id, public_key, label, status, cert, cert_key_id, created_at_ms, kem_public_key, kem_cert, kem_cert_key_id FROM portal_chat_e2e_devices WHERE user_id = $1 ORDER BY created_at_ms, device_id`, [userId]),
       deviceId
         ? this.pool.query(`SELECT key_id, wrapped FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2 ORDER BY key_id`, [userId, deviceRecipient(deviceId)])
         : Promise.resolve({ rows: [] as Array<{ key_id: string; wrapped: string }> }),
@@ -209,7 +235,9 @@ export class ChatE2EStore {
       currentKeyId: u.rows[0]?.chat_e2e_key_id ?? null,
       offProof: u.rows[0]?.chat_e2e_key_id ? (u.rows[0]?.chat_e2e_off_proof ?? null) : null,
       keys: keys.rows.map((k) => ({ keyId: k.key_id, commit: k.key_commit, endorsedBy: k.endorser_key_id ?? null, endorsement: k.endorsement ?? null, createdAtMs: Number(k.created_at_ms) })),
-      devices: devices.rows.map((d) => ({ deviceId: d.device_id, publicKey: d.public_key, label: d.label, status: d.status, cert: d.cert ?? null, certKeyId: d.cert_key_id ?? null, createdAtMs: Number(d.created_at_ms) })),
+      devices: devices.rows.map((d) => ({ deviceId: d.device_id, publicKey: d.public_key, label: d.label, status: d.status, cert: d.cert ?? null, certKeyId: d.cert_key_id ?? null, createdAtMs: Number(d.created_at_ms),
+        kemPublicKey: d.kem_public_key ?? null, kemCert: d.kem_cert ?? null, kemCertKeyId: d.kem_cert_key_id ?? null,
+      })),
       wraps: wraps.rows.map((w) => ({ keyId: w.key_id, wrapped: JSON.parse(w.wrapped) })),
       passkeys: groupPasskeys(passkeys).map((p) => ({ credentialId: p.credentialId, keyIds: p.wraps.map((w) => w.keyId), createdAtMs: p.createdAtMs })),
     };
@@ -356,6 +384,24 @@ export class ChatE2EStore {
   async recovery(userId: string): Promise<Array<{ keyId: string; wrapped: unknown }>> {
     const r = await this.pool.query(`SELECT key_id, wrapped FROM portal_chat_e2e_wraps WHERE user_id = $1 AND recipient = $2 ORDER BY key_id`, [userId, RECOVERY]);
     return r.rows.map((w) => ({ keyId: w.key_id, wrapped: JSON.parse(w.wrapped) }));
+  }
+
+  /**
+   * A device's ML-KEM-768 public key (post-quantum wraps), with a key holder's certificate. Sent by
+   * the device itself once it holds a key. Replaces an earlier one (a reinstall of the KEM key).
+   */
+  async putKem(userId: string, deviceId: string, k: PutKemInput, nowMs = Date.now()): Promise<{ ok: true } | { ok: false; error: ChatE2EError }> {
+    return this.tx(async (c) => {
+      const d = await c.query(`SELECT status FROM portal_chat_e2e_devices WHERE user_id = $1 AND device_id = $2 FOR UPDATE`, [userId, deviceId]);
+      if (!d.rows[0] || d.rows[0].status === "revoked") return { ok: false as const, error: "unknown_device" as const };
+      const key = await c.query(`SELECT 1 FROM portal_chat_e2e_keys WHERE user_id = $1 AND key_id = $2`, [userId, k.kemCertKeyId]);
+      if (!key.rowCount) return { ok: false as const, error: "unknown_key" as const };
+      await c.query(
+        `UPDATE portal_chat_e2e_devices SET kem_public_key = $3, kem_cert = $4, kem_cert_key_id = $5, updated_at_ms = $6 WHERE user_id = $1 AND device_id = $2`,
+        [userId, deviceId, k.kemPublicKey, k.kemCert, k.kemCertKeyId, nowMs],
+      );
+      return { ok: true as const };
+    });
   }
 
   /** A lost device: revoked (it can't register again under that id) and its wraps deleted. */

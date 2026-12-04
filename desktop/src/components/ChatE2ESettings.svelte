@@ -17,7 +17,7 @@
   let myCode = $state<string | null>(null);
   let typedCode = $state("");
   let pending = $state<Array<{ deviceId: string; label: string; code: string }>>([]);
-  let devices = $state<Array<{ deviceId: string; label: string; status: string; me: boolean }>>([]);
+  let devices = $state<Array<{ deviceId: string; label: string; status: string; me: boolean; pq: boolean }>>([]);
   // Recovery passkeys are set up on the iPhone (iOS 18+); this app only shows them (docs/chat-e2e.md).
   let passkeys = $state(0);
   let passkeysStale = $state(false);
@@ -37,7 +37,7 @@
       recoveryCode = chatE2E.pendingRecoveryCode;
       myCode = phase === "needs-approval" ? await chatE2E.mySafetyCode() : null;
       pending = phase === "ready" ? await chatE2E.pendingDevices() : [];
-      devices = v.devices.filter((d) => d.status !== "revoked").map((d) => ({ deviceId: d.deviceId, label: d.label, status: d.status, me: d.deviceId === chatE2E.deviceId }));
+      devices = await Promise.all(v.devices.filter((d) => d.status !== "revoked").map(async (d) => ({ deviceId: d.deviceId, label: d.label, status: d.status, me: d.deviceId === chatE2E.deviceId, pq: await chatE2E.isPostQuantum(d.deviceId) })));
       passkeys = v.passkeys?.length ?? 0;
       passkeyList = (v.passkeys ?? []).map((p) => ({ credentialId: p.credentialId, createdAtMs: p.createdAtMs }));
       passkeysStale = !!v.currentKeyId && (v.passkeys ?? []).some((p) => !p.keyIds.includes(v.currentKeyId!));
@@ -152,7 +152,10 @@
     {#if phase === "ready"}
       {#each devices.filter((d) => d.status === "active") as d (d.deviceId)}
         <div class="sp-row">
-          <div class="sp-text"><span class="sp-title">{d.label}{d.me ? " (this device)" : ""}</span></div>
+          <div class="sp-text">
+            <span class="sp-title">{d.label}{d.me ? " (this device)" : ""}</span>
+            <span class="sp-desc" data-testid="e2e-device-crypto">{d.pq ? "Post-quantum encryption" : /iphone/i.test(d.label) ? "Classic encryption — update iOS for post-quantum" : "Classic encryption"}</span>
+          </div>
           <div class="sp-controls">{#if !d.me}<button disabled={busy} onclick={() => revoke(d.deviceId, d.label)}>Remove</button>{/if}</div>
         </div>
       {/each}

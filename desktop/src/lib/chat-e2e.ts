@@ -10,8 +10,8 @@
 import {
   certifyDevice, decryptField, decryptMessage, E2EError, encryptField, encryptMessage, endorseKey,
   generateChatKey, generateDeviceKeyPair, generateRecoveryCode, randomBytes, b64u, offProof, safetyCode, unwrapForDevice,
-  unwrapWithRecovery, verifyDeviceCert, verifyEndorsement, verifyOffProof, wrapForDevice, wrapForRecovery,
-  type ChatKey, type DeviceKeyPair, type DeviceWrap, type Envelope,
+  unwrapWithRecovery, verifyDeviceCert, verifyDeviceKemCert, verifyEndorsement, verifyOffProof, wrapForDevice, wrapForRecovery,
+  type ChatKey, type DeviceKeyPair, type DeviceWrap, type DeviceWrapV2, type Envelope,
 } from "./chat-e2e-crypto";
 import type { SyncMessage } from "./chat-sync";
 
@@ -22,9 +22,13 @@ export interface E2EStatusView {
   /** A key holder's "off" for the current key (chat-e2e-crypto.ts offProof). */
   offProof: string | null;
   keys: Array<{ keyId: string; commit: string; endorsedBy: string | null; endorsement: string | null; createdAtMs: number }>;
-  devices: Array<{ deviceId: string; publicKey: string; label: string; status: "pending" | "active" | "revoked"; cert: string | null; certKeyId: string | null; createdAtMs: number }>;
-  /** Wraps addressed to the asking device. */
-  wraps: Array<{ keyId: string; wrapped: DeviceWrap }>;
+  devices: Array<{
+    deviceId: string; publicKey: string; label: string; status: "pending" | "active" | "revoked"; cert: string | null; certKeyId: string | null; createdAtMs: number;
+    /** Post-quantum devices (iPhone on iOS 26+): ML-KEM-768 key and a key holder's certificate. Absent from older portals. */
+    kemPublicKey?: string | null; kemCert?: string | null; kemCertKeyId?: string | null;
+  }>;
+  /** Wraps addressed to the asking device (this app gets v1 only: it publishes no ML-KEM key). */
+  wraps: Array<{ keyId: string; wrapped: DeviceWrap | DeviceWrapV2 }>;
   /**
    * Recovery passkeys (set up on an iPhone with iOS 18+, WebAuthn PRF) and the key ids each opens.
    * Shown only: this app can't use a passkey, and takes a key from the phone only through approval.
@@ -173,7 +177,7 @@ export class ChatE2E implements ChatSyncCrypto {
     const tryOpen = async (kid: string, expected: string) => {
       if (this.keys.has(kid)) return;
       const w = wraps.get(kid);
-      if (!w || w.kid !== kid) return;
+      if (!w || w.kid !== kid || w.v !== 1) return;
       try {
         const key = await unwrapForDevice(w, s.deviceId, s.device);
         if (key.commit !== expected) return; // not the key this device trusts: ignored
@@ -355,6 +359,19 @@ export class ChatE2E implements ChatSyncCrypto {
   async removePasskey(credentialId: string): Promise<void> {
     await this.deps.api.removePasskey(credentialId);
     await this.refresh();
+  }
+
+  /**
+   * Whether a device gets post-quantum (v2) wraps: it published an ML-KEM-768 key whose certificate
+   * verifies under a key this device holds. Shown in the device list ("Classic encryption" otherwise).
+   * This app itself is always classic: it has no ML-KEM, so its own wraps (and the ones it makes for
+   * other devices when it approves or rotates) are v1; an iPhone re-wraps its own to v2 on its next refresh.
+   */
+  async isPostQuantum(deviceId: string): Promise<boolean> {
+    const d = this.view?.devices.find((x) => x.deviceId === deviceId);
+    const by = d?.kemCertKeyId ? this.keys.get(d.kemCertKeyId) : undefined;
+    if (!d?.kemPublicKey || !d.kemCert || !by) return false;
+    return verifyDeviceKemCert(by, d.deviceId, d.publicKey, d.kemPublicKey, d.kemCert);
   }
 
   private current(): ChatKey | undefined {

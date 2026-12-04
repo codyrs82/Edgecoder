@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatCloud, type ChatCloudDeps, type PulledPage } from "../src/lib/chat-cloud";
 import { ChatE2E, type E2EApi, type E2ELocalState, type E2EStatusView } from "../src/lib/chat-e2e";
-import { chatKeyFromRaw, wrapForDevice, generateDeviceKeyPair, unwrapWithRecovery, type DeviceWrap, type Envelope } from "../src/lib/chat-e2e-crypto";
+import { certifyDeviceKem, chatKeyFromRaw, wrapForDevice, generateDeviceKeyPair, unwrapWithRecovery, type DeviceWrap, type Envelope } from "../src/lib/chat-e2e-crypto";
 import type { SyncMessage, SyncRecord } from "../src/lib/chat-sync";
 import type { Conversation } from "../src/lib/types";
 
@@ -447,5 +447,57 @@ describe("ChatCloud with E2E on", () => {
     const plain = cloudFor(sync.api, noE2E);
     await plain.start(USER);
     expect(noE2E.convs.get("c-0000004")?.messages ?? []).toEqual([]);
+  });
+});
+
+describe("post-quantum devices (docs/chat-e2e.md, v2 wraps)", () => {
+  it("a device counts as post-quantum only with an ML-KEM key certified under a key this device holds", async () => {
+    const p = e2ePortal();
+    const a = device(p.api, "Mac A");
+    await a.load(USER);
+    await a.enable();
+    const b = device(p.api, "EdgeCoder iPhone");
+    await b.load(USER);
+    await b.refresh();
+    await b.mySafetyCode();
+    await a.refresh();
+    await a.approve((await a.pendingDevices())[0].deviceId);
+    const phone = p.s.devices.find((d) => d.label === "EdgeCoder iPhone")!;
+    const kem = "A".repeat(1579);
+    await a.refresh();
+    expect(await a.isPostQuantum(phone.deviceId)).toBe(false);
+    // The portal (or anyone) can't make one up: a certificate under a key nobody holds doesn't verify.
+    const forged = await chatKeyFromRaw(p.s.current!, new Uint8Array(32).fill(7));
+    Object.assign(phone, { kemPublicKey: kem, kemCert: await certifyDeviceKem(forged, phone.deviceId, phone.publicKey, kem), kemCertKeyId: p.s.current });
+    await a.refresh();
+    expect(await a.isPostQuantum(phone.deviceId)).toBe(false);
+    // The phone, holding the key, certifies its own ML-KEM key.
+    await b.refresh();
+    const real = await chatKeyFromRaw(p.s.current!, (b as unknown as { keys: Map<string, { raw: Uint8Array }> }).keys.get(p.s.current!)!.raw);
+    phone.kemCert = await certifyDeviceKem(real, phone.deviceId, phone.publicKey, kem);
+    await a.refresh();
+    expect(await a.isPostQuantum(phone.deviceId)).toBe(true);
+    // Another KEM key under the same certificate: not post-quantum (the portal swapped it).
+    phone.kemPublicKey = "B".repeat(1579);
+    await a.refresh();
+    expect(await a.isPostQuantum(phone.deviceId)).toBe(false);
+    // This app is always classic.
+    expect(await a.isPostQuantum(a.deviceId!)).toBe(false);
+  });
+
+  it("a v2 wrap addressed to this app is ignored, not an error (it has no ML-KEM key)", async () => {
+    const p = e2ePortal();
+    const a = device(p.api, "Mac A");
+    await a.load(USER);
+    await a.enable();
+    const kid = p.s.current!;
+    const v1 = p.s.wraps.get(`${kid}|${a.deviceId}`)!;
+    p.s.wraps.set(`${kid}|${a.deviceId}`, { ...v1, v: 2, kct: "A".repeat(1451) } as unknown as DeviceWrap);
+    // A fresh process for the same device: it can't open a v2 wrap, so it waits (locked), never plaintext.
+    const again = new ChatE2E({ api: p.api, store: { load: async () => (a as unknown as { state: E2ELocalState }).state, save: async () => {} }, label: () => "Mac A" });
+    await again.load(USER);
+    await again.refresh();
+    expect(again.phase).toBe("needs-approval");
+    expect(await again.pushMode()).toBe("locked");
   });
 });

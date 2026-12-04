@@ -11,7 +11,11 @@ import Security
 //     and rotating (removing a device: a new key endorsed by the current one);
 //   - sealing what the sync pushes (ChatSyncSealer) and opening what it pulls;
 //   - passkey recovery (iOS 18+, WebAuthn PRF): wrap the keys this iPhone holds under one of the
-//     account's passkeys, and open them again with that passkey on a new iPhone, which then approves itself.
+//     account's passkeys, and open them again with that passkey on a new iPhone, which then approves itself;
+//   - post-quantum wraps (iOS 26+, CryptoKit ML-KEM-768): this iPhone keeps an ML-KEM key too,
+//     publishes it with a certificate once it holds a key, re-wraps its own keys as v2, wraps v2 to
+//     every device with a certified ML-KEM key, and offers the chat-key rotation that finishes the
+//     upgrade once every device is post-quantum (docs/chat-e2e.md, "Post-quantum device wraps").
 // Hidden unless ChatE2EFeature.isAvailable (off by default, like the desktop's switch).
 
 enum ChatE2EFeature {
@@ -20,6 +24,13 @@ enum ChatE2EFeature {
     static let devFlag = "edgecoder-dev-chat-e2e"
     static var isAvailable: Bool {
         UserDefaults.standard.string(forKey: devFlag) == "1" || UserDefaults.standard.bool(forKey: devFlag)
+    }
+
+    /// Post-quantum (v2) device wraps need CryptoKit ML-KEM-768: iOS 26 or later. Older iPhones stay
+    /// on the classical P-256 wrap and show as "Classic encryption" in the device list.
+    static var postQuantumSupported: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
     }
 
     /// Passkey recovery needs the WebAuthn PRF extension: iOS 18 or later.
@@ -47,6 +58,10 @@ struct ChatE2EStatus: Decodable, Equatable {
         let cert: String?
         let certKeyId: String?
         let createdAtMs: Int64
+        /// Post-quantum devices: ML-KEM-768 key and a key holder's certificate over it (absent from older portals).
+        var kemPublicKey: String? = nil
+        var kemCert: String? = nil
+        var kemCertKeyId: String? = nil
     }
     struct Wrap: Decodable, Equatable {
         let keyId: String
@@ -97,6 +112,8 @@ struct ChatE2ENewKey: Encodable, Equatable {
 protocol ChatE2EAPI {
     func status(deviceId: String) async throws -> ChatE2EStatus
     func registerDevice(deviceId: String, publicKey: String, label: String) async throws
+    /// PUT /me/chat-e2e/devices/:id/kem: this device's ML-KEM-768 key and its certificate.
+    func putKem(deviceId: String, kemPublicKey: String, kemCert: String, kemCertKeyId: String) async throws
     func putKey(_ k: ChatE2ENewKey) async throws
     func approve(deviceId: String, wraps: [(keyId: String, wrapped: ChatE2EDeviceWrap)], cert: String, certKeyId: String) async throws
     func setEnabled(_ on: Bool, offProof: String?) async throws
@@ -140,6 +157,10 @@ struct ChatE2ELocalState: Codable, Equatable {
     let keyData: Data
     var trusted: [String: String] = [:]
     var expect: Expect?
+    /// The ML-KEM-768 key (iOS 26+): "se" a Secure Enclave key's dataRepresentation, "sw" a 64-byte
+    /// seed. Absent before post-quantum wraps, or on iOS before 26: made on the next load.
+    var kemKind: String?
+    var kemData: Data?
 }
 
 protocol ChatE2ELocalStore {
@@ -176,18 +197,26 @@ final class ChatE2EClient: ObservableObject {
     private let store: ChatE2ELocalStore
     private let label: String
     private let useSecureEnclave: Bool
+    private let postQuantum: Bool
     private var state: ChatE2ELocalState?
     private var device: ChatE2EDeviceKey?
+    /// This iPhone's ML-KEM-768 key (iOS 26+ only).
+    private var kem: ChatE2EKemKey?
+    private var migrating = false
     private var keys: [String: ChatE2EKey] = [:]
     /// Called after this iPhone's E2E state changed here (on, off, approved, rotated): the sync pushes what waits.
     var onChange: (() -> Void)?
 
-    init(api: ChatE2EAPI, store: ChatE2ELocalStore, label: String = "EdgeCoder iPhone", useSecureEnclave: Bool = SecureEnclave.isAvailable) {
+    init(api: ChatE2EAPI, store: ChatE2ELocalStore, label: String = "EdgeCoder iPhone", useSecureEnclave: Bool = SecureEnclave.isAvailable, postQuantum: Bool = ChatE2EFeature.postQuantumSupported) {
         self.api = api
         self.store = store
         self.label = label
         self.useSecureEnclave = useSecureEnclave
+        self.postQuantum = postQuantum && ChatE2EFeature.postQuantumSupported
     }
+
+    /// Whether this iPhone has an ML-KEM key (iOS 26+): it then gets v2 wraps and makes them.
+    var isPostQuantum: Bool { kem != nil }
 
     var deviceId: String? { state?.deviceId }
     var userId: String? { state?.userId }
@@ -205,12 +234,39 @@ final class ChatE2EClient: ObservableObject {
         } else {
             try newDevice(userId: userId)
         }
+        loadKem()
+    }
+
+    /// This iPhone's ML-KEM key: loaded, or made (iOS 26+) and saved with the rest of the state.
+    private func loadKem() {
+        kem = nil
+        guard postQuantum, var s = state else { return }
+        if #available(iOS 26.0, *) {
+            if let kind = s.kemKind, let data = s.kemData {
+                if kind == "se", let k = try? SecureEnclave.MLKEM768.PrivateKey(dataRepresentation: data) { kem = ChatE2ESecureEnclaveKemKey(key: k); return }
+                if kind == "sw", let k = try? MLKEM768.PrivateKey(seedRepresentation: data, publicKey: nil) { kem = ChatE2ESoftwareKemKey(key: k); return }
+            }
+            if useSecureEnclave, let se = try? SecureEnclave.MLKEM768.PrivateKey() {
+                s.kemKind = "se"
+                s.kemData = se.dataRepresentation
+                kem = ChatE2ESecureEnclaveKemKey(key: se)
+            } else if let sw = try? MLKEM768.PrivateKey() {
+                s.kemKind = "sw"
+                s.kemData = sw.seedRepresentation
+                kem = ChatE2ESoftwareKemKey(key: sw)
+            } else {
+                return
+            }
+            state = s
+            store.save(s)
+        }
     }
 
     /// Signed out: unlocked keys are forgotten (the device key stays in the keychain).
     func unload() {
         state = nil
         device = nil
+        kem = nil
         keys.removeAll()
         status = nil
         phase = .off
@@ -239,6 +295,7 @@ final class ChatE2EClient: ObservableObject {
         state = s
         keys.removeAll()
         store.save(s)
+        loadKem()
     }
 
     private func need() throws -> (ChatE2ELocalState, ChatE2EDeviceKey) {
@@ -268,7 +325,87 @@ final class ChatE2EClient: ObservableObject {
         unlock(v)
         status = v
         updatePhase()
+        if kem != nil, phase == .ready, !migrating {
+            migrating = true
+            defer { migrating = false }
+            if try await migrateToPostQuantum(v) { return try await refresh() }
+        }
         return v
+    }
+
+    // MARK: post-quantum (v2) wraps
+
+    /// The v2 migration for this iPhone (it holds the current key and has an ML-KEM key):
+    /// publish its ML-KEM key with a certificate under the current key (again if the portal lost or
+    /// changed it), then re-wrap every key it holds as v2 for itself, which replaces its v1 wraps on
+    /// the portal (one row per key and device). True when it changed something.
+    private func migrateToPostQuantum(_ v: ChatE2EStatus) async throws -> Bool {
+        guard let s = state, let d = device, let kem, let cur = current,
+              let me = v.devices.first(where: { $0.deviceId == s.deviceId }), me.status == "active" else { return false }
+        var changed = false
+        let certified = me.kemPublicKey == kem.publicKey && me.kemCert != nil && me.kemCertKeyId.flatMap { keys[$0] }.map {
+            ChatE2ECrypto.verifyDeviceKemCert($0, deviceId: s.deviceId, publicKey: d.publicKey, kemPublicKey: kem.publicKey, cert: me.kemCert!)
+        } == true
+        if !certified {
+            try await api.putKem(deviceId: s.deviceId, kemPublicKey: kem.publicKey, kemCert: ChatE2ECrypto.certifyDeviceKem(cur, deviceId: s.deviceId, publicKey: d.publicKey, kemPublicKey: kem.publicKey), kemCertKeyId: cur.kid)
+            changed = true
+        }
+        let v2 = Set(v.wraps.filter { $0.wrapped.v == 2 }.map(\.keyId))
+        if keys.keys.contains(where: { !v2.contains($0) }) {
+            let wraps = try keys.values.sorted { $0.kid < $1.kid }.map { (keyId: $0.kid, wrapped: try selfWrap($0)) }
+            try await api.approve(deviceId: s.deviceId, wraps: wraps, cert: ChatE2ECrypto.certifyDevice(cur, deviceId: s.deviceId, publicKey: d.publicKey), certKeyId: cur.kid)
+            changed = true
+        }
+        return changed
+    }
+
+    /// A key wrapped for this iPhone: v2 with its own ML-KEM key (iOS 26+), else v1.
+    private func selfWrap(_ key: ChatE2EKey) throws -> ChatE2EDeviceWrap {
+        let (s, d) = try need()
+        if #available(iOS 26.0, *), let kem {
+            return try ChatE2ECrypto.wrapForDeviceV2(key, deviceId: s.deviceId, devicePublicKey: d.publicKey, kemPublicKey: kem.publicKey)
+        }
+        return try ChatE2ECrypto.wrapForDevice(key, deviceId: s.deviceId, devicePublicKey: d.publicKey)
+    }
+
+    /// The ML-KEM key of `dev` when a key this iPhone holds certified it (the portal can't make one up).
+    private func certifiedKem(_ dev: ChatE2EStatus.Device) -> String? {
+        guard let kemPub = dev.kemPublicKey, let cert = dev.kemCert, let by = dev.kemCertKeyId.flatMap({ keys[$0] }),
+              ChatE2ECrypto.verifyDeviceKemCert(by, deviceId: dev.deviceId, publicKey: dev.publicKey, kemPublicKey: kemPub, cert: cert) else { return nil }
+        return kemPub
+    }
+
+    /// A key wrapped for another device: v2 when it has a certified ML-KEM key and this iPhone can do
+    /// ML-KEM (iOS 26+), else v1 (older iPhones, the desktop).
+    private func wrap(_ key: ChatE2EKey, for dev: ChatE2EStatus.Device) throws -> ChatE2EDeviceWrap {
+        if dev.deviceId == state?.deviceId { return try selfWrap(key) }
+        if #available(iOS 26.0, *), postQuantum, let kemPub = certifiedKem(dev) {
+            return try ChatE2ECrypto.wrapForDeviceV2(key, deviceId: dev.deviceId, devicePublicKey: dev.publicKey, kemPublicKey: kemPub)
+        }
+        return try ChatE2ECrypto.wrapForDevice(key, deviceId: dev.deviceId, devicePublicKey: dev.publicKey)
+    }
+
+    /// The device list's encryption line: post-quantum (v2 wraps), or classic (P-256 wraps only).
+    /// Same words as the desktop's list.
+    static func cryptoLabel(postQuantum: Bool, label: String) -> String {
+        if postQuantum { return "Post-quantum encryption" }
+        return label.localizedCaseInsensitiveContains("iphone") ? "Classic encryption — update iOS for post-quantum" : "Classic encryption"
+    }
+
+    /// Whether a device gets post-quantum wraps (shown in Settings; "Classic encryption" otherwise).
+    func isPostQuantum(deviceId: String) -> Bool {
+        if deviceId == state?.deviceId { return kem != nil }
+        return status?.devices.first(where: { $0.deviceId == deviceId }).flatMap(certifiedKem) != nil
+    }
+
+    /// The last step of the upgrade (owner decision, 2026-12-04): once every active device is
+    /// post-quantum and the current key was ever wrapped classically (its id isn't `kq_`), rotate it,
+    /// so a P-256 wrap someone recorded before the migration doesn't open new chats. Old chats stay
+    /// under their old keys (forward-only). Needs a new recovery code, so the owner starts it.
+    var canFinishPostQuantumUpgrade: Bool {
+        guard kem != nil, phase == .ready, let cur = current, !cur.isPostQuantumOnly else { return false }
+        let active = (status?.devices ?? []).filter { $0.status == "active" }
+        return !active.isEmpty && active.allSatisfy { isPostQuantum(deviceId: $0.deviceId) }
     }
 
     private func updatePhase() {
@@ -283,7 +420,7 @@ final class ChatE2EClient: ObservableObject {
         var changed = false
         func tryOpen(_ kid: String, _ expected: String) {
             guard keys[kid] == nil, let w = wraps[kid], w.kid == kid,
-                  let key = try? ChatE2ECrypto.unwrapForDevice(w, deviceId: s.deviceId, device: d),
+                  let key = try? ChatE2ECrypto.unwrapForDevice(w, deviceId: s.deviceId, device: d, kem: kem),
                   key.commit == expected else { return }
             keys[kid] = key
             if s.trusted[kid] != expected { s.trusted[kid] = expected; changed = true }
@@ -342,7 +479,7 @@ final class ChatE2EClient: ObservableObject {
     func approve(deviceId: String) async throws {
         defer { onChange?() }
         guard let cur = current, let d = status?.devices.first(where: { $0.deviceId == deviceId && $0.status == "pending" }) else { throw ChatE2EClientError.cannotApprove }
-        let wraps = try keys.values.map { (keyId: $0.kid, wrapped: try ChatE2ECrypto.wrapForDevice($0, deviceId: d.deviceId, devicePublicKey: d.publicKey)) }
+        let wraps = try keys.values.map { (keyId: $0.kid, wrapped: try wrap($0, for: d)) }
         try await api.approve(deviceId: deviceId, wraps: wraps, cert: ChatE2ECrypto.certifyDevice(cur, deviceId: d.deviceId, publicKey: d.publicKey), certKeyId: cur.kid)
         try await refresh()
     }
@@ -364,12 +501,12 @@ final class ChatE2EClient: ObservableObject {
         if v.currentKeyId != nil, !v.chatE2E, v.offProof != nil {
             recoveryCode = try await rotate()
         } else if v.currentKeyId == nil {
-            let key = try ChatE2EKey.generate()
+            let key = try ChatE2EKey.generate(postQuantumOnly: kem != nil)
             let code = ChatE2ECrypto.generateRecoveryCode()
             try await api.registerDevice(deviceId: s.deviceId, publicKey: d.publicKey, label: label)
             try await api.putKey(ChatE2ENewKey(
                 keyId: key.kid, commit: key.commit,
-                wraps: [.init(deviceId: s.deviceId, wrapped: try ChatE2ECrypto.wrapForDevice(key, deviceId: s.deviceId, devicePublicKey: d.publicKey))],
+                wraps: [.init(deviceId: s.deviceId, wrapped: try selfWrap(key))],
                 certs: [.init(deviceId: s.deviceId, cert: ChatE2ECrypto.certifyDevice(key, deviceId: s.deviceId, publicKey: d.publicKey))],
                 recovery: [.init(keyId: key.kid, wrapped: try ChatE2ECrypto.wrapForRecovery(key, code: code, userId: s.userId))]
             ))
@@ -407,20 +544,24 @@ final class ChatE2EClient: ObservableObject {
             try await refresh()
         }
         let (s, d) = try need()
-        let next = try ChatE2EKey.generate()
-        var wraps: [ChatE2ENewKey.Wrap] = []
-        var certs: [ChatE2ENewKey.Cert] = []
+        var recipients: [ChatE2EStatus.Device] = []
         for dev in status?.devices ?? [] where dev.status == "active" && dev.deviceId != revoke {
             if dev.deviceId != s.deviceId {
                 guard let byId = dev.certKeyId, let by = keys[byId], let cert = dev.cert,
                       ChatE2ECrypto.verifyDeviceCert(by, deviceId: dev.deviceId, publicKey: dev.publicKey, cert: cert) else { continue }
             }
-            wraps.append(.init(deviceId: dev.deviceId, wrapped: try ChatE2ECrypto.wrapForDevice(next, deviceId: dev.deviceId, devicePublicKey: dev.publicKey)))
-            certs.append(.init(deviceId: dev.deviceId, cert: ChatE2ECrypto.certifyDevice(next, deviceId: dev.deviceId, publicKey: dev.publicKey)))
+            recipients.append(dev)
         }
-        if !wraps.contains(where: { $0.deviceId == s.deviceId }) {
-            wraps.append(.init(deviceId: s.deviceId, wrapped: try ChatE2ECrypto.wrapForDevice(next, deviceId: s.deviceId, devicePublicKey: d.publicKey)))
-            certs.append(.init(deviceId: s.deviceId, cert: ChatE2ECrypto.certifyDevice(next, deviceId: s.deviceId, publicKey: d.publicKey)))
+        if !recipients.contains(where: { $0.deviceId == s.deviceId }) {
+            recipients.append(.init(deviceId: s.deviceId, publicKey: d.publicKey, label: label, status: "active", cert: nil, certKeyId: nil, createdAtMs: 0))
+        }
+        // Every recipient post-quantum: the new key is born with v2 wraps only (a `kq_` id).
+        let next = try ChatE2EKey.generate(postQuantumOnly: kem != nil && recipients.allSatisfy { isPostQuantum(deviceId: $0.deviceId) })
+        var wraps: [ChatE2ENewKey.Wrap] = []
+        var certs: [ChatE2ENewKey.Cert] = []
+        for dev in recipients {
+            wraps.append(.init(deviceId: dev.deviceId, wrapped: try wrap(next, for: dev)))
+            certs.append(.init(deviceId: dev.deviceId, cert: ChatE2ECrypto.certifyDevice(next, deviceId: dev.deviceId, publicKey: dev.publicKey)))
         }
         let code = ChatE2ECrypto.generateRecoveryCode()
         let all = keys.values.sorted { $0.kid < $1.kid } + [next]
@@ -448,8 +589,8 @@ final class ChatE2EClient: ObservableObject {
     }
 
     /// The account's devices that aren't removed, for Settings (this one marked).
-    var activeDevices: [(deviceId: String, label: String, me: Bool)] {
-        (status?.devices ?? []).filter { $0.status == "active" }.map { ($0.deviceId, $0.label, $0.deviceId == state?.deviceId) }
+    var activeDevices: [(deviceId: String, label: String, me: Bool, postQuantum: Bool)] {
+        (status?.devices ?? []).filter { $0.status == "active" }.map { ($0.deviceId, $0.label, $0.deviceId == state?.deviceId, isPostQuantum(deviceId: $0.deviceId)) }
     }
 
     // MARK: recovery (code or passkey): open keys, trust them, approve this iPhone
@@ -480,7 +621,7 @@ final class ChatE2EClient: ObservableObject {
         guard let cur = current else { throw ChatE2EClientError.passkeyCoversOlderKeysOnly }
         (s, d) = try need()
         try? await api.registerDevice(deviceId: s.deviceId, publicKey: d.publicKey, label: label)
-        let wraps = try keys.values.map { (keyId: $0.kid, wrapped: try ChatE2ECrypto.wrapForDevice($0, deviceId: s.deviceId, devicePublicKey: d.publicKey)) }
+        let wraps = try keys.values.map { (keyId: $0.kid, wrapped: try selfWrap($0)) }
         try await api.approve(deviceId: s.deviceId, wraps: wraps, cert: ChatE2ECrypto.certifyDevice(cur, deviceId: s.deviceId, publicKey: d.publicKey), certKeyId: cur.kid)
         try await refresh()
     }
@@ -675,6 +816,10 @@ struct PortalChatE2EAPI: ChatE2EAPI {
 
     func putKey(_ k: ChatE2ENewKey) async throws {
         _ = try await call("/me/chat-e2e/keys", method: "POST", body: k)
+    }
+
+    func putKem(deviceId: String, kemPublicKey: String, kemCert: String, kemCertKeyId: String) async throws {
+        _ = try await call("/me/chat-e2e/devices/\(deviceId)/kem", method: "PUT", body: ["kemPublicKey": kemPublicKey, "kemCert": kemCert, "kemCertKeyId": kemCertKeyId])
     }
 
     func setEnabled(_ on: Bool, offProof: String?) async throws {

@@ -20,13 +20,26 @@ struct ChatE2EEnvelope: Codable, Equatable {
     let c: String
 }
 
-/// The chat key wrapped for one device (ECIES: ephemeral P-256, HKDF, AES-GCM).
+/// The chat key wrapped for one device. v1: ECIES (ephemeral P-256, HKDF, AES-GCM). v2 (iOS 26+,
+/// post-quantum): the same plus an ML-KEM-768 encapsulation to the device's ML-KEM key (`kct`), both
+/// shared secrets through HKDF (docs/chat-e2e.md, "Post-quantum device wraps").
 struct ChatE2EDeviceWrap: Codable, Equatable {
     var v: Int = 1
     let kid: String
     let epk: String
+    /// v2 only: base64url ML-KEM-768 ciphertext (1088 bytes).
+    var kct: String?
     let n: String
     let c: String
+
+    init(v: Int = 1, kid: String, epk: String, kct: String? = nil, n: String, c: String) {
+        self.v = v
+        self.kid = kid
+        self.epk = epk
+        self.kct = kct
+        self.n = n
+        self.c = c
+    }
 }
 
 /// The chat key wrapped under a passkey's PRF output (iOS 18+): which passkey, which salt.
@@ -55,9 +68,14 @@ struct ChatE2EKey {
         commit = ChatE2ECrypto.b64u(ChatE2ECrypto.hkdf(raw, salt: ChatE2ECrypto.noSalt, info: "\(ChatE2ECrypto.label):key-commit:\(kid)"))
     }
 
-    static func generate() throws -> ChatE2EKey {
-        try ChatE2EKey(kid: "k_\(ChatE2ECrypto.b64u(ChatE2ECrypto.randomBytes(12)))", raw: ChatE2ECrypto.randomBytes(32))
+    /// A new key. `postQuantumOnly`: every wrap it gets at birth is v2, so its id starts with `kq_`
+    /// (the id is bound into the commitment and endorsement, so the portal can't relabel a key).
+    static func generate(postQuantumOnly: Bool = false) throws -> ChatE2EKey {
+        try ChatE2EKey(kid: "\(postQuantumOnly ? "kq_" : "k_")\(ChatE2ECrypto.b64u(ChatE2ECrypto.randomBytes(12)))", raw: ChatE2ECrypto.randomBytes(32))
     }
+
+    /// Born with v2 wraps only (ChatE2EKey.generate(postQuantumOnly:)).
+    var isPostQuantumOnly: Bool { kid.hasPrefix("kq_") }
 }
 
 /// What a decrypted message holds (content and extra travel together in one envelope).
@@ -77,6 +95,10 @@ struct ChatE2EMessageBody: Decodable {
 enum ChatE2ECrypto {
     static let version = 1
     static let label = "edgecoder-chat-e2e/v1"
+    /// Labels of the post-quantum (v2) device wrap.
+    static let label2 = "edgecoder-chat-e2e/v2"
+    static let mlkemPublicKeyBytes = 1184
+    static let mlkemCiphertextBytes = 1088
     static let noSalt = Data(count: 32)
     /// Bytes of a passkey PRF salt and of its output.
     static let prfBytes = 32
@@ -273,12 +295,68 @@ enum ChatE2ECrypto {
         return ChatE2EDeviceWrap(kid: key.kid, epk: b64u(epk), n: n, c: c)
     }
 
-    /// Unwrap with this device's key. The caller checks the commitment (a wrap proves nothing about who made it).
-    static func unwrapForDevice(_ w: ChatE2EDeviceWrap, deviceId: String, device: ChatE2EDeviceKey) throws -> ChatE2EKey {
-        guard w.v == 1 else { throw ChatE2EError.badEnvelope }
+    /// Unwrap with this device's key (v2 also needs its ML-KEM key). The caller checks the commitment
+    /// (a wrap proves nothing about who made it).
+    static func unwrapForDevice(_ w: ChatE2EDeviceWrap, deviceId: String, device: ChatE2EDeviceKey, kem: ChatE2EKemKey? = nil) throws -> ChatE2EKey {
+        if w.v == 2 {
+            guard let kem else { throw ChatE2EError.unknownKey }
+            return try unwrapForDeviceV2(w, deviceId: deviceId, device: device, kem: kem)
+        }
+        guard w.v == 1, w.kct == nil else { throw ChatE2EError.badEnvelope }
         let shared = try device.sharedSecret(with: publicKeyFrom(w.epk))
         let info = wrapInfo(deviceId, w.kid)
         let k = SymmetricKey(data: hkdf(shared, salt: (try fromB64u(w.epk)) + (try fromB64u(device.publicKey)), info: info))
+        return try ChatE2EKey(kid: w.kid, raw: open(k, n: w.n, c: w.c, aad: info))
+    }
+
+    // MARK: post-quantum device wraps (v2: P-256 ECDH + ML-KEM-768, iOS 26+)
+    //
+    // The wire format (the Node reference and shared vectors: tests/security/chat-e2e-v2-wrap.test.ts):
+    //   ss_e  = ECDH P-256 (fresh ephemeral, device's P-256 key), 32 bytes
+    //   ss_k  = ML-KEM-768 encapsulation to the device's ML-KEM key, 32 bytes; kct its ciphertext
+    //   info  = "<label2>:device-wrap:<deviceId>:<kid>"
+    //   salt  = SHA-256("<label2>:device-wrap-transcript" ‖ epk ‖ device P-256 ‖ kct ‖ device ML-KEM)
+    //   KEK   = HKDF-SHA256(ikm = ss_k ‖ ss_e, salt, info)
+    //   c     = AES-256-GCM(KEK, chat key, aad = info)
+    // Secure while either P-256 or ML-KEM-768 holds; every public value is bound by the salt.
+
+    private static func wrapInfoV2(_ deviceId: String, _ kid: String) -> String { "\(label2):device-wrap:\(deviceId):\(kid)" }
+
+    private static func kekV2(ssKem: Data, ssEcdh: Data, epk: Data, devicePublic: Data, kct: Data, kemPublic: Data, info: String) -> SymmetricKey {
+        var h = SHA256()
+        h.update(data: Data("\(label2):device-wrap-transcript".utf8))
+        h.update(data: epk)
+        h.update(data: devicePublic)
+        h.update(data: kct)
+        h.update(data: kemPublic)
+        return SymmetricKey(data: hkdf(ssKem + ssEcdh, salt: Data(h.finalize()), info: info))
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    static func wrapForDeviceV2(_ key: ChatE2EKey, deviceId: String, devicePublicKey: String, kemPublicKey: String, nonce: Data? = nil) throws -> ChatE2EDeviceWrap {
+        let recipient = try publicKeyFrom(devicePublicKey)
+        let kemRaw = try fromB64u(kemPublicKey)
+        guard kemRaw.count == mlkemPublicKeyBytes, let kemPub = try? MLKEM768.PublicKey(rawRepresentation: kemRaw) else { throw ChatE2EError.badEnvelope }
+        let eph = P256.KeyAgreement.PrivateKey()
+        let epk = eph.publicKey.x963Representation
+        let ssEcdh = try eph.sharedSecretFromKeyAgreement(with: recipient).withUnsafeBytes { Data($0) }
+        let enc = try kemPub.encapsulate()
+        let info = wrapInfoV2(deviceId, key.kid)
+        let k = kekV2(ssKem: enc.sharedSecret.withUnsafeBytes { Data($0) }, ssEcdh: ssEcdh, epk: epk, devicePublic: try fromB64u(devicePublicKey), kct: enc.encapsulated, kemPublic: kemRaw, info: info)
+        let (n, c) = try seal(k, key.raw, aad: info, nonce: nonce)
+        return ChatE2EDeviceWrap(v: 2, kid: key.kid, epk: b64u(epk), kct: b64u(enc.encapsulated), n: n, c: c)
+    }
+
+    static func unwrapForDeviceV2(_ w: ChatE2EDeviceWrap, deviceId: String, device: ChatE2EDeviceKey, kem: ChatE2EKemKey) throws -> ChatE2EKey {
+        guard w.v == 2, let kctB64 = w.kct else { throw ChatE2EError.badEnvelope }
+        let kct = try fromB64u(kctB64)
+        let epk = try fromB64u(w.epk)
+        guard kct.count == mlkemCiphertextBytes else { throw ChatE2EError.badEnvelope }
+        let ssEcdh = try device.sharedSecret(with: publicKeyFrom(w.epk))
+        let ssKem: Data
+        do { ssKem = try kem.decapsulate(kct) } catch { throw ChatE2EError.decryptFailed }
+        let info = wrapInfoV2(deviceId, w.kid)
+        let k = kekV2(ssKem: ssKem, ssEcdh: ssEcdh, epk: epk, devicePublic: try fromB64u(device.publicKey), kct: kct, kemPublic: try fromB64u(kem.publicKey), info: info)
         return try ChatE2EKey(kid: w.kid, raw: open(k, n: w.n, c: w.c, aad: info))
     }
 
@@ -335,6 +413,9 @@ enum ChatE2ECrypto {
     static func verifyOffProof(_ key: ChatE2EKey, _ tag: String) -> Bool { verifyMac(key, "setting", "off:\(key.kid)", tag) }
     static func certifyDevice(_ key: ChatE2EKey, deviceId: String, publicKey: String) -> String { mac(key, "device-cert", "\(deviceId):\(publicKey)") }
     static func verifyDeviceCert(_ key: ChatE2EKey, deviceId: String, publicKey: String, cert: String) -> Bool { verifyMac(key, "device-cert", "\(deviceId):\(publicKey)", cert) }
+    /// A device's ML-KEM-768 key vouched for by a key holder (desktop certifyDeviceKem): v2 wraps go only to a certified one.
+    static func certifyDeviceKem(_ key: ChatE2EKey, deviceId: String, publicKey: String, kemPublicKey: String) -> String { mac(key, "device-cert", "kem:\(deviceId):\(publicKey):\(kemPublicKey)") }
+    static func verifyDeviceKemCert(_ key: ChatE2EKey, deviceId: String, publicKey: String, kemPublicKey: String, cert: String) -> Bool { verifyMac(key, "device-cert", "kem:\(deviceId):\(publicKey):\(kemPublicKey)", cert) }
 
     /// The code both devices show while one approves the other (80 bits, four groups of base32).
     static func safetyCode(devicePublicKey: String, kid: String, commit: String) -> String {
@@ -365,4 +446,26 @@ struct ChatE2ESecureEnclaveDeviceKey: ChatE2EDeviceKey {
     func sharedSecret(with other: P256.KeyAgreement.PublicKey) throws -> Data {
         try agreement.sharedSecretFromKeyAgreement(with: other).withUnsafeBytes { Data($0) }
     }
+}
+
+/// This device's ML-KEM-768 decapsulation key (post-quantum wraps, iOS 26+): in the Secure Enclave
+/// where there is one, else in software (its 64-byte seed kept in the keychain with the rest of the state).
+protocol ChatE2EKemKey {
+    /// base64url raw ML-KEM-768 encapsulation key (1184 bytes), what the portal lists.
+    var publicKey: String { get }
+    func decapsulate(_ ciphertext: Data) throws -> Data
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+struct ChatE2ESoftwareKemKey: ChatE2EKemKey {
+    let key: MLKEM768.PrivateKey
+    var publicKey: String { ChatE2ECrypto.b64u(key.publicKey.rawRepresentation) }
+    func decapsulate(_ ciphertext: Data) throws -> Data { try key.decapsulate(ciphertext).withUnsafeBytes { Data($0) } }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+struct ChatE2ESecureEnclaveKemKey: ChatE2EKemKey {
+    let key: SecureEnclave.MLKEM768.PrivateKey
+    var publicKey: String { ChatE2ECrypto.b64u(key.publicKey.rawRepresentation) }
+    func decapsulate(_ ciphertext: Data) throws -> Data { try key.decapsulate(ciphertext).withUnsafeBytes { Data($0) } }
 }

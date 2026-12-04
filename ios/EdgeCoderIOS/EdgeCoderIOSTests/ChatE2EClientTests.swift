@@ -36,7 +36,15 @@ final class ChatE2EClientTests: XCTestCase {
             guard let i = devices.firstIndex(where: { $0.deviceId == deviceId }) else { throw SyncHTTPError(status: 404) }
             for w in wraps { deviceWraps[deviceId, default: [:]][w.keyId] = w.wrapped }
             let d = devices[i]
-            devices[i] = .init(deviceId: d.deviceId, publicKey: d.publicKey, label: d.label, status: "active", cert: cert, certKeyId: certKeyId, createdAtMs: 1)
+            devices[i] = .init(deviceId: d.deviceId, publicKey: d.publicKey, label: d.label, status: "active", cert: cert, certKeyId: certKeyId, createdAtMs: 1, kemPublicKey: d.kemPublicKey, kemCert: d.kemCert, kemCertKeyId: d.kemCertKeyId)
+        }
+        var putKems: [(deviceId: String, kemPublicKey: String)] = []
+        func putKem(deviceId: String, kemPublicKey: String, kemCert: String, kemCertKeyId: String) async throws {
+            guard let i = devices.firstIndex(where: { $0.deviceId == deviceId && $0.status != "revoked" }) else { throw SyncHTTPError(status: 404) }
+            putKems.append((deviceId, kemPublicKey))
+            devices[i].kemPublicKey = kemPublicKey
+            devices[i].kemCert = kemCert
+            devices[i].kemCertKeyId = kemCertKeyId
         }
         func recovery() async throws -> [(keyId: String, wrapped: ChatE2EEnvelope)] { recoveryWraps }
         /// As src/portal/chat-e2e.ts putKey: a rotation must name the current key as its endorser.
@@ -48,7 +56,7 @@ final class ChatE2EClientTests: XCTestCase {
             for c in k.certs {
                 guard let i = devices.firstIndex(where: { $0.deviceId == c.deviceId }) else { continue }
                 let d = devices[i]
-                devices[i] = .init(deviceId: d.deviceId, publicKey: d.publicKey, label: d.label, status: "active", cert: c.cert, certKeyId: k.keyId, createdAtMs: d.createdAtMs)
+                devices[i] = .init(deviceId: d.deviceId, publicKey: d.publicKey, label: d.label, status: "active", cert: c.cert, certKeyId: k.keyId, createdAtMs: d.createdAtMs, kemPublicKey: d.kemPublicKey, kemCert: d.kemCert, kemCertKeyId: d.kemCertKeyId)
             }
             recoveryWraps = k.recovery.map { ($0.keyId, $0.wrapped) }
             currentKeyId = k.keyId
@@ -108,7 +116,8 @@ final class ChatE2EClientTests: XCTestCase {
     let code = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"
 
     private func phone(_ portal: FakePortal) throws -> ChatE2EClient {
-        let c = ChatE2EClient(api: portal, store: MemoryStore(), useSecureEnclave: false)
+        // Classic (P-256) wraps, as on an iPhone before iOS 26; ChatE2EPostQuantumTests covers v2.
+        let c = ChatE2EClient(api: portal, store: MemoryStore(), useSecureEnclave: false, postQuantum: false)
         try c.load(userId: user)
         return c
     }

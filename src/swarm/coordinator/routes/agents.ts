@@ -16,6 +16,7 @@ import { normalizeReportedModels } from "../../model-catalog.js";
 import { cloudHostAllowed, filterCloudModels } from "../cloud-hosts.js";
 import type { ChallengeResponse } from "../../benchmark.js";
 import { rawBodyOf } from "../../../security/request-signing.js";
+import { SUPPORTED_ENVELOPE_ALGS } from "../../../security/envelope.js";
 import {
   verifyBinaryIntegrity,
   type VerificationStatus,
@@ -242,6 +243,11 @@ export function registerAgentRoutes(app: CoordinatorApp): void {
       x25519PublicKey:
         body.x25519PublicKey ??
         (previous?.publicKeyPem && (body.publicKeyPem ?? previous.publicKeyPem) === previous.publicKeyPem ? previous.x25519PublicKey : undefined),
+      // Its ML-KEM key goes with its X25519 key: a body with a new X25519 key and no ML-KEM key drops
+      // the old ML-KEM key (an agent restarted on a runtime without ML-KEM gets X25519 envelopes).
+      mlkem768PublicKey:
+        body.mlkem768PublicKey ??
+        (!body.x25519PublicKey && previous?.publicKeyPem && (body.publicKeyPem ?? previous.publicKeyPem) === previous.publicKeyPem ? previous.mlkem768PublicKey : undefined),
       sandboxMode: body.sandboxMode as SandboxMode,
       hardwareProfile,
       computeClass: hardwareClass.computeClass,
@@ -347,6 +353,8 @@ export function registerAgentRoutes(app: CoordinatorApp): void {
       hardwareVerification: verificationSummary(hardwareRecord),
       // #63: BLE credit transactions sign the reward account; tell the agent which one we resolve.
       rewardAccountId: await rewardAccountForAgent(body.agentId),
+      // Envelope algorithms this coordinator can seal and open (hybrid ML-KEM only on Node 24.7+).
+      envelopeAlgs: SUPPORTED_ENVELOPE_ALGS,
       // A newer agent release: the agent asks its own updater to check now (agent-update-hint.ts).
       ...agentUpdateHint(body.version)
     });

@@ -66,7 +66,7 @@ account chat key K (32 random bytes, id kid)          one current; older ones ke
  ├─ HKDF → message key (AES-256-GCM)                   encrypts messages, titles, meta
  ├─ HKDF → commitment (32 bytes, public)               names this exact K; checked by devices
  ├─ HKDF → MAC keys                                    endorse the next K, certify devices, "off" proof
- ├─ wrapped per device  (ECDH P-256 + HKDF + AES-GCM to the device's public key)
+ ├─ wrapped per device  (ECDH P-256 + HKDF + AES-GCM; v2 adds ML-KEM-768, see "Post-quantum device wraps")
  ├─ wrapped for recovery (HKDF from the 160-bit recovery code + AES-GCM)
  └─ wrapped per recovery passkey (HKDF from the passkey's PRF output + AES-GCM; iOS 18+)
 
@@ -191,6 +191,73 @@ Limits:
   also have) shouldn't silently get the new key.
 - **Not verified on a simulator.** The PRF assertion needs a real passkey provider; the simulator
   tests cover everything around it (wraps, recovery, approval) with a stand-in PRF output.
+
+## Post-quantum device wraps (v2)
+
+The device wrap above is ECDH P-256. Someone who records the wraps today (a database dump, a
+backup) could open them with a future quantum computer, and a wrap opens the chat key, which opens
+every chat under it ("harvest now, decrypt later"; docs/security/post-quantum.md). A **v2 wrap** adds
+ML-KEM-768 (FIPS 203) next to P-256, so a wrap stays closed while either one holds.
+
+| Client | v2 | Why |
+|---|---|---|
+| iPhone on iOS 26+ | **yes** | CryptoKit `MLKEM768` (Secure Enclave `SecureEnclave.MLKEM768` where there is one, else a software key whose seed is kept in the keychain) |
+| iPhone on iOS 17–25 | no: shown as "Classic encryption — update iOS for post-quantum" | no ML-KEM in CryptoKit before iOS 26; the deployment target stays 17.0 (owner decision) |
+| Desktop (macOS) | no: shown as "Classic encryption" | WKWebView has no WebCrypto ML-KEM, and the Rust side has no ML-KEM crate (`Cargo.lock` has `ring`, no `aws-lc-rs` or `ml-kem`); adding one needs owner approval (below) |
+| Web | n/a | not an E2E client |
+
+**Format.** `{ v: 2, kid, epk, kct, n, c }`: `epk` the ephemeral P-256 key (as v1), `kct` the
+ML-KEM-768 ciphertext (1088 bytes), `n`/`c` AES-256-GCM of the chat key. The key-encryption key:
+
+```
+ss_e  = ECDH P-256 (ephemeral, device's P-256 key)          32 bytes
+ss_k  = ML-KEM-768 encapsulation to the device's ML-KEM key  32 bytes
+info  = "edgecoder-chat-e2e/v2:device-wrap:<deviceId>:<kid>"   (also the AAD)
+salt  = SHA-256("edgecoder-chat-e2e/v2:device-wrap-transcript" ‖ epk ‖ device P-256 key ‖ kct ‖ device ML-KEM key)
+KEK   = HKDF-SHA256(ikm = ss_k ‖ ss_e, salt, info)
+```
+
+This is the X-Wing shape (both secrets and every public value into one hash) on the P-256 key the
+devices already hold, instead of X25519 (WebCrypto and the Secure Enclave key are P-256). Interop is
+checked both ways: `tests/security/chat-e2e-v2-wrap.test.ts` is an independent Node 24.7+ reference
+(node:crypto ML-KEM) that opens a wrap the iPhone made, and `ChatE2EPostQuantumTests.swift` opens one
+Node made (`tests/security/fixtures/chat-e2e-v2-vectors.json`).
+
+**The ML-KEM key and its certificate.** A v2-capable iPhone publishes its ML-KEM-768 public key with
+`PUT /me/chat-e2e/devices/:id/kem`, together with a certificate: HMAC under the device-certificate
+subkey of a chat key it holds, over `kem:<deviceId>:<P-256 key>:<ML-KEM key>`. Devices wrap v2 only to
+an ML-KEM key whose certificate verifies under a key they hold, so the portal can't put its own ML-KEM
+key in (that would make the wrap only as strong as P-256 against a portal that records it). A device
+without a certified ML-KEM key gets v1. The safety code is unchanged (P-256 key only), so older apps
+still compare the same code.
+
+**Migration (automatic).** On each refresh, an iPhone on iOS 26+ that holds the current key:
+1. publishes its ML-KEM key and certificate (again if the portal lost or changed it);
+2. re-wraps every key it holds as v2 for itself (`POST /me/chat-e2e/devices/<itself>/approve`). The
+   portal keeps one wrap per key and device, so the v2 wrap **replaces** the v1 wrap; the v1 wrap is
+   gone from the live database (backups keep it until they age out).
+
+From then on every device that can do ML-KEM wraps v2 to it: approvals and rotations on another iOS
+26 iPhone. A device approved by a classic device (the desktop) gets v1 and re-wraps itself on its
+next refresh, the same way. Readers accept v1 and v2; the desktop ignores a v2 wrap (it never gets one).
+
+**Rotation (finishes the upgrade; owner decision 2026-12-04).** Re-wrapping doesn't help against
+someone who already recorded a v1 wrap of the current key. So once **every** active device is
+post-quantum, an iOS 26 iPhone shows **Finish post-quantum upgrade**: the usual rotation (a new key
+endorsed by the current one, a new recovery code), with only v2 wraps. A key born that way gets an id
+starting `kq_` (the id is bound into the commitment and endorsement, so the portal can't relabel a
+key), and the button doesn't show again for it. The owner starts it, because the recovery code changes.
+While any device is classic the button stays hidden: a new key would still go out in a v1 wrap.
+
+- **Forward-only.** New messages use the new key; old messages stay under the old key, which devices
+  keep to read history. Re-encrypting history would mean every message downloaded, re-sealed and
+  uploaded by a device, and it doesn't help: whoever recorded a v1 wrap and the old ciphertexts
+  already has both. Old messages are exactly as exposed as before; new ones aren't.
+- **Limit.** If a classic device later joins a `kq_` key, its v1 wrap exposes that key again. The
+  device list shows it as classic; once it updates (or is removed, which rotates), use **Make a new
+  recovery code** to rotate.
+
+The server stores only ciphertext throughout: the ML-KEM public key, certificates and wraps.
 
 ## Lost devices and rotation
 
@@ -331,6 +398,9 @@ existing rows.
 - `portal_chat_e2e_keys` (user, key id, commitment, endorser key id, endorsement)
 - `portal_chat_e2e_devices` (user, device id, public key, label, status, certificate)
 - `portal_chat_e2e_wraps` (user, key id, recipient `device:<id>`, `recovery` or `passkey:<credential id>`, wrapped key)
+- Post-quantum wraps: `portal_chat_e2e_devices` gains three nullable columns, `kem_public_key`,
+  `kem_cert`, `kem_cert_key_id` (inline `ADD COLUMN IF NOT EXISTS`, no rewrite). v2 wraps go in the
+  same wraps table. **Needs owner approval** like the rest of this schema.
 
 All three tables are in the account-delete plan. Passkey recovery added **no** schema change: its
 wraps are rows in `portal_chat_e2e_wraps` with recipient `passkey:<base64url credential id>`, and
@@ -344,6 +414,7 @@ PUT    /me/chat-e2e { chatE2E, offProof? } on (needs a key) / off (with a key ho
 POST   /me/chat-e2e/devices                register a device (pending)
 POST   /me/chat-e2e/keys                   a new current key with wraps, certificates and recovery wraps
 POST   /me/chat-e2e/devices/:id/approve    wraps and certificate for a device
+PUT    /me/chat-e2e/devices/:id/kem        a device's ML-KEM-768 key and its certificate (post-quantum wraps)
 DELETE /me/chat-e2e/devices/:id            revoke a device
 GET    /me/chat-e2e/recovery               the recovery-code wraps
 GET    /me/chat-e2e/passkeys               recovery passkeys: credential id, PRF salt, wraps
