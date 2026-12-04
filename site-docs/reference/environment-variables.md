@@ -713,6 +713,9 @@ Amounts must be numbers of 0 or more. A value the reader's own limit rejects (no
 | `DNS_BASE_DOMAIN` | `edgecoder.io` | Domain coordinator records are created under. |
 | `DNS_COORDINATOR_PREFIX` | `coord` | Label between the coordinator name and the base domain. |
 | `DNS_RECORD_TTL` | `300` | TTL of created records, in seconds. |
+| `CODE_STEP_UP_STRICT` | on | Code step-up from the web and iPhone: on unless `0`, `false` or `off`. On, approving a command and switching a session to Auto need a fresh passkey or authenticator code too (Full access always does). |
+| `CODE_STEP_UP_MIN_FACTOR_AGE_HOURS` | `24` | Hours a newly added passkey or authenticator app waits before it can confirm Code step-ups. `0` turns the wait off. |
+| `PORTAL_SIGNIN_REQUIRE_2FA` | off | `1`: an account with an authenticator app or passkey also gives it when signing in with a password. Leave off until clients handle the extra step. |
 
 ## IDE provider: other settings
 
@@ -737,6 +740,8 @@ Amounts must be numbers of 0 or more. A value the reader's own limit rejects (no
 | `EDGECODER_IDE_SETTINGS_FILE` | `~/.edgecoder/ide-settings.json` | Where IDE settings are stored. |
 | `EDGECODER_PROJECTS_DIR` | the setting, else `~/EdgeCoder` | Where projects are created. |
 | `EDGECODER_GH_BIN` | found on `PATH` | Path of the GitHub CLI (also runs the device sign-in, `/v1/ide/github/login`). |
+| `EDGECODER_AGENT_SETTINGS_FILE` | `~/.edgecoder/agent-settings.json` | The desktop app's agent settings the provider reads: "Code from your phone" and "Auto and Full access from the web and iPhone". |
+| `EDGECODER_APP_DEVICE_FILE` | `~/.edgecoder/app-relay-device.json` | The app relay's device id and per-device secret (0600). |
 | `EDGECODER_SESSIONS_DIR` | `~/.edgecoder/sessions` | Shared coding sessions (`edgecoder code` and the Code view), one JSON file each (0600). |
 | `EDGECODER_CHECKPOINTS_DIR` | `~/.edgecoder/checkpoints` | Each agent turn's checkpoint (0600), so a reply's review / undo survives an agent restart: 200 turns, 8 MB and 14 days each. |
 | `EDGECODER_SESSION_CHECKPOINTS_DIR` | `~/.edgecoder/session-checkpoints` | A bundle of each Code session's latest git checkpoint (only what the remotes don't have, up to 50 MB), so its work can be restored after the folder is cloned again (docs/checkout-freshness.md). |

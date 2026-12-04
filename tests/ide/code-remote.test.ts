@@ -243,7 +243,7 @@ describe("remote turns", () => {
 
   it("a command too long to check on the phone can only be denied there", async () => {
     setProjectTrusted(root, true);
-    const long = `npm run build -- ${"a".repeat(MAX_APPROVABLE_COMMAND_BYTES + 10)}`;
+    const long = `npm run build -- ${"src/a.ts ".repeat(Math.ceil(MAX_APPROVABLE_COMMAND_BYTES / 9) + 2)}`;
     const { command, hub } = await server([{ content: "", toolCalls: [{ name: "run_shell", arguments: { command: long } }] }, { content: "ok", toolCalls: [] }]);
     const id = (await command({ action: "create", projectId: projectIdOf(root, SALT) })).body.data.sessionId as string;
     await command({ action: "message", sessionId: id, text: "go" });

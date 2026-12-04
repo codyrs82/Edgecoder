@@ -65,6 +65,10 @@ export const ideProviderConfigSchema = z.object({
   EDGECODER_PROJECTS_DIR: str(),
   EDGECODER_GH_BIN: str(),
   EDGECODER_TRUST_FILE: str(),
+  /** The desktop app's agent settings (agent-settings-file.ts): "Code from your phone", Auto/Full access from the web and iPhone. Default ~/.edgecoder/agent-settings.json. */
+  EDGECODER_AGENT_SETTINGS_FILE: str(),
+  /** The app relay's device id and secret (app-relay-client.ts). Default ~/.edgecoder/app-relay-device.json. */
+  EDGECODER_APP_DEVICE_FILE: str(),
   /** Shared coding sessions (src/apps/ide/sessions.ts), one JSON file each. Default ~/.edgecoder/sessions. */
   EDGECODER_SESSIONS_DIR: str(),
   /** Each agent turn's checkpoint (src/apps/ide/checkpoints.ts), so review / undo survives a restart. Default ~/.edgecoder/checkpoints. */
