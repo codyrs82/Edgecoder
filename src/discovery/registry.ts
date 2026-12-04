@@ -15,6 +15,7 @@ import { createPrivateKey, createPublicKey, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import { signPayload, verifyPayload } from "../mesh/peer.js";
 import { publicKeyFingerprint, tryPublicKeyFingerprint } from "../security/key-fingerprint.js";
+import { isSupportedSignatureKey } from "../security/signature-algs.js";
 
 export const REGISTRY_FORMAT = "edgecoder-registry/1";
 
@@ -204,7 +205,7 @@ export function parseRegistryPublicKey(raw: string): string | null {
   } catch {
     return null;
   }
-  if (key.asymmetricKeyType !== "ed25519") return null;
+  if (!isSupportedSignatureKey(key)) return null;
   return key.export({ type: "spki", format: "pem" }).toString();
 }
 
@@ -226,7 +227,7 @@ export function registryPublicKeysFromEnv(env: NodeJS.ProcessEnv = process.env, 
 export function loadRegistrySigningKey(pem: string): { privateKeyPem: string; publicKeyPem: string; keyId: string } {
   const text = pem.trim().replace(/\\n/g, "\n");
   const key = createPrivateKey(text);
-  if (key.asymmetricKeyType !== "ed25519") throw new Error("REGISTRY_SIGNING_KEY_PEM must be an Ed25519 private key");
+  if (!isSupportedSignatureKey(key)) throw new Error("REGISTRY_SIGNING_KEY_PEM must be an Ed25519 private key");
   const publicKeyPem = createPublicKey(key).export({ type: "spki", format: "pem" }).toString();
   return { privateKeyPem: key.export({ type: "pkcs8", format: "pem" }).toString(), publicKeyPem, keyId: publicKeyFingerprint(publicKeyPem) };
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import { DESKTOP_APP_ORIGINS } from "../common/desktop-origins.js"; import { createCoordinatorAdminUrls } from "./coordinator-admin-urls.js";
+import "../security/pq-tls-init.js"; /* hybrid PQ TLS first (docs/security/post-quantum.md) */ import { DESKTOP_APP_ORIGINS } from "../common/desktop-origins.js"; import { createCoordinatorAdminUrls } from "./coordinator-admin-urls.js";
 import { loadConfigOrExit } from "../common/config.js";
 import { portalConfigSchema, portalProductionProblems } from "./config.js";
 import Fastify, { type FastifyRequest } from "fastify";

@@ -18,6 +18,14 @@
 - Redact known secret patterns before any cloud handoff.
 - Keep auditable lifecycle logs for job submit/assign/complete/requeue.
 
+## Post-quantum cryptography
+
+- Every Node process prefers hybrid X25519MLKEM768 TLS key exchange where its OpenSSL supports it
+  (`src/security/pq-tls.ts`; `EDGECODER_TLS_GROUPS` overrides).
+- Our envelopes and signed formats name their algorithm (`alg`, `v`), so post-quantum algorithms can
+  be added without a flag day. Signing key types come from one list (`src/security/signature-algs.ts`).
+- Inventory, classes and the phased plan: `docs/security/post-quantum.md`.
+
 ## Identity and Trust
 
 - Agent registration includes OS/version/mode.
