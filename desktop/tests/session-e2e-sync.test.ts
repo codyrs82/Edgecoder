@@ -98,7 +98,7 @@ const transcript = (extra: SessionTranscript["messages"] = []): SessionTranscrip
   ],
 });
 
-function harness(crypto: ChatE2E, t: () => SessionTranscript, inbox: InboxItem[] = []) {
+function harness(crypto: ChatE2E, t: () => SessionTranscript, inbox: InboxItem[] = [], answer: (b: Record<string, unknown>) => { status?: string; error?: string; dropped?: boolean } = () => ({ status: "done" })) {
   const pushes: Array<{ id: string; body: Record<string, any> }> = [];
   const commands: Array<Record<string, unknown>> = [];
   const dones: Array<{ sessionId: string; body: unknown }> = [];
@@ -109,7 +109,7 @@ function harness(crypto: ChatE2E, t: () => SessionTranscript, inbox: InboxItem[]
     local: {
       sessions: async () => [{ id: SID, updatedAt: t().session.updatedAt }, { id: "22222222-2222-4222-8222-222222222222", updatedAt: 1, chatId: "desktop-chat-1" }],
       transcript: async (_a, id) => (id === SID ? t() : null),
-      command: async (b) => (commands.push(b), { status: "done" }),
+      inbox: async (b) => (commands.push(b), answer(b)),
     },
     portal: {
       push: async (id, body) => void pushes.push({ id, body: structuredClone(body) }),
@@ -191,17 +191,32 @@ describe("a Code session's sealed account copy", () => {
     const two = (await sealAwayMessage(phone, SID, "and tag it", 20_005))!;
     const title = await phone.sealField(SID, "title", "Ship X tracking");
     const inbox: InboxItem[] = [
-      { sessionId: SID, agentId: "app-mac", conversationId: SID, atMs: 1, messages: [two, one].map((m) => ({ messageId: m.messageId, createdAtMs: m.createdAtMs, e2e: m.envelope })), missing: ["cq-gone-0001"], title: { e2e: title, atMs: 7 } },
+      { sessionId: SID, agentId: "app-mac", conversationId: SID, atMs: 1, messages: [two, one].map((m) => ({ messageId: m.messageId, createdAtMs: m.createdAtMs, e2e: m.envelope, ...(m === one ? { stepUp: "assertion-for-one" } : {}) })), missing: ["cq-gone-0001"], title: { e2e: title, atMs: 7 } },
       // Another Mac's session: not this one's to apply.
       { sessionId: "33333333-3333-4333-8333-333333333333", agentId: "app-other", conversationId: "33333333-3333-4333-8333-333333333333", atMs: 1, messages: [], title: { e2e: title, atMs: 8 } },
     ];
     const h = harness(mac, () => transcript(), inbox);
     await h.sync.run(ACCOUNT);
+    // Through the Mac's inbox route (its own checks: Code from your phone, Full access step-up), with
+    // the sealed originals and the portal's assertion for each, never as a plain local command.
     expect(h.commands).toEqual([
-      { requestedBy: ACCOUNT, action: "settings", sessionId: SID, title: "Ship X tracking" },
-      { requestedBy: ACCOUNT, action: "message", sessionId: SID, text: "deploy it\n\nand tag it" },
+      { requestedBy: ACCOUNT, sessionId: SID, title: "Ship X tracking" },
+      { requestedBy: ACCOUNT, sessionId: SID, text: "deploy it\n\nand tag it", sealed: [{ messageId: one.messageId, envelope: one.envelope, stepUp: "assertion-for-one" }, { messageId: two.messageId, envelope: two.envelope }] },
     ]);
     expect(h.dones).toEqual([{ sessionId: SID, body: { messageIds: ["cq-gone-0001", one.messageId, two.messageId], titleAtMs: 7 } }]);
+  });
+
+  it("what the Mac refuses for good (Code from your phone off, Full access without a step-up) is cleared; a refusal to retry stays", async () => {
+    const { mac, phone } = await twoDevices();
+    const m = (await sealAwayMessage(phone, SID, "rm -rf build", 20_000))!;
+    const item: InboxItem = { sessionId: SID, agentId: "app-mac", conversationId: SID, atMs: 1, messages: [{ messageId: m.messageId, createdAtMs: m.createdAtMs, e2e: m.envelope }] };
+    const dropped = harness(mac, () => transcript(), [item], () => ({ status: "refused", error: "step_up_required", dropped: true }));
+    await dropped.sync.run(ACCOUNT);
+    expect(dropped.commands).toHaveLength(1);
+    expect(dropped.dones).toEqual([{ sessionId: SID, body: { messageIds: [m.messageId] } }]);
+    const later = harness(mac, () => transcript(), [item], () => ({ status: "refused", error: "step_up_required", dropped: false }));
+    await later.sync.run(ACCOUNT);
+    expect(later.dones).toEqual([]);
   });
 
   it("a waiting message it can't open (another key, tampered) is dropped, never run", async () => {
