@@ -33,6 +33,16 @@ describe("portal security headers (#10)", () => {
     expect(res.headers["x-frame-options"]).toBe("DENY");
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
   });
+
+  it("authenticated JSON is no-store; public JSON and HTML are left alone", async () => {
+    const app = await buildApp();
+    const authed = await app.inject({ method: "GET", url: "/wallet/send/requests", headers: { cookie: "__Host-edgecoder_portal_session=abc" } });
+    expect(authed.headers["cache-control"]).toBe("no-store");
+    const bearer = await app.inject({ method: "GET", url: "/wallet/send/requests", headers: { authorization: "Bearer eck_x" } });
+    expect(bearer.headers["cache-control"]).toBe("no-store");
+    expect((await app.inject({ method: "GET", url: "/wallet/send/requests" })).headers["cache-control"]).toBeUndefined();
+    expect((await app.inject({ method: "GET", url: "/", headers: { cookie: "edgecoder_portal_session=abc" } })).headers["cache-control"]).toBeUndefined();
+  });
 });
 
 describe("portal rate limits (#10)", () => {

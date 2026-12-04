@@ -305,6 +305,14 @@ export async function registerPortalSecurity(app: FastifyInstance, opts: PortalS
   app.addHook("onRequest", async (_req, reply) => {
     (reply.raw as NonceResponse).cspNonce = newCspNonce();
   });
+  // Authenticated JSON (a session cookie or an Authorization header) is never stored by a browser
+  // or a shared cache unless the route chose its own Cache-Control (Low hardening).
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (reply.hasHeader("cache-control")) return payload;
+    if (!String(reply.getHeader("content-type") ?? "").includes("application/json")) return payload;
+    if (req.headers.authorization || String(req.headers.cookie ?? "").includes("session")) reply.header("cache-control", "no-store");
+    return payload;
+  });
   app.addHook("onSend", async (_req, reply, payload) => {
     if (typeof payload !== "string") return payload;
     const type = String(reply.getHeader("content-type") ?? "");
