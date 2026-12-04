@@ -35,7 +35,19 @@ final class SwarmRuntimeController: ObservableObject {
     @Published var isRegistered = false
     /// Swarm features are available: registered, or an operator-configured mesh token is set.
     var isSwarmReady: Bool { isRegistered || !meshToken.isEmpty }
-    @Published var selectedCoordinatorURL: String = AppConfig.current.coordinatorBootstrapURL.absoluteString
+    /// The coordinator this device registers with. Every way it is set (a saved setting, the Settings
+    /// field, discovery, a fallback) goes through CoordinatorURLPolicy: a Fly origin (`*.fly.dev`)
+    /// refuses internet requests, so it becomes the public name. (Not called for init's own sets,
+    /// which normalise themselves.)
+    @Published var selectedCoordinatorURL: String = AppConfig.current.coordinatorBootstrapURL.absoluteString {
+        didSet {
+            let safe = CoordinatorURLPolicy.normalized(selectedCoordinatorURL, bootstrap: AppConfig.current.coordinatorBootstrapURL)
+            if safe != selectedCoordinatorURL { selectedCoordinatorURL = safe }
+        }
+    }
+    /// When the app last went looking for a coordinator after one turned it away (recoverCoordinatorAddress).
+    private var lastAddressRecoveryAt: Date?
+    static let addressRecoveryIntervalSeconds: TimeInterval = 30
     @Published var lastHeartbeatAt: Date?
     /// On external power (charging or full), kept current from UIDevice battery-state notifications.
     @Published private(set) var isCharging = false
@@ -126,30 +138,19 @@ final class SwarmRuntimeController: ObservableObject {
         registrationToken = RuntimeSecretStore.load(DefaultsKey.registrationToken)
         meshToken = RuntimeSecretStore.load(DefaultsKey.meshToken)
         if let value = UserDefaults.standard.string(forKey: DefaultsKey.coordinatorURL), !value.isEmpty {
-            // Migrate away from defunct coordinator URLs that no longer resolve.
-            let defunct = [
-                "control.edgecoder.io",
-                // The retired SIN and JNB test coordinators (shut down; never reach them again).
-                "edgecoder-coord-sin",
-                "edgecoder-coord3-jnb"
-            ]
-            // The same coordinators under their public names (same tokens, nothing to re-enroll).
-            let publicNames = [
-                "edgecoder-seed-eu.fly.dev": "coordinator-eu.edgecoder.io",
-                "edgecoder-seed.fly.dev": "coordinator.edgecoder.io"
-            ]
-            var value = value
-            for (internalHost, publicHost) in publicNames where value.contains(internalHost) {
-                value = value.replacingOccurrences(of: internalHost, with: publicHost)
-                break
-            }
-            if defunct.contains(where: { value.contains($0) }) {
+            if CoordinatorURLPolicy.isDefunct(value) {
+                // A coordinator that is gone: start over at the bootstrap. Tokens from the old
+                // coordinator are invalid on the new one.
                 selectedCoordinatorURL = AppConfig.current.coordinatorBootstrapURL.absoluteString
-                // Tokens from the old coordinator are invalid on the new one.
                 registrationToken = ""
                 meshToken = ""
             } else {
-                selectedCoordinatorURL = value
+                // A seed's Fly origin becomes its public name (same coordinator and tokens), any
+                // other *.fly.dev the bootstrap.
+                selectedCoordinatorURL = CoordinatorURLPolicy.normalized(value, bootstrap: AppConfig.current.coordinatorBootstrapURL)
+            }
+            if selectedCoordinatorURL != value {
+                UserDefaults.standard.set(selectedCoordinatorURL, forKey: DefaultsKey.coordinatorURL)
             }
         }
         diagnosticsUploadEnabled = UserDefaults.standard.object(forKey: DefaultsKey.diagnosticsUploadEnabled) as? Bool ?? false
@@ -278,12 +279,14 @@ final class SwarmRuntimeController: ObservableObject {
     /// Asks the portal which platform coordinator serves this device (GET /nodes/discover-coordinator
     /// with the registration token, as the Mac's agent does). Enrolls first when needed; keeps the
     /// current coordinator when none is offered.
-    func discoverCoordinators(retried: Bool = false) async {
+    /// Returns the coordinator it switched to, or nil when it kept the current one.
+    @discardableResult
+    func discoverCoordinators(retried: Bool = false) async -> String? {
         if registrationToken.isEmpty { await ensureEnrollment(force: true) }
         guard !registrationToken.isEmpty else {
             statusText = enrollmentError ?? "Enroll this iPhone first."
             appendEvent("Coordinator discovery skipped: not enrolled.")
-            return
+            return nil
         }
         do {
             let payload: PortalCoordinatorResponse = try await api.request(
@@ -296,7 +299,7 @@ final class SwarmRuntimeController: ObservableObject {
                 discoveredCoordinators = []
                 statusText = "No coordinator is available right now; keeping \(selectedCoordinatorURL)."
                 appendEvent("Coordinator discovery: \(payload.reason ?? "none offered").")
-                return
+                return nil
             }
             discoveredCoordinators = [
                 DiscoveryResponse.CoordinatorRecord(
@@ -307,17 +310,49 @@ final class SwarmRuntimeController: ObservableObject {
             ]
             selectedCoordinatorURL = url
             persistRuntimeSettings()
-            appendEvent("Coordinator discovery: \(url).")
+            if selectedCoordinatorURL != url {
+                appendEvent("Coordinator discovery: \(url), used as \(selectedCoordinatorURL).")
+            } else {
+                appendEvent("Coordinator discovery: \(url).")
+            }
+            return selectedCoordinatorURL
         } catch APIClientError.serverError("registration_token_invalid") where !retried {
             // The token was replaced elsewhere: enroll again once and retry.
             registrationToken = ""
             await ensureEnrollment(force: true)
-            if !registrationToken.isEmpty { await discoverCoordinators(retried: true) }
+            if !registrationToken.isEmpty { return await discoverCoordinators(retried: true) }
+            return nil
         } catch {
             statusText = "Coordinator discovery failed: \(error.localizedDescription)"
             discoveredCoordinators = []
             appendEvent(statusText)
+            return nil
         }
+    }
+
+    /// The coordinator turned this address away (CoordinatorURLPolicy.isRefusedAddress): a 421 on
+    /// the public name means a connection from before the move behind the edge (the server closed
+    /// it; the retry opens a new one); anything else asks the portal again and, when it offers
+    /// nothing better, falls back to the bootstrap. At most once per addressRecoveryIntervalSeconds.
+    /// Returns true when the request is worth sending again.
+    private func recoverCoordinatorAddress(refused: String, status: Int) async -> Bool {
+        let bootstrap = AppConfig.current.coordinatorBootstrapURL
+        let onFlyOrigin = URLComponents(string: refused)?.host.map(CoordinatorURLPolicy.isFlyOrigin) ?? false
+        if status == 421 && !onFlyOrigin { return true }
+        if let last = lastAddressRecoveryAt, Date().timeIntervalSince(last) < Self.addressRecoveryIntervalSeconds {
+            return false
+        }
+        lastAddressRecoveryAt = Date()
+        appendEvent("Coordinator \(refused) answered \(status); looking for the coordinator again.")
+        let discovered = await discoverCoordinators()
+        let next = CoordinatorURLPolicy.addressAfterRefusal(refused: refused, discovered: discovered, bootstrap: bootstrap)
+        guard !CoordinatorURLPolicy.sameOrigin(next, refused) else { return false }
+        selectedCoordinatorURL = next
+        // A different coordinator: register there before the next heartbeat.
+        isRegistered = false
+        persistRuntimeSettings()
+        appendEvent("Using coordinator \(selectedCoordinatorURL).")
+        return true
     }
 
     /// Starts hosting: the register/heartbeat/job loop, which pulls coordinator jobs only while
@@ -755,8 +790,9 @@ final class SwarmRuntimeController: ObservableObject {
         throw APIClientError.serverError("Network chat timed out after \(Int(SwarmChatProtocol.deadlineSeconds))s")
     }
 
-    func postCoordinator(path: String, payload: [String: Any]) async throws -> [String: Any] {
-        guard let url = URL(string: selectedCoordinatorURL + path) else {
+    func postCoordinator(path: String, payload: [String: Any], retried: Bool = false) async throws -> [String: Any] {
+        let base = CoordinatorURLPolicy.normalized(selectedCoordinatorURL, bootstrap: AppConfig.current.coordinatorBootstrapURL)
+        guard let url = URL(string: base + path) else {
             throw APIClientError.invalidURL
         }
         var request = URLRequest(url: url)
@@ -782,8 +818,12 @@ final class SwarmRuntimeController: ObservableObject {
             throw APIClientError.invalidResponse
         }
         if !(200...299).contains(http.statusCode) {
-            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let errorMessage = object["error"] as? String {
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if CoordinatorURLPolicy.isRefusedAddress(status: http.statusCode, error: object?["error"] as? String), !retried,
+               await recoverCoordinatorAddress(refused: base, status: http.statusCode) {
+                return try await postCoordinator(path: path, payload: payload, retried: true)
+            }
+            if let object, let errorMessage = object["error"] as? String {
                 let reason = object["reason"] as? String
                 if let reason, !reason.isEmpty {
                     throw APIClientError.serverError("Coordinator \(http.statusCode): \(errorMessage) (\(reason))")
