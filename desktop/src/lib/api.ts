@@ -2956,9 +2956,10 @@ export async function ideCodeTranscript(accountId: string, sessionId: string): P
   return (await res.json()) as import("./session-e2e-sync").SessionTranscript;
 }
 /** One command to a session on this Mac, as the portal relays them (POST /v1/ide/code/remote/command). */
-export async function ideCodeCommand(body: Record<string, unknown>): Promise<{ status?: string; error?: string }> {
-  const res = await ideFetch(`${ideBase()}/v1/ide/code/remote/command`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return (await res.json().catch(() => ({}))) as { status?: string; error?: string };
+/** What the E2E inbox brought, opened here (session-e2e-sync.ts): the provider checks it like any remote message. */
+export async function ideCodeE2EInbox(body: Record<string, unknown>): Promise<{ status?: string; error?: string; dropped?: boolean }> {
+  const res = await ideFetch(`${ideBase()}/v1/ide/code/remote/e2e-inbox`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return (await res.json().catch(() => ({}))) as { status?: string; error?: string; dropped?: boolean };
 }
 /** A bit on another of the account's desktops, through the portal's relay (src/portal/routes/bots.ts, src/common/bot-relay.ts). */
 export interface RemoteBitDetail {

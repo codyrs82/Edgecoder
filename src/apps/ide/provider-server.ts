@@ -1413,7 +1413,7 @@ const appRelay = new AppRelayClient({
 });
 registerAppIdentityRoutes(app, appRelay);
 // The Mac's own check on Auto / Full access from the web and iPhone (code-remote.ts, A2 and A5).
-setCodeRemoteElevation({ remoteElevation: agentSettingsFile.remoteElevation, keys: () => appRelay.stepUpKeys() });
+setCodeRemoteElevation({ remoteElevation: agentSettingsFile.remoteElevation, keys: () => appRelay.stepUpKeys(), codeControls: agentSettingsFile.codeControls });
 app.addHook("onClose", async () => appRelay.stop());
 const signedInAccount = async (): Promise<string | null> => appRelay.account() ?? machineAccount();
 registerBotRoutes(app, bots, { account: signedInAccount, frontierModels: () => frontier.modelIds() });

@@ -44,7 +44,7 @@ import {
 import { defaultFallbackModel } from "../../common/capacity-fallback.js";
 import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, codeTaskIdSchema, codeTurnModelSchema, type CodeImage } from "../../common/code-relay.js";
 import type { BackgroundTask } from "../../common/background-tasks.js";
-import { NonceOnce, verifyCodeStepUp } from "../../common/code-step-up-assertion.js";
+import { NonceOnce, sealedMessageHash, verifyCodeStepUp } from "../../common/code-step-up-assertion.js";
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
@@ -465,6 +465,12 @@ export interface CodeRemoteOutcome {
 export interface CodeRemoteElevation {
   remoteElevation: () => boolean;
   keys: () => KeyObject[];
+  /**
+   * "Code from your phone" as the app's own relay honours it (agent-settings-file.ts codeControls):
+   * read for what the desktop app applies from the end-to-end encrypted inbox (POST
+   * /v1/ide/code/remote/e2e-inbox), which reaches this Mac without the relay. Unset: "on".
+   */
+  codeControls?: () => "off" | "view" | "on";
 }
 let elevation: CodeRemoteElevation = { remoteElevation: () => false, keys: () => [] };
 const nonces = new NonceOnce();
@@ -667,6 +673,78 @@ function createSession(hub: SessionHub, cmd: Extract<CodeRemoteCommand, { action
   return { status: "done", data: { sessionId: s.id, projectId: cmd.projectId } };
 }
 
+// ---- The end-to-end encrypted inbox (#818) ----
+
+/**
+ * What the desktop app applies from GET /portal/api/code/e2e-inbox: messages (one turn) or a new title
+ * sent sealed from the web or iPhone while this Mac was away. The app opened them (the provider has no
+ * key); the sealed originals come along so the Mac can check the portal's step-up for each.
+ */
+const e2eInboxSchema = z.union([
+  z.object({
+    requestedBy: account,
+    sessionId,
+    text: z.string().min(1).max(32_000),
+    sealed: z.array(z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), envelope: z.record(z.string(), z.unknown()), stepUp }).strict()).min(1).max(100),
+  }).strict(),
+  z.object({ requestedBy: account, sessionId, title: z.string().min(1).max(120) }).strict(),
+]);
+export type CodeE2EInboxRequest = z.infer<typeof e2eInboxSchema>;
+
+/**
+ * A refusal; `dropped`: the waiting messages won't run (the session says so) and the desktop app
+ * clears them on the portal. Not dropped (this Mac has no step-up key yet): tried again next pass.
+ */
+type InboxRefusal = CodeRemoteOutcome & { dropped: boolean };
+
+function inboxNotRun(hub: SessionHub, s: SessionData, count: number, why: string): void {
+  hub.recordNote(s.id, { content: `${count} message${count === 1 ? "" : "s"} sent from the web or iPhone while this Mac was away ${count === 1 ? "wasn't" : "weren't"} run: ${why} Send ${count === 1 ? "it" : "them"} again.` });
+}
+
+/**
+ * The same checks every other remote message gets on this Mac (security integration 2026-12):
+ * "Code from your phone" (off or View only: nothing runs), and for a session in Full access the
+ * on-Mac switch and the portal's signed step-up, here bound to each sealed message (its id and the
+ * hash of its envelope) because the portal never saw the text. null: go ahead.
+ */
+export function e2eInboxRefusal(hub: SessionHub, req: CodeE2EInboxRequest, nowMs = Date.now()): InboxRefusal | null {
+  const s = visible(hub, req.requestedBy).find((x) => x.id === req.sessionId);
+  if (!s) return null; // runCodeRemoteCommand answers no_such_session
+  const count = "sealed" in req ? req.sealed.length : 0;
+  let controls: "off" | "view" | "on" = "on";
+  try {
+    controls = elevation.codeControls?.() ?? "on";
+  } catch {
+    controls = "off";
+  }
+  if (controls !== "on") {
+    if (count) inboxNotRun(hub, s, count, controls === "off" ? "Code from your phone is off on this Mac." : "this Mac shows its Code sessions to your phone read-only.");
+    return { status: "refused", error: controls === "off" ? "relay_off" : "view_only", message: controls === "off" ? "Code from your phone is off on this Mac." : "This Mac shows its Code sessions read-only.", dropped: true };
+  }
+  if (!("sealed" in req) || s.mode !== "full") return null;
+  if (!remoteElevationNow()) {
+    inboxNotRun(hub, s, count, "the session is in Full access and Auto and Full access from the web and iPhone are off on this Mac.");
+    return { ...ELEVATION_OFF, dropped: true };
+  }
+  const keys = elevation.keys();
+  // Every waiting message needs its own assertion (each was confirmed when it was sent); the nonces
+  // are taken only once all of them passed, so one bad message doesn't spend the others'.
+  const taken: Array<{ nonce: string; exp: number }> = [];
+  for (const m of req.sealed) {
+    const v = verifyCodeStepUp(m.stepUp, { accountId: req.requestedBy, sessionId: s.id, action: "message", args: { e2e: { messageId: m.messageId, cipherHash: sealedMessageHash(m.envelope) } } }, { keys, nonces, nowMs, consume: false });
+    if (v.ok) {
+      if (taken.some((t) => t.nonce === v.payload.nonce)) return { ...STEP_UP_ON_MAC, dropped: true };
+      taken.push({ nonce: v.payload.nonce, exp: v.payload.exp });
+      continue;
+    }
+    if (v.reason === "no_key") return { ...STEP_UP_ON_MAC, message: `${STEP_UP_ON_MAC.message} (This Mac hasn't heard from the portal yet.)`, dropped: false };
+    inboxNotRun(hub, s, count, "the session is in Full access, and a message sent to it needs you to confirm it's you (passkey or authenticator code) when you send it.");
+    return { ...STEP_UP_ON_MAC, dropped: true };
+  }
+  for (const t of taken) if (!nonces.take(t.nonce, t.exp, nowMs)) return { ...STEP_UP_ON_MAC, dropped: true };
+  return null;
+}
+
 export function registerCodeRemoteRoutes(app: FastifyInstance, hub: SessionHub, deps: CodeRemoteDeps): void {
   app.get("/v1/ide/code/remote/snapshot", async (req, reply) => {
     const q = z.object({ account }).safeParse(req.query ?? {});
@@ -683,6 +761,24 @@ export function registerCodeRemoteRoutes(app: FastifyInstance, hub: SessionHub, 
     if (!signedIn || signedIn !== q.data.account) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
     const t = accountTranscript(hub, signedIn, q.data.sessionId);
     return t ? reply.send(t) : reply.status(404).send({ status: "refused", error: "no_such_session" });
+  });
+  // What the desktop app applies from the end-to-end encrypted inbox: never reached by a relay (they post to /command).
+  app.post("/v1/ide/code/remote/e2e-inbox", { bodyLimit: CODE_COMMAND_BODY_LIMIT }, async (req, reply) => {
+    const body = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+    const requestedBy = typeof body.requestedBy === "string" ? body.requestedBy : "";
+    const signedIn = await deps.account().catch(() => null);
+    if (!signedIn || !requestedBy || signedIn !== requestedBy) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
+    const r = e2eInboxSchema.safeParse(body);
+    if (!r.success) return reply.status(400).send({ status: "refused", error: "invalid_request", message: r.error.issues[0]?.message });
+    const refused = e2eInboxRefusal(hub, r.data);
+    if (refused) {
+      req.log.warn({ error: refused.error, messages: "sealed" in r.data ? r.data.sealed.length : 0 }, "code_e2e_inbox_refused");
+      return refused;
+    }
+    const cmd: CodeRemoteCommand = "sealed" in r.data
+      ? { requestedBy, action: "message", sessionId: r.data.sessionId, text: r.data.text }
+      : { requestedBy, action: "settings", sessionId: r.data.sessionId, title: r.data.title };
+    return runCodeRemoteCommand(hub, cmd, deps);
   });
   // A message may carry images (CODE_COMMAND_BODY_LIMIT; each image is checked again by codeImagesSchema).
   app.post("/v1/ide/code/remote/command", { bodyLimit: CODE_COMMAND_BODY_LIMIT }, async (req, reply) => {

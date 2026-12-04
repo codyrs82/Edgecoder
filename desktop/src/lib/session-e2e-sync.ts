@@ -9,7 +9,8 @@
 //
 // It also applies what was sent from the iPhone or another desktop while this Mac was away
 // (GET /portal/api/code/e2e-inbox): sealed messages run here as one turn, a sealed new title renames
-// the session; then the portal is told (POST …/done).
+// the session; then the portal is told (POST …/done). They go through the provider's inbox route
+// (POST /v1/ide/code/remote/e2e-inbox), which checks them like any other remote message.
 //
 // Nothing happens unless the account has E2E on and this device holds the current key (pushMode gives
 // a kid): with E2E off the provider sends the copy itself; locked, nothing is sent at all.
@@ -60,7 +61,8 @@ export interface InboxItem {
   agentId: string;
   conversationId: string;
   atMs: number;
-  messages: Array<{ messageId: string; createdAtMs: number; e2e: Envelope }>;
+  /** `stepUp`: the portal's assertion for a message sent with a step-up, bound to its id and envelope (the Mac checks it). */
+  messages: Array<{ messageId: string; createdAtMs: number; e2e: Envelope; stepUp?: string }>;
   missing?: string[];
   title?: { e2e: Envelope; atMs: number };
 }
@@ -79,8 +81,12 @@ export interface SessionE2ESyncDeps {
   local: {
     sessions(accountId: string): Promise<ListedSession[]>;
     transcript(accountId: string, sessionId: string): Promise<SessionTranscript | null>;
-    /** POST /v1/ide/code/remote/command on this Mac's provider. */
-    command(body: Record<string, unknown>): Promise<{ status?: string; error?: string }>;
+    /**
+     * POST /v1/ide/code/remote/e2e-inbox on this Mac's provider: what waited, opened here, with the
+     * sealed originals. The provider checks it like every other remote message ("Code from your
+     * phone", the Full-access switch and step-up). `dropped`: refused for good (the session says why).
+     */
+    inbox(body: Record<string, unknown>): Promise<{ status?: string; error?: string; dropped?: boolean }>;
   };
   portal: {
     /** PUT /portal/api/conversations/:id/sync; throws with `status` (and `code`) on a refusal. */
@@ -333,22 +339,26 @@ export class SessionE2ESync {
         const title = await this.deps.crypto.openField(item.conversationId, "title", item.title.e2e).catch(() => null);
         if (typeof title !== "string" || !title.trim()) done.titleAtMs = item.title.atMs; // can't be opened: dropped
         else {
-          const a = await this.deps.local.command({ requestedBy: accountId, action: "settings", sessionId: item.sessionId, title: title.replace(/\s+/g, " ").trim().slice(0, 120) }).catch(() => null);
-          if (a?.status === "done") done.titleAtMs = item.title.atMs;
+          const a = await this.deps.local.inbox({ requestedBy: accountId, sessionId: item.sessionId, title: title.replace(/\s+/g, " ").trim().slice(0, 120) }).catch(() => null);
+          if (a?.status === "done" || a?.dropped === true) done.titleAtMs = item.title.atMs;
         }
       }
       if (item.messages.length) {
         const texts: string[] = [];
         const ids: string[] = [];
+        const sealed: Array<{ messageId: string; envelope: Envelope; stepUp?: string }> = [];
         for (const m of [...item.messages].sort((a, b) => a.createdAtMs - b.createdAtMs)) {
           ids.push(m.messageId);
           const opened = await this.deps.crypto.openMessage(item.conversationId, { messageId: m.messageId, role: "user", content: "", createdAtMs: m.createdAtMs, updatedAtMs: m.e2e.t ?? m.createdAtMs, e2e: m.e2e }).catch(() => null);
-          if (opened?.content.trim()) texts.push(opened.content);
-          else this.deps.log?.("session e2e sync: a waiting message couldn't be opened");
+          if (opened?.content.trim()) {
+            texts.push(opened.content);
+            sealed.push({ messageId: m.messageId, envelope: m.e2e, ...(m.stepUp ? { stepUp: m.stepUp } : {}) });
+          } else this.deps.log?.("session e2e sync: a waiting message couldn't be opened");
         }
         // One turn for what waited (as the portal does for a plain session's messages).
-        const a = texts.length ? await this.deps.local.command({ requestedBy: accountId, action: "message", sessionId: item.sessionId, text: texts.join("\n\n").slice(0, 32_000) }).catch(() => null) : { status: "done" };
-        if (a?.status === "done") done.messageIds.push(...ids);
+        const a = texts.length ? await this.deps.local.inbox({ requestedBy: accountId, sessionId: item.sessionId, text: texts.join("\n\n").slice(0, 32_000), sealed }).catch(() => null) : { status: "done" };
+        if (a?.status === "done" || a?.dropped === true) done.messageIds.push(...ids);
+        else if (a?.status === "refused") this.deps.log?.(`session e2e sync: waiting messages refused (${String(a.error ?? "refused")})`);
       }
       if (done.messageIds.length || done.titleAtMs !== undefined) await this.deps.portal.done(item.sessionId, done).catch(() => undefined);
     }

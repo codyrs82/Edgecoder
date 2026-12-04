@@ -43,6 +43,7 @@ import type { LocalSteps } from "../cloud-bots/local-steps.js";
 import { appRelayFor, hostAgentsOf, isAppAgentId, type AppMachine, type AppRelay } from "../app-relay.js";
 import { asksFullAccess, codeStepUpStrict, macCodeCommandNeedsStepUp, type CodeStepUpGate, type StepUpScope } from "../code-step-up.js";
 import { signCodeStepUpFor } from "../code-step-up-signer.js";
+import { sealedMessageHash } from "../../common/code-step-up-assertion.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -613,8 +614,12 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       if (!deps.codeFailover || !m?.snapshot) return reply.code(409).send({ error: "agent_not_connected", message: AWAY_MESSAGE });
       // A3: a sealed message for a session in Full access needs the step-up too (it runs when the Mac is back).
       const sealedMode = Array.isArray(m.snapshot.sessions) ? m.snapshot.sessions.find((x) => x?.id === sealed.sessionId)?.mode : undefined;
-      if (macCodeCommandNeedsStepUp("message", {}, typeof sealedMode === "string" ? sealedMode : undefined) && !(await steppedUp(req, reply, userId, "mac_command", "message", p.data.agentId))) return reply;
-      const r = await deps.codeFailover.command(userId, codeMachineView(p.data.agentId, m), "message", { sessionId: sealed.sessionId, e2e: sealed.message }).catch(() => null);
+      const sealedNeedsStepUp = macCodeCommandNeedsStepUp("message", {}, typeof sealedMode === "string" ? sealedMode : undefined);
+      if (sealedNeedsStepUp && !(await steppedUp(req, reply, userId, "mac_command", "message", p.data.agentId))) return reply;
+      // Whether this session had a step-up: the inbox then carries an assertion for this sealed message
+      // (bound to its id and envelope), which the Mac needs to run it in a Full-access session.
+      const sealedStepUp = sealedNeedsStepUp || (await deps.codeStepUp?.fresh?.(req as never, { userId }).catch(() => false)) === true;
+      const r = await deps.codeFailover.command(userId, codeMachineView(p.data.agentId, m), "message", { sessionId: sealed.sessionId, e2e: sealed.message, stepUp: sealedStepUp }).catch(() => null);
       return r ? reply.code(r.status).send(r.body) : reply.code(404).send({ error: "unknown_session" });
     }
     if (sealed?.title) delete args.e2eTitle;
@@ -773,7 +778,17 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const userId = await signedIn(req, reply);
     if (!userId) return reply;
     if (!deps.codeFailover) return reply.send({ items: [] });
-    return reply.send({ items: await deps.codeFailover.e2eInbox(userId) });
+    // A message sent with a step-up gets a fresh assertion for the Mac, bound to the sealed message
+    // (its id and the hash of its envelope: the portal never sees the text) and signed now, so it is
+    // within its two minutes when the Mac's app applies it. Without a signing key: none.
+    const items = (await deps.codeFailover.e2eInbox(userId)).map((item) => ({
+      ...item,
+      messages: item.messages.map(({ stepUp, ...msg }) => {
+        const token = stepUp ? signCodeStepUpFor(userId, item.sessionId, "message", { e2e: { messageId: msg.messageId, cipherHash: sealedMessageHash(msg.e2e) } }) : null;
+        return token ? { ...msg, stepUp: token } : msg;
+      }),
+    }));
+    return reply.send({ items });
   });
   app.post("/portal/api/code/e2e-inbox/:sessionId/done", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req, reply) => {
     const userId = await signedIn(req, reply);

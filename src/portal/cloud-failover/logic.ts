@@ -217,7 +217,11 @@ export interface CodeE2EQueued {
   sessionId: string;
   atMs: number;
   /** Sealed user messages already in the session's conversation (their envelopes are read from there). */
-  messages: Array<{ messageId: string; createdAtMs: number }>;
+  /**
+   * `stepUp`: it was sent from a session with a fresh step-up (or needed one), so the inbox carries a
+   * signed assertion for it and the Mac runs it even if the session is in Full access (A3 for sealed messages).
+   */
+  messages: Array<{ messageId: string; createdAtMs: number; stepUp?: true }>;
   /** The new title, sealed (a field envelope, as the conversation's e2eTitle). */
   title?: { e2e: Record<string, unknown>; atMs: number };
 }
@@ -337,8 +341,8 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
     for (const [k, q] of Object.entries(s.codeE2E)) {
       if (!q || typeof q !== "object" || typeof q.agentId !== "string" || typeof q.sessionId !== "string" || !Number.isFinite(q.atMs)) continue;
       const messages = (Array.isArray(q.messages) ? q.messages : [])
-        .filter((m): m is { messageId: string; createdAtMs: number } => !!m && typeof m.messageId === "string" && Number.isFinite(m.createdAtMs))
-        .map((m) => ({ messageId: m.messageId, createdAtMs: m.createdAtMs }))
+        .filter((m): m is { messageId: string; createdAtMs: number; stepUp?: true } => !!m && typeof m.messageId === "string" && Number.isFinite(m.createdAtMs))
+        .map((m) => ({ messageId: m.messageId, createdAtMs: m.createdAtMs, ...(m.stepUp === true ? { stepUp: true as const } : {}) }))
         .slice(-MAX_E2E_FOR_MAC);
       const title = q.title && typeof q.title === "object" && q.title.e2e && typeof q.title.e2e === "object" && Number.isFinite(q.title.atMs) ? { e2e: q.title.e2e, atMs: q.title.atMs } : undefined;
       if (!messages.length && !title) continue;

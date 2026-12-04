@@ -2,7 +2,7 @@
 // when its chats are end-to-end encrypted, wired to the local provider, the portal and IndexedDB.
 // Started with chat sync (chat-cloud-app.ts) only where E2E is wired and the local provider runs here.
 import { openDB, type IDBPDatabase } from "idb";
-import { ideCodeCommand, ideCodeSessions, ideCodeTranscript, isRemoteMode, portalE2EInbox, portalE2EInboxDone, portalSyncPush } from "./api";
+import { ideCodeE2EInbox, ideCodeSessions, ideCodeTranscript, isRemoteMode, portalE2EInbox, portalE2EInboxDone, portalSyncPush } from "./api";
 import { chatE2E } from "./chat-e2e-app";
 import { inDesktopShell } from "./service-status";
 import { SessionE2ESync, type SessionSyncState } from "./session-e2e-sync";
@@ -18,7 +18,7 @@ const getDb = () => (db ??= openDB(DB_NAME, 1, { upgrade(d) { d.createObjectStor
 
 export const sessionE2ESync = new SessionE2ESync({
   crypto: chatE2E,
-  local: { sessions: ideCodeSessions, transcript: ideCodeTranscript, command: ideCodeCommand },
+  local: { sessions: ideCodeSessions, transcript: ideCodeTranscript, inbox: ideCodeE2EInbox },
   portal: { push: (id, body) => portalSyncPush(id, body), inbox: portalE2EInbox, done: portalE2EInboxDone },
   state: {
     load: async (accountId) => (await getDb()).get(STORE, accountId) as Promise<SessionSyncState | undefined>,

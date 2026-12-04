@@ -40,11 +40,28 @@ export interface CodeStepUpPayload {
   exp: number;
 }
 
-/** The parameters an assertion is bound to: a different message or mode gives a different digest. */
+/**
+ * A sealed message (an end-to-end encrypted session's, docs/chat-e2e.md) as an assertion can name it:
+ * SHA-256 of its envelope with the keys sorted, so it doesn't matter how JSON on the way ordered them.
+ * The portal never sees the text, so an assertion for a sealed message is bound to this instead.
+ */
+export function sealedMessageHash(envelope: unknown): string {
+  const canon = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v;
+  return createHash("sha256").update(JSON.stringify(canon(envelope) ?? null)).digest("hex");
+}
+
+/**
+ * The parameters an assertion is bound to: a different message or mode gives a different digest. A
+ * message is either its text or, sealed, `e2e: { messageId, cipherHash }` (sealedMessageHash): the
+ * two never share a digest, so one can't stand in for the other.
+ */
 export function codeStepUpDigest(action: CodeStepUpAction, args: Record<string, unknown>): string {
   const s = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? null : JSON.stringify(v));
-  const params =
-    action === "message" ? { text: s(args.text) } : action === "approve" ? { callId: s(args.callId), approved: args.approved === true } : { mode: s(args.mode) };
+  const sealed = action === "message" && args.e2e && typeof args.e2e === "object" ? (args.e2e as { messageId?: unknown; cipherHash?: unknown }) : null;
+  const params = sealed
+    ? { e2e: { messageId: s(sealed.messageId), cipherHash: s(sealed.cipherHash) } }
+    : action === "message" ? { text: s(args.text) } : action === "approve" ? { callId: s(args.callId), approved: args.approved === true } : { mode: s(args.mode) };
   return createHash("sha256").update(`${action}\n${JSON.stringify(params)}`).digest("hex");
 }
 
@@ -80,12 +97,18 @@ export class NonceOnce {
     this.seen.set(nonce, expMs + CODE_STEP_UP_SKEW_MS);
     return true;
   }
+  /** Taken already (and not yet expired)? */
+  has(nonce: string, nowMs: number): boolean {
+    const at = this.seen.get(nonce);
+    return at !== undefined && at >= nowMs;
+  }
 }
 
 export function verifyCodeStepUp(
   token: string | undefined,
   expected: { accountId: string; sessionId: string; action: CodeStepUpAction; args: Record<string, unknown> },
-  ctx: { keys: readonly KeyObject[]; nonces: NonceOnce; nowMs?: number },
+  /** consume false: check only (the nonce isn't taken; the caller takes it once every check of a batch passed). */
+  ctx: { keys: readonly KeyObject[]; nonces: NonceOnce; nowMs?: number; consume?: boolean },
 ): { ok: true; payload: CodeStepUpPayload } | { ok: false; reason: CodeStepUpRefusal } {
   if (!token) return { ok: false, reason: "missing" };
   if (!ctx.keys.length) return { ok: false, reason: "no_key" };
@@ -120,6 +143,6 @@ export function verifyCodeStepUp(
   if (p.action !== expected.action) return { ok: false, reason: "wrong_action" };
   if (p.digest !== codeStepUpDigest(expected.action, expected.args)) return { ok: false, reason: "wrong_parameters" };
   // Last, so a refused assertion doesn't spend its nonce.
-  if (!ctx.nonces.take(p.nonce, p.exp, now)) return { ok: false, reason: "replayed" };
+  if (ctx.consume === false ? ctx.nonces.has(p.nonce, now) : !ctx.nonces.take(p.nonce, p.exp, now)) return { ok: false, reason: "replayed" };
   return { ok: true, payload: p };
 }
