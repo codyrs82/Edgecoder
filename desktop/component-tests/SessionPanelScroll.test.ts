@@ -13,6 +13,9 @@ const api = vi.hoisted(() => ({
   pullCodeCloudBranch: vi.fn(),
   machineCommandResult: vi.fn(),
   codeStepUpWithCode: vi.fn(),
+  // Account copy (#816) and sealed copies (#818): none here, so the panels read the Mac's snapshot.
+  machineSessionAccount: vi.fn().mockRejectedValue(new Error("no account copy")),
+  portalE2EApi: {},
 }));
 vi.mock("../src/lib/api", () => api);
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: vi.fn().mockResolvedValue(undefined) }));

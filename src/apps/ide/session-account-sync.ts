@@ -18,9 +18,11 @@
  *     so later runs send only what changed.
  *   - The conversation's meta carries the session's settings (`codeSession`: model, mode, project
  *     name, branch), so every client shows them while this Mac is away.
- *   - End-to-end encrypted chats (docs/chat-e2e.md): the provider has no key, so an account with
- *     E2E on gets no copy (the portal refuses plaintext with 409 e2e_required); its sessions stay
- *     on this Mac as before, checked again every few minutes.
+ *   - End-to-end encrypted chats (docs/chat-e2e.md): the provider has no key and never gets one, so
+ *     for an account with E2E on the portal refuses this plaintext copy (409 e2e_required) and the
+ *     desktop app, which holds the key, sends the same copy sealed instead
+ *     (desktop/src/lib/session-e2e-sync.ts, reading this provider's transcripts over the local API).
+ *     This side asks again every few minutes, in case E2E was turned off.
  *   - Paths stay on the Mac: messages are the same scrubbed form the phone gets (code-remote.ts).
  */
 

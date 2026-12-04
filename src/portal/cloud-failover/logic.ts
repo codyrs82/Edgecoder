@@ -203,7 +203,27 @@ export interface FailoverAccountState {
   cloudSessions?: Record<string, CloudSession>;
   /** Settings changed while a Code session's Mac was away, by conversation id: applied on the Mac when it's back. */
   codeSettings?: Record<string, CodeSettingsQueued>;
+  /**
+   * End-to-end encrypted sessions (docs/chat-e2e.md): what was sent from another device while the
+   * session's Mac was away, by conversation id. Only the Mac's desktop app can open it (the provider
+   * there has no key): it reads this (GET /portal/api/code/e2e-inbox), applies it, and clears it.
+   */
+  codeE2E?: Record<string, CodeE2EQueued>;
 }
+
+/** Messages and a rename waiting for an end-to-end encrypted session's Mac. Ciphertext only. */
+export interface CodeE2EQueued {
+  agentId: string;
+  sessionId: string;
+  atMs: number;
+  /** Sealed user messages already in the session's conversation (their envelopes are read from there). */
+  messages: Array<{ messageId: string; createdAtMs: number }>;
+  /** The new title, sealed (a field envelope, as the conversation's e2eTitle). */
+  title?: { e2e: Record<string, unknown>; atMs: number };
+}
+
+/** Messages waiting per end-to-end encrypted session (as many as are kept for a Mac in the clear). */
+export const MAX_E2E_FOR_MAC = 20;
 
 /** A Code session's settings changed from the web or the iPhone while its Mac was away. */
 export interface CodeSettingsQueued {
@@ -308,6 +328,19 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
       codeSettings[k] = { agentId: q.agentId, sessionId: q.sessionId, atMs: q.atMs, settings };
     }
   }
+  const codeE2E: Record<string, CodeE2EQueued> = {};
+  if (s.codeE2E && typeof s.codeE2E === "object") {
+    for (const [k, q] of Object.entries(s.codeE2E)) {
+      if (!q || typeof q !== "object" || typeof q.agentId !== "string" || typeof q.sessionId !== "string" || !Number.isFinite(q.atMs)) continue;
+      const messages = (Array.isArray(q.messages) ? q.messages : [])
+        .filter((m): m is { messageId: string; createdAtMs: number } => !!m && typeof m.messageId === "string" && Number.isFinite(m.createdAtMs))
+        .map((m) => ({ messageId: m.messageId, createdAtMs: m.createdAtMs }))
+        .slice(-MAX_E2E_FOR_MAC);
+      const title = q.title && typeof q.title === "object" && q.title.e2e && typeof q.title.e2e === "object" && Number.isFinite(q.title.atMs) ? { e2e: q.title.e2e, atMs: q.title.atMs } : undefined;
+      if (!messages.length && !title) continue;
+      codeE2E[k] = { agentId: q.agentId, sessionId: q.sessionId, atMs: q.atMs, messages, ...(title ? { title } : {}) };
+    }
+  }
   return {
     v: 1,
     enabled: s.enabled !== false,
@@ -317,6 +350,7 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
     ...(Object.keys(codeQueue).length ? { codeQueue } : {}),
     ...(Object.keys(cloudSessions).length ? { cloudSessions } : {}),
     ...(Object.keys(codeSettings).length ? { codeSettings } : {}),
+    ...(Object.keys(codeE2E).length ? { codeE2E } : {}),
   };
 }
 

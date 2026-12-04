@@ -6,6 +6,7 @@ import { alertingEnv } from "../alerting/config.js";
 import { envBool, envEnum, envFlag, envFlagWord, envInt, envNumber, envPort, envUrl } from "../common/config.js";
 import {
   adminOriginEnv,
+  edgeEnv,
   rotationEnv,
   anchoringEnv,
   announceEnv,
@@ -116,6 +117,17 @@ export const coordinatorConfigSchema = z.object({
   PORTAL_SERVICE_TOKEN_PREVIOUS: str(),
   ...rotationEnv,
   ...adminOriginEnv,
+  ...edgeEnv,
+  /**
+   * Origin lock (src/common/origin-lock.ts): the secret Cloudflare adds as x-edgecoder-origin.
+   * Set: requests from Fly's public edge without it are refused 403 origin_locked. Comma-separated
+   * to accept the previous secret during a rotation. Read in coordinator/app.ts.
+   */
+  COORDINATOR_ORIGIN_LOCK_TOKEN: str(),
+  /** true: the lock also requires the peer Fly reports to be a Cloudflare address. */
+  COORDINATOR_ORIGIN_LOCK_REQUIRE_CF_PEER: envFlag({ on: ["true", "1", "on"], ci: true }),
+  /** true: log what the lock would refuse (origin_lock_would_refuse) without refusing it. */
+  COORDINATOR_ORIGIN_LOCK_REPORT_ONLY: envFlag({ on: ["true", "1", "on"], ci: true }),
   /** Optional internal-only listener for operator calls over Fly's private network (0 = off). */
   ADMIN_LISTEN_PORT: envPort(0),
   ADMIN_LISTEN_HOST: z.string().default("::"),

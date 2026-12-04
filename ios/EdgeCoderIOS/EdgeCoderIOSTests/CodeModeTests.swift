@@ -643,3 +643,105 @@ private final class AccountBackend: CodeBackend {
         return Data(CodeAccountCopyTests.accountJSON.utf8)
     }
 }
+
+/// End-to-end encrypted Code session copies (docs/chat-e2e.md): the Mac's app seals each message
+/// and the title like a synced chat; the iPhone opens them with the chat keys it holds.
+final class CodeSessionE2ETests: XCTestCase {
+    private let sid = "3f2a1c9e-1111-4222-8333-444455556666"
+
+    /// A message as the Mac's app seals it: `{content, extra}` under the chat message AAD.
+    private func sealed(_ key: ChatE2EKey, id: String, role: String, t: Int64, content: String, extra: String) throws -> String {
+        let body = Data(#"{"content":\#(try String(data: JSONEncoder().encode(content), encoding: .utf8)!),"extra":\#(extra)}"#.utf8)
+        let aad = ChatE2ECrypto.messageAad(conversationId: sid, messageId: id, updatedAtMs: t, role: role, kid: key.kid)
+        let (n, c) = try ChatE2ECrypto.seal(key.enc, body, aad: aad)
+        return #"{"v":1,"kid":"\#(key.kid)","t":\#(t),"n":"\#(n)","c":"\#(c)"}"#
+    }
+
+    private func snapshotJSON(_ key: ChatE2EKey) throws -> String {
+        let title = try ChatE2ECrypto.encryptField(key, conversationId: sid, field: "title", value: "Fix the login bug")
+        let titleJSON = String(data: try JSONEncoder().encode(title), encoding: .utf8)!
+        let user = try sealed(key, id: "u-1", role: "user", t: 1_000, content: "Fix it", extra: #"{"ranIn":"mac","by":"phone","turnId":"turn-1"}"#)
+        let reply = try sealed(key, id: "a-1", role: "assistant", t: 2_000, content: "Done. Fixed.", extra: #"{"ranIn":"mac","turnId":"turn-1","steps":[{"tool":"edit_file","detail":"login.ts","status":"ok"}],"changedFiles":["login.ts",7],"answerAt":6}"#)
+        let note = try sealed(key, id: "n-1", role: "system", t: 3_000, content: "Started from iPhone", extra: #"{"ranIn":"mac","note":true}"#)
+        let p = "[End-to-end encrypted: open this chat in the EdgeCoder app on one of your devices]"
+        return """
+        {"conversationId":"\(sid)","session":{"id":"\(sid)","title":"Encrypted chat","projectId":"p","model":"auto","mode":"ask","running":false,"pending":0,"queued":1,"updatedAt":5,"e2e":true,"e2eTitle":\(titleJSON)},
+         "seq":1,"running":null,"pending":[],"queue":[],
+         "tail":[{"id":"u-1","role":"user","content":"\(p)","at":1000,"e2e":\(user),"e2eRole":"user"},
+                 {"id":"a-1","role":"assistant","content":"\(p)","at":2000,"e2e":\(reply),"e2eRole":"assistant"},
+                 {"id":"n-1","role":"event","content":"\(p)","at":3000,"e2e":\(note),"e2eRole":"system"},
+                 {"id":"plain-1","role":"user","content":"plain","at":4000}],
+         "more":false,"synced":true}
+        """
+    }
+
+    func testOpensASessionCopyLikeAChat() throws {
+        let key = try ChatE2EKey.generate()
+        let read = try JSONDecoder().decode(CodeAccountRead.self, from: Data(try snapshotJSON(key).utf8))
+        XCTAssertTrue(read.snapshot.session.e2e)
+        let s = CodeSessionE2E.open(read.snapshot, keys: { $0 == key.kid ? key : nil })
+        XCTAssertEqual(s.session.title, "Fix the login bug")
+        XCTAssertEqual(s.tail.map(\.content), ["Fix it", "Done. Fixed.", "Started from iPhone", "plain"])
+        XCTAssertEqual(s.tail.map(\.role), ["user", "assistant", "event", "user"])
+        XCTAssertEqual(s.tail[0].by, "phone")
+        XCTAssertEqual(s.tail[0].turnId, "turn-1")
+        XCTAssertEqual(s.tail[1].steps.map(\.tool), ["edit_file"])
+        XCTAssertEqual(s.tail[1].changedFiles, ["login.ts"])
+        XCTAssertEqual(s.tail[1].answerAt, 6)
+        XCTAssertEqual(s.tail[1].at, 2000)
+        XCTAssertEqual(s.lastTurnId, "turn-1")
+    }
+
+    func testWithoutTheKeyThePlaceholdersStay() throws {
+        let key = try ChatE2EKey.generate()
+        let other = try ChatE2EKey.generate()
+        let read = try JSONDecoder().decode(CodeAccountRead.self, from: Data(try snapshotJSON(key).utf8))
+        for ring in [{ (_: String) -> ChatE2EKey? in nil }, { (_: String) in other }] {
+            let s = CodeSessionE2E.open(read.snapshot, keys: ring)
+            XCTAssertEqual(s.session.title, "Encrypted chat")
+            XCTAssertEqual(s.tail.prefix(3).map(\.content), Array(repeating: "[End-to-end encrypted: open this chat in the EdgeCoder app on one of your devices]", count: 3))
+            XCTAssertEqual(s.tail.last?.content, "plain")
+        }
+    }
+
+    func testAMessageToAPageIsOpenedWithItsConversation() throws {
+        let key = try ChatE2EKey.generate()
+        let env = try sealed(key, id: "u-2", role: "user", t: 9, content: "Older", extra: "null")
+        let page = try JSONDecoder().decode(CodeMessagesPage.self, from: Data(#"{"conversationId":"\#(sid)","items":[{"id":"u-2","role":"user","content":"x","at":9,"e2e":\#(env),"e2eRole":"user"}],"more":true}"#.utf8))
+        XCTAssertEqual(CodeSessionE2E.open(page, keys: { _ in key }).items.map(\.content), ["Older"])
+        // Bound to its conversation: the same envelope under another id doesn't open.
+        XCTAssertNil(CodeSessionE2E.openOne(page.items[0], conversationId: "another-conversation", keys: { _ in key }))
+    }
+
+    func testAMessageForTheAwayMacIsSealedLikeAChatMessage() throws {
+        let key = try ChatE2EKey.generate()
+        let args = try CodeSessionE2E.messageArgs(key: key, sessionId: sid, conversationId: sid, text: "Run the tests", nowMs: 1_733_000_000_123, messageId: "cq-test-0001")
+        XCTAssertNil(args["text"], "no plaintext goes to the portal")
+        guard case .object(let e2e)? = args["e2e"], case .object(let envJSON)? = e2e["envelope"] else { return XCTFail("no e2e") }
+        XCTAssertEqual(e2e["messageId"], .string("cq-test-0001"))
+        XCTAssertEqual(e2e["createdAtMs"], .number(1_733_000_000_123))
+        let env = try JSONDecoder().decode(ChatE2EEnvelope.self, from: JSONEncoder().encode(CodeJSON.object(envJSON)))
+        XCTAssertEqual(env.t, 1_733_000_000_123)
+        let opened = try ChatE2ECrypto.decryptMessage(keys: { _ in key }, conversationId: sid, messageId: "cq-test-0001", role: "user", envelope: env)
+        XCTAssertEqual(opened.body.content, "Run the tests")
+        // The body on the wire has no text field and round-trips through JSON.
+        let wire = try JSONEncoder().encode(CodeJSON.object(args))
+        XCTAssertFalse(String(data: wire, encoding: .utf8)!.contains("Run the tests"))
+    }
+
+    func testATitleIsSealedForItsSession() throws {
+        let key = try ChatE2EKey.generate()
+        let args = try CodeSessionE2E.titleArgs(key: key, sessionId: sid, conversationId: sid, title: "New name")
+        XCTAssertNil(args["title"])
+        guard let t = args["e2eTitle"] else { return XCTFail("no e2eTitle") }
+        let env = try JSONDecoder().decode(ChatE2EEnvelope.self, from: JSONEncoder().encode(t))
+        let data = try ChatE2ECrypto.decryptField(keys: { _ in key }, conversationId: sid, field: "title", envelope: env)
+        XCTAssertEqual(try JSONDecoder().decode(String.self, from: data), "New name")
+    }
+
+    func testTheAwayLineAndTheMacIsBackRefusal() {
+        XCTAssertEqual(CodeSessionE2E.awayLine, "End-to-end encrypted: new turns run when its computer is back.")
+        XCTAssertTrue(CodeSessionE2E.macIsBack(PortalCodeBackend.error(status: 409, data: Data(#"{"error":"agent_connected","message":"It's back."}"#.utf8))))
+        XCTAssertFalse(CodeSessionE2E.macIsBack(PortalCodeBackend.error(status: 409, data: Data(#"{"error":"agent_not_connected"}"#.utf8))))
+    }
+}

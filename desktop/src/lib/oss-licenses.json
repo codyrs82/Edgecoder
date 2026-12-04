@@ -2,8 +2,8 @@
  "generatedBy": "node scripts/gen-oss-licenses.mjs",
  "lockfiles": {
   "desktop/package-lock.json": {
-   "sha256": "8df8a380fa8f918e73e09c232f86755cd0172cc7e502068825f3bf33c1712b60",
-   "packagesSha256": "2268f3d587d83a071e8a73096ec55216ff4ac41990fa05f23e8adf868bad1026"
+   "sha256": "96cd94438d1e8b02dc22f8e3e63e4405864dd57d49f769c961d9d97444561db0",
+   "packagesSha256": "7f91cb56aea274db70dadfcb3bde5754838a5df0133be4b3f266325a0a80b17c"
   },
   "desktop/src-tauri/Cargo.lock": {
    "sha256": "50e044b4c8300da3af79087b71c4b930416e178473ca7b7167565b9a7a0155ef",
@@ -5132,7 +5132,7 @@
   },
   {
    "name": "dompurify",
-   "version": "3.4.17",
+   "version": "3.5.1",
    "license": "MPL-2.0 OR Apache-2.0",
    "repository": "https://github.com/cure53/DOMPurify",
    "ecosystem": "npm",

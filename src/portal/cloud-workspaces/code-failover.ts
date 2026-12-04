@@ -31,7 +31,7 @@ import { taskTitle, type BackgroundTask } from "../../common/background-tasks.js
 import type { CloudInference } from "../cloud-bots/runner.js";
 import { AWAY_PREFIX, LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
 import { FAILOVER_KEY_PREFIX, type FailoverConfig, type KeyedRows } from "../cloud-failover/service.js";
-import { parseAccountState, emptyAccountState, DEFAULT_MESSAGE_GRACE_MS } from "../cloud-failover/logic.js";
+import { parseAccountState, emptyAccountState, DEFAULT_MESSAGE_GRACE_MS, MAX_E2E_FOR_MAC } from "../cloud-failover/logic.js";
 import { runCloudTurn, type TurnOutcome } from "./agent.js";
 import { boundTurn, type TurnDecision } from "../run-routing.js";
 import { createHash } from "node:crypto";
@@ -90,16 +90,43 @@ export interface ConversationAccess {
   accountE2E(userId: string): Promise<boolean>;
   /** Make an empty conversation (a Code session started in the cloud). */
   create(userId: string, conversationId: string, title: string): Promise<void>;
-  /** The newest messages, oldest first. */
-  latest(userId: string, conversationId: string, max: number): Promise<Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }>>;
+  /** The newest messages, oldest first (an end-to-end encrypted one with its envelope; its content is a placeholder). */
+  latest(userId: string, conversationId: string, max: number): Promise<AccessMessage[]>;
   append(userId: string, conversationId: string, messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra?: Record<string, unknown> | null; inProgress?: boolean }>): Promise<void>;
   /** A page of messages before `beforeId` (oldest first) and whether there are more before it. */
-  page?(userId: string, conversationId: string, max: number, beforeId: string): Promise<{ messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }>; more: boolean }>;
-  /** The conversation's title and meta (null: none, or not this account's). */
-  head?(userId: string, conversationId: string): Promise<{ title: string; meta: Record<string, unknown> | null } | null>;
+  page?(userId: string, conversationId: string, max: number, beforeId: string): Promise<{ messages: AccessMessage[]; more: boolean }>;
+  /** The conversation's title and meta (null: none, or not this account's); an end-to-end encrypted title as its envelope. */
+  head?(userId: string, conversationId: string): Promise<{ title: string; meta: Record<string, unknown> | null; e2eTitle?: Record<string, unknown> | null } | null>;
+  /** End-to-end encrypted sessions: a sealed title (made by a device with the key). */
+  setE2ETitle?(userId: string, conversationId: string, e2eTitle: Record<string, unknown>): Promise<void>;
+  /** End-to-end encrypted sessions: a sealed user message (made by a device with the key). */
+  appendE2E?(userId: string, conversationId: string, m: { messageId: string; createdAtMs: number; e2e: Record<string, unknown> }): Promise<void>;
+  /** The envelopes of these messages (created at or after `fromMs`). */
+  envelopes?(userId: string, conversationId: string, ids: string[], fromMs: number): Promise<Array<{ messageId: string; createdAtMs: number; e2e: Record<string, unknown> }>>;
   /** Change the conversation's title and/or meta (a session's settings while its Mac is away). */
   setHead?(userId: string, conversationId: string, head: { title?: string; meta?: Record<string, unknown> }): Promise<void>;
 }
+
+/** A stored message as the failover reads it. */
+export interface AccessMessage {
+  messageId: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAtMs: number;
+  extra: Record<string, unknown> | null;
+  /** End-to-end encrypted (docs/chat-e2e.md): the envelope as stored; `content` is a placeholder. */
+  e2e?: Record<string, unknown>;
+}
+
+/** A sealed message sent while an end-to-end encrypted session's Mac is away (made on a device with the key). */
+export interface E2EQueuedMessage {
+  messageId: string;
+  createdAtMs: number;
+  e2e: Record<string, unknown>;
+}
+
+/** The one line clients show for an end-to-end encrypted session while its Mac is away (no machine names). */
+export const E2E_AWAY_TEXT = "End-to-end encrypted: new turns run when its computer is back.";
 
 export interface CodeFailoverDeps {
   failover: FailoverConfig;
@@ -160,6 +187,20 @@ export const sessionKeyOf = (s: { sessionId: string; chatId?: string }) => s.cha
 function sessionMode(mode: unknown): string {
   return mode === "full" ? "full" : cloudMode(mode);
 }
+
+/** A session's settings as the account keeps them (settingsOf). */
+interface SessionSettings {
+  title?: string;
+  model?: string;
+  mode?: string;
+  changedAway?: boolean;
+  /** End-to-end encrypted session copy; its sealed title (a field envelope). */
+  e2e?: boolean;
+  e2eTitle?: Record<string, unknown>;
+}
+
+/** Said when an end-to-end encrypted message can't be kept here (an older portal setup). */
+const AWAY_MESSAGE_E2E = "This session is end-to-end encrypted: send it once its computer is back online.";
 
 class StopTurn extends Error {}
 
@@ -249,6 +290,12 @@ export class CodeFailover {
     return v;
   }
 
+  /** Whether a session's account copy is (or, with none yet, would be) end-to-end encrypted. */
+  private async sessionE2E(userId: string, key: string): Promise<boolean> {
+    const c = await this.conv(key);
+    return c.owner === null ? await this.d.conversations.accountE2E(userId).catch(() => true) : c.e2e;
+  }
+
   /**
    * A charge for workspace time found the wallet empty (billing.ts) and the balance isn't back yet.
    * Checked against a fresh balance, so a top-up clears it at once.
@@ -320,13 +367,15 @@ export class CodeFailover {
         const running = !!lease?.turn && lease.turn.untilMs > nowMs;
         return [s.sessionId, { state: "cloud", text: running ? "Running in the cloud" : "In the cloud", lastHeardMs: null, canMessage: true }] as const;
       }
-      const block = m.online || lease ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
+      // End-to-end encrypted: never the cloud's (it can't read it), whatever else is set; said in one line.
+      const e2e = m.online || lease ? false : await this.sessionE2E(userId, key).catch(() => false);
+      const block = m.online || lease ? null : e2e ? ("e2e" as const) : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
       const st = runnerStatus({
         machineName: m.name, online: m.online, lastHeardMs: m.updatedAtMs || null, nowMs, graceMs: this.messageGraceMs, messageGraceMs: this.messageGraceMs,
-        pendingMessage: !!state.codeQueue?.[key], block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
+        pendingMessage: !!state.codeQueue?.[key] || !!state.codeE2E?.[key]?.messages.length, block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
       });
       // The session's own reason (CodeBlock). Never a wait: messages are kept and run on its computer when it's back.
-      return [s.sessionId, block ? { ...st, text: `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never, canMessage: true } : st] as const;
+      return [s.sessionId, block ? { ...st, text: block === "e2e" ? E2E_AWAY_TEXT : `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never, canMessage: true } : st] as const;
     }));
     for (const [id, st] of found) out.set(id, st as RunnerStatus);
     return out;
@@ -354,6 +403,12 @@ export class CodeFailover {
     // Settings (title, model, mode) while its Mac is away: kept on the account's copy at once and
     // applied on the Mac when it's back (sweepAccount); cloud turns use them meanwhile.
     if (action === "settings" && !m.online && m.agentId !== CLOUD_SESSIONS_AGENT_ID) return this.settingsAway(userId, m, s, args);
+    // A sealed message for an end-to-end encrypted session whose Mac is away: kept (sealed) for its
+    // Mac's desktop app, the only thing there that can open it. Never run here.
+    // (Not a turn decision: an online Mac takes the message itself, so the client sends it as usual.)
+    if (action === "message" && args.e2e && typeof args.e2e === "object" && m.agentId !== CLOUD_SESSIONS_AGENT_ID) {
+      return !m.online ? this.e2eMessageAway(userId, m, s, args.e2e as E2EQueuedMessage) : { status: 409, body: { error: "agent_connected", message: "Its computer is back: send it again." } };
+    }
     if (!this.enabled) return null;
     const { state } = await this.load(userId);
     const lease = state.code?.[key];
@@ -404,13 +459,17 @@ export class CodeFailover {
     const key = sessionKeyOf(s);
     const c = await this.conv(key);
     if (c.owner !== null && c.owner !== userId) return null;
-    // Nothing of an encrypted chat is written here in the clear.
     const e2e = c.owner === null ? await this.d.conversations.accountE2E(userId).catch(() => true) : c.e2e;
-    if (e2e || !this.d.conversations.setHead) return { status: 409, body: { error: "agent_not_connected", message: "Change this once its computer is back online." } };
     const title = typeof args.title === "string" && args.title.trim() ? args.title.replace(/\s+/g, " ").trim().slice(0, 120) : undefined;
+    const e2eTitle = args.e2eTitle && typeof args.e2eTitle === "object" ? (args.e2eTitle as Record<string, unknown>) : undefined;
     const model = typeof args.model === "string" && args.model ? args.model.slice(0, 200) : undefined;
     const mode = typeof args.mode === "string" && ["ask", "auto-edits", "plan", "auto", "full"].includes(args.mode) ? args.mode : undefined;
     if (mode === "full" && args.confirmFull !== true) return { status: 409, body: { error: "confirm_full", message: "Full access runs every command without asking, except hard refusals. Confirm it to turn it on." } };
+    // End-to-end encrypted: the title only sealed (a device with the key made it); the model and mode
+    // are kept in the clear (the Mac's session list already names them, and its provider applies them).
+    if (e2e) return this.settingsAwayE2E(userId, m, s, { title, e2eTitle, model, mode });
+    if (e2eTitle) return { status: 409, body: { error: "e2e_off", message: "This session isn't end-to-end encrypted." } };
+    if (!this.d.conversations.setHead) return { status: 409, body: { error: "agent_not_connected", message: "Change this once its computer is back online." } };
     if (!title && !model && !mode) return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}done-${s.sessionId}` } };
     if (c.owner === null) {
       await this.d.conversations.create(userId, key, s.title);
@@ -439,6 +498,102 @@ export class CodeFailover {
     return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}done-${s.sessionId}` } };
   }
 
+  /** Settings while an end-to-end encrypted session's Mac is away: a sealed title, the model and mode in the clear. */
+  private async settingsAwayE2E(userId: string, m: CodeMachineLike, s: SessionLike, a: { title?: string; e2eTitle?: Record<string, unknown>; model?: string; mode?: string }): Promise<Answer> {
+    const key = sessionKeyOf(s);
+    if (a.title) return { status: 409, body: { error: "e2e_required", message: "This session is end-to-end encrypted: rename it in the EdgeCoder app." } };
+    if (!a.e2eTitle && !a.model && !a.mode) return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}done-${s.sessionId}` } };
+    if (a.e2eTitle) {
+      if (!this.d.conversations.setE2ETitle) return { status: 409, body: { error: "agent_not_connected", message: "Change this once its computer is back online." } };
+      await this.d.conversations.setE2ETitle(userId, key, a.e2eTitle);
+      this.convCache.delete(key);
+    }
+    const nowMs = this.now();
+    await this.mutate(userId, (st) => {
+      const next: FailoverAccountState = { ...st };
+      if (a.model || a.mode) {
+        const cur = st.codeSettings?.[key];
+        const settings = { ...(cur?.settings ?? {}), ...(a.model ? { model: a.model } : {}), ...(a.mode ? { mode: a.mode } : {}), ...(a.mode === "full" ? { confirmFull: true as const } : {}) };
+        if (a.mode && a.mode !== "full") delete settings.confirmFull;
+        delete settings.title;
+        next.codeSettings = { ...st.codeSettings, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: nowMs, settings } };
+      }
+      if (a.e2eTitle) {
+        const cur = st.codeE2E?.[key];
+        next.codeE2E = { ...st.codeE2E, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: cur?.atMs ?? nowMs, messages: cur?.messages ?? [], title: { e2e: a.e2eTitle, atMs: nowMs } } };
+      }
+      return next;
+    });
+    this.d.log?.info({ userId, sessionId: s.sessionId, model: !!a.model, mode: a.mode, title: !!a.e2eTitle, e2e: true }, "code_settings_away");
+    return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}done-${s.sessionId}` } };
+  }
+
+  /** A sealed message for an end-to-end encrypted session whose Mac is away: into its conversation (sealed) and kept for its Mac's app. */
+  private async e2eMessageAway(userId: string, m: CodeMachineLike, s: SessionLike, msg: E2EQueuedMessage): Promise<Answer> {
+    const nowMs = this.now();
+    const recent = (this.sent.get(userId) ?? []).filter((t) => nowMs - t < 60_000);
+    if (recent.length >= 20) return { status: 429, body: { error: "rate_limited", message: "Too many messages; try again in a minute." } };
+    this.sent.set(userId, [...recent, nowMs]);
+    const key = sessionKeyOf(s);
+    const c = await this.conv(key);
+    if (c.owner !== null && c.owner !== userId) return { status: 409, body: { error: "no_sync", message: "This session belongs to another account." } };
+    if (!(await this.sessionE2E(userId, key))) return { status: 409, body: { error: "e2e_off", message: "This session isn't end-to-end encrypted." } };
+    if (!this.d.conversations.appendE2E) return { status: 409, body: { error: "agent_not_connected", message: AWAY_MESSAGE_E2E } };
+    const { state } = await this.load(userId);
+    if ((state.codeE2E?.[key]?.messages.length ?? 0) >= MAX_E2E_FOR_MAC) return { status: 429, body: { error: "queue_full", message: `${MAX_E2E_FOR_MAC} messages are waiting for ${m.name || "its computer"}; send more once it's back.` } };
+    await this.d.conversations.appendE2E(userId, key, msg);
+    this.convCache.delete(key);
+    await this.mutate(userId, (st) => {
+      const cur = st.codeE2E?.[key];
+      const messages = [...(cur?.messages ?? []).filter((x) => x.messageId !== msg.messageId), { messageId: msg.messageId, createdAtMs: msg.createdAtMs }].slice(-MAX_E2E_FOR_MAC);
+      return { ...st, codeE2E: { ...st.codeE2E, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: cur?.atMs ?? nowMs, messages, ...(cur?.title ? { title: cur.title } : {}) } } };
+    });
+    this.d.log?.info({ userId, sessionId: s.sessionId }, "code_e2e_message_kept");
+    return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}msg-${s.sessionId}` } };
+  }
+
+  /**
+   * What waits for end-to-end encrypted sessions' Macs (GET /portal/api/code/e2e-inbox): each
+   * session's sealed messages (envelopes from its conversation) and sealed new title. The desktop
+   * app on that Mac opens them, applies them, and clears them (e2eInboxDone).
+   */
+  async e2eInbox(userId: string): Promise<Array<{ sessionId: string; agentId: string; conversationId: string; atMs: number; messages: E2EQueuedMessage[]; missing: string[]; title?: { e2e: Record<string, unknown>; atMs: number } }>> {
+    const { state } = await this.load(userId);
+    const out = [];
+    for (const [key, q] of Object.entries(state.codeE2E ?? {})) {
+      const ids = q.messages.map((x) => x.messageId);
+      const found = ids.length && this.d.conversations.envelopes
+        ? await this.d.conversations.envelopes(userId, key, ids, Math.min(...q.messages.map((x) => x.createdAtMs))).catch(() => [])
+        : [];
+      const have = new Set(found.map((x) => x.messageId));
+      out.push({
+        sessionId: q.sessionId, agentId: q.agentId, conversationId: key, atMs: q.atMs,
+        messages: q.messages.flatMap((x) => found.filter((f) => f.messageId === x.messageId)),
+        missing: ids.filter((id) => !have.has(id)),
+        ...(q.title ? { title: q.title } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** The Mac's app applied these (or couldn't open them): no longer kept. False: nothing of it was waiting. */
+  async e2eInboxDone(userId: string, sessionId: string, done: { messageIds: string[]; titleAtMs?: number }): Promise<boolean> {
+    const ids = new Set(done.messageIds);
+    const saved = await this.mutate(userId, (st) => {
+      const entry = Object.entries(st.codeE2E ?? {}).find(([, q]) => q.sessionId === sessionId);
+      if (!entry) return null;
+      const [key, q] = entry;
+      const messages = q.messages.filter((x) => !ids.has(x.messageId));
+      const title = q.title && q.title.atMs !== done.titleAtMs ? q.title : undefined;
+      if (messages.length === q.messages.length && !!title === !!q.title) return null;
+      const codeE2E = { ...st.codeE2E };
+      if (messages.length || title) codeE2E[key] = { agentId: q.agentId, sessionId: q.sessionId, atMs: q.atMs, messages, ...(title ? { title } : {}) };
+      else delete codeE2E[key];
+      return { ...st, codeE2E };
+    });
+    return saved !== null;
+  }
+
   /** The result of a cloud command id (GET /portal/api/code/commands/cloud-…). */
   async result(userId: string, commandId: string, findSession: (sessionId: string) => Promise<{ machine: CodeMachineLike; session: SessionLike } | null>): Promise<Answer | null> {
     const m = /^cloud-(snap|msgs|msg|done)-([0-9a-f-]{36})$/.exec(commandId);
@@ -454,9 +609,9 @@ export class CodeFailover {
     const lease = state.code?.[key] ?? null;
     // No account copy yet (its Mac hasn't sent it): the session, no messages.
     const items = owner === null ? [] : await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : ACCOUNT_PAGE);
-    if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { items } } };
+    if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { conversationId: key, items } } };
     const settings = owner === null ? {} : await this.settingsOf(userId, key, state);
-    return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, !!state.codeQueue?.[key], settings) } };
+    return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, this.queuedFor(state, key), settings) } };
   }
 
   /**
@@ -470,11 +625,11 @@ export class CodeFailover {
     const owner = (await this.conv(key)).owner;
     if (owner !== null && owner !== userId) return { status: 404, body: { error: "unknown_session" } };
     const limit = Math.max(1, Math.min(opts.limit ?? ACCOUNT_PAGE, ACCOUNT_PAGE_MAX));
-    if (owner === null) return { status: 200, body: opts.beforeId ? { items: [], more: false } : { ...this.snapshot(m, s, null, [], false, {}), more: false, synced: false } };
+    if (owner === null) return { status: 200, body: opts.beforeId ? { conversationId: key, items: [], more: false } : { ...this.snapshot(m, s, null, [], false, {}), more: false, synced: false } };
     if (opts.beforeId) {
-      if (!this.d.conversations.page) return { status: 200, body: { items: [], more: false } };
+      if (!this.d.conversations.page) return { status: 200, body: { conversationId: key, items: [], more: false } };
       const p = await this.d.conversations.page(userId, key, limit, opts.beforeId);
-      return { status: 200, body: { items: this.items(p.messages), more: p.more } };
+      return { status: 200, body: { conversationId: key, items: this.items(p.messages), more: p.more } };
     }
     const { state } = await this.load(userId);
     // One more than shown: whether there are earlier ones.
@@ -482,17 +637,28 @@ export class CodeFailover {
     const more = msgs.length > limit;
     const items = this.items(more ? msgs.slice(1) : msgs);
     const lease = state.code?.[key] ?? null;
-    return { status: 200, body: { ...this.snapshot(m, s, lease, items, !!state.codeQueue?.[key], await this.settingsOf(userId, key, state)), more, synced: true } };
+    return { status: 200, body: { ...this.snapshot(m, s, lease, items, this.queuedFor(state, key), await this.settingsOf(userId, key, state)), more, synced: true } };
   }
 
   /** The session's settings as the account keeps them: changed while its Mac was away, else what the Mac last sent. */
-  private async settingsOf(userId: string, key: string, state: FailoverAccountState): Promise<{ title?: string; model?: string; mode?: string; changedAway?: boolean }> {
+  private async settingsOf(userId: string, key: string, state: FailoverAccountState): Promise<SessionSettings> {
     const head = await this.d.conversations.head?.(userId, key).catch(() => null);
     const cs = head?.meta?.codeSession as { model?: unknown; mode?: unknown } | undefined;
     const queued = state.codeSettings?.[key]?.settings;
     const model = queued?.model ?? (typeof cs?.model === "string" ? cs.model : undefined);
     const mode = queued?.mode ?? (typeof cs?.mode === "string" ? cs.mode : undefined);
-    return { ...(queued?.title ? { title: queued.title } : {}), ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(queued ? { changedAway: true } : {}) };
+    const e2e = head?.e2eTitle ? true : await this.sessionE2E(userId, key).catch(() => false);
+    const changedAway = !!queued || !!state.codeE2E?.[key]?.title;
+    return {
+      ...(queued?.title ? { title: queued.title } : {}), ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(changedAway ? { changedAway: true } : {}),
+      // End-to-end encrypted: the real title sealed (devices with the key open it), and the session marked so.
+      ...(e2e ? { e2e: true } : {}), ...(head?.e2eTitle ? { e2eTitle: head.e2eTitle } : {}),
+    };
+  }
+
+  /** Whether something waits for the session (a message the cloud or its Mac will run). */
+  private queuedFor(state: FailoverAccountState, key: string): boolean {
+    return !!state.codeQueue?.[key] || !!state.codeE2E?.[key]?.messages.length;
   }
 
   private async tail(userId: string, key: string, n: number) {
@@ -500,8 +666,12 @@ export class CodeFailover {
   }
 
   /** The account copy's messages as clients read them (code-remote.ts RemoteMessage); older portals' "earlier on its Mac" line left out. */
-  private items(msgs: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }>) {
-    return msgs.filter((x) => x.extra?.cloudNotice !== "earlier").map((x) => ({
+  private items(msgs: AccessMessage[]) {
+    return msgs.filter((x) => x.extra?.cloudNotice !== "earlier").map((x) => x.e2e ? {
+      // End-to-end encrypted: the envelope as stored, and the role it was sealed with (in its AAD).
+      // Devices with the key open it and read the rest from its extra; the web shows the placeholder.
+      id: x.messageId, role: x.role === "system" ? ("event" as const) : x.role, content: x.content, at: x.createdAtMs, e2e: x.e2e, e2eRole: x.role,
+    } : ({
       id: x.messageId,
       role: x.role === "system" ? ("event" as const) : x.role,
       content: x.content.length > 4_000 ? `${x.content.slice(0, 3_999)}…` : x.content,
@@ -520,17 +690,19 @@ export class CodeFailover {
   }
 
   /** The session as the web and the iPhone read it (code-remote.ts RemoteSessionSnapshot), from the conversation. */
-  private snapshot(m: CodeMachineLike, s: SessionLike, lease: CodeLease | null, tail: unknown[], queued: boolean, settings: { title?: string; model?: string; mode?: string; changedAway?: boolean } = {}) {
+  private snapshot(m: CodeMachineLike, s: SessionLike, lease: CodeLease | null, tail: unknown[], queued: boolean, settings: SessionSettings = {}) {
     const nowMs = this.now();
     const turn = lease?.turn && lease.turn.untilMs > nowMs ? lease.turn : null;
     const waiting = lease?.approval && lease.approval.answer === undefined ? lease.approval : null;
     return {
       // Settings from the account's copy (changed from anywhere while its Mac was away, else the Mac's last).
-      session: { id: s.sessionId, title: settings.title ?? s.title, projectId: s.projectId, model: settings.model ?? s.model ?? "auto", mode: lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? cloudMode(settings.mode ?? s.mode) : sessionMode(settings.mode ?? s.mode), ...(settings.changedAway ? { settingsPending: true } : {}), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
+      session: { id: s.sessionId, title: settings.title ?? s.title, projectId: s.projectId, model: settings.model ?? s.model ?? "auto", mode: lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? cloudMode(settings.mode ?? s.mode) : sessionMode(settings.mode ?? s.mode), ...(settings.changedAway ? { settingsPending: true } : {}), ...(settings.e2e ? { e2e: true } : {}), ...(settings.e2eTitle ? { e2eTitle: settings.e2eTitle } : {}), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
         // In the cloud: a cloud session, or one the cloud holds; otherwise only read from the account's copy (its Mac away or slow).
         ...(lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? { cloud: true } : { accountCopy: true }),
-tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
+        tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
       seq: nowMs,
+      // The conversation its messages are sealed for (end-to-end encrypted ones name it in their AAD).
+      conversationId: sessionKeyOf(s),
       running: turn ? { turnId: turn.id, text: turn.activity ? `${turn.activity}…` : "", steps: [] } : null,
       pending: waiting ? [{ callId: waiting.callId, tool: waiting.tool, detail: waiting.detail, approvable: true }] : [],
       queue: [],
@@ -553,9 +725,12 @@ tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
     const cloudOwned = m.agentId === CLOUD_SESSIONS_AGENT_ID;
     // It can't continue in the cloud: kept for its Mac, sent there when it's back (sweepAccount).
     const { state: before } = await this.load(userId);
-    const blocked = !cloudOwned && !before.code?.[key] ? await this.blockFor(userId, before, m, s).catch(() => "server_off" as const) : null;
+    // End-to-end encrypted first: whatever else blocks it, nothing of it may be stored here in the clear.
+    const blocked = !cloudOwned && !before.code?.[key]
+      ? ((await this.sessionE2E(userId, key).catch(() => true)) ? ("e2e" as const) : await this.blockFor(userId, before, m, s).catch(() => "server_off" as const))
+      : null;
     // Nothing of an encrypted chat (or another account's) is stored here in the clear.
-    if (blocked === "e2e" || blocked === "no_sync") return { status: 409, body: { error: blocked, message: blocked === "e2e" ? "This chat is end-to-end encrypted: send it once its computer is back online." : "This session belongs to another account." } };
+    if (blocked === "e2e" || blocked === "no_sync") return { status: 409, body: { error: blocked, message: blocked === "e2e" ? "This session is end-to-end encrypted: send it from the EdgeCoder app, and it runs when its computer is back." : "This session belongs to another account." } };
     // A Mac session with no synced conversation (started from the web or the iPhone): the account's copy starts here.
     // (Its Mac sends the session's earlier messages to the same conversation: session-account-sync.ts.)
     if (!cloudOwned && (await this.conv(key)).owner === null) {
@@ -680,7 +855,8 @@ tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
       if (budgetLeft() <= 0) throw new StopTurn("Today's cloud budget is spent. It resets at 00:00 UTC.");
       const opened2 = await this.d.inference.open({ userId, compute: "auto", signal: ac.signal, maxCSats: () => Math.max(0, budgetLeft()) });
       if ("error" in opened2) throw new StopTurn(opened2.error);
-      const history = modelHistory(await this.d.conversations.latest(userId, key, HISTORY_MESSAGES));
+      // Never an end-to-end encrypted message (the cloud doesn't run those sessions; this only makes sure).
+      const history = modelHistory((await this.d.conversations.latest(userId, key, HISTORY_MESSAGES)).filter((x) => !x.e2e));
       const ws = workspace;
       let lastBeat = 0;
       const check = async (activity?: string) => {

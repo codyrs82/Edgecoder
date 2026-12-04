@@ -409,8 +409,12 @@ struct CodeMessage: Decodable, Identifiable, Equatable {
     let answerAt: Int?
     /// "cloud": the cloud ran this turn (the portal's cloud-served messages); nil: the desktop.
     let ranIn: String?
+    /// End-to-end encrypted in the account's copy (docs/chat-e2e.md): `content` is the portal's
+    /// placeholder until CodeSessionE2E opens it; `e2eRole` is the stored role the envelope is bound to.
+    let e2e: ChatE2EEnvelope?
+    let e2eRole: String?
 
-    enum CodingKeys: String, CodingKey { case id, role, content, at, by, turnId, changedFiles, undone, plan, steps, answerAt, ranIn }
+    enum CodingKeys: String, CodingKey { case id, role, content, at, by, turnId, changedFiles, undone, plan, steps, answerAt, ranIn, e2e, e2eRole }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, UUID().uuidString)
@@ -425,6 +429,8 @@ struct CodeMessage: Decodable, Identifiable, Equatable {
         steps = c.lenientList(.steps)
         answerAt = c.lenient(.answerAt)
         ranIn = c.lenient(.ranIn)
+        e2e = c.lenient(.e2e)
+        e2eRole = c.lenient(.e2eRole)
     }
 
     /// The notes folded with the steps, and the final answer.
@@ -506,7 +512,8 @@ struct CodeCheckoutInfo: Decodable, Equatable {
 /// The session header in a snapshot (code-remote.ts RemoteSessionSummary).
 struct CodeSessionInfo: Decodable, Equatable {
     let id: String
-    let title: String
+    /// The title the snapshot gives, or (end-to-end encrypted) the one CodeSessionE2E opened from `e2eTitle`.
+    var title: String
     let projectId: String
     let projectName: String
     let branch: String?
@@ -535,8 +542,11 @@ struct CodeSessionInfo: Decodable, Equatable {
     let turnModel: Bool
     /// The model that offer names: the default cloud model in the Mac's catalog (newer Macs).
     let fallbackModel: String?
+    /// The account's copy is end-to-end encrypted (the portal's read); `e2eTitle`: its sealed title.
+    let e2e: Bool
+    let e2eTitle: ChatE2EEnvelope?
 
-    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles, turnModel, fallbackModel }
+    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles, turnModel, fallbackModel, e2e, e2eTitle }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, "")
@@ -561,6 +571,8 @@ struct CodeSessionInfo: Decodable, Equatable {
         lostFiles = max(0, c.lenient(.lostFiles, 0))
         turnModel = c.lenient(.turnModel, false)
         fallbackModel = c.lenient(.fallbackModel)
+        e2e = c.lenient(.e2e, false)
+        e2eTitle = c.lenient(.e2eTitle)
     }
 
     /// "421 commits behind origin/main", or nil when the checkout is current.
@@ -691,16 +703,18 @@ enum CodeWork {
 
 /// The `snapshot` action's result: the session, its transcript tail, what's running and waiting.
 struct CodeSessionSnapshot: Decodable, Equatable {
-    let session: CodeSessionInfo
+    var session: CodeSessionInfo
     let seq: Int
     let running: CodeRunningTurn?
     let pending: [CodeApproval]
     let queue: [CodeQueuedMessage]
-    let tail: [CodeMessage]
+    var tail: [CodeMessage]
     /// Background tasks (the "N running tasks" link); empty from an older Mac.
     let tasks: BackgroundTasks
+    /// The session's account conversation (its chat's id, else its own): what E2E envelopes are bound to.
+    let conversationId: String?
 
-    enum CodingKeys: String, CodingKey { case session, seq, running, pending, queue, tail, tasks, now }
+    enum CodingKeys: String, CodingKey { case session, seq, running, pending, queue, tail, tasks, now, conversationId }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         session = try c.decode(CodeSessionInfo.self, forKey: .session)
@@ -710,6 +724,7 @@ struct CodeSessionSnapshot: Decodable, Equatable {
         queue = c.lenientList(.queue)
         tail = c.lenientList(.tail)
         tasks = BackgroundTasks(tasks: c.lenientList(.tasks), serverNow: c.lenient(.now))
+        conversationId = c.lenient(.conversationId)
     }
 
     var status: CodeSessionStatus {
@@ -782,7 +797,7 @@ struct CodeChanges: Decodable, Equatable {
 /// A session read from the account's copy (GET /portal/api/code/sessions/:id/account): the snapshot
 /// shape, with whether earlier messages exist and whether its computer has sent its copy yet.
 struct CodeAccountRead: Decodable {
-    let snapshot: CodeSessionSnapshot
+    var snapshot: CodeSessionSnapshot
     let more: Bool
     let synced: Bool
 
@@ -813,14 +828,16 @@ enum CodeTranscript {
 
 /// `messages`: an older page of the transcript.
 struct CodeMessagesPage: Decodable {
-    let items: [CodeMessage]
+    var items: [CodeMessage]
     let more: Bool
+    let conversationId: String?
 
-    enum CodingKeys: String, CodingKey { case items, more }
+    enum CodingKeys: String, CodingKey { case items, more, conversationId }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = c.lenientList(.items)
         more = c.lenient(.more, false)
+        conversationId = c.lenient(.conversationId)
     }
 }
 
@@ -930,7 +947,8 @@ enum CodeError: Error, Equatable, LocalizedError {
         case "unknown_command", "expired": return .expired
         // Before the HTTP status: the portal answers update_mac with 409, which isn't "offline".
         // step_up_required (403): Full access and Mac commands need a recent passkey or authenticator step-up.
-        case "confirm_full", "not_owner", "update_mac", "step_up_required": return .refused(code: code, message: message)
+        // agent_connected: an end-to-end encrypted message or rename for an away Mac, but it's back (sent plainly then).
+        case "confirm_full", "not_owner", "update_mac", "step_up_required", "agent_connected": return .refused(code: code, message: message)
         default: break
         }
         switch status {

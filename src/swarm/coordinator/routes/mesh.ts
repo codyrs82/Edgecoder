@@ -743,7 +743,7 @@ export function registerMeshRoutes(app: CoordinatorApp): void {
       securityLog.log({
         level: securityLog.severity("agent_trust_violation"),
         event: "agent_trust_violation",
-        source: { type: "agent", id: peerId, ip: req.ip },
+        source: { type: "agent", id: peerId, ip: requestOrigin(req).clientIp ?? req.ip },
         details: { route: "/mesh/ws", reason },
         action: "reject_connection",
         coordinatorId: identity.peerId
@@ -757,7 +757,7 @@ export function registerMeshRoutes(app: CoordinatorApp): void {
       securityLog.log({
         level: securityLog.severity("agent_trust_violation"),
         event: "agent_trust_violation",
-        source: { type: "agent", id: peerId, ip: req.ip },
+        source: { type: "agent", id: peerId, ip: requestOrigin(req).clientIp ?? req.ip },
         details: { route: "/mesh/ws", reason: "unsigned_bind_for_coordinator_peer" },
         action: "reject_connection",
         coordinatorId: identity.peerId

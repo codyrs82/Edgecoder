@@ -193,6 +193,20 @@ describe("portal code API", () => {
     for (const s of sent) expect(s).toMatchObject({ token: SERVICE, body: { accountId: "acct-u1", action: "message", args: { sessionId: SESSION, text: "run the tests" } } });
   });
 
+  it("a sealed message or title (end-to-end encrypted session) never goes to a Mac: refused while it's connected, malformed ones refused", async () => {
+    const t = Date.now();
+    const envelope = { v: 1, kid: "k_abcdefghijkl", t, n: "A".repeat(16), c: "Q".repeat(40) };
+    const msg = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: as("u1"), payload: { action: "message", sessionId: SESSION, e2e: { messageId: "cq-abcdefgh", createdAtMs: t, envelope } } });
+    expect(msg.statusCode).toBe(409);
+    expect(msg.json()).toMatchObject({ error: "agent_connected" });
+    const title = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: as("u1"), payload: { action: "settings", sessionId: SESSION, e2eTitle: { v: 1, kid: "k_abcdefghijkl", n: "A".repeat(16), c: "Q".repeat(40) } } });
+    expect(title.statusCode).toBe(409);
+    expect(title.json()).toMatchObject({ error: "agent_connected" });
+    const bad = await app.inject({ method: "POST", url: "/portal/api/code/mac-1/commands", headers: as("u1"), payload: { action: "message", sessionId: SESSION, text: "plain too", e2e: { messageId: "cq-abcdefgh", createdAtMs: t, envelope } } });
+    expect(bad.statusCode).toBe(400);
+    expect(seen.filter((x) => x.url.endsWith("/code-commands"))).toEqual([]);
+  });
+
   it("a message with images (over the default 1 MB body) is passed on; a mislabelled or oversized one is refused here", async () => {
     const png = (n: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(n - 8, 5)]).toString("base64");
     const attachments = [{ name: "shot.png", mediaType: "image/png", data: png(3 * 1024 * 1024) }];

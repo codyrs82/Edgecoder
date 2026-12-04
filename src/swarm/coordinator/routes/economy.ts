@@ -24,7 +24,8 @@ import {
   SECURITY_NONCE_TTL_MS,
   securityLog,
   CC,
-  coordinatorKeys
+  coordinatorKeys,
+  requestOrigin
 } from "../context.js";
 import { mutable } from "../mutable-state.js";
 import { ordering } from "../agent-state.js";
@@ -212,7 +213,7 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
       securityLog.log({
         level: securityLog.severity("host_heartbeat_rejected"),
         event: "host_heartbeat_rejected",
-        source: { type: "coordinator", id: body.hostId, ip: req.ip },
+        source: { type: "coordinator", id: body.hostId, ip: requestOrigin(req).clientIp ?? req.ip },
         details: { reason },
         action: "reject_request",
         coordinatorId: identity.peerId

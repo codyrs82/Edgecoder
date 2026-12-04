@@ -658,6 +658,11 @@ export const portalSyncPull = (id: string, after?: { createdAtMs: number; messag
   );
 export const portalSyncRemove = (id: string) => portalSyncCall<{ ok: boolean }>("DELETE", syncPath(id)).then(() => undefined);
 
+// Code sessions' sealed account copies (session-e2e-sync.ts): what waited for this Mac while it was away.
+export const portalE2EInbox = () => portalSyncCall<{ items: import("./session-e2e-sync").InboxItem[] }>("GET", "/portal/api/code/e2e-inbox");
+export const portalE2EInboxDone = (sessionId: string, body: { messageIds: string[]; titleAtMs?: number }) =>
+  portalSyncCall<{ ok: boolean }>("POST", `/portal/api/code/e2e-inbox/${encodeURIComponent(sessionId)}/done`, body);
+
 // End-to-end encryption for synced chats (docs/chat-e2e.md, chat-e2e.ts): keys and devices. The
 // portal stores what these send without being able to read it.
 export const portalE2EApi: import("./chat-e2e").E2EApi = {
@@ -2921,6 +2926,26 @@ export async function ideSetAppIdentity(id: { accountId: string; deviceId: strin
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ portalUrl: portalBase(), token, accountId: id.accountId, deviceId: id.deviceId, machineName: id.machineName.slice(0, 80), ...(id.agentId ? { agentId: id.agentId } : {}) }),
   });
+}
+/**
+ * This Mac's Code sessions and their transcripts, from the local provider, for their sealed account
+ * copies (session-e2e-sync.ts): the provider answers only the account signed in here.
+ */
+export async function ideCodeSessions(accountId: string): Promise<import("./session-e2e-sync").ListedSession[]> {
+  const res = await ideFetch(`${ideBase()}/v1/ide/code/remote/snapshot?${new URLSearchParams({ account: accountId })}`, { method: "GET" });
+  if (!res.ok) throw Object.assign(new Error(`code sessions ${res.status}`), { status: res.status });
+  const j = (await res.json()) as { sessions?: unknown };
+  return Array.isArray(j.sessions) ? (j.sessions as import("./session-e2e-sync").ListedSession[]) : [];
+}
+export async function ideCodeTranscript(accountId: string, sessionId: string): Promise<import("./session-e2e-sync").SessionTranscript | null> {
+  const res = await ideFetch(`${ideBase()}/v1/ide/code/remote/transcript?${new URLSearchParams({ account: accountId, sessionId })}`, { method: "GET" });
+  if (!res.ok) return null;
+  return (await res.json()) as import("./session-e2e-sync").SessionTranscript;
+}
+/** One command to a session on this Mac, as the portal relays them (POST /v1/ide/code/remote/command). */
+export async function ideCodeCommand(body: Record<string, unknown>): Promise<{ status?: string; error?: string }> {
+  const res = await ideFetch(`${ideBase()}/v1/ide/code/remote/command`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return (await res.json().catch(() => ({}))) as { status?: string; error?: string };
 }
 /** A bit on another of the account's desktops, through the portal's relay (src/portal/routes/bots.ts, src/common/bot-relay.ts). */
 export interface RemoteBitDetail {

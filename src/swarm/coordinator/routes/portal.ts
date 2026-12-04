@@ -5,6 +5,7 @@
  * Portal routes: model list, chat and model pull progress.
  */
 import type { FastifyReply } from "fastify";
+import { startLateSseKeepalive } from "../../../common/sse.js";
 import { request } from "undici";
 import { z } from "zod";
 import { buildChatSystemPrompt, type SystemPromptContext } from "../../../model/system-prompt.js";
@@ -61,11 +62,14 @@ async function tryMeshPeerChat(
         bodyTimeout: 0,
       });
       if (peerRes.statusCode >= 200 && peerRes.statusCode < 300) {
-        reply.raw.writeHead(200, {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          "Connection": "keep-alive",
-        });
+        // The head may already be out (the keepalive below, after a slow local failure).
+        if (!reply.raw.headersSent) {
+          reply.raw.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+          });
+        }
         for await (const chunk of peerRes.body) {
           reply.raw.write(chunk);
         }
@@ -205,6 +209,10 @@ export function registerPortalRoutes(app: CoordinatorApp): void {
       ...body.messages.filter((m) => m.role !== "system"),
     ];
 
+    // A cold model load can take over a minute before Ollama answers. Behind Cloudflare a request
+    // with no bytes for 100 s is cut (524), so after 20 s the stream head goes out and SSE comments
+    // follow until the model speaks (docs/security/cloudflare.md). A quick failure keeps its status code.
+    const keepalive = startLateSseKeepalive(reply.raw);
     // Local Ollama is available — try calling it directly
     let ollamaRes;
     try {
@@ -231,16 +239,15 @@ export function registerPortalRoutes(app: CoordinatorApp): void {
     if (!ollamaRes || ollamaRes.statusCode < 200 || ollamaRes.statusCode >= 300) {
       // Consume error body if present
       if (ollamaRes) await ollamaRes.body.text().catch(() => "");
-      const handled = await tryMeshPeerChat(body, reply);
+      const handled = await tryMeshPeerChat(body, reply).finally(() => keepalive.stop());
       if (handled) return;
+      // The head already went out: end the empty stream, which the portal reads as "try another coordinator".
+      if (reply.raw.headersSent) return reply.raw.end();
       return reply.code(502).send({ error: "no_models_available", model: chatModel });
     }
 
-    reply.raw.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      "Connection": "keep-alive"
-    });
+    keepalive.stop();
+    keepalive.ensureHead();
 
     for await (const chunk of ollamaRes.body) {
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
