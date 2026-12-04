@@ -6,7 +6,7 @@
  */
 import { randomInt } from "node:crypto";
 import type { PaymentIntent, PriceEpochRecord, ResourceClass } from "../../common/types.js";
-import { CLOUD_PROMPT_BYTES_PER_TOKEN, cSatsToMsat, expectedWorkMs, inferenceCostMsat, inferenceReserveMsat, localPromptTokensMax, reserveMsat, tokenPriceUsdPerM, usdToMsat, WORK_PROMPT_TOKEN_ALLOWANCE, WORK_TIME_SAFETY } from "../../economy/job-pricing.js";
+import { CLOUD_PROMPT_BYTES_PER_TOKEN, cSatsToMsat, expectedWorkMs, inferenceCostMsat, inferenceReserveMsat, localPromptTokensMax, reserveMsat, WORK_PROMPT_TOKEN_ALLOWANCE, WORK_TIME_SAFETY } from "../../economy/job-pricing.js";
 import { paramsB } from "../../inference-api/auto-route.js";
 import { configureCloudCatalog } from "../../cloud-host/catalog.js";
 import { configureCloudPricing, modelTokenPrice } from "../../economy/cloud-pricing.js";
@@ -96,25 +96,40 @@ export function inferenceCallReserve(input: { model: string; taskClass: ComputeC
   });
 }
 
-/** The fewest reply tokens a price ceiling must pay for (a call asking for fewer needs only those). */
-export const CEILING_MIN_OUTPUT_TOKENS = 64;
+/**
+ * The fewest reply tokens a buyer's price ceiling (maxCSats) must pay for, with the prompt (a call
+ * asking for fewer needs only those). Below that the call is refused before anything is reserved.
+ */
+export const CEILING_MIN_OUTPUT_TOKENS = 16;
 
 /**
- * How many reply tokens a buyer's price ceiling (maxCSats) pays for on `model`, after its prompt, at
- * the model's token price (no margin). The ceiling caps what the buyer is charged, so the reply is
- * capped at what it buys: a call sent with a ceiling far under its cost used to run in full while
- * its host was paid only the ceiling (job_cost_over_reserve_unpaid). `neededMsat` is what the
- * prompt plus `minOutputTokens` cost: the least ceiling that gets the call accepted.
+ * What a buyer's price ceiling (maxCSats) buys on `model`: the reply is capped at the most tokens
+ * whose expected cost (inferenceCallExpectedMsat: prompt + reply at the model's token price, or the
+ * class power floor for a typical host, whichever is more, on the cheapest class the call may run
+ * in) stays within the ceiling. The ceiling caps what the buyer is charged, so without this cap a
+ * call sent with a ceiling far under its cost ran in full while its host was paid only the ceiling
+ * (job_cost_over_reserve_unpaid), and a few such calls could hold host slots for nearly nothing.
+ *
+ * `neededMsat` is what the prompt plus `minOutputTokens` cost (the least ceiling that gets the
+ * call accepted); `outputTokens` is 0 when the ceiling is under that.
  */
-export function outputTokensWithinCeiling(input: { model: string; promptTokens: number; maxCSats: number; minOutputTokens: number }): { outputTokens: number; neededMsat: number } {
-  const price = modelTokenPrice(input.model) ?? tokenPriceUsdPerM(paramsB(input.model));
-  const btcUsd = mutable.latestRateEpoch?.btcUsd ?? FALLBACK_BTC_USD;
-  const promptMsat = usdToMsat((Math.max(0, input.promptTokens) * price.input) / 1_000_000, btcUsd);
-  const perTokenMsat = usdToMsat(price.output / 1_000_000, btcUsd);
-  const neededMsat = Math.ceil(promptMsat + Math.max(0, input.minOutputTokens) * perTokenMsat);
-  const capMsat = Number.isFinite(input.maxCSats) ? Math.max(0, cSatsToMsat(input.maxCSats)) : Number.MAX_SAFE_INTEGER;
-  const outputTokens = perTokenMsat > 0 ? Math.floor((capMsat - promptMsat) / perTokenMsat) : Number.MAX_SAFE_INTEGER;
-  return { outputTokens: Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, outputTokens)), neededMsat };
+export function ceilingReplyCap(input: { model: string; taskClass: ComputeClassId | "any"; timeoutMs: number; promptTokens: number; maxTokens: number; maxCSats: number }): { outputTokens: number; minOutputTokens: number; neededMsat: number } {
+  const maxTokens = Math.max(1, Math.floor(input.maxTokens));
+  const minOutputTokens = Math.min(maxTokens, CEILING_MIN_OUTPUT_TOKENS);
+  const cost = (outputTokens: number) => inferenceCallExpectedMsat({ model: input.model, taskClass: input.taskClass, timeoutMs: input.timeoutMs, promptTokens: input.promptTokens, outputTokens });
+  const neededMsat = cost(minOutputTokens);
+  const capMsat = Number.isFinite(input.maxCSats) ? Math.max(0, cSatsToMsat(input.maxCSats)) : Number.POSITIVE_INFINITY;
+  if (capMsat < neededMsat) return { outputTokens: 0, minOutputTokens, neededMsat };
+  if (cost(maxTokens) <= capMsat) return { outputTokens: maxTokens, minOutputTokens, neededMsat };
+  // The expected cost only grows with the reply: the largest reply within the ceiling, by bisection.
+  let lo = minOutputTokens;
+  let hi = maxTokens;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (cost(mid) <= capMsat) lo = mid;
+    else hi = mid;
+  }
+  return { outputTokens: lo, minOutputTokens, neededMsat };
 }
 
 /**

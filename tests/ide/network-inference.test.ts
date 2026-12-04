@@ -134,6 +134,14 @@ describe("streamNetworkCompletion", () => {
     expect((err as { info?: unknown }).info).toMatchObject({ code: "no_route_fits", reason: "size" });
   });
 
+  it("a price ceiling too low for the call is a price refusal with what it needs (named model)", async () => {
+    const detail = "This call's price ceiling (0.001 cSats) does not cover its prompt and a short reply on qwen3-coder:30b (about 0.212 cSats). Nothing was charged.";
+    const deps = await fakeForwarder(() => ({ status: 409, json: { error: "price_ceiling_too_low", reason: "price", neededCSats: 0.212, maxCSats: 0.001, detail } }));
+    const err = await streamNetworkCompletion(deps, { model: "qwen3-coder:30b", computeClass: "any", messages: [{ role: "user", content: "hi" }] }).next().catch((e: Error) => e);
+    expect((err as Error).message).toBe(detail);
+    expect((err as { info?: unknown }).info).toEqual({ code: "no_route_fits", reason: "price", neededCSats: 0.212 });
+  });
+
   it("explains why a request couldn't start", async () => {
     const deps = await fakeForwarder(() => ({ status: 409, json: { error: "no_agent_has_model" } }));
     await expect(streamNetworkCompletion(deps, { model: "x", computeClass: "any", messages: [{ role: "user", content: "hi" }] }).next()).rejects.toThrow(/No machine on the network has x/);

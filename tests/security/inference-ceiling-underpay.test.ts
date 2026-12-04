@@ -6,19 +6,21 @@ import { createPeerKeys, type PeerKeys } from "../../src/mesh/peer.js";
 import { hashRequestBody, signRequest } from "../../src/security/request-signing.js";
 import { creditEngine, grantCredits } from "../../src/credits/store.js";
 import { maxTokensOf } from "../../src/swarm/inference-streams.js";
+import { cSatsToMsat } from "../../src/economy/job-pricing.js";
 
 /*
  * A named model call's price ceiling (routing.maxCSats; the API's x-edgecoder-max-csats) caps what
  * the buyer sets aside and is charged. It did not cap the work: a call sent with maxCSats 0.001 ran
  * in full on a host that was then paid the ceiling (about nothing), from any funded account. The
  * ceiling now also caps the reply at what it pays for, and a ceiling under the prompt plus a short
- * reply is refused before anything is reserved. Real coordinator app, in-memory credit store.
+ * reply (16 tokens, or maxTokens if fewer) is refused (409 price_ceiling_too_low) before anything is reserved. Real coordinator app, in-memory credit store.
  */
 
 const MESH = "mesh-secret-ceiling-underpay";
 const VALID_TOKEN = "valid-registration-token";
 const REMOTE = "203.0.113.61";
 const BIG = "qwen3-coder:30b";
+const ESSAY = "Write a long essay about the sea. ".repeat(40);
 let portal: Server;
 let app: any;
 let ctx: typeof import("../../src/swarm/coordinator/context.js");
@@ -68,15 +70,15 @@ function post(url: string, body: unknown, signer: PeerKeys) {
 }
 
 const submit = (taskId: string, maxTokens: number | undefined, maxCSats?: number) =>
-  post("/inference/submit", { taskId, submitterAccountId: buyer.peerId, model: BIG, computeClass: "cpu", timeoutMs: 60_000, messages: [{ role: "user", content: "Write a long essay about the sea. ".repeat(40) }], ...(maxTokens !== undefined ? { maxTokens } : {}), ...(maxCSats !== undefined ? { routing: { maxCSats } } : {}) }, buyer);
+  post("/inference/submit", { taskId, submitterAccountId: buyer.peerId, model: BIG, computeClass: "cpu", timeoutMs: 60_000, messages: [{ role: "user", content: ESSAY }], ...(maxTokens !== undefined ? { maxTokens } : {}), ...(maxCSats !== undefined ? { routing: { maxCSats } } : {}) }, buyer);
 
 describe("a price ceiling far under a call's cost", () => {
   test("maxCSats 0.001 on a 4,096-token call is refused before anything is reserved", async () => {
     const before = creditEngine.balance(buyer.peerId);
     const taskId = `inf-${randomUUID()}`;
     const res = await submit(taskId, 4096, 0.001);
-    expect(res.statusCode, res.body).toBe(402);
-    expect(res.json()).toMatchObject({ error: "ceiling_below_cost", model: BIG });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ error: "price_ceiling_too_low", reason: "price", model: BIG, maxCSats: 0.001 });
     expect(res.json().neededCSats).toBeGreaterThan(0.001);
     expect(creditEngine.balance(buyer.peerId)).toBe(before);
     expect(ctx.taskBilling.has(taskId)).toBe(false);
@@ -99,7 +101,14 @@ describe("a price ceiling far under a call's cost", () => {
     const cap = maxTokensOf(ctx.queue.getSubtask(res.json().subtaskId)!.input)!;
     // The host is asked for (and billed on at most) what the ceiling pays for, not the 4,096 asked.
     expect(cap).toBeLessThan(4096);
-    expect(cap).toBeGreaterThanOrEqual(64);
+    expect(cap).toBeGreaterThanOrEqual(16);
+    // The capped reply's expected cost fits the ceiling; one more token would not.
+    const { completionWork } = await import("../../src/swarm/coordinator/routes/inference.js");
+    const { inferenceCallExpectedMsat } = await import("../../src/swarm/coordinator/economy.js");
+    const { promptTokens } = completionWork([{ role: "user", content: ESSAY }], undefined, 4096);
+    const cost = (n: number) => inferenceCallExpectedMsat({ model: BIG, taskClass: "cpu", timeoutMs: 60_000, promptTokens, outputTokens: n });
+    expect(cost(cap)).toBeLessThanOrEqual(cSatsToMsat(ceiling));
+    expect(cost(cap + 1)).toBeGreaterThan(cSatsToMsat(ceiling));
     expect(res.json().reservedCSats).toBeLessThanOrEqual(ceiling);
     await cancelUnclaimedInference(taskId, res.json().subtaskId);
   });
