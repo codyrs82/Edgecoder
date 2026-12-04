@@ -39,10 +39,16 @@ impl AgentSettings {
     }
 
     pub fn agent_env(&self) -> Vec<(String, String)> {
-        vec![
+        let mut env = vec![
             ("EDGECODER_BLE".into(), if self.ble_enabled { "1" } else { "0" }.into()),
             ("AGENT_CODE_RELAY".into(), self.code_relay_mode().into()),
-        ]
+        ];
+        // Once the owner chose "Code from your phone", it covers bits too, over the coordinator relay
+        // as over the app's own (AGENT_BOT_RELAY; before a choice the agent keeps its default).
+        if self.code_relay_set {
+            env.push(("AGENT_BOT_RELAY".into(), self.code_relay_mode().into()));
+        }
+        env
     }
 }
 
@@ -122,6 +128,10 @@ mod tests {
         save_to(&p, &AgentSettings { remote_elevation: true, code_relay_set: true, ..Default::default() }).unwrap();
         let raw = fs::read_to_string(&p).unwrap();
         assert!(raw.contains("\"remoteElevation\": true") && raw.contains("\"codeRelaySet\": true"), "{raw}");
+        // A chosen "Code from your phone" covers bits over the coordinator relay too.
+        let chosen = AgentSettings { code_relay: "view".into(), code_relay_set: true, ..Default::default() };
+        assert!(chosen.agent_env().contains(&("AGENT_BOT_RELAY".to_string(), "view".to_string())));
+        assert!(!AgentSettings::default().agent_env().iter().any(|(k, _)| k == "AGENT_BOT_RELAY"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
