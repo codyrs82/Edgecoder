@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { edgeTrustFromEnv } from "../../src/common/client-ip.js";
-import { ORIGIN_LOCK_HEADER, originLockDecision, parseOriginLockTokens, registerOriginLock, type OriginLockPolicy } from "../../src/common/origin-lock.js";
+import { ORIGIN_LOCK_HEADER, lockedStatus, originLockDecision, parseOriginLockTokens, registerOriginLock, type OriginLockPolicy } from "../../src/common/origin-lock.js";
 
 const trust = edgeTrustFromEnv({ FLY_APP_NAME: "edgecoder-seed" });
 const CF = "172.64.0.10";
@@ -69,6 +69,24 @@ describe("registerOriginLock", () => {
     expect((await app.inject({ method: "GET", url: "/status", headers: { "fly-client-ip": CF, [ORIGIN_LOCK_HEADER]: "s3cret" } })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/status" })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/health/runtime", headers: { "fly-client-ip": "203.0.113.9" } })).statusCode).toBe(200);
+  });
+
+  it("421s a stale connection to a public name (retry on a new connection), 403s the origin name", async () => {
+    const app = await build(policy({ exemptPaths: exempt }));
+    // A client that connected to coordinator-eu.edgecoder.io before it moved behind Cloudflare.
+    const stale = await app.inject({ method: "GET", url: "/status", headers: { host: "coordinator-eu.edgecoder.io", "fly-client-ip": "203.0.113.9" } });
+    expect(stale.statusCode).toBe(421);
+    expect(stale.headers.connection).toBe("close");
+    expect(stale.json()).toMatchObject({ error: "origin_locked" });
+    const direct = await app.inject({ method: "GET", url: "/status", headers: { host: "edgecoder-seed-eu.fly.dev", "fly-client-ip": "203.0.113.9" } });
+    expect(direct.statusCode).toBe(403);
+    // The same public name through the edge is served.
+    expect((await app.inject({ method: "GET", url: "/status", headers: { host: "coordinator-eu.edgecoder.io", "fly-client-ip": CF, [ORIGIN_LOCK_HEADER]: "s3cret" } })).statusCode).toBe(200);
+  });
+
+  it("lockedStatus: 403 for the origin's own names and addresses, 421 for public names", () => {
+    for (const h of [undefined, "", "localhost", "localhost:4301", "edgecoder-seed.fly.dev", "EDGECODER-SEED.FLY.DEV:443", "edgecoder-seed.internal", "66.241.125.156", "[2a09:8280:1::1dd:8e47:0]"]) expect(lockedStatus(h), String(h)).toBe(403);
+    for (const h of ["coordinator.edgecoder.io", "coordinator-eu.edgecoder.io:443", "Coordinator.EdgeCoder.io"]) expect(lockedStatus(h), h).toBe(421);
   });
 
   it("report-only serves what it would refuse", async () => {

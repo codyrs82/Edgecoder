@@ -65,6 +65,22 @@ export function originLockDecision(headers: Record<string, unknown>, policy: Ori
   return { ok: true, via: "edge", unexpectedPeer: client.edgePeer ?? "unknown" };
 }
 
+/** The Host header without a port, lower case. */
+function hostOnly(host: unknown): string {
+  return typeof host === "string" ? host.trim().toLowerCase().replace(/:\d+$/, "") : "";
+}
+
+/**
+ * The status for a request the lock refuses: 403 when it named the origin directly
+ * (`<app>.fly.dev`, or no Host), 421 when it named a public hostname, i.e. it reached the origin
+ * on a connection that predates the move behind Cloudflare and should be retried on a new one.
+ */
+export function lockedStatus(host: unknown): 403 | 421 {
+  const h = hostOnly(host);
+  if (!h || h === "localhost" || h.endsWith(".fly.dev") || h.endsWith(".internal") || /^[\d.]+$/.test(h) || h.startsWith("[")) return 403;
+  return 421;
+}
+
 interface LockApp {
   addHook(name: "onRequest", fn: (req: any, reply: any) => Promise<unknown>): unknown;
   log: { warn(obj: unknown, msg?: string): void; info(obj: unknown, msg?: string): void };
@@ -102,7 +118,16 @@ export function registerOriginLock(app: LockApp, policy: OriginLockPolicy, servi
       return;
     }
     if (!d.ok) {
-      return reply.code(403).send({ error: "origin_locked", detail: "This service is only reachable through its public domain." });
+      const status = lockedStatus(req.headers?.host);
+      if (oncePerHour(`locked:${status}:${edgeClient((req.headers ?? {}) as Record<string, unknown>, policy.trust).edgePeer ?? "unknown"}`)) {
+        app.log.warn({ service, status, host: hostOnly(req.headers?.host), reason: d.reason }, "origin_lock_refused");
+      }
+      // 421: a connection opened to the public name before it moved behind Cloudflare (HTTP/2
+      // clients keep one connection open for as long as they use it, so they never look the name
+      // up again). 421 Misdirected Request tells them to retry on a new connection, which
+      // resolves the name afresh and goes through the edge. Close this one too.
+      if (status === 421) reply.header("connection", "close");
+      return reply.code(status).send({ error: "origin_locked", detail: "This service is only reachable through its public domain." });
     }
     if (d.unexpectedPeer && oncePerHour(d.unexpectedPeer)) {
       app.log.warn({ service, peer: d.unexpectedPeer }, "origin_lock_token_from_non_cloudflare_peer");
