@@ -266,12 +266,13 @@ export class AppRelayClient {
   private async syncOnce(): Promise<number> {
     const id = this.identity;
     if (!id) return APP_SYNC_MS;
-    const code = await this.snapshotOf(`/v1/ide/code/remote/snapshot?${new URLSearchParams({ account: id.accountId })}`);
-    const bots = await this.snapshotOf(`/v1/ide/bots/remote/snapshot?${new URLSearchParams({ machine: id.machineName, controls: "on", account: id.accountId })}`);
-    // A5: the owner's "Code from your phone" choice. Off: no sessions are listed; View only: listed, no commands.
+    // A5: the owner's "Code from your phone" choice, for Code sessions and bits alike. Off: nothing is
+    // listed (and nothing read from the provider); View only: listed, reads only.
     const controls = this.controls();
+    const code = controls === "off" ? null : await this.snapshotOf(`/v1/ide/code/remote/snapshot?${new URLSearchParams({ account: id.accountId })}`);
+    const bots = controls === "off" ? null : await this.snapshotOf(`/v1/ide/bots/remote/snapshot?${new URLSearchParams({ machine: id.machineName, controls, account: id.accountId })}`);
     const codePart = controls === "off" ? { controls: "view", projects: [], sessions: [] } : code ? { controls, projects: Array.isArray(code.projects) ? code.projects : [], sessions: Array.isArray(code.sessions) ? code.sessions : [] } : null;
-    const botsPart = bots ? { controls: "on", features: Array.isArray(bots.features) ? bots.features : [], bots: Array.isArray(bots.bots) ? bots.bots : [] } : null;
+    const botsPart = controls === "off" ? { controls: "view", features: [], bots: [] } : bots ? { controls, features: Array.isArray(bots.features) ? bots.features : [], bots: Array.isArray(bots.bots) ? bots.bots : [] } : null;
     const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
     const codeHash = codePart ? hash(codePart) : "";
     const botsHash = botsPart ? hash(botsPart) : "";
@@ -375,9 +376,10 @@ export class AppRelayClient {
     this.inflight.add(c.commandId);
     const body = (c.body ?? {}) as { action?: unknown; args?: unknown; botId?: unknown };
     let result: Record<string, unknown>;
-    // A5: Code commands honour the owner's "Code from your phone" choice on this Mac.
-    const controls = c.kind === "code" ? this.controls() : "on";
-    if (controls !== "on" && (controls === "off" || !CODE_READ_ACTIONS.has(body.action as CodeControlAction))) {
+    // A5: Code and bit commands honour the owner's "Code from your phone" choice on this Mac. Bits in
+    // View only go to the provider as view, which runs only their reads (bot-remote.ts).
+    const controls = this.controls();
+    if (controls === "off" || (c.kind === "code" && controls === "view" && !CODE_READ_ACTIONS.has(body.action as CodeControlAction))) {
       this.inflight.delete(c.commandId);
       this.results.push(controls === "off" ? { commandId: c.commandId, status: "refused", error: "relay_off", message: "Code from your phone is off on this Mac." } : { commandId: c.commandId, status: "refused", error: "view_only", message: "This Mac shows its sessions on the phone but takes no commands (Code from your phone: View only)." });
       void this.sync();
@@ -386,7 +388,7 @@ export class AppRelayClient {
     try {
       const r =
         c.kind === "bot"
-          ? await this.deps.local("POST", "/v1/ide/bots/remote/command", { requestedBy: c.requestedBy, botId: body.botId, action: body.action, args: body.args ?? {}, controls: "on" })
+          ? await this.deps.local("POST", "/v1/ide/bots/remote/command", { requestedBy: c.requestedBy, botId: body.botId, action: body.action, args: body.args ?? {}, controls })
           : await this.deps.local("POST", "/v1/ide/code/remote/command", { ...((body.args && typeof body.args === "object" ? body.args : {}) as Record<string, unknown>), requestedBy: c.requestedBy, action: body.action });
       const j = (r.json ?? {}) as { status?: unknown; error?: unknown; message?: unknown; data?: unknown };
       result = {
