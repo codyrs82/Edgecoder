@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify, type KeyObject } from "node:crypto";
+import { isSupportedSignatureKey } from "./signature-algs.js";
 
 /*
  * Portal action assertions (docs/security/rotation.md, "Portal action signing key").
@@ -78,7 +79,7 @@ function decodeKeyMaterial(raw: string): Buffer | string {
 export function parseSigningKey(raw: string): KeyObject {
   const m = decodeKeyMaterial(raw);
   const key = typeof m === "string" ? createPrivateKey(m) : m.length === 32 ? createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, m]), format: "der", type: "pkcs8" }) : createPrivateKey({ key: m, format: "der", type: "pkcs8" });
-  if (key.asymmetricKeyType !== "ed25519") throw new Error("PORTAL_ACTION_SIGNING_KEY must be an Ed25519 key");
+  if (!isSupportedSignatureKey(key)) throw new Error("PORTAL_ACTION_SIGNING_KEY must be an Ed25519 key");
   return key;
 }
 
@@ -86,7 +87,7 @@ export function parseSigningKey(raw: string): KeyObject {
 export function parseVerifyKey(raw: string): KeyObject {
   const m = decodeKeyMaterial(raw);
   const key = typeof m === "string" ? createPublicKey(m) : m.length === 32 ? createPublicKey({ key: Buffer.concat([SPKI_ED25519, m]), format: "der", type: "spki" }) : createPublicKey({ key: m, format: "der", type: "spki" });
-  if (key.asymmetricKeyType !== "ed25519") throw new Error("PORTAL_ACTION_VERIFY_KEYS entries must be Ed25519 public keys");
+  if (!isSupportedSignatureKey(key)) throw new Error("PORTAL_ACTION_VERIFY_KEYS entries must be Ed25519 public keys");
   return key;
 }
 

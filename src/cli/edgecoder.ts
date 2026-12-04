@@ -17,6 +17,7 @@
  * The Docker image, the systemd/launchd/scheduled-task services and the npm bins all go through
  * this dispatcher, so a role behaves the same wherever it runs.
  */
+import "../security/pq-tls-init.js"; // hybrid post-quantum TLS before any connection (docs/security/post-quantum.md)
 import { fileURLToPath } from "node:url";
 
 export const ROLES = {
