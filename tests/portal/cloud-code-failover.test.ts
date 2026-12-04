@@ -524,3 +524,45 @@ describe("Code sessions never wait for their Mac (owner, 2026-12-02)", () => {
     expect(owners).toBeLessThanOrEqual(2);
   });
 });
+
+describe("A3: messages kept for an away Mac and Full access (security audit 2026-12-03)", () => {
+  it("each kept message records whether it was stepped up; a Mac back in Full access gets only those, and a note asks to resend the rest", async () => {
+    const t = setup();
+    t.setMac({ projects: [{ projectId: "0123456789abcdef", branch: "main" }] });
+    const sent: Array<{ agentId: string; action: string; args: Record<string, unknown>; opts?: unknown }> = [];
+    t.failover.attach({ machinesFor: async () => [t.mac()], send: async (_u, agentId, action, args, opts) => (sent.push({ agentId, action, args, opts }), { status: 200, body: { commandId: "c1" } }) });
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "Unconfirmed", via: "web", stepUp: false })).toMatchObject({ status: 202 });
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "Confirmed", via: "web", stepUp: true })).toMatchObject({ status: 202 });
+    expect((await t.state()).codeQueue?.[CHAT]).toMatchObject({ forMac: ["Unconfirmed", "Confirmed"], forMacStepUp: [false, true] });
+    // Back, and the session was switched to Full access on the Mac meanwhile.
+    t.setMac({ online: true, sessions: t.mac().sessions.map((s) => ({ ...s, mode: "full" })) });
+    await t.failover.sweep();
+    expect(sent).toEqual([{ agentId: "agent-mac", action: "message", args: { sessionId: SESSION, text: "Confirmed" }, opts: { stepUp: true } }]);
+    expect(t.messages().at(-1)).toMatchObject({ role: "system", content: "1 message sent while this Mac was away wasn't run: the session is in Full access now. Send it again to run it." });
+    expect((await t.state()).codeQueue).toBeUndefined();
+  });
+
+  it("none stepped up and the session in Full access: nothing is sent, only the note", async () => {
+    const t = setup();
+    t.setMac({ projects: [{ projectId: "0123456789abcdef", branch: "main" }] });
+    const sent: unknown[] = [];
+    t.failover.attach({ machinesFor: async () => [t.mac()], send: async (...a) => (sent.push(a), { status: 200, body: {} }) });
+    await t.send("Old message from an older state");
+    t.setMac({ online: true, sessions: t.mac().sessions.map((s) => ({ ...s, mode: "full" })) });
+    await t.failover.sweep();
+    expect(sent).toEqual([]);
+    expect(t.messages().at(-1)?.content).toMatch(/^1 message sent while this Mac was away wasn't run/);
+  });
+
+  it("a session in a limited mode gets every kept message, as before (stepped up only if all were)", async () => {
+    const t = setup();
+    t.setMac({ projects: [{ projectId: "0123456789abcdef", branch: "main" }] });
+    const sent: Array<{ args: Record<string, unknown>; opts?: unknown }> = [];
+    t.failover.attach({ machinesFor: async () => [t.mac()], send: async (_u, _a, _act, args, opts) => (sent.push({ args, opts }), { status: 200, body: {} }) });
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "One", via: "web", stepUp: true });
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "Two", via: "web" });
+    t.setMac({ online: true });
+    await t.failover.sweep();
+    expect(sent).toEqual([{ args: { sessionId: SESSION, text: "One\n\nTwo" }, opts: { stepUp: false } }]);
+  });
+});

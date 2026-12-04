@@ -385,6 +385,27 @@ final class BLEMeshManager: NSObject, ObservableObject {
         // The prompt is not logged: it is the requester's data.
         print("[BLE] received task request \(requestId) from \(requesterId) (\(task.utf8.count) bytes)")
 
+        // F2 (security audit 2026-12-03): a plain request proves nothing about who sent it (its
+        // requesterId is only a claim), so it runs nothing here. Allowed devices send sealed requests
+        // that prove the key pinned for them (handleSealedTaskRequest).
+        guard consentStore.load().admitsUnsealedTask(requesterId: requesterId) else {
+            print("[BLE] task request \(requestId) refused: not sealed by an allowed device")
+            let providerId = currentAgentId ?? "unknown"
+            let refusal: [String: Any] = [
+                "requestId": requestId,
+                "providerId": providerId,
+                "providerAccountId": currentAccountId ?? providerId,
+                "status": "failed",
+                "output": "not_allowed",
+                "cpuSeconds": 0,
+                "providerSignature": ""
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: refusal) {
+                sendNotify(data, to: central, label: "task \(requestId)")
+            }
+            return
+        }
+
         // Unplugged since the requester found us: say so at once instead of letting it wait out a timeout.
         guard isServing else {
             print("[BLE] task request \(requestId) refused: not serving (on battery)")

@@ -265,6 +265,33 @@
     }
   }
 
+  // Auto and Full access from the web and iPhone (security audit A5): off unless turned on here.
+  let remoteElevation = $state(false);
+  let remoteElevationSaving = $state(false);
+  let remoteElevationNote = $state("");
+  $effect(() => {
+    import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke<{ remoteElevation?: boolean }>("get_agent_settings"))
+      .then((s) => (remoteElevation = s.remoteElevation === true))
+      .catch(() => undefined);
+  });
+  async function setRemoteElevation(enabled: boolean) {
+    const before = remoteElevation;
+    remoteElevationSaving = true;
+    remoteElevationNote = "";
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const s = await invoke<{ remoteElevation?: boolean }>("set_agent_remote_elevation", { enabled });
+      remoteElevation = s.remoteElevation === true;
+      remoteElevationNote = "Saved.";
+    } catch (e) {
+      remoteElevation = before;
+      remoteElevationNote = `Couldn't save: ${(e as Error).message ?? e}`;
+    } finally {
+      remoteElevationSaving = false;
+    }
+  }
+
   // Token test state
 
   // Identity state
@@ -705,6 +732,22 @@
             disabled={codeRelaySaving}
             onChange={(v) => void setCodeRelay(v)}
             options={[{ value: "off", label: "Off" }, { value: "view", label: "View only" }, { value: "on", label: "On" }]}
+          />
+        </div>
+      </div>
+      <div class="sp-row">
+        <div class="sp-text">
+          <span class="sp-title">Auto and Full access from the web and iPhone</span>
+          <span class="sp-desc">Lets them switch your sessions on this Mac to Auto or Full access. Full access also asks them to confirm it's you.</span>
+          {#if remoteElevationNote}<span class="sp-desc" role="status">{remoteElevationNote}</span>{/if}
+        </div>
+        <div class="sp-controls">
+          <Select
+            ariaLabel="Auto and Full access from the web and iPhone"
+            value={remoteElevation ? "on" : "off"}
+            disabled={remoteElevationSaving}
+            onChange={(v) => void setRemoteElevation(v === "on")}
+            options={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]}
           />
         </div>
       </div>

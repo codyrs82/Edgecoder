@@ -188,6 +188,8 @@ export const codeStepArgsSchema = z
 /** A background task's id: a tool call (`tc_…`), a helper (`t…`), a queued message or a turn (UUIDs). */
 export const codeTaskIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 /** Strict throughout: no field an action doesn't name (no paths, ever). */
+/** The portal's signed step-up assertion (code-step-up-assertion.ts), only to Macs whose sessions say `stepUpAssertion`. */
+const stepUp = z.string().min(16).max(2048).optional();
 export const codeControlRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("projects"), args: none }).strict(),
   z.object({ action: z.literal("sessions"), args: none }).strict(),
@@ -198,13 +200,13 @@ export const codeControlRequestSchema = z.discriminatedUnion("action", [
   // `attachments`: images from the web (newer Macs only; the session summary says `images: true`).
   // `model`: this turn only on that network model; `again`: the session's last message again, in full
   // as the Mac keeps it (`text` is what the client showed). Newer Macs only (the session summary says `turnModel: true`).
-  z.object({ action: z.literal("message"), args: z.object({ sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional(), model: codeTurnModelSchema.optional(), again: z.literal(true).optional() }).strict() }).strict(),
+  z.object({ action: z.literal("message"), args: z.object({ sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional(), model: codeTurnModelSchema.optional(), again: z.literal(true).optional(), stepUp }).strict() }).strict(),
   // `scope: "session"`: "Allow for this session" (newer Macs only, `remoteModes: true`).
-  z.object({ action: z.literal("approve"), args: z.object({ sessionId, callId: z.string().min(1).max(200), approved: z.boolean(), scope: z.enum(["once", "session"]).optional(), via: codeClientSchema.optional() }).strict() }).strict(),
+  z.object({ action: z.literal("approve"), args: z.object({ sessionId, callId: z.string().min(1).max(200), approved: z.boolean(), scope: z.enum(["once", "session"]).optional(), via: codeClientSchema.optional(), stepUp }).strict() }).strict(),
   z.object({ action: z.literal("cancel"), args: z.object({ sessionId }).strict() }).strict(),
   z.object({ action: z.literal("undo"), args: z.object({ sessionId, turnId: turnId.optional() }).strict() }).strict(),
   z.object({ action: z.literal("plan"), args: z.object({ sessionId, mode: z.enum(["ask", "auto-edits"]).optional() }).strict() }).strict(),
-  z.object({ action: z.literal("settings"), args: z.object({ sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: mode.optional(), confirmFull: z.literal(true).optional(), via: codeClientSchema.optional() }).strict() }).strict(),
+  z.object({ action: z.literal("settings"), args: z.object({ sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: mode.optional(), confirmFull: z.literal(true).optional(), via: codeClientSchema.optional(), stepUp }).strict() }).strict(),
   z.object({ action: z.literal("unqueue"), args: z.object({ sessionId, queuedId: z.string().uuid() }).strict() }).strict(),
   // A background task (src/common/background-tasks.ts): newer Macs only (the session summary says `tasks: true`).
   z.object({ action: z.literal("stop_task"), args: z.object({ sessionId, taskId: codeTaskIdSchema }).strict() }).strict(),

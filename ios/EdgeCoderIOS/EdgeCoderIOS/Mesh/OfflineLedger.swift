@@ -647,6 +647,13 @@ struct BLEOfflineConsent: Codable, Equatable {
         guard let pinned = pinnedSealKey(requesterId) else { return false }
         return pinned == senderKey.base64EncodedString()
     }
+
+    /// Whether a plain (unsealed) task request may run on this device: never (F2, security audit
+    /// 2026-12-03). Its requesterId can name any device, allowed or not; only a sealed request proves
+    /// the key pinned for an allowed device (admitsSealed).
+    func admitsUnsealedTask(requesterId: String) -> Bool {
+        false
+    }
 }
 
 /// Where the consent is kept on this device (UserDefaults, the same JSON as a Mac's ble-offline.json).

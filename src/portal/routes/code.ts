@@ -41,7 +41,8 @@ import { CLOUD_SESSIONS_AGENT_ID } from "../cloud-workspaces/logic.js";
 import { fieldEnvelope, messageEnvelope } from "../chat-e2e.js";
 import type { LocalSteps } from "../cloud-bots/local-steps.js";
 import { appRelayFor, hostAgentsOf, isAppAgentId, type AppMachine, type AppRelay } from "../app-relay.js";
-import { asksFullAccess, macCodeCommandNeedsStepUp, type CodeStepUpGate, type StepUpScope } from "../code-step-up.js";
+import { asksFullAccess, codeStepUpStrict, macCodeCommandNeedsStepUp, type CodeStepUpGate, type StepUpScope } from "../code-step-up.js";
+import { signCodeStepUpFor } from "../code-step-up-signer.js";
 
 export interface CodeRoutesDeps {
   PORTAL_SERVICE_TOKEN: string;
@@ -404,7 +405,17 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       return agentIds.map((id) => codeMachineView(id, known.get(id)));
     },
     // Messages kept while the Mac was away (the session couldn't continue in the cloud).
-    send: (userId, agentId, action, args) => sendCommand(agentId, { accountId: `acct-${userId}`, action, args }),
+    // A kept message whose session had a step-up carries the portal's assertion to a Mac that checks it (A2, A3).
+    send: async (userId, agentId, action, args, opts) => {
+      let sendArgs = args;
+      if (opts?.stepUp && action === "message" && typeof args.sessionId === "string") {
+        const known = await coordinatorView(`acct-${userId}`, [agentId]).catch(() => null);
+        const session = known?.get(agentId)?.snapshot?.sessions?.find((x: { id?: unknown }) => x?.id === args.sessionId);
+        const token = session?.stepUpAssertion === true ? signCodeStepUpFor(userId, args.sessionId, "message", args) : null;
+        if (token) sendArgs = { ...args, stepUp: token };
+      }
+      return sendCommand(agentId, { accountId: `acct-${userId}`, action, args: sendArgs });
+    },
   });
   // Cloud bits' steps that need a computer (local-steps.ts): the account's desktops, run_step, its result.
   deps.localSteps?.attach({
@@ -588,6 +599,8 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // run_step comes only from the cloud runner (local-steps.ts), never from a client.
     if (!args || action === "run_step" || !z.enum(CODE_CONTROL_ACTIONS).safeParse(action).success) return reply.code(400).send({ error: "bad_request" });
     for (const k of ACCOUNT_FIELDS) delete args[k];
+    // Only the portal signs a step-up assertion (A2), never a client.
+    delete args.stepUp;
     // End-to-end encrypted sessions (docs/chat-e2e.md): a message or title sealed by a device with the
     // key, kept for the session's Mac while it's away. Never sent on to a Mac (its provider has no key).
     const sealed = sealedCommand(action, args, nowMs());
@@ -598,6 +611,9 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       const m = (await coordinatorView(`acct-${userId}`, [p.data.agentId])).get(p.data.agentId);
       if (m?.connected) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: send it again." });
       if (!deps.codeFailover || !m?.snapshot) return reply.code(409).send({ error: "agent_not_connected", message: AWAY_MESSAGE });
+      // A3: a sealed message for a session in Full access needs the step-up too (it runs when the Mac is back).
+      const sealedMode = Array.isArray(m.snapshot.sessions) ? m.snapshot.sessions.find((x) => x?.id === sealed.sessionId)?.mode : undefined;
+      if (macCodeCommandNeedsStepUp("message", {}, typeof sealedMode === "string" ? sealedMode : undefined) && !(await steppedUp(req, reply, userId, "mac_command", "message", p.data.agentId))) return reply;
       const r = await deps.codeFailover.command(userId, codeMachineView(p.data.agentId, m), "message", { sessionId: sealed.sessionId, e2e: sealed.message }).catch(() => null);
       return r ? reply.code(r.status).send(r.body) : reply.code(404).send({ error: "unknown_session" });
     }
@@ -605,7 +621,8 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const parsed = codeControlRequestSchema.safeParse({ action, args });
     if (!parsed.success) return reply.code(400).send({ error: "bad_request", message: parsed.error.issues[0] ? `${parsed.error.issues[0].path.join(".")}: ${parsed.error.issues[0].message}`.slice(0, 300) : undefined });
     // Full access, wherever the session runs (a Mac, or the cloud while it's away, or a cloud session).
-    if (asksFullAccess(parsed.data.action, parsed.data.args) && !(await steppedUp(req, reply, userId, "full_access", parsed.data.action, p.data.agentId))) return reply;
+    const fullAsked = asksFullAccess(parsed.data.action, parsed.data.args);
+    if (fullAsked && !(await steppedUp(req, reply, userId, "full_access", parsed.data.action, p.data.agentId))) return reply;
     // Sessions started in the cloud belong to no machine: the cloud answers everything about them.
     if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
       if (sealed?.title) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
@@ -627,6 +644,13 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     steps.push(["coordinators", performance.now() - t0]);
     const readSession = (parsed.data.args as { sessionId?: unknown }).sessionId;
     if (isRead && m?.snapshot && typeof readSession === "string") rememberTarget(userId, codeMachineView(p.data.agentId, m), readSession);
+    // A session in Full access needs the step-up for commands that make it act, wherever they run
+    // next: checked before the cloud failover, so neither the cloud nor a message kept for an away
+    // Mac skips it (A3). The limited modes still ask on the Mac before anything risky.
+    const target = (parsed.data.args as { sessionId?: unknown }).sessionId;
+    const targetMode = typeof target === "string" && Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === target)?.mode : undefined;
+    const needsStepUp = macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args, typeof targetMode === "string" ? targetMode : undefined, codeStepUpStrict());
+    if (needsStepUp && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
     // The Mac away (or the cloud holding the session): the cloud takes the session's messages, reads and approvals.
     // Reads of an away Mac's session are answered here at once, failover on or off (code-failover.ts command).
     // Settings while it's away are kept on the account's copy too (applied on the Mac when it's back).
@@ -634,8 +658,11 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // A sealed title is only for the account's copy while the Mac is away (its provider can't open it).
     if (sealed?.title && m?.connected) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: change it again." });
     if (deps.codeFailover && m?.snapshot && (deps.codeFailover.enabled || awayRead)) {
+      // A message may be kept for the Mac: it records whether this session had a step-up, so the Mac
+      // runs it later in Full access only if it had (code-failover.ts sweep).
+      const stepUp = parsed.data.action === "message" ? needsStepUp || (await deps.codeStepUp?.fresh?.(req as never, { userId }).catch(() => false)) === true : undefined;
       const cloud = await deps.codeFailover
-        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(sealed?.title ? { e2eTitle: sealed.title } : {}), via: codeClientOf(req.headers as Record<string, unknown>) })
+        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(sealed?.title ? { e2eTitle: sealed.title } : {}), via: codeClientOf(req.headers as Record<string, unknown>), ...(stepUp !== undefined ? { stepUp } : {}) })
         .catch(() => null);
       if (isRead) {
         steps.push(["account", performance.now() - t0]);
@@ -674,11 +701,17 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       }
       if (newer) sendArgs = { ...a, via: codeClientOf(req.headers as Record<string, unknown>) };
     }
-    // Past this point the command goes to the Mac itself (cloud runs answered above).
-    // Only a session in Full access needs it (the limited modes still ask on the Mac before anything risky).
-    const target = (parsed.data.args as { sessionId?: unknown }).sessionId;
-    const targetMode = typeof target === "string" && Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === target)?.mode : undefined;
-    if (macCodeCommandNeedsStepUp(parsed.data.action, parsed.data.args, typeof targetMode === "string" ? targetMode : undefined) && !(await steppedUp(req, reply, userId, "mac_command", parsed.data.action, p.data.agentId))) return reply;
+    // A Mac that checks the step-up itself (A2) gets the portal's signed assertion with the commands
+    // this session just stepped up for.
+    {
+      const a = parsed.data.args as { sessionId?: string };
+      const session = typeof a.sessionId === "string" && Array.isArray(m?.snapshot?.sessions) ? m!.snapshot!.sessions.find((x) => x?.id === a.sessionId) : undefined;
+      const act = parsed.data.action;
+      if (session?.stepUpAssertion === true && (needsStepUp || fullAsked) && (act === "message" || act === "settings" || act === "approve")) {
+        const token = signCodeStepUpFor(userId, a.sessionId!, act, sendArgs);
+        if (token) sendArgs = { ...sendArgs, stepUp: token };
+      }
+    }
     const r = await sendCommand(p.data.agentId, { accountId, action: parsed.data.action, args: sendArgs });
     if (r.status === 200 && typeof r.body?.commandId === "string") {
       const read = parsed.data.action === "snapshot" || parsed.data.action === "messages" ? parsed.data.action : null;

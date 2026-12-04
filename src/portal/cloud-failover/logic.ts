@@ -278,6 +278,8 @@ export interface CodeQueued {
   atMs: number;
   /** Messages the cloud couldn't run (the session is blocked): sent to its Mac when it's back. */
   forMac?: string[];
+  /** For each of forMac: whether the session that sent it had a fresh step-up (A3). Missing: no. */
+  forMacStepUp?: boolean[];
 }
 
 export function emptyAccountState(): FailoverAccountState {
@@ -304,7 +306,9 @@ export function parseAccountState(raw: unknown): FailoverAccountState {
     for (const [k, q] of Object.entries(s.codeQueue)) {
       if (q && typeof q === "object" && typeof q.agentId === "string" && typeof q.sessionId === "string" && Number.isFinite(q.atMs)) {
         const forMac = Array.isArray(q.forMac) ? q.forMac.filter((t: unknown): t is string => typeof t === "string").slice(-20) : [];
-        codeQueue[k] = { agentId: q.agentId, sessionId: q.sessionId, atMs: q.atMs, ...(forMac.length ? { forMac } : {}) };
+        const all = Array.isArray(q.forMac) ? q.forMac.filter((t: unknown): t is string => typeof t === "string") : [];
+        const flags = Array.isArray(q.forMacStepUp) ? all.map((_: string, i: number) => q.forMacStepUp![i] === true).slice(-20) : [];
+        codeQueue[k] = { agentId: q.agentId, sessionId: q.sessionId, atMs: q.atMs, ...(forMac.length ? { forMac } : {}), ...(forMac.length && flags.length ? { forMacStepUp: flags } : {}) };
       }
     }
   }

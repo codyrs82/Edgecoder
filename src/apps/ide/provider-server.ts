@@ -65,8 +65,9 @@ import { DEFAULT_VISION_MODEL } from "../../cloud-host/catalog.js";
 import { checkProject } from "./diagnostics.js";
 import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted, trustedProjectRoots } from "./workspace-trust.js";
 import { cachedFolderGitInfo, cloudBranchWebUrl, githubRepoForBit, pullCloudBranch } from "./cloud-branch.js";
-import { registerCodeRemoteRoutes, setRemoteSessionBundles } from "./code-remote.js";
-import { AppRelayClient, httpPortalCall, injectLocalCall, registerAppIdentityRoutes } from "./app-relay-client.js";
+import { registerCodeRemoteRoutes, setCodeRemoteElevation, setRemoteSessionBundles } from "./code-remote.js";
+import { AppRelayClient, fileDeviceKeys, httpPortalCall, injectLocalCall, registerAppIdentityRoutes } from "./app-relay-client.js";
+import { agentSettingsReader } from "./agent-settings-file.js";
 import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./desktop-chats.js";
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
 import { referenceReplyCost } from "../../common/reply-cost.js";
@@ -1381,6 +1382,7 @@ const bots = new BotManager({
 // The account signed in to the desktop app is this computer's identity (owner, 2026-12-01; app-relay-client.ts):
 // its bits and Code sessions are that account's and the app relays them itself, whatever account a
 // network agent here is enrolled to for hosting. Only with no app signed in does the agent's account count.
+const agentSettingsFile = agentSettingsReader();
 const appRelayLocal = injectLocalCall(app, () => (ideToken ??= resolveIdeToken()), idePort);
 const appRelayPortal = httpPortalCall(undiciRequest);
 const appRelay = new AppRelayClient({
@@ -1388,12 +1390,17 @@ const appRelay = new AppRelayClient({
   portal: appRelayPortal,
   // Every Code session's transcript in the account (owner, 2026-12-02), remembered beside the sessions (not a *.json: those are sessions).
   sessions: new SessionAccountSync({ local: appRelayLocal, portal: appRelayPortal, stateFile: join(defaultSessionsDir(), "account-sync.state"), log: (msg) => app.log.warn(msg) }),
+  // A2: this app's own device secret; A5: the owner's "Code from your phone" choice.
+  deviceKeys: fileDeviceKeys(),
+  codeControls: agentSettingsFile.codeControls,
   onAccount: (account) => {
     if (account) sessions.adoptLocalSessions(account);
   },
   log: (msg) => app.log.warn(msg),
 });
 registerAppIdentityRoutes(app, appRelay);
+// The Mac's own check on Auto / Full access from the web and iPhone (code-remote.ts, A2 and A5).
+setCodeRemoteElevation({ remoteElevation: agentSettingsFile.remoteElevation, keys: () => appRelay.stepUpKeys() });
 app.addHook("onClose", async () => appRelay.stop());
 const signedInAccount = async (): Promise<string | null> => appRelay.account() ?? machineAccount();
 registerBotRoutes(app, bots, { account: signedInAccount, frontierModels: () => frontier.modelIds() });

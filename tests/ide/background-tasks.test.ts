@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from "node:crypto";
+import { signCodeStepUp } from "../../src/common/code-step-up-assertion.js";
 // Background tasks (src/common/background-tasks.ts): the board, a session's tasks over HTTP and its
 // event stream, stopping one command without stopping the turn, and who may stop what.
 import Fastify from "fastify";
@@ -7,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MAX_FINISHED_TASKS, TaskBoard, taskTitle, tasksEvent } from "../../src/common/background-tasks.js";
 import { codeControlRequestSchema } from "../../src/common/code-relay.js";
-import { registerCodeRemoteRoutes, type RemoteSessionSnapshot } from "../../src/apps/ide/code-remote.js";
+import { registerCodeRemoteRoutes, setCodeRemoteElevation, type RemoteSessionSnapshot } from "../../src/apps/ide/code-remote.js";
 import { isShellRunning, stopShell, trackShell } from "../../src/apps/ide/running-shells.js";
 import type { ClientRef, SessionEvent } from "../../src/apps/ide/sessions.js";
 import { registerTaskRoutes } from "../../src/apps/ide/task-routes.js";
@@ -243,7 +245,13 @@ describe("from the phone and the web (code relay)", () => {
     ]);
     const app = Fastify();
     registerCodeRemoteRoutes(app, hub, { account: async () => ACCOUNT, checkpoints, machineSalt: () => SALT, branch: () => "main" });
-    const command = async (body: Record<string, unknown>) => (await app.inject({ method: "POST", url: "/v1/ide/code/remote/command", payload: { requestedBy: ACCOUNT, ...body } })).json() as { status: string; error?: string; data?: any };
+    // The owner allowed Full access from the web on this Mac, and the portal stepped up (A2, A5).
+    const portal = generateKeyPairSync("ed25519");
+    setCodeRemoteElevation({ remoteElevation: () => true, keys: () => [portal.publicKey] });
+    const command = async (body: Record<string, unknown>) => {
+      const stepUp = (body.action === "message" || body.action === "settings") && typeof body.sessionId === "string" ? { stepUp: signCodeStepUp(portal.privateKey, { accountId: ACCOUNT, sessionId: body.sessionId, action: body.action, args: body }) } : {};
+      return (await app.inject({ method: "POST", url: "/v1/ide/code/remote/command", payload: { requestedBy: ACCOUNT, ...body, ...stepUp } })).json() as { status: string; error?: string; data?: any };
+    };
     const id = (await command({ action: "create", projectId: projectIdOf(root, SALT) })).data.sessionId as string;
     // Full access needs the owner's confirm; the phone's own session is the owner's.
     expect((await command({ action: "settings", sessionId: id, mode: "full", confirmFull: true })).status).toBe("done");

@@ -32,6 +32,7 @@
  * `remoteModes: true` in a session's summary says this Mac takes both.
  */
 
+import type { KeyObject } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import type { FastifyInstance } from "fastify";
@@ -43,6 +44,7 @@ import {
 import { defaultFallbackModel } from "../../common/capacity-fallback.js";
 import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, codeTaskIdSchema, codeTurnModelSchema, type CodeImage } from "../../common/code-relay.js";
 import type { BackgroundTask } from "../../common/background-tasks.js";
+import { NonceOnce, verifyCodeStepUp } from "../../common/code-step-up-assertion.js";
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
@@ -79,6 +81,10 @@ export interface RemoteSessionSummary {
   images?: true;
   /** This Mac takes Auto / Full access and "Allow for this session" from the phone; older Macs leave it out. */
   remoteModes?: true;
+  /** This Mac checks the portal's signed step-up itself and takes `stepUp` with message/settings/approve (A2); older Macs leave it out. */
+  stepUpAssertion?: true;
+  /** Whether this Mac's owner allowed Auto and Full access from the web and iPhone (Settings on the Mac; off by default, A5). */
+  remoteElevation?: boolean;
   /** What "Allow for this session" answers let run without asking in this session ("npm test commands"). */
   allowances?: string[];
   /** The desktop Code chat it mirrors (the account's synced conversation id). */
@@ -223,6 +229,8 @@ function summaryOf(hub: SessionHub, s: SessionData, salt: string): RemoteSession
     updatedAt: s.updatedAt,
     images: true,
     remoteModes: true,
+    stepUpAssertion: true,
+    remoteElevation: remoteElevationNow(),
     tasks: true,
     checkoutActions: true,
     turnModel: true,
@@ -410,6 +418,8 @@ const remoteMode = z.enum(["ask", "auto-edits", "plan", "auto", "full"]);
 /** Which app sent it, set by the portal (for the transcript note and the audit; never a permission). */
 const via = z.enum(["web", "iphone"]);
 const model = z.string().min(1).max(200);
+/** The portal's signed step-up assertion (src/common/code-step-up-assertion.ts). */
+const stepUp = z.string().min(16).max(2048).optional();
 
 /** Every command, flat: { requestedBy, action, ...args }. Strict: no field the action doesn't name (no paths, ever). */
 export const codeRemoteCommandSchema = z.discriminatedUnion("action", [
@@ -420,12 +430,12 @@ export const codeRemoteCommandSchema = z.discriminatedUnion("action", [
   z.object({ requestedBy: account, action: z.literal("messages"), sessionId, beforeId: z.string().uuid().optional(), limit: z.number().int().min(1).max(MAX_PAGE_MESSAGES).optional() }).strict(),
   // No projectId: the session gets a scratch folder of its own (new-project.ts createScratchProject).
   z.object({ requestedBy: account, action: z.literal("create"), projectId: z.string().regex(/^[0-9a-f]{16}$/).optional(), title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.default("ask") }).strict(),
-  z.object({ requestedBy: account, action: z.literal("message"), sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional(), model: codeTurnModelSchema.optional(), again: z.literal(true).optional() }).strict(),
-  z.object({ requestedBy: account, action: z.literal("approve"), sessionId, callId: z.string().min(1).max(200), approved: z.boolean(), scope: z.enum(["once", "session"]).optional(), via: via.optional() }).strict(),
+  z.object({ requestedBy: account, action: z.literal("message"), sessionId, text: z.string().min(1).max(32_000), attachments: codeImagesSchema.optional(), model: codeTurnModelSchema.optional(), again: z.literal(true).optional(), stepUp }).strict(),
+  z.object({ requestedBy: account, action: z.literal("approve"), sessionId, callId: z.string().min(1).max(200), approved: z.boolean(), scope: z.enum(["once", "session"]).optional(), via: via.optional(), stepUp }).strict(),
   z.object({ requestedBy: account, action: z.literal("cancel"), sessionId }).strict(),
   z.object({ requestedBy: account, action: z.literal("undo"), sessionId, turnId: turnId.optional() }).strict(),
   z.object({ requestedBy: account, action: z.literal("plan"), sessionId, mode: z.enum(["ask", "auto-edits"]).default("auto-edits") }).strict(),
-  z.object({ requestedBy: account, action: z.literal("settings"), sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.optional(), confirmFull: z.literal(true).optional(), via: via.optional() }).strict(),
+  z.object({ requestedBy: account, action: z.literal("settings"), sessionId, title: z.string().max(120).optional(), model: model.optional(), mode: remoteMode.optional(), confirmFull: z.literal(true).optional(), via: via.optional(), stepUp }).strict(),
   z.object({ requestedBy: account, action: z.literal("unqueue"), sessionId, queuedId: z.string().uuid() }).strict(),
   z.object({ requestedBy: account, action: z.literal("stop_task"), sessionId, taskId: codeTaskIdSchema }).strict(),
   z.object({ requestedBy: account, action: z.literal("update_checkout"), sessionId }).strict(),
@@ -439,6 +449,58 @@ export interface CodeRemoteOutcome {
   error?: string;
   message?: string;
   data?: unknown;
+}
+
+/**
+ * What the Mac itself checks before a remote command raises what a session may do (security audit
+ * 2026-12-03, A2 and A5), whatever the portal decided:
+ *   - remoteElevation: the owner's on-Mac switch "Allow Auto and Full access from the web and
+ *     iPhone" (agent-settings.json `remoteElevation`, off by default). Without it the web and the
+ *     iPhone can't switch a session to Auto or Full access, start one in Auto, or send a message to
+ *     a session that is in Full access. The limited modes work as before.
+ *   - keys: the portal's public step-up keys (from the app relay's sync). Switching to Full access
+ *     and every message to a session in Full access also need the portal's signed step-up assertion
+ *     for that account, session and message (src/common/code-step-up-assertion.ts).
+ */
+export interface CodeRemoteElevation {
+  remoteElevation: () => boolean;
+  keys: () => KeyObject[];
+}
+let elevation: CodeRemoteElevation = { remoteElevation: () => false, keys: () => [] };
+const nonces = new NonceOnce();
+/** Set by the provider (and by tests). */
+export function setCodeRemoteElevation(e: CodeRemoteElevation): void {
+  elevation = e;
+}
+function remoteElevationNow(): boolean {
+  try {
+    return elevation.remoteElevation();
+  } catch {
+    return false;
+  }
+}
+
+const ELEVATION_OFF: CodeRemoteOutcome = { status: "refused", error: "remote_elevation_off", message: "Auto and Full access from the web and iPhone are off on this Mac. Turn them on in the EdgeCoder app on the Mac: Settings > General." };
+const STEP_UP_ON_MAC: CodeRemoteOutcome = { status: "refused", error: "step_up_required", message: "This Mac needs you to confirm it's you (passkey or authenticator code) for Full access. Confirm it and send again." };
+
+/**
+ * The Mac's own check (see CodeRemoteElevation); null: go ahead. `cmd` is already parsed and its
+ * account is this Mac's.
+ */
+export function remoteElevationRefusal(hub: SessionHub, cmd: CodeRemoteCommand, nowMs = Date.now()): CodeRemoteOutcome | null {
+  if (cmd.action === "create") return cmd.mode === "auto" && !remoteElevationNow() ? ELEVATION_OFF : null;
+  if (cmd.action !== "settings" && cmd.action !== "message") return null;
+  const s = visible(hub, cmd.requestedBy).find((x) => x.id === cmd.sessionId);
+  if (!s) return null; // runCodeRemoteCommand answers no_such_session
+  // Full access without the confirm gets its own answer (confirm_full) first.
+  const raising = cmd.action === "settings" && cmd.mode !== undefined && cmd.mode !== s.mode && (cmd.mode === "auto" || (cmd.mode === "full" && cmd.confirmFull === true));
+  const fullTurn = cmd.action === "message" && s.mode === "full";
+  if (!raising && !fullTurn) return null;
+  if (!remoteElevationNow()) return ELEVATION_OFF;
+  if (cmd.action === "settings" && cmd.mode !== "full") return null;
+  const args = cmd as unknown as Record<string, unknown>;
+  const v = verifyCodeStepUp(cmd.stepUp, { accountId: cmd.requestedBy, sessionId: s.id, action: cmd.action, args }, { keys: elevation.keys(), nonces, nowMs });
+  return v.ok ? null : { ...STEP_UP_ON_MAC, error: "step_up_required", message: `${STEP_UP_ON_MAC.message}${v.reason === "no_key" ? " (This Mac hasn't heard from the portal yet: try again in a moment.)" : ""}` };
 }
 
 export interface CodeRemoteDeps {
@@ -631,6 +693,11 @@ export function registerCodeRemoteRoutes(app: FastifyInstance, hub: SessionHub, 
     if (!signedIn || !requestedBy || signedIn !== requestedBy) return reply.status(403).send({ status: "refused", error: "not_this_account", message: "The account signed in on this Mac didn't ask for this." });
     const cmd = codeRemoteCommandSchema.safeParse(body);
     if (!cmd.success) return reply.status(400).send({ status: "refused", error: "invalid_request", message: cmd.error.issues[0]?.message });
+    const elevated = remoteElevationRefusal(hub, cmd.data);
+    if (elevated) {
+      req.log.warn({ action: cmd.data.action, error: elevated.error }, "code_remote_elevation_refused");
+      return elevated;
+    }
     if (cmd.data.action === "update_checkout" || cmd.data.action === "restore_changes") return runCheckoutCommand(hub, cmd.data, deps.machineSalt);
     if (cmd.data.action === "run_step") return runRemoteStep(cmd.data, { machineSalt: deps.machineSalt, scrub: scrubPaths, permissions: deps.permissions, branch: deps.branch, log: (m) => req.log.info(m) });
     return runCodeRemoteCommand(hub, cmd.data, deps);
