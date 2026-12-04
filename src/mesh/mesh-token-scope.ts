@@ -9,7 +9,11 @@
  * operator that admits signed requests (MESH_TOKEN_REQUIRED_FOR_PEERS=false) must not receive it:
  * whoever runs that peer could read it from the request and use it on every coordinator that
  * holds the same token. With MESH_TOKEN_PEER_URLS set, the token goes only to those origins;
- * every other peer gets the signature alone. Unset keeps sending it to every peer.
+ * every other peer gets the signature alone.
+ *
+ * Unset (D1): in development the token goes to every peer, as before. In production it goes to
+ * none (fail closed) and the coordinator logs mesh_token_scope_unset at startup: set the platform
+ * seeds' URLs, or `*` to keep sending it to every peer on purpose.
  */
 
 /** Origins (scheme://host[:port]) the token may be sent to, or null for "every peer" (unset). */
@@ -25,10 +29,14 @@ function originOf(value: string): string | null {
   }
 }
 
-/** Parses a comma-separated list of peer URLs. Empty or unset: null (send to every peer). */
-export function parseMeshTokenScope(raw: string | undefined): MeshTokenScope {
+/**
+ * Parses a comma-separated list of peer URLs. `*`: null (every peer). Empty or unset: null in
+ * development, an empty scope (no peer) in production.
+ */
+export function parseMeshTokenScope(raw: string | undefined, opts: { production?: boolean } = {}): MeshTokenScope {
   const items = (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (items.length === 0) return null;
+  if (items.length === 1 && items[0] === "*") return null;
+  if (items.length === 0) return opts.production ? new Set<string>() : null;
   const origins = new Set<string>();
   for (const item of items) {
     const origin = originOf(item);

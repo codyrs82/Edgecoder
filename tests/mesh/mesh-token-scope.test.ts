@@ -11,6 +11,18 @@ describe("MESH_TOKEN_PEER_URLS (which peers get the mesh token)", () => {
     expect(meshTokenForUrl("tok", null, "https://anyone.example/mesh/ingest")).toBe("tok");
   });
 
+  it("D1: unset in production sends it to no peer; * sends it to every peer on purpose", () => {
+    const none = parseMeshTokenScope(undefined, { production: true });
+    expect(none).not.toBeNull();
+    expect(meshTokenForUrl("tok", none, "https://coordinator.edgecoder.io/mesh/ingest")).toBeUndefined();
+    expect(parseMeshTokenScope("", { production: true })?.size).toBe(0);
+    expect(parseMeshTokenScope("*", { production: true })).toBeNull();
+    expect(parseMeshTokenScope("*")).toBeNull();
+    // Set in production (the seeds): unchanged.
+    const seeds = parseMeshTokenScope("https://coordinator.edgecoder.io,https://coordinator-eu.edgecoder.io", { production: true });
+    expect(meshTokenForUrl("tok", seeds, "https://coordinator-eu.edgecoder.io/mesh/ingest")).toBe("tok");
+  });
+
   it("set: only the listed origins get it, matched by scheme, host and port", () => {
     const scope = parseMeshTokenScope("https://coordinator.edgecoder.io, https://Coordinator-EU.edgecoder.io/");
     expect(meshTokenForUrl("tok", scope, "https://coordinator.edgecoder.io/mesh/ingest")).toBe("tok");
@@ -61,5 +73,14 @@ describe("MESH_TOKEN_PEER_URLS (which peers get the mesh token)", () => {
     } finally {
       await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
     }
+  });
+});
+
+describe("M3: the registration token never goes to a peer", () => {
+  it("mesh bootstrap's register-peer body leaves COORDINATOR_REGISTRATION_TOKEN out (the receiver never read it)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../../src/swarm/coordinator/peers.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/registrationToken\s*:/);
+    expect(src).not.toMatch(/COORDINATOR_REGISTRATION_TOKEN\s*[,}]/);
   });
 });

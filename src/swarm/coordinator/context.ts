@@ -91,7 +91,11 @@ mesh.onBroadcast((message) => {
   offeredToPeers.set(subtaskId, now + OFFERED_SUBTASK_TTL_MS);
 });
 /** Peer URLs that receive MESH_AUTH_TOKEN (null: every peer). Others get signed requests only. */
-export const MESH_TOKEN_SCOPE: MeshTokenScope = parseMeshTokenScope(CC.MESH_TOKEN_PEER_URLS);
+export const MESH_TOKEN_SCOPE: MeshTokenScope = parseMeshTokenScope(CC.MESH_TOKEN_PEER_URLS, { production: isProduction() });
+if (CC.MESH_AUTH_TOKEN && isProduction() && !(CC.MESH_TOKEN_PEER_URLS ?? "").trim()) {
+  // D1: fail closed. Production seeds set MESH_TOKEN_PEER_URLS; `*` restores "every peer".
+  console.warn(JSON.stringify({ level: "warn", msg: "mesh_token_scope_unset", detail: "MESH_TOKEN_PEER_URLS is unset in production: the mesh token is sent to no peer. Set the platform seeds' URLs (or * for every peer)." }));
+}
 /** The mesh token for one outbound request to a peer at `url`, or "" when it must not go there. */
 export function meshTokenFor(url: string): string {
   return meshTokenForUrl(CC.MESH_AUTH_TOKEN ?? "", MESH_TOKEN_SCOPE, url) ?? "";
