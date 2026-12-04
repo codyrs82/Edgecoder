@@ -150,6 +150,13 @@ describe("secrets never reach log output (#14)", () => {
     expect(parsed()[5]!.msg).toBe("wrapped http://[redacted]@10.0.0.5:8332/wallet/main");
     // Prose about tokens is left alone.
     expect(scrubText("Bearer token required")).toBe("Bearer token required");
+    // Low hardening: eck_, GitHub, JWT and hex macaroons; 64-hex hashes stay.
+    expect(scrubText(`key eck_${"a".repeat(32)} used`)).toBe("key [redacted] used");
+    expect(scrubText(`token ghp_${"A1".repeat(18)} and github_pat_${"x_".repeat(20)}`)).toBe("token [redacted] and [redacted]");
+    expect(scrubText("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlLXZhbHVl ok")).toBe("jwt [redacted] ok");
+    expect(scrubText(`macaroon ${"0201".repeat(60)}`)).toBe("macaroon [redacted]");
+    const hash = "ab".repeat(32);
+    expect(scrubText(`payment_hash ${hash}`)).toBe(`payment_hash ${hash}`);
   });
 });
 

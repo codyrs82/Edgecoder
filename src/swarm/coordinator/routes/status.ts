@@ -11,6 +11,7 @@ import { agentPowerDecision, powerLimitReport } from "../power-limits.js";
 import type { CoordinatorApp } from "../app.js";
 import {
   queue,
+  requestOrigin,
   taskBilling,
   settledBilling,
   OLLAMA_HOST,
@@ -83,7 +84,7 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
     });
   });
 
-  app.get("/health/runtime", async (_req, reply) => {
+  app.get("/health/runtime", async (req, reply) => {
     // Stopping for a deploy or restart (../drain.ts): not ready, so the portal and probes pick another.
     if (coordinatorDrain.draining) return reply.code(503).send({ ok: false, draining: true });
     const status = queue.status();
@@ -115,6 +116,11 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
       if (!ollamaError) ollamaError = String(error);
     }
 
+    // Public callers (the portal's chat-capacity probe, agents' coordinator picker, Fly smoke) get
+    // what they read: ok, counts, and whether the model server is up. The model server's address,
+    // version and raw errors only to this machine, a peer (mesh token) or the portal.
+    const headers = ((req as any).headers ?? {}) as Record<string, unknown>;
+    const detail = requestOrigin(req as any).loopback || hasMeshToken(headers) || hasPortalServiceToken(headers);
     return {
       ok: true,
       coordinator: {
@@ -125,11 +131,9 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
       },
       ollama: {
         expectedProvider: PROVIDER,
-        host: ollamaHost,
         reachable: ollamaReachable,
-        version: ollamaVersion,
         modelCount: ollamaModelCount,
-        error: ollamaError
+        ...(detail ? { host: ollamaHost, version: ollamaVersion, error: ollamaError } : {})
       }
     };
   });

@@ -150,6 +150,16 @@ describe("agent GET routes are scoped to the signer", () => {
     expect([200, 401]).toContain(portalRead.statusCode);
   });
 
+  test("/health/runtime: public callers get ok and counts, not the model server's address, version or errors", async () => {
+    const pub = await app.inject({ method: "GET", url: "/health/runtime", remoteAddress: REMOTE });
+    expect(pub.statusCode).toBe(200);
+    expect(pub.json()).toMatchObject({ ok: true, coordinator: { queued: expect.any(Number), agents: expect.any(Number) }, ollama: { reachable: expect.any(Boolean) } });
+    expect(pub.json().ollama).not.toHaveProperty("host");
+    expect(pub.json().ollama).not.toHaveProperty("error");
+    const peer = await app.inject({ method: "GET", url: "/health/runtime", remoteAddress: REMOTE, headers: { "x-mesh-token": MESH } });
+    expect(peer.json().ollama).toHaveProperty("host");
+  });
+
   test("D8: once settled (or with no billing record), another agent still cannot read it; the agent that ran it can", async () => {
     ctx.settledBilling.set("task-scope-2", { accountId: agentA.peerId, reservedMsat: 0, perSubtaskReserveMsat: 0, costMsat: 0, refunded: true, settledAtMs: Date.now() });
     ctx.queue.complete({ subtaskId: "sub-scope-2", taskId: "task-scope-2", agentId: "agent-x", ok: true, output: "settled-secret", durationMs: 1 });

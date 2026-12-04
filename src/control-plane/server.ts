@@ -25,11 +25,21 @@ import { ensureOllamaModelInstalled } from "../model/ollama-installer.js";
 import { buildAdminDashboardRoutes } from "./dashboard.js";
 import { LISTEN_HOST, requireProdEnv } from "../common/env-guard.js";
 import { upstreamPathSegment } from "./path-segment.js";
+import { API_SECURITY_HEADERS, sendSafeError } from "../common/production-errors.js";
 
 const app = Fastify({ ...serviceLoggerOptions("control-plane") });
 exposeRequestId(app);
 registerMetrics(app, "control-plane");
 await registerErrorTracking(app, "control-plane");
+// Shared error answer (ZodError 400, 5xx masked with a request id in production) and HSTS/nosniff.
+app.setErrorHandler((error, req, reply) => {
+  if (!(error instanceof Error)) throw error;
+  return sendSafeError(error, req, reply);
+});
+app.addHook("onSend", async (_req, reply, payload) => {
+  reply.headers(API_SECURITY_HEADERS);
+  return payload;
+});
 await app.register(cors, {
   origin: [...DESKTOP_APP_ORIGINS],
   credentials: true,
