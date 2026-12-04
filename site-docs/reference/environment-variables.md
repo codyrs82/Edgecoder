@@ -853,6 +853,7 @@ The schemas are collected in `src/config/index.ts`. `tests/common/env-docs.test.
 | `PORTAL_EMAIL_VERIFY_TTL_MS` | integer ms, 1000 to 31 days | `86400000` |
 | `WALLET_SEND_MFA_TTL_MS` | integer ms, 1000 to 31 days | `600000` |
 | `PORTAL_WITHDRAW_DAILY_CAP_SATS` | integer sats ≥ 0 (0 = no portal cap) | `500000` |
+| `PORTAL_REVENUE_WITHDRAW_DAILY_CAP_SATS` | integer sats ≥ 0 (0 = no portal cap); EdgeCoder revenue withdrawals, all admins together | `1000000` |
 | `MOBILE_OAUTH_TOKEN_TTL_MS` | integer ms, 1000 to 31 days | `300000` |
 | `PAYOUT_DEST_COOLDOWN_HOURS` | number of hours, 0 to 720: after a payout destination change is confirmed by email, how long before payouts go to it. Meanwhile the old destination keeps its automatic payouts, manual withdrawals are refused, and the owner is emailed a cancel link (docs/security/account-security.md) | `24` |
 | `PAYOUT_DEST_FIRST_COOLDOWN_HOURS` | number of hours, 0 to 720: the same for an account's first payout destination | `1` |

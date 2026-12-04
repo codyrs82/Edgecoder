@@ -49,7 +49,8 @@ describe("portal node approval needs the control-plane admin credential", () => 
     const { app, approvals } = await buildPortal();
     const res = await approve(app, { "x-portal-service-token": COORD });
     expect(res.statusCode).toBe(403);
-    expect(res.json().error).toBe("control_plane_admin_required");
+    // Refused before the admin check: node approval is outside the coordinator scopes (D3).
+    expect(res.json().error).toBe("coordinator_scope_denied");
     expect(approvals).toHaveLength(0);
   });
 

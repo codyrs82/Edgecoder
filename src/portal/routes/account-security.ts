@@ -158,8 +158,12 @@ export function createFactorEnrolGate(d: {
   };
 }
 
-/** Admin mutations: the routes under these prefixes (POST/PUT/PATCH/DELETE). */
-const ADMIN_ACTION_PREFIXES = ["/portal/api/admin/", "/coordinator/ops/", "/admin/network/registry/"];
+/**
+ * Admin mutations: the routes under these prefixes (POST/PUT/PATCH/DELETE). Review decisions and
+ * escalation answers (routes/reviews.ts, routes/escalations.ts) are system-admin actions that
+ * change what a buyer receives, so they are in too (E4).
+ */
+const ADMIN_ACTION_PREFIXES = ["/portal/api/admin/", "/coordinator/ops/", "/admin/network/registry/", "/portal/api/reviews/", "/portal/api/escalations/"];
 /**
  * Admin routes that check a passkey assertion made for that one action themselves (registry
  * approvals, src/portal/coordinator-registry.ts), and the route that issues its challenge: a

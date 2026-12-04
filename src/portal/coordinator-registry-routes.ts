@@ -35,6 +35,24 @@ export interface RegistryRouteDeps {
   passkey: RegistryPasskey | null;
 }
 
+/**
+ * Applications and key rotations make the portal call the URLs the caller names (the key challenge):
+ * a few per account per window, so the route is no request generator.
+ */
+export const REGISTRY_PROBE_LIMIT = 5;
+export const REGISTRY_PROBE_WINDOW_MS = 10 * 60_000;
+const probeWindows = new Map<string, { startMs: number; count: number }>();
+function probeAllowed(userId: string, nowMs = Date.now()): boolean {
+  const w = probeWindows.get(userId);
+  if (!w || nowMs - w.startMs >= REGISTRY_PROBE_WINDOW_MS) {
+    if (probeWindows.size > 10_000) for (const [k, v] of probeWindows) if (nowMs - v.startMs >= REGISTRY_PROBE_WINDOW_MS) probeWindows.delete(k);
+    probeWindows.set(userId, { startMs: nowMs, count: 1 });
+    return true;
+  }
+  w.count++;
+  return w.count <= REGISTRY_PROBE_LIMIT;
+}
+
 const nodeBody = z.object({ nodeId: z.string().min(1).max(256) });
 
 function send(reply: FastifyReply, r: ServiceResult<Record<string, unknown>>, ok: () => unknown) {
@@ -95,6 +113,7 @@ export function registerRegistryRoutes(app: FastifyInstance, { service, requireA
   app.post("/portal/api/coordinators/registry/apply", async (req, reply) => {
     const user = await currentUser(req);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
+    if (!probeAllowed(user.userId)) return reply.code(429).header("retry-after", String(Math.ceil(REGISTRY_PROBE_WINDOW_MS / 1000))).send({ error: "too_many_requests" });
     const parsed = applicationSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_application", issues: parsed.error.issues.map((i) => i.path.join(".")) });
     const r = await service.apply(parsed.data, user.userId);
@@ -104,6 +123,7 @@ export function registerRegistryRoutes(app: FastifyInstance, { service, requireA
   app.post("/portal/api/coordinators/registry/rotate-key", async (req, reply) => {
     const user = await currentUser(req);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
+    if (!probeAllowed(user.userId)) return reply.code(429).header("retry-after", String(Math.ceil(REGISTRY_PROBE_WINDOW_MS / 1000))).send({ error: "too_many_requests" });
     const parsed = keyRotationSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
     const r = await service.rotateKey(parsed.data, user.userId);

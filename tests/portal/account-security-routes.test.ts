@@ -58,6 +58,8 @@ async function setup() {
   app.post("/portal/api/admin/hosts", adminAction);
   app.post("/coordinator/ops/node-remove", adminAction);
   app.get("/portal/api/admin/users", adminAction);
+  app.post("/portal/api/reviews/:taskId/decision", adminAction);
+  app.post("/portal/api/escalations/:id/respond", adminAction);
   await app.ready();
   return { app, t, passkeys, sessionsDeleted, paused, resumed, audit, emails, adminAction };
 }
@@ -202,6 +204,10 @@ describe("admin actions and 2FA", () => {
     expect(isAdminActionRoute("POST", "/admin/network/registry/passkey-options")).toBe(false);
     expect(isAdminActionRoute("GET", "/portal/api/admin/users")).toBe(false);
     expect(isAdminActionRoute("POST", "/portal/api/keys")).toBe(false);
+    // E4: review decisions and escalation answers are admin actions too.
+    expect(isAdminActionRoute("POST", "/portal/api/reviews/:taskId/decision")).toBe(true);
+    expect(isAdminActionRoute("POST", "/portal/api/escalations/:id/respond")).toBe(true);
+    expect(isAdminActionRoute("GET", "/portal/api/escalations/:id")).toBe(false);
   });
 
   it("a system admin without 2FA works during the grace period, then must enable it", async () => {
@@ -233,6 +239,18 @@ describe("admin actions and 2FA", () => {
     expect(s.adminAction).toHaveBeenCalledTimes(1);
     // No session: the hook does nothing.
     expect((await s.app.inject({ method: "POST", url: "/portal/api/admin/hosts", payload: {} })).statusCode).toBe(200);
+  });
+
+  it("E4: review decisions and escalation answers need the admin's second factor", async () => {
+    const e = await enableTotp(s, "s-admin");
+    s.adminAction.mockClear();
+    for (const url of ["/portal/api/reviews/t1/decision", "/portal/api/escalations/e1/respond"]) {
+      const r = await s.app.inject({ method: "POST", url, headers: cookie("s-admin"), payload: {} });
+      expect(r.statusCode).toBe(403);
+      expect(r.json().error).toBe("two_factor_required");
+    }
+    expect(s.adminAction).not.toHaveBeenCalled();
+    expect((await s.app.inject({ method: "POST", url: "/portal/api/reviews/t1/decision", headers: { ...cookie("s-admin"), "x-edgecoder-2fa-code": e.code() }, payload: {} })).statusCode).toBe(200);
   });
 });
 
