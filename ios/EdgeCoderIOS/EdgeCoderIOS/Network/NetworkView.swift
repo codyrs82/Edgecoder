@@ -659,7 +659,9 @@ private struct NetworkDetailSheet: View {
     /// Times one GET of the coordinator's public /identity (https only, no cookies).
     private func measure(_ c: WorldCoordinator) async {
         if NetworkFixture.isEnabled { roundTrip = 42; return }
-        guard c.reachable, let raw = c.pingUrl, let url = URL(string: raw), url.scheme == "https" else { return }
+        // A Fly origin refuses internet requests (CoordinatorURLPolicy): nothing to time there.
+        guard c.reachable, let raw = c.pingUrl, let url = URL(string: raw), url.scheme == "https",
+              !CoordinatorURLPolicy.isFlyOrigin(url.host ?? "") else { return }
         measuring = true
         defer { measuring = false }
         let session = URLSession(configuration: .ephemeral)
