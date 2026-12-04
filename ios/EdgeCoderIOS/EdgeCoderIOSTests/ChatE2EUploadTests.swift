@@ -12,7 +12,7 @@ final class ChatE2EUploadTests: XCTestCase {
     let code = "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"
 
     private func phone(_ portal: FakePortal, label: String = "EdgeCoder iPhone") throws -> ChatE2EClient {
-        let c = ChatE2EClient(api: portal, store: ChatE2EClientTests.MemoryStore(), label: label, useSecureEnclave: false)
+        let c = ChatE2EClient(api: portal, store: ChatE2EClientTests.MemoryStore(), label: label, useSecureEnclave: false, postQuantum: false)
         try c.load(userId: user)
         return c
     }

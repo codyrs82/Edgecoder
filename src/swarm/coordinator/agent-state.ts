@@ -134,6 +134,8 @@ export const agentCapabilities = new Map<
     modelSwapInProgress?: boolean;
     publicKeyPem?: string;
     x25519PublicKey?: string;
+    /** ML-KEM-768 envelope key (base64, 1184 bytes): the agent takes hybrid post-quantum envelopes. */
+    mlkem768PublicKey?: string;
     sandboxMode: SandboxMode;
     lastSeenMs: number;
     hardwareProfile?: HardwareProfile;

@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { approveBody, E2E_ID, PASSKEY_CREDENTIAL_ID, putKeyBody, putPasskeyBody, registerDeviceBody, type ChatE2EStore } from "../chat-e2e.js";
+import { approveBody, E2E_ID, PASSKEY_CREDENTIAL_ID, putKemBody, putKeyBody, putPasskeyBody, registerDeviceBody, type ChatE2EStore } from "../chat-e2e.js";
 
 /**
  * End-to-end encryption for synced chats (docs/chat-e2e.md): the account setting, devices and
@@ -14,6 +14,7 @@ import { approveBody, E2E_ID, PASSKEY_CREDENTIAL_ID, putKeyBody, putPasskeyBody,
  *   POST   /me/chat-e2e/devices              -> register this device (pending)
  *   POST   /me/chat-e2e/keys                 -> a new current key (first, or a rotation)
  *   POST   /me/chat-e2e/devices/:id/approve  -> wraps and certificate for a device
+ *   PUT    /me/chat-e2e/devices/:id/kem      -> a device's ML-KEM-768 key and its certificate (post-quantum wraps)
  *   DELETE /me/chat-e2e/devices/:id          -> revoke a device
  *   GET    /me/chat-e2e/recovery             -> the recovery-code wraps
  *   GET    /me/chat-e2e/passkeys             -> recovery passkeys (credential id, PRF salt, wraps)
@@ -89,6 +90,18 @@ export function registerChatE2ERoutes(
     const b = approveBody.safeParse(req.body);
     if (!b.success) return reply.code(400).send({ error: "invalid_body" });
     const r = await a.s.approve(a.userId, id, b.data);
+    if (!r.ok) return fail(reply, r.error);
+    return reply.send({ ok: true });
+  });
+
+  app.put("/me/chat-e2e/devices/:id/kem", async (req, reply) => {
+    const a = await auth(req, reply);
+    if (!a) return reply;
+    const { id } = req.params as { id: string };
+    if (!E2E_ID.test(id)) return reply.code(400).send({ error: "invalid_device_id" });
+    const b = putKemBody.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "invalid_body" });
+    const r = await a.s.putKem(a.userId, id, b.data);
     if (!r.ok) return fail(reply, r.error);
     return reply.send({ ok: true });
   });

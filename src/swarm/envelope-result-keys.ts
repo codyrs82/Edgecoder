@@ -41,6 +41,11 @@ export function envelopeResultKeyCandidates(args: {
   agentId: string | undefined;
   /** The submitting agent's registered X25519 public key (base64), if known. */
   agentX25519?: string;
+  /**
+   * A hybrid (ML-KEM) result's echoed kemSeal: its key can't be re-derived from X25519 alone, so it
+   * comes from the seal (AES-GCM under the coordinator's root, bound to this subtask and agent key).
+   */
+  kemSeal?: string;
   rootSecret: Buffer;
 }): EnvelopeKeyCandidate[] {
   const out: EnvelopeKeyCandidate[] = [];
@@ -49,10 +54,10 @@ export function envelopeResultKeyCandidates(args: {
   if (cached && (cached.agentId === undefined || cached.agentId === args.agentId)) out.push({ key: cached.key, source: "cache" });
   if (args.agentId && args.agentX25519) {
     try {
-      const key = rederiveEnvelopeSharedKey(args.rootSecret, args.subtaskId, Buffer.from(args.agentX25519, "base64"));
+      const key = rederiveEnvelopeSharedKey(args.rootSecret, args.subtaskId, Buffer.from(args.agentX25519, "base64"), args.kemSeal);
       if (!out.some((c) => c.key.equals(key))) out.push({ key, source: "rederived" });
     } catch {
-      // a malformed registered key: nothing to re-derive
+      // a malformed registered key, or a kemSeal that doesn't authenticate: nothing to re-derive
     }
   }
   return out;

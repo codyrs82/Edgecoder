@@ -56,7 +56,7 @@ import { catalogEntryForTag, paramSizeBillions } from "../model/catalog.js";
 import { ledgerRowToTransaction, settledBleTxIds } from "../mesh/ble/offline-ledger.js";
 import { localStore } from "../db/local-store.js";
 import { hashRequestBody, signRequest } from "../security/request-signing.js";
-import { generateX25519KeyPair, decryptTaskEnvelope, encryptResult, type TaskEnvelope } from "../security/envelope.js";
+import { generateX25519KeyPair, generateMlKem768KeyPair, decryptTaskEnvelope, encryptResult, type TaskEnvelope } from "../security/envelope.js";
 import { MeshPeer } from "../mesh/mesh-peer.js";
 import { MeshTaskQueue } from "../mesh/mesh-task-queue.js";
 import { MeshHttpServer } from "../mesh/mesh-http-server.js";
@@ -540,6 +540,11 @@ const AGENT_DEVICE_ID = (() => {
 })();
 const keys = createPeerKeys(AGENT_ID);
 const envelopeKeys = generateX25519KeyPair();
+// Hybrid post-quantum envelopes (docs/security/post-quantum.md, Phase 2): on Node 24.7+ the agent
+// also registers an ML-KEM-768 key, and the coordinator then seals its tasks with X25519 + ML-KEM.
+// null on Node 22 (no node:crypto ML-KEM): X25519 envelopes as before.
+const envelopeMlKem = generateMlKem768KeyPair();
+const envelopeAgentKeys = { x25519PrivateKey: envelopeKeys.privateKey, mlkem: envelopeMlKem };
 /** Recorded with a buffered sealed result: a new key pair each start, so one from before a restart is dropped (pending-results.ts). */
 const ENVELOPE_KEY_ID = envelopeKeys.publicKey.toString("base64");
 const peerTunnels = new Map<string, string>();
@@ -2306,6 +2311,7 @@ async function loop(): Promise<void> {
       powerTelemetry,
       publicKeyPem: keys.publicKeyPem,
       x25519PublicKey: envelopeKeys.publicKey.toString("base64"),
+      ...(envelopeMlKem ? { mlkem768PublicKey: envelopeMlKem.publicKey.toString("base64") } : {}),
       hardwareProfile: claimedHardwareProfile(),
       ...(BENCHMARK_ENABLED ? { challengeKinds: currentProvider === "ollama-local" ? ["cpu", "gpu"] : ["cpu"] } : {}),
       ...(lastBenchmark ? { benchmark: lastBenchmark } : {}),
@@ -2700,7 +2706,7 @@ async function loop(): Promise<void> {
         let taskEnvelope: TaskEnvelope | undefined;
         if (pulled.envelope) {
           try {
-            const decrypted = decryptTaskEnvelope(pulled.envelope, envelopeKeys.privateKey);
+            const decrypted = decryptTaskEnvelope(pulled.envelope, envelopeAgentKeys);
             pulled.subtask = {
               id: pulled.envelope.subtaskId,
               // Coordinators before this change did not send taskId; they now correct it on /result.
@@ -2832,7 +2838,7 @@ async function loop(): Promise<void> {
               const sealed = envelopeResultPayload(
                 result,
                 envelopeForTask,
-                (r, env) => encryptResult(r, env, envelopeKeys.privateKey),
+                (r, env) => encryptResult(r, env, envelopeAgentKeys),
                 (ok) => {
                   const nonce = randomUUID();
                   return {

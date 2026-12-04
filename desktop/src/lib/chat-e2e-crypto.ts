@@ -28,6 +28,22 @@ export interface Envelope {
   c: string;
 }
 
+/**
+ * A post-quantum wrap (`v: 2`, docs/chat-e2e.md "Post-quantum device wraps"): P-256 ECDH plus
+ * ML-KEM-768, both shared secrets through HKDF. Made and opened on devices with ML-KEM (iPhone on
+ * iOS 26+). This app has no ML-KEM (WKWebView has no WebCrypto ML-KEM, and no new dependency is
+ * allowed), so it never makes one and never gets one: it publishes no ML-KEM key.
+ */
+export interface DeviceWrapV2 {
+  v: 2;
+  kid: string;
+  epk: string;
+  /** base64url ML-KEM-768 ciphertext (1088 bytes). */
+  kct: string;
+  n: string;
+  c: string;
+}
+
 /** The chat key wrapped for one device (ECIES). */
 export interface DeviceWrap {
   v: 1;
@@ -392,6 +408,23 @@ export async function certifyDevice(key: ChatKey, deviceId: string, publicKey: s
 export async function verifyDeviceCert(key: ChatKey, deviceId: string, publicKey: string, cert: string): Promise<boolean> {
   try {
     return await subtle().verify("HMAC", await macKey(key, "device-cert"), fromB64u(cert), enc.encode(`${deviceId}:${publicKey}`));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A device's ML-KEM-768 public key, vouched for by a holder of `key` (the device itself, once it
+ * holds a key). Devices wrap v2 only to a KEM key whose certificate verifies, so the portal can't
+ * swap in its own KEM key. Same HMAC subkey as the device certificate, a distinct message.
+ */
+const kemCertMessage = (deviceId: string, publicKey: string, kemPublicKey: string) => `kem:${deviceId}:${publicKey}:${kemPublicKey}`;
+export async function certifyDeviceKem(key: ChatKey, deviceId: string, publicKey: string, kemPublicKey: string): Promise<string> {
+  return b64u(new Uint8Array(await subtle().sign("HMAC", await macKey(key, "device-cert"), enc.encode(kemCertMessage(deviceId, publicKey, kemPublicKey)))));
+}
+export async function verifyDeviceKemCert(key: ChatKey, deviceId: string, publicKey: string, kemPublicKey: string, cert: string): Promise<boolean> {
+  try {
+    return await subtle().verify("HMAC", await macKey(key, "device-cert"), fromB64u(cert), enc.encode(kemCertMessage(deviceId, publicKey, kemPublicKey)));
   } catch {
     return false;
   }
