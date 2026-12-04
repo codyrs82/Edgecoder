@@ -611,7 +611,6 @@ describe("gh (GitHub CLI)", () => {
     "gh pr checkout 5",
     "gh api repos/o/r/issues -f title=x",
     "gh api -X PATCH repos/o/r/pulls/1 -f state=closed",
-    "gh api graphql -f query=x",
   ])("writes run in Auto and can be always-allowed in the other modes: %s", (command) => {
     const c = classifyCommand(command, { root, branch: "feat/x" });
     expect(c).toMatchObject({ action: "run", category: "github" });
@@ -634,6 +633,9 @@ describe("gh (GitHub CLI)", () => {
     "gh auth status --show-token",
     "gh auth login",
     "gh auth logout",
+    // GraphQL can do anything the token can: every call asks (2026-12 review, H4).
+    "gh api graphql -f query=x",
+    "gh api graphql -f query='query{viewer{login}}'",
   ])("deletes, settings, secrets, keys, sign-in and the token ask every time: %s", (command) => {
     const c = classifyCommand(command, { root, branch: "feat/x" });
     expect(c.action).toBe("ask");

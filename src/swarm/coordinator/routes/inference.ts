@@ -23,7 +23,7 @@ import { PROMPT_CACHE_KEY_RE } from "../../../common/prompt-cache-key.js";
 import { powerRefuses } from "../power-limits.js";
 import { agentUnavailable, circuitBlocks, circuitOpen, circuitState, memoryAdmits, modelLoadedOn, onCircuitTrip, setCircuitSlotsLookup } from "../memory-admission.js";
 import { AUTO_MODEL_ID } from "../../../inference-api/auto-route.js";
-import { cleanHints, describeJob, type JobDescriptor } from "../../../inference-api/job-descriptor.js";
+import { accountSessionKey, cleanHints, describeJob, type JobDescriptor } from "../../../inference-api/job-descriptor.js";
 import type { BestFitResult } from "../best-fit.js";
 import { agentFailRate, agentRegionCode, agentRttMs, bestFitConfig, complexityWeights, coordinatorLoadSignals, localAgentViews, recordDecision, recordPlacement, resolveAuto, routingSummary, type RoutingSummary } from "../routing.js";
 import { cleanRegion, clientRegionOf, sanitizeCoordinatorChoice } from "../../../common/coordinator-choice.js";
@@ -769,6 +769,9 @@ function noCapacityReply(reply: { code: (n: number) => { header: (k: string, v: 
     });
 }
 
+/** Reply tokens a named call's price ceiling must at least pay for, with its prompt (D2). */
+const CEILING_FLOOR_OUTPUT_TOKENS = 16;
+
 /** The most a model call's cost may reach with the overflow past its reserve: the buyer's maxCSats, else no bound here. */
 function inferenceOverflowCapMsat(reserve: number, maxCSats: number | undefined): number {
   return maxCSats !== undefined && Number.isFinite(maxCSats) && maxCSats > 0 ? Math.max(reserve, Math.floor(cSatsToMsat(maxCSats))) : Number.MAX_SAFE_INTEGER;
@@ -1463,7 +1466,9 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       // Prompt cache affinity: the conversation's key is its session for best fit's own affinity
       // (the last turn's machine is kept while waiting for it beats re-reading the prompt elsewhere).
       if (body.cacheKey && promptCacheAffinity.config.enabled) hints.sessionId = `ck:${body.cacheKey}`;
-      const job = describeJob({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens: body.maxTokens }, hints, complexityWeights);
+      const described = describeJob({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens: body.maxTokens }, hints, complexityWeights);
+      // The session memo is per account: another account's same opening or session id can't steer this one.
+      const job: JobDescriptor = { ...described, sessionKey: accountSessionKey(accountId, described.sessionKey) };
       // Run 9: the completion check judges the reply the call is expected to write (the median of
       // recent calls of its job type, else the descriptor's estimate; capped by max_tokens), not its
       // max_tokens: a simple chat with a generous cap is not cloud overflow while a CPU host is free.
@@ -1686,6 +1691,14 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     // model; a cloud model at bytes / 3): a cost past the hold is settled from the balance at settle.
     // Images are sized at their token estimate, not their base64 (media.ts).
     const inputSize = sizedInput({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens, temperature: body.temperature });
+    // A named call's ceiling must at least pay for reading its prompt and a few reply tokens on the
+    // cheapest class it may run in (2026-12 review, D2): otherwise a buyer holding 1 cSat holds host
+    // slots for long replies the host is paid a thousandth of a cSat for. Auto checks price itself.
+    if (billed && !routed && maxCSats !== undefined) {
+      const { promptTokens } = completionWork(body.messages as ChatMessage[], body.tools, body.maxTokens);
+      const floorMsat = inferenceCallExpectedMsat({ model: body.model, taskClass, timeoutMs: body.timeoutMs, promptTokens, outputTokens: Math.max(1, Math.min(maxTokens, CEILING_FLOOR_OUTPUT_TOKENS)) });
+      if (cSatsToMsat(maxCSats) < floorMsat) return reply.code(409).send({ error: "price_ceiling_too_low", reason: "price", detail: "routing.maxCSats can't pay for this call's prompt and a short reply on this model", neededCSats: msatToCSats(floorMsat), maxCSats });
+    }
     const sized = billed ? inferenceCallReserve({ model: body.model, taskClass, timeoutMs: body.timeoutMs, inputBytes: inputSize.bytes, maxTokens, promptTokens: inputSize.promptTokens, ...(maxCSats !== undefined ? { maxCSats } : {}) }) : undefined;
     // Run 11: an Auto call may overflow to a cloud host here if nothing else can start it (auto-replace.ts):
     // its reserve covers that worst case too (the unused part is refunded at settle, as always).

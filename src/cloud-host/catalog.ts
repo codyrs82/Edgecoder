@@ -236,6 +236,35 @@ export function cloudModelSpec(model: string | undefined | null): CloudModelSpec
   return active.find((m) => m.id === id);
 }
 
+/** Registry prefixes Ollama accepts in front of an official model name. */
+const REGISTRY_PREFIXES = ["registry.ollama.ai/library/", "ollama.com/library/", "library/"];
+
+/**
+ * The cloud model a reported name passes itself off as (2026-12 agent takeover review, D3), or
+ * undefined: the catalog id under a registry prefix (`library/glm-5.3`,
+ * `registry.ollama.ai/library/glm-5.3`) or with any tag (`glm-5.3:cloud`, `glm-5.3:q4`), in any case.
+ * cloudModelSpec matches only the id itself (and `:latest`); an ordinary host's look-alike would
+ * otherwise be listed as a curated model it serves.
+ */
+export function cloudModelLookAlike(model: string | undefined | null): CloudModelSpec | undefined {
+  if (!model) return undefined;
+  let id = model.trim().toLowerCase();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const prefix of REGISTRY_PREFIXES) {
+      if (id.startsWith(prefix)) {
+        id = id.slice(prefix.length);
+        changed = true;
+      }
+    }
+  }
+  const exact = cloudModelSpec(id);
+  if (exact) return exact;
+  const colon = id.indexOf(":");
+  const name = colon === -1 ? id : id.slice(0, colon);
+  return active.find((m) => m.id === name || (m.id.includes(":") && id.startsWith(m.id)));
+}
+
 /**
  * `rows` with the cloud models in catalog rank order (the default cloud model first). Every other
  * row keeps its place, and the cloud rows keep the places they had, only their order among

@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { classifyRelativePath, isWithin, parseArgv, realPathEscape } from "./tool-executor.js";
 import { isValidRule } from "./permission-policy.js";
+import { readOnlyArgv, segmentExpansion } from "./read-only-commands.js";
 
 export type PermissionMode = "ask" | "auto-edits" | "auto" | "plan" | "full";
 export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto-edits", "auto", "plan", "full"];
@@ -48,15 +49,6 @@ export function editsApply(m: PermissionMode): boolean {
 export function nextMode(m: PermissionMode): PermissionMode {
   return CYCLE_MODES[(CYCLE_MODES.indexOf(m) + 1) % CYCLE_MODES.length];
 }
-
-/** Commands that only read. Arguments are checked per program (readOnlyArgs). */
-const READ_ONLY_BINS = new Set([
-  "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "find", "pwd", "echo", "tree", "stat", "file", "du", "df",
-  "which", "whoami", "date", "uname", "basename", "dirname", "realpath", "sort", "uniq", "cut", "tr", "nl", "diff", "cmp", "true",
-]);
-const GIT_READ_ONLY = new Set(["status", "diff", "log", "show", "rev-parse", "rev-list", "merge-base", "show-ref", "for-each-ref", "ls-tree", "name-rev", "ls-files", "blame", "branch", "remote", "describe", "shortlog", "grep"]);
-/** find actions that run or delete things, or write files. */
-const FIND_WRITES = /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/;
 
 /** Programs whose job is to change or remove things outside what an undo can bring back. */
 const RISKY_BINS = new Set(["rm", "rmdir", "shred", "dd", "mkfs", "sudo", "su", "doas", "chown", "chmod", "chgrp", "kill", "killall", "pkill", "shutdown", "reboot", "launchctl", "systemctl", "crontab", "diskutil", "format"]);
@@ -190,29 +182,12 @@ function protectedArg(arg: string, root: string): boolean {
   }
 }
 
-function readOnlyArgv(argv: string[]): boolean {
-  const [bin, ...args] = argv;
-  if (!READ_ONLY_BINS.has(bin)) {
-    if (bin !== "git") return false;
-    const sub = args[0] ?? "";
-    if (sub === "stash") return ["list", "show"].includes(args[1] ?? "") && !args.some((a) => a === "--output" || a.startsWith("--output=") || a === "--ext-diff");
-    if (!GIT_READ_ONLY.has(sub)) return false;
-    if (args.some((a) => a === "--output" || a.startsWith("--output=") || a === "--ext-diff" || a.startsWith("--exec"))) return false;
-    if (sub === "branch" && args.slice(1).some((a) => !["-a", "-r", "-v", "-vv", "--list", "--all", "--remotes", "--show-current", "--merged", "--no-merged", "--contains"].includes(a))) return false;
-    if (sub === "remote" && !(args.length === 1 || (args.length === 2 && ["-v", "--verbose"].includes(args[1])))) return false;
-    return true;
-  }
-  if (bin === "find" && args.some((a) => FIND_WRITES.test(a))) return false;
-  // rg --pre runs a program on each file; sort -o writes one.
-  if (bin === "rg" && args.some((a) => a === "--pre" || a.startsWith("--pre="))) return false;
-  if (bin === "sort" && args.some((a) => a === "-o" || a.startsWith("-o") || a.startsWith("--output"))) return false;
-  return true;
-}
-
 /**
- * True for a command that only reads inside the project: every part is a read-only program
- * (pipes between them are fine), with no redirection, no command substitution and no path
- * outside the project.
+ * True for a command that only reads inside the project: every part is a read-only program whose
+ * options are all on its allowlist (read-only-commands.ts; pipes and `;` / `&&` / `||` between
+ * them are fine), with no redirection, no variable assignment or wrapper in front, no word the
+ * shell would expand (`$VAR`, globs, `~`, backslashes, backticks) and no path outside the project
+ * or inside its git directory.
  */
 export function isReadOnlyCommand(command: unknown, root: string): boolean {
   if (typeof command !== "string" || !command.trim()) return false;
@@ -222,15 +197,15 @@ export function isReadOnlyCommand(command: unknown, root: string): boolean {
   if (parts.some((p) => p.op === "&")) return false;
   for (const p of parts) {
     if (/[<>]/.test(p.text.replace(/'[^']*'|"[^"]*"/g, ""))) return false;
+    if (segmentExpansion(p.text)) return false;
     let argv: string[];
     try {
       argv = parseArgv(p.text);
     } catch {
       return false;
     }
-    if (!argv.length || argv[0].includes("/") || /^\w+=/.test(argv[0])) return false;
-    if (!readOnlyArgv(argv)) return false;
-    if (argv.slice(1).some((a) => escapes(a, root))) return false;
+    if (!argv.length || /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0])) return false;
+    if (!readOnlyArgv(argv, root)) return false;
   }
   return true;
 }

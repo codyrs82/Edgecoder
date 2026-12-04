@@ -13,7 +13,7 @@
  *   advertise "glm-5.3" and answer with something else at the cloud price. A cloud host, in turn,
  *   serves only cloud models.
  */
-import { cloudModelSpec } from "../../cloud-host/catalog.js";
+import { cloudModelLookAlike, cloudModelSpec } from "../../cloud-host/catalog.js";
 
 /** CLOUD_HOST_OWNER_EMAILS: comma-separated, case-insensitive. */
 export function parseCloudHostOwners(raw: string | undefined): Set<string> {
@@ -36,7 +36,8 @@ export function cloudHostAllowed(owners: ReadonlySet<string>, ownerEmail: string
  * id), any other agent everything but cloud models.
  */
 export function filterCloudModels(models: readonly string[], cloudHost: boolean): string[] {
-  if (!cloudHost) return models.filter((m) => !cloudModelSpec(m));
+  // Look-alikes too (`library/glm-5.3`, `glm-5.3:q4`): only a cloud host serves a cloud model's name.
+  if (!cloudHost) return models.filter((m) => !cloudModelLookAlike(m));
   const out = new Set<string>();
   for (const m of models) {
     const spec = cloudModelSpec(m);
