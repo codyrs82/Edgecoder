@@ -28,19 +28,22 @@ function setup(controls: AppCodeControls = "on", answers: Array<{ status: number
     return answers.shift() ?? { status: 200, json: { accountId: "acct-u1", commands: [], pollMs: 60_000 } };
   };
   const localCalls: string[] = [];
-  const local: LocalCall = async (method, url) => {
+  const localBodies: Array<{ url: string; body: any }> = [];
+  const local: LocalCall = async (method, url, body?: unknown) => {
     localCalls.push(`${method} ${url.split("?")[0]}`);
+    localBodies.push({ url, body });
     if (url.startsWith("/v1/ide/code/remote/snapshot")) return { status: 200, json: { projects: [{ projectId: "p" }], sessions: [{ id: "s1" }] } };
+    if (url.startsWith("/v1/ide/bots/remote/snapshot")) return { status: 200, json: { controls: new URL(`http://x${url}`).searchParams.get("controls"), features: ["create"], bots: [{ id: "b1" }] } };
     if (method === "POST") return { status: 200, json: { status: "done" } };
     return { status: 404, json: null };
   };
   const keys = fileDeviceKeys(join(dir, "app-relay-device.json"));
   const client = new AppRelayClient({ local, portal, deviceKeys: keys, codeControls: () => controls });
-  return { client, calls, localCalls, keys, dir };
+  return { client, calls, localCalls, localBodies, keys, dir };
 }
 
 describe("A5: Code from your phone, honoured by the app relay", () => {
-  it("off: no sessions are listed and every code command is refused, bits untouched", async () => {
+  it("off: no sessions are listed and every code command is refused", async () => {
     const answers = [{ status: 200, json: { accountId: "acct-u1", commands: [{ commandId: "app-c1", kind: "code", body: { action: "sessions", args: {} }, requestedBy: "acct-u1" }], pollMs: 60_000 } }];
     const { client, calls, localCalls } = setup("off", answers);
     client.setIdentity(ID);
@@ -65,6 +68,48 @@ describe("A5: Code from your phone, honoured by the app relay", () => {
     expect(calls[0].body.code.controls).toBe("view");
     expect(localCalls.filter((c) => c === "POST /v1/ide/code/remote/command")).toHaveLength(1);
     expect(calls.flatMap((c) => c.body.results ?? [])).toContainEqual(expect.objectContaining({ commandId: "app-w1", status: "refused", error: "view_only" }));
+    client.stop();
+  });
+});
+
+describe("bits from the web and iPhone follow the same choice on this Mac", () => {
+  const botCommands = { status: 200, json: { accountId: "acct-u1", commands: [
+    { commandId: "app-b1", kind: "bot", body: { botId: "b1", action: "snapshot", args: {} }, requestedBy: "acct-u1" },
+    { commandId: "app-b2", kind: "bot", body: { botId: "b1", action: "message", args: { text: "x" } }, requestedBy: "acct-u1" },
+  ], pollMs: 60_000 } };
+
+  it("off: no bits are listed and no bit command reaches this Mac", async () => {
+    const { client, calls, localCalls } = setup("off", [botCommands]);
+    client.setIdentity(ID);
+    await client.sync();
+    await new Promise((r) => setTimeout(r, 20));
+    await client.sync();
+    expect(calls[0].body.bots).toEqual({ controls: "view", features: [], bots: [] });
+    expect(localCalls.filter((c) => c === "POST /v1/ide/bots/remote/command")).toEqual([]);
+    const results = calls.flatMap((c) => c.body.results ?? []);
+    for (const id of ["app-b1", "app-b2"]) expect(results).toContainEqual(expect.objectContaining({ commandId: id, status: "refused", error: "relay_off" }));
+    client.stop();
+  });
+
+  it("View only: listed read-only, and every bit command goes to this Mac as view (it refuses the writes)", async () => {
+    const { client, calls, localBodies } = setup("view", [botCommands]);
+    client.setIdentity(ID);
+    await client.sync();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls[0].body.bots.controls).toBe("view");
+    expect(localBodies.find((b) => b.url.startsWith("/v1/ide/bots/remote/snapshot"))!.url).toContain("controls=view");
+    const sent = localBodies.filter((b) => b.url === "/v1/ide/bots/remote/command").map((b) => b.body.controls);
+    expect(sent).toEqual(["view", "view"]);
+    client.stop();
+  });
+
+  it("on (or never chosen): as before", async () => {
+    const { client, calls, localBodies } = setup("on", [botCommands]);
+    client.setIdentity(ID);
+    await client.sync();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls[0].body.bots).toMatchObject({ controls: "on", bots: [{ id: "b1" }] });
+    expect(localBodies.filter((b) => b.url === "/v1/ide/bots/remote/command").map((b) => b.body.controls)).toEqual(["on", "on"]);
     client.stop();
   });
 });
