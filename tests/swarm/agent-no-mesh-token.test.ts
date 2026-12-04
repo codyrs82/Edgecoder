@@ -149,6 +149,21 @@ describe("agent GET routes are scoped to the signer", () => {
     expect(meshRead.statusCode).toBe(200);
     expect([200, 401]).toContain(portalRead.statusCode);
   });
+
+  test("D8: once settled (or with no billing record), another agent still cannot read it; the agent that ran it can", async () => {
+    ctx.settledBilling.set("task-scope-2", { accountId: agentA.peerId, reservedMsat: 0, perSubtaskReserveMsat: 0, costMsat: 0, refunded: true, settledAtMs: Date.now() });
+    ctx.queue.complete({ subtaskId: "sub-scope-2", taskId: "task-scope-2", agentId: "agent-x", ok: true, output: "settled-secret", durationMs: 1 });
+    const url = "/tasks/task-scope-2/subtasks/sub-scope-2/result";
+    expect((await signedGet(agentA, url)).statusCode).toBe(200);
+    const other = await signedGet(agentB, url);
+    expect(other.statusCode).toBe(404);
+    expect(other.body).not.toContain("settled-secret");
+    // No billing record at all: only the agent that produced the result.
+    ctx.queue.complete({ subtaskId: "sub-scope-3", taskId: "task-scope-3", agentId: agentB.peerId, ok: true, output: "orphan-secret", durationMs: 1 });
+    const orphan = "/tasks/task-scope-3/subtasks/sub-scope-3/result";
+    expect((await signedGet(agentA, orphan)).statusCode).toBe(404);
+    expect((await signedGet(agentB, orphan)).statusCode).toBe(200);
+  });
 });
 
 describe("mesh WebSocket admits agents by their own key", () => {
