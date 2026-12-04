@@ -202,3 +202,34 @@ describe("POST /internal/payouts/callback-changed (coordinator -> portal notice)
     expect(sent).toEqual([]);
   });
 });
+
+describe("E5: the payment server confirm checks the lock, the second factor and the per-account code cap", () => {
+  it("locked: 423; with 2FA on: the factor first; codes one a minute", async () => {
+    const mem = memoryStore();
+    mem.destinations.set("u1", { userId: "u1", accountId: "acct-u1", kind: "lightning_address", destination: DEST, network: "signet", createdAtMs: 1, updatedAtMs: 1 });
+    const coord = fakeCoordinator();
+    const t = testSecurity();
+    let passkeys = 0;
+    const sent: unknown[] = [];
+    const app = Fastify();
+    registerPayoutCallbackRoutes(app, {
+      store: mem.store, getCurrentUser: async () => ({ userId: "u1", email: "u1@mail.example" }), codeTtlMs: 600_000, emailConfigured: true, generateSixDigitCode: () => "123456", sha256Hex, secureCompare,
+      client: coord.client, sendCode: async (i) => void sent.push(i),
+      security: t.security, secondFactor: createSecondFactorGate(t.security, { listPasskeysByUserId: async () => Array.from({ length: passkeys }, () => ({})) as never }),
+    });
+    await app.ready();
+    const ask = () => app.inject({ method: "POST", url: "/wallet/payout-destination/callback/confirm", payload: {} });
+    expect((await ask()).statusCode).toBe(202);
+    expect((await ask()).statusCode).toBe(429);
+    expect(sent).toHaveLength(1);
+    passkeys = 1;
+    t.clock.now += 61_000;
+    const r = await ask();
+    expect(r.statusCode).toBe(403);
+    expect(r.json().error).toBe("two_factor_required");
+    await t.security.lock("u1", "admin");
+    expect((await ask()).statusCode).toBe(423);
+    expect((await app.inject({ method: "POST", url: "/wallet/payout-destination/callback/confirm", payload: { challengeId: "x".repeat(20), emailCode: "123456" } })).statusCode).toBe(423);
+    await app.close();
+  });
+});

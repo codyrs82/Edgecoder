@@ -122,6 +122,8 @@ export function registerAgentRoutes(app: CoordinatorApp): void {
       return reply.code(400).send({ error: "invalid_registration", issues: parsedRegister.error.issues });
     }
     const body = parsedRegister.data;
+    // D5: "acct-" names credit accounts (acct-<userId>); an agent id must never collide with one.
+    if (/^acct-/i.test(body.agentId)) return reply.code(400).send({ error: "invalid_agent_id", detail: "Agent ids may not start with acct-." });
     const now = Date.now();
     // A registration without a hardware profile (the agent's reconnect probe after a coordinator
     // restart, older agents) makes no new claim: it keeps the last one this agent made (in memory,

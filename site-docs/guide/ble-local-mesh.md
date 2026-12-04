@@ -68,7 +68,8 @@ Bluetooth to a nearby device the user allowed, before falling back to the bit's 
 - **Limits.** Text only (one prompt in, text out; no tool calls). Prompts up to 15 KB for phones and
   60 KB for Macs. The agent scans only while it is disconnected from the coordinator.
 - **iPhone.** The iOS side ships in the next iOS build. iOS 1.0.3 publishes no seal key, so a Mac
-  skips it and never sends it plain text.
+  skips it and never sends it plain text. A hosting iPhone answers only sealed requests from devices
+  its user allowed; a plain request is refused (`not_allowed`).
 - **Local routes.** The agent's forwarder serves `GET /forward/ble/nearby` (every nearby device,
   marked whether it is allowed), `GET /forward/ble/peers` (allowed ones) and `POST /forward/ble/run`
   (`{ agentId, prompt }`, prompt up to 64 KiB; `403 not_allowed` or `key_mismatch` before anything is

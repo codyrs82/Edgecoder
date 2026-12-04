@@ -11,7 +11,7 @@ describe("RemoteGrantBook", () => {
   test("one peer holds a grant; its result is admitted once and settles it", () => {
     const b = new RemoteGrantBook();
     b.grant(sub("s1"), "peer-a", 0, 1_000);
-    expect(b.regrant("s1", "peer-a", 10)).toEqual({ granted: true, ttlMs: 990 });
+    expect(b.regrant("s1", "peer-a", 10)).toMatchObject({ granted: true, ttlMs: 990 });
     expect(b.regrant("s1", "peer-b", 10)).toEqual({ granted: false, reason: "granted_elsewhere" });
     expect(b.openCountForTask("t1")).toBe(1);
     expect(b.admitForward("s1", "peer-b", 20).kind).toBe("not_granted");

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import "../../security/pq-tls-init.js"; // hybrid post-quantum TLS before any connection (docs/security/post-quantum.md)
+import { claimMachine } from "./machine-claim.js";
 import { refreshOllamaCapabilities } from "../../model/tool-support.js";
 import { writeSseHead } from "../../common/sse.js";
 import Fastify, { type FastifyReply } from "fastify";
@@ -51,7 +52,7 @@ import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { cleanSpendOrigin, helperOrigin, type SpendOrigin } from "../../common/spend-origin.js";
 import { capacityFallbackBackend, withSpendOrigin } from "../../inference-api/backends.js";
 import { capacityFallbackFor } from "../../common/capacity-fallback.js";
-import { hostname } from "node:os";
+import { machineName } from "../../common/machine-name.js";
 import { routingHintsFrom } from "../../inference-api/job-descriptor.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
 import { defaultDeviceName, loadBleOfflineConsent, saveBleOfflineConsent } from "../../mesh/ble/ble-offline-consent.js";
@@ -65,8 +66,9 @@ import { DEFAULT_VISION_MODEL } from "../../cloud-host/catalog.js";
 import { checkProject } from "./diagnostics.js";
 import { isProjectTrusted, loadOrCreateMachineSalt, setProjectTrusted, trustedProjectRoots } from "./workspace-trust.js";
 import { cachedFolderGitInfo, cloudBranchWebUrl, githubRepoForBit, pullCloudBranch } from "./cloud-branch.js";
-import { registerCodeRemoteRoutes, setRemoteSessionBundles } from "./code-remote.js";
-import { AppRelayClient, httpPortalCall, injectLocalCall, registerAppIdentityRoutes } from "./app-relay-client.js";
+import { registerCodeRemoteRoutes, setCodeRemoteElevation, setRemoteSessionBundles } from "./code-remote.js";
+import { AppRelayClient, fileDeviceKeys, httpPortalCall, injectLocalCall, registerAppIdentityRoutes } from "./app-relay-client.js";
+import { agentSettingsReader } from "./agent-settings-file.js";
 import { desktopTurnFor, firstAnswer, registerDesktopChatRoutes } from "./desktop-chats.js";
 import { COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CheaperModel } from "./cost-guard.js";
 import { referenceReplyCost } from "../../common/reply-cost.js";
@@ -1087,6 +1089,18 @@ app.post("/v1/ide/github/agent-token", async (req, reply) => {
   return reply.send({ ok: true, connected: Boolean(body.token) });
 });
 
+// POST /nodes/claim for this computer's hosting agent (machine-claim.ts): the machine key and the
+// registration token stay in this process; the app hands over its session and gets the portal's answer.
+app.post("/v1/ide/network/claim", async (req, reply) => {
+  const body = z.object({
+    portal: z.string().url().max(256),
+    sessionToken: z.string().min(1).max(500).regex(/^[\x21-\x7e]+$/),
+    machineName: z.string().max(200).optional(),
+    confirmMove: z.boolean().optional(),
+  }).parse(req.body);
+  return reply.send(await claimMachine(body));
+});
+
 // Sign in to GitHub with the GitHub CLI's device flow (github-device.ts): the code is shown in the
 // app or terminal, the user enters it at github.com/login/device, and the status is polled here.
 const githubLogins = new GitHubDeviceLogins();
@@ -1381,6 +1395,7 @@ const bots = new BotManager({
 // The account signed in to the desktop app is this computer's identity (owner, 2026-12-01; app-relay-client.ts):
 // its bits and Code sessions are that account's and the app relays them itself, whatever account a
 // network agent here is enrolled to for hosting. Only with no app signed in does the agent's account count.
+const agentSettingsFile = agentSettingsReader();
 const appRelayLocal = injectLocalCall(app, () => (ideToken ??= resolveIdeToken()), idePort);
 const appRelayPortal = httpPortalCall(undiciRequest);
 const appRelay = new AppRelayClient({
@@ -1388,12 +1403,17 @@ const appRelay = new AppRelayClient({
   portal: appRelayPortal,
   // Every Code session's transcript in the account (owner, 2026-12-02), remembered beside the sessions (not a *.json: those are sessions).
   sessions: new SessionAccountSync({ local: appRelayLocal, portal: appRelayPortal, stateFile: join(defaultSessionsDir(), "account-sync.state"), log: (msg) => app.log.warn(msg) }),
+  // A2: this app's own device secret; A5: the owner's "Code from your phone" choice.
+  deviceKeys: fileDeviceKeys(),
+  codeControls: agentSettingsFile.codeControls,
   onAccount: (account) => {
     if (account) sessions.adoptLocalSessions(account);
   },
   log: (msg) => app.log.warn(msg),
 });
 registerAppIdentityRoutes(app, appRelay);
+// The Mac's own check on Auto / Full access from the web and iPhone (code-remote.ts, A2 and A5).
+setCodeRemoteElevation({ remoteElevation: agentSettingsFile.remoteElevation, keys: () => appRelay.stepUpKeys(), codeControls: agentSettingsFile.codeControls });
 app.addHook("onClose", async () => appRelay.stop());
 const signedInAccount = async (): Promise<string | null> => appRelay.account() ?? machineAccount();
 registerBotRoutes(app, bots, { account: signedInAccount, frontierModels: () => frontier.modelIds() });
@@ -2265,7 +2285,7 @@ const chatHelperOrigins = new Map<string, SpendOrigin>();
 
 /** This machine's name as the Activity shows it ("Code on Codys Mac Studio"). */
 function machineLabel(): string {
-  return hostname().replace(/\.local$/i, "").replace(/-/g, " ").slice(0, 40);
+  return machineName().replace(/-/g, " ").slice(0, 40);
 }
 
 /** A desktop chat's or Code chat's spend descriptor (src/common/spend-origin.ts). */

@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from "node:crypto";
+import { NonceOnce, verifyCodeStepUp } from "../../src/common/code-step-up-assertion.js";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import Fastify from "fastify";
@@ -36,7 +38,7 @@ function fakeCoordinator(): Server {
         const snapshot = {
           v: 1, machineName: "Mac", controls: "on", account: "acct-u1", generatedAtMs: Date.now(), projects: [{ projectId: PROJECT, name: "Edgecoder", parent: "Code" }],
           sessions: [{ id: SESSION, title: "Work", projectId: PROJECT, projectName: "Edgecoder", branch: "main", model: "m", mode: "ask", origin: "desktop", published: true, running: false, pending: 1, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 2, remoteModes: true },
-            { id: FULL, title: "Full", projectId: PROJECT, projectName: "Edgecoder", branch: "main", model: "m", mode: "full", origin: "desktop", published: true, running: false, pending: 1, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 2, remoteModes: true }],
+            { id: FULL, title: "Full", projectId: PROJECT, projectName: "Edgecoder", branch: "main", model: "m", mode: "full", origin: "desktop", published: true, running: false, pending: 1, queued: 0, messages: 1, cSats: 0, createdAt: 1, updatedAt: 2, remoteModes: true, stepUpAssertion: true }],
         };
         return send(200, { machines: body.agentIds.includes("mac-1") ? [{ agentId: "mac-1", connected: true, reportedAtMs: Date.now(), snapshot }] : [] });
       }
@@ -132,6 +134,22 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
     expect(JSON.stringify(audit)).not.toContain(sha256Hex("tokA"));
   });
 
+  it("A2: a Mac that checks the step-up itself gets the portal's signed assertion for that message; an older Mac gets none", async () => {
+    const pair = generateKeyPairSync("ed25519");
+    process.env.PORTAL_ACTION_SIGNING_KEY = pair.privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+    try {
+      await security.grantStepUp("u1", sha256Hex("tokA"), "passkey");
+      expect((await command("tokA", "mac-1", { action: "settings", sessionId: SESSION, mode: "full", confirmFull: true })).statusCode).toBe(202);
+      expect((await command("tokA", "mac-1", { action: "message", sessionId: FULL, text: "run the tests", stepUp: "forged-by-the-client-xxxxxxxx" })).statusCode).toBe(202);
+      const [settings, message] = sent.map((x) => x.body as { args: Record<string, unknown> });
+      expect(settings.args.stepUp).toBeUndefined();
+      const v = verifyCodeStepUp(message.args.stepUp as string, { accountId: "acct-u1", sessionId: FULL, action: "message", args: { text: "run the tests" } }, { keys: [pair.publicKey], nonces: new NonceOnce() });
+      expect(v.ok).toBe(true);
+    } finally {
+      delete process.env.PORTAL_ACTION_SIGNING_KEY;
+    }
+  });
+
   it("doesn't count a step-up made in another session of the same account", async () => {
     await security.grantStepUp("u1", sha256Hex("tokA"), "totp");
     const r = await command("tokB", "mac-1", { action: "message", sessionId: FULL, text: "hi" });
@@ -181,7 +199,28 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
     expect(sent).toEqual([]);
   });
 
-  it("keeps reads, limited modes, stopping and denials working without a step-up", async () => {
+  it("A1 strict (CODE_STEP_UP_STRICT, on by default): approving a call and switching to Auto need the step-up in any mode; limited-mode messages don't", async () => {
+    for (const payload of [
+      { action: "approve", sessionId: SESSION, callId: "c1", approved: true },
+      { action: "create", projectId: PROJECT, title: "New", mode: "auto" },
+      { action: "settings", sessionId: SESSION, mode: "auto" },
+    ]) {
+      const r = await command("tokB", "mac-1", payload);
+      expect(r.statusCode, JSON.stringify(payload)).toBe(403);
+      expect(r.json().error).toBe("step_up_required");
+    }
+    for (const payload of [
+      { action: "message", sessionId: SESSION, text: "run the tests" },
+      { action: "approve", sessionId: SESSION, callId: "c1", approved: false },
+      { action: "settings", sessionId: SESSION, mode: "auto-edits" },
+    ]) {
+      expect((await command("tokB", "mac-1", payload)).statusCode, JSON.stringify(payload)).toBe(202);
+    }
+  });
+
+  it("keeps reads, limited modes, stopping and denials working without a step-up (strict off)", async () => {
+    process.env.CODE_STEP_UP_STRICT = "0";
+    try {
     for (const payload of [
       // A session in Manual (or Accept edits, Plan, Auto) takes messages and approvals: the Mac still asks before anything risky.
       { action: "message", sessionId: SESSION, text: "run the tests" },
@@ -202,6 +241,9 @@ describe("EC-01: step-up before Full access and Mac commands", () => {
     ]) {
       const r = await command("tokB", "mac-1", payload);
       expect(r.statusCode, JSON.stringify(payload)).toBe(202);
+    }
+    } finally {
+      delete process.env.CODE_STEP_UP_STRICT;
     }
     expect(audit).toEqual([]);
     const list = await app.inject({ url: "/portal/api/code/machines", headers: as("tokB") });

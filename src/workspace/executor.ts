@@ -30,12 +30,12 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { chownSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, lstatSync } from "node:fs";
+import { existsSync, fchownSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { cloneRepo, gitCommit, gitDiff, gitStatus, initEmptyRepo, pushCloudBranch, setOrigin, validCloudBranch, validRepo, type GitOptions } from "./git.js";
 import { shellNetwork } from "./packages.js";
-import { displayPath, PathRefused, resolveInside } from "./paths.js";
+import { displayPath, editFileInside, NotAFile, PathRefused, readFileInside, resolveInside, writeFileInside } from "./paths.js";
 
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MAX_READ_BYTES = 512 * 1024;
@@ -112,19 +112,23 @@ export function createExecutor(o: ExecutorOptions): Server {
   const needRepo = () => {
     if (!cloned) throw new HttpError(409, "not_cloned", "the repository isn't cloned or started yet");
   };
-  const own = (p: string) => {
+  /** chown a new folder or file to the shell user, by descriptor (a path could be swapped for a link). */
+  const ownFd = (fd: number) => {
     if (!o.owner) return;
     try {
-      chownSync(p, o.owner.uid, o.owner.gid);
+      fchownSync(fd, o.owner.uid, o.owner.gid);
     } catch {
       /* best effort */
     }
   };
-  const mkdirOwned = (dir: string) => {
-    const missing: string[] = [];
-    for (let d = dir; !existsSync(d); d = dirname(d)) missing.unshift(d);
-    mkdirSync(dir, { recursive: true });
-    missing.forEach(own);
+  // git runs as the shell user once the checkout is theirs; only the call carrying the token stays root.
+  const userGit = { ...o.git, ...(o.owner ? { runAs: o.owner } : {}) };
+  let gitOwned = false;
+  /** Older executors committed as root: hand .git to the shell user once before git runs as that user. */
+  const ensureGitOwned = async () => {
+    if (gitOwned || !o.owner) return;
+    await chownTree(join(o.root, ".git"), o.owner);
+    gitOwned = true;
   };
 
   const routes: Record<string, (b: Record<string, unknown>) => Promise<unknown>> = {
@@ -138,6 +142,7 @@ export function createExecutor(o: ExecutorOptions): Server {
       cloned = true;
       workBranch = wb;
       if (o.owner) await chownTree(o.root, o.owner);
+      gitOwned = true;
       return { head: r.head, branch: wb };
     },
     "/v1/init": async (b) => {
@@ -150,23 +155,23 @@ export function createExecutor(o: ExecutorOptions): Server {
       cloned = true;
       workBranch = wb;
       if (o.owner) await chownTree(o.root, o.owner);
+      gitOwned = true;
       return { head: r.head, branch: wb };
     },
     "/v1/git/remote": async (b) => {
       needRepo();
       const repo = str(b.repo, "repo", 200);
       if (!validRepo(repo)) throw new HttpError(400, "bad_request", "repo must be owner/repo");
-      const r = await setOrigin(o.root, repo, o.git);
+      await ensureGitOwned();
+      const r = await setOrigin(o.root, repo, userGit);
       if (!r.ok) throw new HttpError(409, "refused", r.message);
       return { repo };
     },
     "/v1/read": async (b) => {
       needRepo();
       const abs = resolveInside(o.root, b.path);
-      const st = statSync(abs);
-      if (!st.isFile()) throw new HttpError(400, "not_a_file", "not a file");
-      const buf = readFileSync(abs);
-      if (buf.subarray(0, 8_000).includes(0)) return { binary: true, size: st.size };
+      const buf = readFileInside(o.root, abs);
+      if (buf.subarray(0, 8_000).includes(0)) return { binary: true, size: buf.length };
       const lines = buf.subarray(0, MAX_READ_BYTES).toString("utf8").split("\n");
       const offset = optInt(b.offset, 0, 0, 10_000_000);
       const limit = optInt(b.limit, 2_000, 1, 10_000);
@@ -215,12 +220,9 @@ export function createExecutor(o: ExecutorOptions): Server {
       needRepo();
       const content = str(b.content, "content", MAX_WRITE_BYTES);
       const abs = resolveInside(o.root, b.path, { write: true });
-      if (existsSync(abs) && !lstatSync(abs).isFile()) throw new HttpError(400, "not_a_file", "not a file");
-      mkdirOwned(dirname(abs));
-      const existed = existsSync(abs);
-      writeFileSync(abs, content);
-      if (!existed) own(abs);
-      return { path: displayPath(o.root, abs), bytes: Buffer.byteLength(content), created: !existed };
+      // No symlink is followed on the way (the shell user could swap one in after the check above).
+      const { created } = writeFileInside(o.root, abs, content, ownFd);
+      return { path: displayPath(o.root, abs), bytes: Buffer.byteLength(content), created };
     },
     "/v1/edit": async (b) => {
       needRepo();
@@ -228,36 +230,41 @@ export function createExecutor(o: ExecutorOptions): Server {
       const oldText = str(b.oldText, "oldText", MAX_WRITE_BYTES);
       const newText = str(b.newText, "newText", MAX_WRITE_BYTES);
       if (!oldText) throw new HttpError(400, "bad_request", "oldText is empty");
-      if (!existsSync(abs) || !lstatSync(abs).isFile()) throw new HttpError(404, "no_file", "no such file");
-      const text = readFileSync(abs, "utf8");
-      const count = text.split(oldText).length - 1;
-      if (count === 0) throw new HttpError(409, "no_match", "oldText isn't in the file");
-      if (count > 1 && b.replaceAll !== true) throw new HttpError(409, "ambiguous", `oldText is in the file ${count} times; add context or set replaceAll`);
-      const next = b.replaceAll === true ? text.split(oldText).join(newText) : text.replace(oldText, () => newText);
-      if (Buffer.byteLength(next) > MAX_WRITE_BYTES) throw new HttpError(413, "too_large", "the file would be too large");
-      writeFileSync(abs, next);
+      let count = 0;
+      editFileInside(o.root, abs, (text) => {
+        count = text.split(oldText).length - 1;
+        if (count === 0) throw new HttpError(409, "no_match", "oldText isn't in the file");
+        if (count > 1 && b.replaceAll !== true) throw new HttpError(409, "ambiguous", `oldText is in the file ${count} times; add context or set replaceAll`);
+        const next = b.replaceAll === true ? text.split(oldText).join(newText) : text.replace(oldText, () => newText);
+        if (Buffer.byteLength(next) > MAX_WRITE_BYTES) throw new HttpError(413, "too_large", "the file would be too large");
+        return next;
+      });
       return { path: displayPath(o.root, abs), replaced: b.replaceAll === true ? count : 1 };
     },
     "/v1/git/status": async () => {
       needRepo();
-      return gitStatus(o.root, o.git);
+      await ensureGitOwned();
+      return gitStatus(o.root, userGit);
     },
     "/v1/git/diff": async (b) => {
       needRepo();
       const path = b.path === undefined || b.path === null || b.path === "" ? null : displayPath(o.root, resolveInside(o.root, b.path));
-      return { diff: await gitDiff(o.root, path, o.git) };
+      await ensureGitOwned();
+      return { diff: await gitDiff(o.root, path, userGit) };
     },
     "/v1/git/commit": async (b) => {
       needRepo();
-      const r = await gitCommit(o.root, str(b.message ?? "", "message", 2_000), o.git);
+      await ensureGitOwned();
+      const r = await gitCommit(o.root, str(b.message ?? "", "message", 2_000), userGit);
       if (r.refused) throw new HttpError(409, "refused", r.refused);
       return r;
     },
     "/v1/git/push": async (b) => {
       needRepo();
-      const branch = workBranch ?? (await gitStatus(o.root, o.git)).branch;
+      await ensureGitOwned();
+      const branch = workBranch ?? (await gitStatus(o.root, userGit)).branch;
       if (!validCloudBranch(branch)) throw new HttpError(409, "refused", "pushes go only to edgecoder/cloud/* branches");
-      const r = await pushCloudBranch(o.root, { branch, token: str(b.token, "token", 500) }, o.git);
+      const r = await pushCloudBranch(o.root, { branch, token: str(b.token, "token", 500) }, userGit);
       if (!r.ok) throw new HttpError(409, "refused", r.message);
       return { pushed: true, branch, commits: r.commits };
     },
@@ -289,7 +296,7 @@ export function createExecutor(o: ExecutorOptions): Server {
         send(200, out);
       })
       .catch((err: unknown) => {
-        const e = err instanceof HttpError ? err : err instanceof PathRefused ? new HttpError(403, "path_refused", err.message) : (err as NodeJS.ErrnoException)?.code === "ENOENT" ? new HttpError(404, "no_file", "no such file or folder") : new HttpError(500, "failed", "the tool failed");
+        const e = err instanceof HttpError ? err : err instanceof PathRefused ? new HttpError(403, "path_refused", err.message) : err instanceof NotAFile ? new HttpError(400, "not_a_file", "not a file") : (err as NodeJS.ErrnoException)?.code === "ENOENT" ? new HttpError(404, "no_file", "no such file or folder") : new HttpError(500, "failed", "the tool failed");
         log({ msg: "workspace_tool", workspace: o.workspaceId, route: url, ok: false, error: e.code, ms: Date.now() - started });
         send(e.status, { error: e.code, message: e.message });
       });

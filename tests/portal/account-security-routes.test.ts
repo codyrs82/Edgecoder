@@ -5,13 +5,18 @@ import { hashApiKey, registerHostedRoutes } from "../../src/portal/routes/hosted
 import { rateLimitFor, AUTH_RATE_LIMIT, WALLET_RATE_LIMIT } from "../../src/portal/security.js";
 import { base32Decode, hotp, totpStep } from "../../src/portal/totp.js";
 import { HOUR, testSecurity } from "./fixtures/account-security-memory.js";
+import { hashPassword, verifyPassword } from "../../src/portal/portal-utils.js";
 
-type User = { userId: string; email: string; role?: "user" | "admin"; emailVerified?: boolean };
+/** Every test account's password: adding the first second factor asks for it (A4). */
+const PW = "test-password-1";
+const PW_HASH = hashPassword(PW);
+
+type User = { userId: string; email: string; role?: "user" | "admin"; emailVerified?: boolean; passwordHash?: string };
 const USERS: Record<string, User> = {
-  "s-user": { userId: "u1", email: "u1@mail.example", emailVerified: true },
-  "s-user-2": { userId: "u1", email: "u1@mail.example", emailVerified: true },
-  "s-admin": { userId: "a1", email: "admin@mail.example", role: "admin", emailVerified: true },
-  "s-ops": { userId: "o1", email: "ops@mail.example", emailVerified: true }
+  "s-user": { userId: "u1", email: "u1@mail.example", emailVerified: true, passwordHash: PW_HASH },
+  "s-user-2": { userId: "u1", email: "u1@mail.example", emailVerified: true, passwordHash: PW_HASH },
+  "s-admin": { userId: "a1", email: "admin@mail.example", role: "admin", emailVerified: true, passwordHash: PW_HASH },
+  "s-ops": { userId: "o1", email: "ops@mail.example", emailVerified: true, passwordHash: PW_HASH }
 };
 const cookie = (s: string) => ({ cookie: `edgecoder_portal_session=${s}` });
 
@@ -45,19 +50,22 @@ async function setup() {
     sendAccountLocked: async (i) => void emails.locked.push(i.email),
     sendTwoFactorChanged: async (i) => void emails.twoFactor.push(i),
     pausePayouts: async (userId) => void paused.push(userId),
-    resumePayouts: async (userId) => void resumed.push(userId)
+    resumePayouts: async (userId) => void resumed.push(userId),
+    verifyPassword
   });
   // Stand-ins for admin actions (the hook guards every mutation under these prefixes).
   const adminAction = vi.fn(async () => ({ ok: true }));
   app.post("/portal/api/admin/hosts", adminAction);
   app.post("/coordinator/ops/node-remove", adminAction);
   app.get("/portal/api/admin/users", adminAction);
+  app.post("/portal/api/reviews/:taskId/decision", adminAction);
+  app.post("/portal/api/escalations/:id/respond", adminAction);
   await app.ready();
   return { app, t, passkeys, sessionsDeleted, paused, resumed, audit, emails, adminAction };
 }
 
 async function enableTotp(s: Awaited<ReturnType<typeof setup>>, session: string) {
-  const r = await s.app.inject({ method: "POST", url: "/portal/api/security/2fa/totp/setup", headers: cookie(session), payload: {} });
+  const r = await s.app.inject({ method: "POST", url: "/portal/api/security/2fa/totp/setup", headers: cookie(session), payload: { password: PW } });
   expect(r.statusCode).toBe(200);
   const secret = base32Decode(r.json().secret);
   const enable = await s.app.inject({ method: "POST", url: "/portal/api/security/2fa/totp/enable", headers: cookie(session), payload: { code: hotp(secret, totpStep(s.t.clock.now)) } });
@@ -196,6 +204,10 @@ describe("admin actions and 2FA", () => {
     expect(isAdminActionRoute("POST", "/admin/network/registry/passkey-options")).toBe(false);
     expect(isAdminActionRoute("GET", "/portal/api/admin/users")).toBe(false);
     expect(isAdminActionRoute("POST", "/portal/api/keys")).toBe(false);
+    // E4: review decisions and escalation answers are admin actions too.
+    expect(isAdminActionRoute("POST", "/portal/api/reviews/:taskId/decision")).toBe(true);
+    expect(isAdminActionRoute("POST", "/portal/api/escalations/:id/respond")).toBe(true);
+    expect(isAdminActionRoute("GET", "/portal/api/escalations/:id")).toBe(false);
   });
 
   it("a system admin without 2FA works during the grace period, then must enable it", async () => {
@@ -227,6 +239,18 @@ describe("admin actions and 2FA", () => {
     expect(s.adminAction).toHaveBeenCalledTimes(1);
     // No session: the hook does nothing.
     expect((await s.app.inject({ method: "POST", url: "/portal/api/admin/hosts", payload: {} })).statusCode).toBe(200);
+  });
+
+  it("E4: review decisions and escalation answers need the admin's second factor", async () => {
+    const e = await enableTotp(s, "s-admin");
+    s.adminAction.mockClear();
+    for (const url of ["/portal/api/reviews/t1/decision", "/portal/api/escalations/e1/respond"]) {
+      const r = await s.app.inject({ method: "POST", url, headers: cookie("s-admin"), payload: {} });
+      expect(r.statusCode).toBe(403);
+      expect(r.json().error).toBe("two_factor_required");
+    }
+    expect(s.adminAction).not.toHaveBeenCalled();
+    expect((await s.app.inject({ method: "POST", url: "/portal/api/reviews/t1/decision", headers: { ...cookie("s-admin"), "x-edgecoder-2fa-code": e.code() }, payload: {} })).statusCode).toBe(200);
   });
 });
 

@@ -364,10 +364,27 @@ fn set_agent_code_relay(mode: String, process: tauri::State<'_, AgentProcess>) -
         return Err("expected off, view or on".into());
     }
     let mut s = agent_settings::load();
-    if s.code_relay_mode() != mode {
+    if s.code_relay_mode() != mode || !s.code_relay_set {
+        let restart = s.code_relay_mode() != mode;
         s.code_relay = mode;
+        // From now on the app's own relay honours this choice too (A5).
+        s.code_relay_set = true;
         agent_settings::save(&s)?;
-        restart_agent(&process.0);
+        if restart {
+            restart_agent(&process.0);
+        }
+    }
+    Ok(s)
+}
+
+/// Save "Allow Auto and Full access from the web and iPhone" (A5). The IDE provider reads it from the
+/// settings file; nothing restarts.
+#[tauri::command]
+fn set_agent_remote_elevation(enabled: bool) -> Result<agent_settings::AgentSettings, String> {
+    let mut s = agent_settings::load();
+    if s.remote_elevation != enabled {
+        s.remote_elevation = enabled;
+        agent_settings::save(&s)?;
     }
     Ok(s)
 }
@@ -397,6 +414,18 @@ fn get_network_node_id() -> Result<String, String> {
 #[tauri::command]
 fn get_network_enrollment() -> Option<NetworkEnrollmentSummary> {
     network_enrollment::load().map(|e| e.summary())
+}
+
+/// A new proposed node id, only while not enrolled (the old proposal belongs to another account).
+#[tauri::command]
+fn reset_network_node_id() -> Result<String, String> {
+    network_enrollment::reset_node_id()
+}
+
+/// This computer's real name (ComputerName on macOS), for naming the machine on enrollment.
+#[tauri::command]
+fn get_computer_name() -> Option<String> {
+    network_enrollment::computer_name()
 }
 
 /// Store the portal's enrollment for this machine and restart the agent on it
@@ -816,10 +845,13 @@ fn main() {
             get_network_node_id,
             get_network_enrollment,
             save_network_enrollment,
+            reset_network_node_id,
+            get_computer_name,
             get_local_compute_status,
             get_agent_settings,
             set_agent_ble,
             set_agent_code_relay,
+            set_agent_remote_elevation,
             start_local_compute_setup,
             get_ide_token,
             set_remote_hosts,

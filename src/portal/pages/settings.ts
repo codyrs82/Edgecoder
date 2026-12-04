@@ -97,6 +97,7 @@ const PROFILE = section(
           { keywords: "authenticator totp app recovery codes 2fa" }
         ) +
         `<div id="tfaSetupBox" class="hidden set-row wide" data-keywords="authenticator setup qr"><div class="set-text"><div class="set-label">Scan this with your authenticator app</div><div id="tfaQr" class="tfa-qr"></div><div class="set-desc">Or enter this key: <code id="tfaSecret" class="u-break-all"></code></div><div class="row"><input id="tfaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Code from your authenticator app" /><button class="primary" id="tfaEnableBtn" type="button">Turn on</button></div></div></div>` +
+        `<div id="tfaReauthBox" class="hidden set-row wide" data-keywords="password confirm"><div class="set-text"><div class="set-label" id="tfaReauthLabel">Confirm it's you</div><div class="row"><input id="tfaReauthPw" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" /><input id="tfaReauthCode" class="hidden" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code from your email" aria-label="Code from your email" /><button class="primary" id="tfaReauthGo" type="button">Continue</button><button id="tfaReauthCancel" type="button">Cancel</button></div></div></div>` +
         `<div id="tfaCodesBox" class="hidden set-row wide" data-keywords="recovery codes"><div class="set-text"><strong>Save these recovery codes now. They won't be shown again.</strong><pre id="tfaCodes"></pre><button id="tfaCopyCodesBtn" type="button">Copy</button></div></div>`
     ) +
     group("Privacy") +
@@ -580,7 +581,14 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + COMMUNITY_MODELS_
       }
       try {
         await requireAuth();
-        const payload = await api("/auth/passkey/register/options", { method: "POST", body: JSON.stringify({}) });
+        let opt = await call("/auth/passkey/register/options", { method: "POST", body: "{}" });
+        if (opt.status === 403 && opt.json.error === "reauth_required") {
+          const proof = await firstFactorProof(opt.json.methods);
+          if (!proof) return;
+          opt = await call("/auth/passkey/register/options", { method: "POST", body: JSON.stringify(proof) });
+        }
+        if (!opt.ok) throw new Error(opt.json.detail || opt.json.error || String(opt.status));
+        const payload = opt.json;
         const challengeId = payload.challengeId;
         const options = payload.options;
         options.challenge = b64urlToArrayBuffer(options.challenge);
@@ -632,8 +640,43 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + COMMUNITY_MODELS_
       document.getElementById("tfaCodes").textContent = codes.join("\\n");
       document.getElementById("tfaCodesBox").classList.remove("hidden");
     }
+    /*
+     * Adding the first passkey or authenticator app needs the password, or for an account without one
+     * a code emailed to it (routes/account-security.ts, createFactorEnrolGate). Resolves with the proof
+     * to send ({ password } or { emailCode }), or null when cancelled.
+     */
+    function firstFactorProof(methods) {
+      return new Promise(async (resolve) => {
+        const box = document.getElementById("tfaReauthBox");
+        const pw = document.getElementById("tfaReauthPw");
+        const code = document.getElementById("tfaReauthCode");
+        const go = document.getElementById("tfaReauthGo");
+        const cancel = document.getElementById("tfaReauthCancel");
+        const usePw = (methods || []).includes("password");
+        pw.classList.toggle("hidden", !usePw);
+        code.classList.toggle("hidden", usePw);
+        pw.value = "";
+        code.value = "";
+        document.getElementById("tfaReauthLabel").textContent = usePw ? "Enter your password to add your first passkey or authenticator app" : "We emailed you a 6-digit code. Enter it to add your first passkey or authenticator app";
+        if (!usePw) {
+          const sent = await call("/portal/api/security/reauth-code", { method: "POST", body: "{}" });
+          if (!sent.ok && sent.status !== 429) { showToast("Could not email a code. Try again later.", true); resolve(null); return; }
+        }
+        const done = (v) => { box.classList.add("hidden"); go.onclick = null; cancel.onclick = null; pw.value = ""; resolve(v); };
+        go.onclick = () => done(usePw ? (pw.value ? { password: pw.value } : null) : (code.value.trim() ? { emailCode: code.value.trim() } : null));
+        cancel.onclick = () => done(null);
+        box.classList.remove("hidden");
+        (usePw ? pw : code).focus();
+      });
+    }
     document.getElementById("tfaSetupBtn").addEventListener("click", async () => {
-      const r = await call("/portal/api/security/2fa/totp/setup", { method: "POST", body: "{}" });
+      let r = await call("/portal/api/security/2fa/totp/setup", { method: "POST", body: "{}" });
+      if (r.status === 403 && r.json.error === "reauth_required") {
+        const proof = await firstFactorProof(r.json.methods);
+        if (!proof) return;
+        r = await call("/portal/api/security/2fa/totp/setup", { method: "POST", body: JSON.stringify(proof) });
+        if (r.json.error === "reauth_failed" || r.json.error === "reauth_rate_limited") { showToast(r.json.detail || "Could not confirm it's you.", true); return; }
+      }
       if (!r.ok) { showToast(r.json.error === "two_factor_key_not_configured" ? "Two-factor authentication is not configured on this portal." : "Could not start: " + (r.json.error || r.status), true); return; }
       document.getElementById("tfaQr").innerHTML = r.json.qrSvg || "";
       document.getElementById("tfaSecret").textContent = r.json.secret;

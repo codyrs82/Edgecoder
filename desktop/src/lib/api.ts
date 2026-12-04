@@ -915,6 +915,19 @@ export async function agentGitHubToken(force = false): Promise<string | null> {
   return token;
 }
 
+/**
+ * POST /nodes/claim for this computer's hosting agent, done by the local IDE server: it signs the
+ * portal's challenge with this computer's key, which never comes here (lib/network-enrollment.ts).
+ * Answers the portal's status and body; status 0 when the server or the portal could not be reached.
+ */
+export async function claimThisMachine(input: { portal: string; sessionToken: string; machineName?: string; confirmMove?: boolean }): Promise<{ status: number; body: Record<string, unknown> }> {
+  try {
+    return await fsCall<{ status: number; body: Record<string, unknown> }>("POST", "/v1/ide/network/claim", input);
+  } catch {
+    return { status: 0, body: {} };
+  }
+}
+
 export async function disconnectGitHub(): Promise<void> {
   await fetch(`${portalBase()}/portal/api/github/disconnect`, {
     method: "DELETE",
@@ -2943,9 +2956,10 @@ export async function ideCodeTranscript(accountId: string, sessionId: string): P
   return (await res.json()) as import("./session-e2e-sync").SessionTranscript;
 }
 /** One command to a session on this Mac, as the portal relays them (POST /v1/ide/code/remote/command). */
-export async function ideCodeCommand(body: Record<string, unknown>): Promise<{ status?: string; error?: string }> {
-  const res = await ideFetch(`${ideBase()}/v1/ide/code/remote/command`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return (await res.json().catch(() => ({}))) as { status?: string; error?: string };
+/** What the E2E inbox brought, opened here (session-e2e-sync.ts): the provider checks it like any remote message. */
+export async function ideCodeE2EInbox(body: Record<string, unknown>): Promise<{ status?: string; error?: string; dropped?: boolean }> {
+  const res = await ideFetch(`${ideBase()}/v1/ide/code/remote/e2e-inbox`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return (await res.json().catch(() => ({}))) as { status?: string; error?: string; dropped?: boolean };
 }
 /** A bit on another of the account's desktops, through the portal's relay (src/portal/routes/bots.ts, src/common/bot-relay.ts). */
 export interface RemoteBitDetail {

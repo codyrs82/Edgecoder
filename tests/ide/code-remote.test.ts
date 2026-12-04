@@ -3,7 +3,9 @@ import { homedir, tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_APPROVABLE_COMMAND_BYTES, answerStart, phoneClient, registerCodeRemoteRoutes, type RemoteSessionSnapshot } from "../../src/apps/ide/code-remote.js";
+import { generateKeyPairSync } from "node:crypto";
+import { MAX_APPROVABLE_COMMAND_BYTES, answerStart, phoneClient, registerCodeRemoteRoutes, setCodeRemoteElevation, type RemoteSessionSnapshot } from "../../src/apps/ide/code-remote.js";
+import { signCodeStepUp } from "../../src/common/code-step-up-assertion.js";
 import { listTrustedProjects, loadOrCreateMachineSalt, projectIdOf, setProjectTrusted, trustedRootForId } from "../../src/apps/ide/workspace-trust.js";
 import { makeHub, until, type Reply } from "../helpers/sessions.js";
 
@@ -29,13 +31,21 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+// The owner allowed Auto and Full access from the web here, and the portal stepped up every command
+// these tests send (tests/ide/code-remote-elevation.test.ts checks the refusals).
+const PORTAL_KEY = generateKeyPairSync("ed25519");
 async function server(replies: Reply[] = [], signedIn: string | null = ACCOUNT) {
   const { hub, checkpoints } = makeHub(replies);
   const app = Fastify();
+  setCodeRemoteElevation({ remoteElevation: () => true, keys: () => [PORTAL_KEY.publicKey] });
   registerCodeRemoteRoutes(app, hub, { account: async () => signedIn, checkpoints, machineSalt: () => SALT, branch: () => "main" });
   await app.ready();
   const command = async (body: Record<string, unknown>) => {
-    const r = await app.inject({ method: "POST", url: "/v1/ide/code/remote/command", payload: { requestedBy: ACCOUNT, ...body } });
+    const by = typeof body.requestedBy === "string" ? body.requestedBy : ACCOUNT;
+    const stepUp = (body.action === "message" || body.action === "settings") && typeof body.sessionId === "string" && !("stepUp" in body)
+      ? { stepUp: signCodeStepUp(PORTAL_KEY.privateKey, { accountId: by, sessionId: body.sessionId, action: body.action, args: body }) }
+      : {};
+    const r = await app.inject({ method: "POST", url: "/v1/ide/code/remote/command", payload: { requestedBy: ACCOUNT, ...body, ...stepUp } });
     return { code: r.statusCode, body: r.json() as { status: string; error?: string; data?: any } };
   };
   return { hub, app, command };
@@ -233,7 +243,7 @@ describe("remote turns", () => {
 
   it("a command too long to check on the phone can only be denied there", async () => {
     setProjectTrusted(root, true);
-    const long = `npm run build -- ${"a".repeat(MAX_APPROVABLE_COMMAND_BYTES + 10)}`;
+    const long = `npm run build -- ${"src/a.ts ".repeat(Math.ceil(MAX_APPROVABLE_COMMAND_BYTES / 9) + 2)}`;
     const { command, hub } = await server([{ content: "", toolCalls: [{ name: "run_shell", arguments: { command: long } }] }, { content: "ok", toolCalls: [] }]);
     const id = (await command({ action: "create", projectId: projectIdOf(root, SALT) })).body.data.sessionId as string;
     await command({ action: "message", sessionId: id, text: "go" });

@@ -8,10 +8,12 @@
  * but inside a sandbox that
  *
  *   - writes only inside the project folder (never its .git directory or the files tooling runs:
- *     hooks, .husky/, .vscode/, node_modules/ other than its caches) and a private temp folder;
+ *     hooks, .husky/, .vscode/, node_modules/ other than its caches; .git, .husky, .githooks and
+ *     .vscode of nested repositories and packages too) and a private temp folder;
  *   - has no network (no TCP/UDP, no DNS, no Unix sockets such as an ssh agent or Docker);
  *   - reads everything else except credentials: ~/.ssh, ~/.aws, ~/.config/gh, keychains,
- *     ~/.edgecoder (the IDE token), browser profiles, wallets, and .env files outside the project.
+ *     ~/.edgecoder (the IDE token), CLI and agent tokens (Claude, Fly, Cloudflare, Vercel, ...),
+ *     shell history, browser profiles, wallets, and .env files outside the project.
  *
  * macOS: sandbox-exec with the SBPL profile from macProfile() (deny by default; only the mach
  * services a command-line program needs, so it can't reach other apps through Apple Events or
@@ -21,7 +23,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, type Dirent } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 // POSIX paths: the sandbox exists only on macOS and Linux (and tests build profiles on any OS).
 import { posix } from "node:path";
@@ -99,6 +101,12 @@ export function secretPaths(home: string): string[] {
     ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud", ".config/op", ".config/hub", ".password-store",
     ".edgecoder", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".gem/credentials", ".cargo/credentials", ".cargo/credentials.toml",
     ".config/solana", ".bitcoin", ".lnd", ".electrum", ".ethereum", ".local/share/keyrings",
+    // Tokens of CLIs and agents, git's own credential store, and shell history (often holds pasted tokens).
+    ".claude", ".config/claude", ".codex", ".ollama", ".config/git/credentials", ".config/configstore", ".config/netlify",
+    ".fly", ".wrangler", ".config/.wrangler", ".local/share/com.vercel.cli", ".vercel", ".supabase", ".config/stripe",
+    ".vault-token", ".terraform.d", ".config/doctl", ".config/hcloud", ".config/linode-cli", ".oci", ".config/rclone", ".s3cfg", ".boto",
+    ".m2/settings.xml", ".gradle/gradle.properties", ".config/heroku", ".config/sops", ".config/age",
+    ".zsh_history", ".bash_history", ".history", ".local/share/fish/fish_history", ".python_history", ".node_repl_history", ".psql_history", ".mysql_history",
     ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge",
   ]
     .map((p) => join(home, p))
@@ -106,12 +114,18 @@ export function secretPaths(home: string): string[] {
       lib("Keychains"), lib("Cookies"), lib("Safari"), lib("Ethereum"),
       sup("Google/Chrome"), sup("Chromium"), sup("Firefox"), sup("BraveSoftware"), sup("Microsoft Edge"), sup("Arc"), sup("Vivaldi"),
       sup("Bitcoin"), sup("Lnd"), sup("Electrum"), sup("Exodus"), sup("io.edgecoder.desktop"),
+      sup("com.vercel.cli"), sup("1Password"), sup("Claude"),
     ]);
 }
 
 /** Paths a command in the sandbox may never write, relative to the project (the files tooling runs). */
 const PROTECTED_DIRS = [".git", ".husky", ".githooks", ".vscode", ".cargo", "node_modules"];
 const PROTECTED_FILES = [".gitmodules", ".gitattributes", ".envrc", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".lefthookrc", ".npmrc", ".yarnrc", ".yarnrc.yml"];
+/**
+ * Folders that are protected at ANY depth: a nested repository's .git (its hooks and config run when
+ * git is used in that folder), a package's own .husky / .githooks, a sub-folder's .vscode tasks.
+ */
+const NESTED_PROTECTED_DIRS = [".git", ".husky", ".githooks", ".vscode"];
 /** Caches inside node_modules that test and build tools write. */
 const NODE_MODULES_CACHES = [".cache", ".vite", ".vitest", ".vite-temp"];
 
@@ -167,7 +181,7 @@ export function macProfile(p: SandboxPaths): string {
     `(allow file-write* (subpath ${sbStr(root)}) (subpath ${sbStr(tmp)}) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") (regex #"^/dev/fd/[0-9]+$"))`,
     `(allow file-ioctl (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/[0-9]+$"))`,
     // Never the git directory or files tooling runs (a hook written here would run outside the sandbox).
-    `(deny file-write* ${PROTECTED_DIRS.map((d) => `(subpath ${sbStr(join(root, d))})`).join(" ")} (regex #"^${sbRe(root)}/(.*/)?(${PROTECTED_FILES.map(sbRe).join("|")})$"))`,
+    `(deny file-write* ${PROTECTED_DIRS.map((d) => `(subpath ${sbStr(join(root, d))})`).join(" ")} (regex #"^${sbRe(root)}/(.*/)?(${PROTECTED_FILES.map(sbRe).join("|")})$") (regex #"^${sbRe(root)}/(.*/)?(${NESTED_PROTECTED_DIRS.map(sbRe).join("|")})(/|$)"))`,
     `(allow file-write* ${NODE_MODULES_CACHES.map((c) => `(subpath ${sbStr(join(root, "node_modules", c))})`).join(" ")})`,
   ];
   // xcrun (behind /usr/bin/python3, git, make, clang) keeps one cache file in the user temp folder.
@@ -183,7 +197,7 @@ export function darwinUserTemp(): string | null {
 }
 
 /** bubblewrap's arguments (Linux), up to and including `--`. Paths that don't exist are skipped. */
-export function bwrapArgs(p: SandboxPaths, exists: (path: string) => boolean = existsSync): string[] {
+export function bwrapArgs(p: SandboxPaths, exists: (path: string) => boolean = existsSync, nested: (root: string) => string[] = nestedProtectedDirs): string[] {
   const home = p.home ?? homedir();
   const root = real(p.root);
   const tmp = real(p.tmp);
@@ -199,6 +213,9 @@ export function bwrapArgs(p: SandboxPaths, exists: (path: string) => boolean = e
     if (d === "node_modules") for (const c of NODE_MODULES_CACHES) if (exists(join(abs, c))) args.push("--bind", join(abs, c), join(abs, c));
   }
   for (const f of PROTECTED_FILES) if (exists(join(root, f))) args.push("--ro-bind", join(root, f), join(root, f));
+  // Nested ones too. bubblewrap can only bind what exists when the command starts; macOS's profile
+  // covers any depth by pattern.
+  for (const abs of nested(root)) if (!args.includes(abs) && exists(abs)) args.push("--ro-bind", abs, abs);
   for (const s of secretPaths(home)) {
     if (!exists(s) || s === root || root.startsWith(s + "/")) continue;
     // A folder becomes an empty one; a file reads as empty.
@@ -206,6 +223,33 @@ export function bwrapArgs(p: SandboxPaths, exists: (path: string) => boolean = e
   }
   args.push("--unshare-net", "--unshare-ipc", "--unshare-pid", "--die-with-parent", "--new-session", "--setenv", "TMPDIR", tmp, "--chdir", root, "--");
   return args;
+}
+
+/** Nested .git / .husky / .githooks / .vscode under `root` (not in node_modules or a .git), at most 8 deep and 5,000 folders. */
+export function nestedProtectedDirs(root: string): string[] {
+  const found: string[] = [];
+  let seen = 0;
+  const walk = (dir: string, depth: number) => {
+    if (depth > 8 || seen > 5_000) return;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const abs = join(dir, e.name);
+      if (NESTED_PROTECTED_DIRS.includes(e.name) && (e.isDirectory() || e.isFile())) {
+        if (dir !== root) found.push(abs);
+        continue;
+      }
+      if (!e.isDirectory() || e.name === "node_modules") continue;
+      seen++;
+      walk(abs, depth + 1);
+    }
+  };
+  walk(root, 0);
+  return found;
 }
 
 function isFile(p: string): boolean {

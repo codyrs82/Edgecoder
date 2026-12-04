@@ -4,7 +4,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { AccountSecurity, type SecondFactorCheck } from "../account-security.js";
+import { AccountSecurity, REAUTH_CODE_TTL_MS, type SecondFactorCheck } from "../account-security.js";
 import { portalCardPageHtml } from "../pages/layout.js";
 import { textQrSvg } from "../invoice-qr.js";
 import { parseCookies, readCookie, sha256Hex } from "../portal-utils.js";
@@ -14,7 +14,9 @@ import { parseCookies, readCookie, sha256Hex } from "../portal-utils.js";
  *
  * Signed in (Settings > Profile > Two-factor authentication):
  *   GET  /portal/api/security/2fa                       status (methods, recovery codes left, admin requirement)
- *   POST /portal/api/security/2fa/totp/setup            new secret + otpauth:// URI (needs the second factor if 2FA is already on)
+ *   POST /portal/api/security/2fa/totp/setup            new secret + otpauth:// URI (needs the second factor if 2FA is already on,
+ *                                                       else { password } or { emailCode }: see createFactorEnrolGate)
+ *   POST /portal/api/security/reauth-code               emails a one-time code (accounts without a password)
  *   POST /portal/api/security/2fa/totp/enable           { code } -> recovery codes, shown once
  *   POST /portal/api/security/2fa/totp/disable          { code }
  *   POST /portal/api/security/2fa/recovery-codes        { code } -> a new set of recovery codes
@@ -35,7 +37,7 @@ import { parseCookies, readCookie, sha256Hex } from "../portal-utils.js";
 
 export const TWO_FACTOR_HEADER = "x-edgecoder-2fa-code";
 
-type User = { userId: string; email: string; role?: "user" | "admin"; emailVerified?: boolean };
+type User = { userId: string; email: string; role?: "user" | "admin"; emailVerified?: boolean; passwordHash?: string };
 
 export interface PasskeyStepUpDeps {
   rpId: string;
@@ -49,7 +51,7 @@ export interface PasskeyStepUpDeps {
 }
 
 export interface AccountSecurityStoreDeps {
-  listPasskeysByUserId(userId: string): Promise<Array<{ credentialId: string; transports?: unknown }>>;
+  listPasskeysByUserId(userId: string): Promise<Array<{ credentialId: string; transports?: unknown; createdAtMs?: number }>>;
   deleteSessionsForUser(userId: string): Promise<void>;
   getUserById(userId: string): Promise<User | null>;
   createPasskeyChallenge?(input: { challengeId: string; userId?: string; email?: string; challenge: string; flowType: "registration" | "authentication"; expiresAtMs: number }): Promise<void>;
@@ -75,6 +77,9 @@ export interface AccountSecurityRouteDeps {
   resumePayouts: (userId: string) => Promise<unknown>;
   /** A change whose cooling-off is over: save and register it. */
   activateDueDestination?: (userId: string) => Promise<unknown>;
+  /** Re-authentication before the first second factor (createFactorEnrolGate). Unset: adding a first factor is refused. */
+  verifyPassword?: (password: string, encoded: string) => boolean;
+  sendSecurityCode?: (input: { email: string; code: string; ttlMinutes: number }) => Promise<unknown>;
 }
 
 /** sha256 of the request's session token (cookie, else Bearer), or null. Step-ups are bound to it. */
@@ -106,8 +111,59 @@ export function createSecondFactorGate(security: AccountSecurity | null, store: 
   };
 }
 
-/** Admin mutations: the routes under these prefixes (POST/PUT/PATCH/DELETE). */
-const ADMIN_ACTION_PREFIXES = ["/portal/api/admin/", "/coordinator/ops/", "/admin/network/registry/"];
+export type FactorEnrolCheck = { ok: true } | { ok: false; status: 401 | 403 | 429 | 503; body: { error: string; detail: string; methods?: string[] } };
+
+/**
+ * Before a session adds a second factor (an authenticator app or a passkey). With a factor already
+ * on, that factor is needed (the second-factor gate). Adding the FIRST one needs the account's
+ * password (`password` in the body), or for an account without a password a one-time code emailed
+ * to it (`emailCode`, from POST /portal/api/security/reauth-code): otherwise a taken-over session
+ * could enrol its own factor and pass every step-up with it.
+ */
+export function createFactorEnrolGate(d: {
+  security: AccountSecurity | null;
+  store: Pick<AccountSecurityStoreDeps, "listPasskeysByUserId" | "getUserById"> | null | undefined;
+  verifyPassword?: (password: string, encoded: string) => boolean;
+}): (req: FastifyRequest, user: { userId: string }) => Promise<FactorEnrolCheck> {
+  const gate = createSecondFactorGate(d.security, d.store);
+  return async (req, user) => {
+    const check = await gate(req, user);
+    if (!check.ok) return check;
+    if (check.via !== "not_enabled") return { ok: true };
+    if (!d.security || !d.store) return { ok: false, status: 503, body: { error: "portal_database_not_configured", detail: "Not available on this server." } };
+    const full = await d.store.getUserById(user.userId);
+    const hasPassword = Boolean(full?.passwordHash);
+    const methods = hasPassword ? ["password"] : ["email_code"];
+    const b = (req.body ?? {}) as { password?: unknown; emailCode?: unknown };
+    const password = typeof b.password === "string" && b.password.length > 0 && b.password.length <= 1024 ? b.password : null;
+    const emailCode = typeof b.emailCode === "string" && /^\s*\d{6}\s*$/.test(b.emailCode) ? b.emailCode.trim() : null;
+    const failed = (detail: string): FactorEnrolCheck => ({ ok: false, status: 401, body: { error: "reauth_failed", detail, methods } });
+    if (password !== null) {
+      if (!hasPassword || !d.verifyPassword) return failed("This account has no password. Use the code we email you.");
+      if (!(await d.security.reauthPasswordAllowed(user.userId))) return { ok: false, status: 429, body: { error: "reauth_rate_limited", detail: "Too many wrong passwords. Wait 15 minutes and try again.", methods } };
+      const ok = d.verifyPassword(password, full!.passwordHash!);
+      await d.security.recordReauthPassword(user.userId, ok);
+      return ok ? { ok: true } : failed("Wrong password.");
+    }
+    if (emailCode !== null) return (await d.security.checkReauthCode(user.userId, emailCode)) ? { ok: true } : failed("Wrong or expired code.");
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: "reauth_required",
+        detail: hasPassword ? "Enter your password to add your first passkey or authenticator app." : "Enter the code we email you to add your first passkey or authenticator app.",
+        methods
+      }
+    };
+  };
+}
+
+/**
+ * Admin mutations: the routes under these prefixes (POST/PUT/PATCH/DELETE). Review decisions and
+ * escalation answers (routes/reviews.ts, routes/escalations.ts) are system-admin actions that
+ * change what a buyer receives, so they are in too (E4).
+ */
+const ADMIN_ACTION_PREFIXES = ["/portal/api/admin/", "/coordinator/ops/", "/admin/network/registry/", "/portal/api/reviews/", "/portal/api/escalations/"];
 /**
  * Admin routes that check a passkey assertion made for that one action themselves (registry
  * approvals, src/portal/coordinator-registry.ts), and the route that issues its challenge: a
@@ -177,7 +233,7 @@ export function linkPage(input: { title: string; heading: string; sub: string; b
   });
 }
 
-export type PasskeyAssertionResult = { ok: true } | { ok: false; status: 400 | 401 | 404 | 409 | 503; error: string };
+export type PasskeyAssertionResult = { ok: true; credentialId: string } | { ok: false; status: 400 | 401 | 404 | 409 | 503; error: string };
 
 /**
  * A fresh WebAuthn assertion by one of the user's own passkeys (user verification required):
@@ -221,13 +277,13 @@ export function passkeyAssertion(pk: PasskeyStepUpDeps | undefined, store: Pick<
         .catch(() => null);
       if (!verification?.verified) return { ok: false, status: 401, error: "passkey_verification_failed" };
       await store.updatePasskeyCounter?.(credential.credentialId, Number(verification.authenticationInfo.newCounter ?? credential.counter));
-      return { ok: true };
+      return { ok: true, credentialId: credential.credentialId };
     }
   };
 }
 
 export function registerAccountSecurityRoutes(app: FastifyInstance, d: AccountSecurityRouteDeps): void {
-  const gate = createSecondFactorGate(d.security, d.store);
+  const enrolGate = createFactorEnrolGate({ security: d.security, store: d.store, verifyPassword: d.verifyPassword });
 
   async function signedIn(req: FastifyRequest, reply: FastifyReply) {
     if (!d.store || !d.security) {
@@ -256,8 +312,8 @@ export function registerAccountSecurityRoutes(app: FastifyInstance, d: AccountSe
     const a = await signedIn(req, reply);
     if (!a) return reply;
     if (a.user.emailVerified === false) return reply.code(403).send({ error: "email_not_verified" });
-    // With a passkey already on, adding an authenticator needs it (or the session could add its own factor).
-    const check = await gate(req, a.user);
+    // With a passkey already on, adding an authenticator needs it; the first factor needs the password (or an emailed code).
+    const check = await enrolGate(req, a.user);
     if (!check.ok) return reply.code(check.status).send(check.body);
     const r = await a.security.startTotp(a.user.userId, a.user.email);
     if (!r.ok) return reply.code(r.error === "two_factor_key_not_configured" ? 503 : 409).send({ error: r.error });
@@ -280,6 +336,18 @@ export function registerAccountSecurityRoutes(app: FastifyInstance, d: AccountSe
     await d.sendTwoFactorChanged({ email: a.user.email, enabled: true }).catch((e) => req.log.warn({ error: String(e) }, "two_factor_email_failed"));
     req.log.info({ userId: a.user.userId }, "two_factor_enabled");
     return reply.header("cache-control", "no-store").send({ ok: true, recoveryCodes: r.recoveryCodes });
+  });
+
+  // A one-time code for re-authenticating (accounts that sign in without a password). Capped per account.
+  app.post("/portal/api/security/reauth-code", async (req, reply) => {
+    const a = await signedIn(req, reply);
+    if (!a) return reply;
+    if (!d.sendSecurityCode) return reply.code(503).send({ error: "email_not_configured" });
+    const allowed = await a.security.emailCodeAllowed(a.user.userId, "reauth");
+    if (!allowed.ok) return reply.code(429).header("retry-after", String(Math.ceil(allowed.retryAfterMs / 1000))).send({ error: "code_recently_sent", detail: "A code was sent recently. Check your email, or wait and try again." });
+    const code = await a.security.issueReauthCode(a.user.userId);
+    await d.sendSecurityCode({ email: a.user.email, code, ttlMinutes: Math.round(REAUTH_CODE_TTL_MS / 60_000) });
+    return reply.send({ ok: true, ttlMinutes: Math.round(REAUTH_CODE_TTL_MS / 60_000) });
   });
 
   const codeError = (reply: FastifyReply, error: string) =>
@@ -334,7 +402,9 @@ export function registerAccountSecurityRoutes(app: FastifyInstance, d: AccountSe
     const r = await passkeyAssertion(d.passkey, a.store).verify(a.user, req.body);
     if (!r.ok) return reply.code(r.status).send({ error: r.error });
     const sessionHash = sessionHashOf(req);
-    if (sessionHash) await a.security.grantStepUp(a.user.userId, sessionHash, "passkey");
+    // When this passkey was added: the Code step-up refuses young factors (code-step-up.ts).
+    const since = (await a.store.listPasskeysByUserId(a.user.userId)).find((p) => p.credentialId === r.credentialId)?.createdAtMs;
+    if (sessionHash) await a.security.grantStepUp(a.user.userId, sessionHash, "passkey", typeof since === "number" ? since : undefined);
     req.log.info({ userId: a.user.userId, factor: "passkey", session: sessionHash?.slice(0, 16) ?? null }, "two_factor_step_up");
     return reply.send({ ok: true, via: "passkey" });
   });

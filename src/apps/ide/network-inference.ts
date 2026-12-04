@@ -415,6 +415,17 @@ async function* streamSubmitted(
         throw new NetworkInferenceError(msg, 404, undefined, noRouteInfo(sub.json));
       }
     }
+    // The call's price ceiling can't pay for its prompt and a short reply (named or Auto): a price
+    // refusal with what it needs, the same data a no_route_fits "price" carries (tentacle budgets grow on it).
+    if (err === "price_ceiling_too_low") {
+      const need = typeof sub.json.neededCSats === "number" ? sub.json.neededCSats : undefined;
+      throw new NetworkInferenceError(
+        typeof sub.json.detail === "string" ? sub.json.detail.slice(0, 300) : `This call's price ceiling is too low for ${req.model}${need !== undefined ? ` (it needs about ${need} cSats)` : ""}. Nothing was charged.`,
+        404,
+        undefined,
+        { code: "no_route_fits", reason: "price", ...(need !== undefined ? { neededCSats: need } : {}) },
+      );
+    }
     const msg =
       err === "no_agent_has_model" ? `No machine on the network has ${req.model} right now.` :
       err === "no_own_agent_has_model" && sub.json.reason === "local_only"

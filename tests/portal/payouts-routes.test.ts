@@ -28,9 +28,9 @@ function memoryWithdrawStore() {
     async countWithdrawChallengesSince(userId, sinceMs) {
       return [...rows.values()].filter((r) => r.userId === userId && r.createdAtMs > sinceMs).length;
     },
-    async consumeWithdrawChallenge(id) {
+    async consumeWithdrawChallenge(id, userId) {
       const r = rows.get(id);
-      if (!r || r.consumed || r.expiresAtMs <= Date.now()) return null;
+      if (!r || r.consumed || r.expiresAtMs <= Date.now() || r.userId !== userId) return null;
       r.consumed = true;
       return r;
     },

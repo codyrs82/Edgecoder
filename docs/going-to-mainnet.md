@@ -162,7 +162,9 @@ earn rows on the account `network:fee_pool` (sharing it with infrastructure host
   what is payable, held and already withdrawn, the last 30 days by day and past withdrawals, and
   takes a BOLT11 invoice. Confirming needs a code emailed to the admin. The portal calls the
   coordinator with `COORDINATOR_ADMIN_TOKEN` (set it to the seeds' `ADMIN_API_TOKEN`); the token
-  stays on the server.
+  stays on the server. A locked admin account cannot withdraw; all admins together can withdraw at
+  most `PORTAL_REVENUE_WITHDRAW_DAILY_CAP_SATS` (default 1,000,000) per rolling 24 h through the
+  portal; every confirmed withdrawal writes a `revenue.withdraw` row to the admin audit log.
 - API: `GET /admin/revenue` and `POST /admin/revenue/withdraw {"bolt11": "..."}` on a coordinator,
   with `x-admin-token`.
 

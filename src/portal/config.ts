@@ -110,6 +110,8 @@ export const portalConfigSchema = z.object({
   WALLET_SEND_MFA_TTL_MS: ttl(600_000),
   /** Most sats one account can withdraw to invoices per rolling 24 h through the portal; 0 = no portal cap. */
   PORTAL_WITHDRAW_DAILY_CAP_SATS: envInt(500_000, { min: 0, max: 2_100_000_000_000_000 }),
+  /** Most sats of EdgeCoder revenue (the fee pool) all system admins together can withdraw per rolling 24 h; 0 = no portal cap. */
+  PORTAL_REVENUE_WITHDRAW_DAILY_CAP_SATS: envInt(1_000_000, { min: 0, max: 2_100_000_000_000_000 }),
   MOBILE_OAUTH_TOKEN_TTL_MS: ttl(300_000),
   // ---- account security (src/portal/account-security.ts, docs/security/account-security.md) ----
   /** Cooling-off after a payout destination change is confirmed, before payouts go to it. */
@@ -247,6 +249,12 @@ export const portalConfigSchema = z.object({
   PORTAL_TRUST_FLY_CLIENT_IP: envFlag({ on: ["true"] }),
   /** Development only (ignored in production): serve /internal/* without a service token. */
   PORTAL_ALLOW_OPEN_INTERNAL: envFlag({ on: ["1"] }),
+  /** Code step-up (src/portal/code-step-up.ts, A1): on unless 0/false/off; remote approvals and switches to Auto need the step-up too. */
+  CODE_STEP_UP_STRICT: optStr,
+  /** Hours a new passkey or authenticator app waits before it passes the Code step-up (default 24; 0 turns the wait off). */
+  CODE_STEP_UP_MIN_FACTOR_AGE_HOURS: optStr,
+  /** 1: an account with an authenticator app or passkey gives it at sign-in too (routes/auth.ts, C1). Off by default. */
+  PORTAL_SIGNIN_REQUIRE_2FA: optStr,
   /** HMAC key for the OAuth state cookie; required in production (assertOauthStateSecret). */
   OAUTH_STATE_SECRET: optStr,
   PORTAL_DATABASE_URL: optStr,

@@ -33,6 +33,16 @@ describe("portal security headers (#10)", () => {
     expect(res.headers["x-frame-options"]).toBe("DENY");
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
   });
+
+  it("authenticated JSON is no-store; public JSON and HTML are left alone", async () => {
+    const app = await buildApp();
+    const authed = await app.inject({ method: "GET", url: "/wallet/send/requests", headers: { cookie: "__Host-edgecoder_portal_session=abc" } });
+    expect(authed.headers["cache-control"]).toBe("no-store");
+    const bearer = await app.inject({ method: "GET", url: "/wallet/send/requests", headers: { authorization: "Bearer eck_x" } });
+    expect(bearer.headers["cache-control"]).toBe("no-store");
+    expect((await app.inject({ method: "GET", url: "/wallet/send/requests" })).headers["cache-control"]).toBeUndefined();
+    expect((await app.inject({ method: "GET", url: "/", headers: { cookie: "edgecoder_portal_session=abc" } })).headers["cache-control"]).toBeUndefined();
+  });
 });
 
 describe("portal rate limits (#10)", () => {
@@ -215,6 +225,17 @@ describe("Cloudflare edge: client IP and origin lock", () => {
     expect((await app.inject({ method: "GET", url: "/portal", headers: { "x-portal-service-token": "svc-token" } })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/health?x=1" })).statusCode).toBe(200);
+  });
+
+  it("the deprecated coordinator token does not pass the origin lock (only the platform service token does)", async () => {
+    const app = Fastify({ trustProxy: 1 });
+    await registerPortalSecurity(app, { publicOrigin: "https://edgecoder.io", trustedOrigins: [], edge: "cloudflare", originLockToken: "lock-123", serviceToken: "svc-token", coordinatorToken: "coord-token" });
+    app.get("/internal/stats/counts", async () => ({ ok: true }));
+    await app.ready();
+    expect((await app.inject({ method: "GET", url: "/internal/stats/counts", headers: { "x-portal-service-token": "coord-token" } })).statusCode).toBe(403);
+    // Through the edge it still reaches the route (whose own auth then decides).
+    expect((await app.inject({ method: "GET", url: "/internal/stats/counts", headers: { "x-portal-service-token": "coord-token", [ORIGIN_LOCK_HEADER]: "lock-123" } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/internal/stats/counts", headers: { "x-portal-service-token": "svc-token" } })).statusCode).toBe(200);
   });
 
   it("#14: /metrics is exempt from the origin lock and keeps its own guard", async () => {

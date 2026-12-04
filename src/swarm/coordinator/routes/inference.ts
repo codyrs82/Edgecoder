@@ -23,7 +23,7 @@ import { PROMPT_CACHE_KEY_RE } from "../../../common/prompt-cache-key.js";
 import { powerRefuses } from "../power-limits.js";
 import { agentUnavailable, circuitBlocks, circuitOpen, circuitState, memoryAdmits, modelLoadedOn, onCircuitTrip, setCircuitSlotsLookup } from "../memory-admission.js";
 import { AUTO_MODEL_ID } from "../../../inference-api/auto-route.js";
-import { cleanHints, describeJob, type JobDescriptor } from "../../../inference-api/job-descriptor.js";
+import { accountSessionKey, cleanHints, describeJob, type JobDescriptor } from "../../../inference-api/job-descriptor.js";
 import type { BestFitResult } from "../best-fit.js";
 import { agentFailRate, agentRegionCode, agentRttMs, bestFitConfig, complexityWeights, coordinatorLoadSignals, localAgentViews, recordDecision, recordPlacement, resolveAuto, routingSummary, type RoutingSummary } from "../routing.js";
 import { cleanRegion, clientRegionOf, sanitizeCoordinatorChoice } from "../../../common/coordinator-choice.js";
@@ -64,6 +64,7 @@ import {
   inferenceCallExpectedMsat,
   inferenceCallReserve,
   orderBook,
+  ceilingReplyCap,
   MARKET_DEFAULT_BID_PREMIUM_BPS
 } from "../economy.js";
 import { registerRestrictedRoutes } from "./restricted.js";
@@ -1463,7 +1464,9 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       // Prompt cache affinity: the conversation's key is its session for best fit's own affinity
       // (the last turn's machine is kept while waiting for it beats re-reading the prompt elsewhere).
       if (body.cacheKey && promptCacheAffinity.config.enabled) hints.sessionId = `ck:${body.cacheKey}`;
-      const job = describeJob({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens: body.maxTokens }, hints, complexityWeights);
+      const described = describeJob({ messages: body.messages as ChatMessage[], tools: body.tools, maxTokens: body.maxTokens }, hints, complexityWeights);
+      // The session memo is per account: another account's same opening or session id can't steer this one.
+      const job: JobDescriptor = { ...described, sessionKey: accountSessionKey(accountId, described.sessionKey) };
       // Run 9: the completion check judges the reply the call is expected to write (the median of
       // recent calls of its job type, else the descriptor's estimate; capped by max_tokens), not its
       // max_tokens: a simple chat with a generous cap is not cloud overflow while a CPU host is free.
@@ -1652,12 +1655,29 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       return noCapacityReply(reply as any, { reason: "busy", model: body.model });
     }
     // Every call has an output cap: what an agent can bill for a reply is bounded by it.
-    const maxTokens = body.maxTokens ?? INFERENCE_DEFAULT_MAX_TOKENS;
+    let maxTokens = body.maxTokens ?? INFERENCE_DEFAULT_MAX_TOKENS;
     const needTokens = contextNeeded(body.messages as ChatMessage[], body.tools, maxTokens);
     if (taskIdInUse(body.taskId)) return reply.code(409).send({ error: "duplicate_task", taskId: body.taskId });
     const billed = !reservationId && !onlyAccountId;
+    // The buyer's price ceiling for the call (maxCSats), which caps what it sets aside and is charged.
+    const maxCSats = cleanHints(body.routing).maxCSats ?? routed?.job.maxCSats;
     const resolved = resolveRequestedClass(body.computeClass, body.maxBidMsatPerCredit, {}, rateOracleConfig.computeClasses);
     const taskClass = (billed ? resolved.computeClass ?? "any" : "any") as ComputeClassId | "any";
+    // The ceiling caps the work as well as the charge (2026-12 review, D2 + host underpay): a ceiling
+    // that can't pay for the prompt and a short reply on the cheapest class the call may run in is
+    // refused before anything is reserved (a buyer holding 1 cSat held host slots for long replies its
+    // hosts were paid a thousandth of a cSat for), and the reply cap is lowered to what the ceiling
+    // pays for, so the host is asked for no more work than it is paid for. Named and Auto calls alike.
+    if (billed && maxCSats !== undefined) {
+      const { promptTokens } = completionWork(body.messages as ChatMessage[], body.tools, body.maxTokens);
+      const within = ceilingReplyCap({ model: body.model, taskClass, timeoutMs: body.timeoutMs, promptTokens, maxTokens, maxCSats });
+      if (within.outputTokens < within.minOutputTokens) {
+        const neededCSats = msatToCSats(within.neededMsat);
+        req.log.info({ taskId: body.taskId, model: body.model, maxCSats, neededCSats }, "inference_price_ceiling_too_low");
+        return reply.code(409).send({ error: "price_ceiling_too_low", reason: "price", model: body.model, maxCSats, neededCSats, detail: `This call's price ceiling (${maxCSats} cSats) does not cover its prompt and a short reply on ${body.model} (about ${neededCSats} cSats). Nothing was charged.` });
+      }
+      maxTokens = within.outputTokens;
+    }
     // Agents hold the model, but none is paid at the requested class (matching is by granted class):
     // say so now instead of waiting out the claim bound and calling every machine "busy".
     if (billed && taskClass !== "any" && holders.length > 0) {
@@ -1681,7 +1701,6 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     // Size-aware reserve (2026-11-16): an upper bound on this call's own cost (its model's token
     // price for its input and output cap, or the class power floor for its timeout, × 1.5), capped
     // by the buyer's maxCSats; was 180 s at the top of the dearest band (~750 cSats) for every call.
-    const maxCSats = cleanHints(body.routing).maxCSats ?? routed?.job.maxCSats;
     // The prompt is held at its digit-aware estimate × 1.25 or bytes / 2, whichever is more (a local
     // model; a cloud model at bytes / 3): a cost past the hold is settled from the balance at settle.
     // Images are sized at their token estimate, not their base64 (media.ts).

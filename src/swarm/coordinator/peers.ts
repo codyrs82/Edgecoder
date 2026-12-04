@@ -23,7 +23,6 @@ import {
   PEER_ALLOWLIST_ENFORCED,
   peerScore,
   networkMode,
-  COORDINATOR_REGISTRATION_TOKEN,
   coordinatorKeys,
   APPROVED_COORDINATOR_IDS
 } from "./context.js";
@@ -168,7 +167,8 @@ export async function bootstrapPeerMesh(): Promise<void> {
           publicKeyPem: identity.publicKeyPem,
           coordinatorUrl: selfUrl,
           networkMode,
-          registrationToken: COORDINATOR_REGISTRATION_TOKEN,
+          // M3: COORDINATOR_REGISTRATION_TOKEN is no longer sent: register-peer never read it
+          // (routes/mesh.ts drops it), and it is this coordinator's portal credential.
           // #52: prove we hold the key the peer's allowlist names.
           ...signRegistration(
             { peerId: identity.peerId, publicKeyPem: identity.publicKeyPem, coordinatorUrl: selfUrl, networkMode },

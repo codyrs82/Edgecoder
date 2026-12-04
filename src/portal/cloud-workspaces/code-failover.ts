@@ -29,7 +29,7 @@ import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
 import { taskTitle, type BackgroundTask } from "../../common/background-tasks.js";
 import type { CloudInference } from "../cloud-bots/runner.js";
-import { AWAY_PREFIX, LEASE_TTL_MS, runnerStatus, type CodeLease, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
+import { AWAY_PREFIX, LEASE_TTL_MS, runnerStatus, type CodeLease, type CodeQueued, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
 import { FAILOVER_KEY_PREFIX, type FailoverConfig, type KeyedRows } from "../cloud-failover/service.js";
 import { parseAccountState, emptyAccountState, DEFAULT_MESSAGE_GRACE_MS, MAX_E2E_FOR_MAC } from "../cloud-failover/logic.js";
 import { runCloudTurn, type TurnOutcome } from "./agent.js";
@@ -42,6 +42,13 @@ import type { CloudSession } from "../cloud-failover/logic.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { WorkspaceManager } from "./manager.js";
 import type { WorkspaceRow } from "./store.js";
+
+/** One more message kept for a Mac, with whether its session had a fresh step-up (oldest dropped together). */
+function keptForMac(prev: CodeQueued | undefined, base: { agentId: string; sessionId: string; atMs: number }, text: string, stepUp: boolean): CodeQueued {
+  const before = prev?.forMac ?? [];
+  const flags = before.map((_, i) => prev?.forMacStepUp?.[i] === true);
+  return { agentId: base.agentId, sessionId: base.sessionId, atMs: prev?.atMs ?? base.atMs, forMac: [...before, text].slice(-MAX_FOR_MAC), forMacStepUp: [...flags, stepUp].slice(-MAX_FOR_MAC) };
+}
 
 /**
  * The first line older portals wrote into a Mac session's account copy. Never shown now: the Mac
@@ -154,7 +161,7 @@ export interface CodeFailoverIo {
   /** The account's machines with their Code snapshots (the coordinators' view). */
   machinesFor(userId: string): Promise<CodeMachineLike[]>;
   /** One command to a machine (routes/code.ts sendCommand): messages kept for a Mac while it was away. */
-  send?(userId: string, agentId: string, action: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>;
+  send?(userId: string, agentId: string, action: string, args: Record<string, unknown>, opts?: { stepUp: boolean }): Promise<{ status: number; body: unknown }>;
 }
 
 export interface Answer {
@@ -407,7 +414,7 @@ export class CodeFailover {
     // Mac's desktop app, the only thing there that can open it. Never run here.
     // (Not a turn decision: an online Mac takes the message itself, so the client sends it as usual.)
     if (action === "message" && args.e2e && typeof args.e2e === "object" && m.agentId !== CLOUD_SESSIONS_AGENT_ID) {
-      return !m.online ? this.e2eMessageAway(userId, m, s, args.e2e as E2EQueuedMessage) : { status: 409, body: { error: "agent_connected", message: "Its computer is back: send it again." } };
+      return !m.online ? this.e2eMessageAway(userId, m, s, args.e2e as E2EQueuedMessage, args.stepUp === true) : { status: 409, body: { error: "agent_connected", message: "Its computer is back: send it again." } };
     }
     if (!this.enabled) return null;
     const { state } = await this.load(userId);
@@ -433,7 +440,7 @@ export class CodeFailover {
       case "messages":
         return { status: 202, body: { commandId: id(action === "snapshot" ? "snap" : "msgs") } };
       case "message":
-        return this.message(userId, m, s, String(args.text ?? ""), typeof args.via === "string" ? args.via : "web");
+        return this.message(userId, m, s, String(args.text ?? ""), typeof args.via === "string" ? args.via : "web", args.stepUp === true);
       case "approve": {
         if (!lease?.approval || lease.approval.callId !== args.callId) return { status: 409, body: { error: "no_approval", message: "Nothing is waiting for that approval." } };
         await this.patchLease(userId, key, lease.epoch, { approval: { ...lease.approval, answer: args.approved === true } });
@@ -529,7 +536,7 @@ export class CodeFailover {
   }
 
   /** A sealed message for an end-to-end encrypted session whose Mac is away: into its conversation (sealed) and kept for its Mac's app. */
-  private async e2eMessageAway(userId: string, m: CodeMachineLike, s: SessionLike, msg: E2EQueuedMessage): Promise<Answer> {
+  private async e2eMessageAway(userId: string, m: CodeMachineLike, s: SessionLike, msg: E2EQueuedMessage, stepUp = false): Promise<Answer> {
     const nowMs = this.now();
     const recent = (this.sent.get(userId) ?? []).filter((t) => nowMs - t < 60_000);
     if (recent.length >= 20) return { status: 429, body: { error: "rate_limited", message: "Too many messages; try again in a minute." } };
@@ -545,7 +552,7 @@ export class CodeFailover {
     this.convCache.delete(key);
     await this.mutate(userId, (st) => {
       const cur = st.codeE2E?.[key];
-      const messages = [...(cur?.messages ?? []).filter((x) => x.messageId !== msg.messageId), { messageId: msg.messageId, createdAtMs: msg.createdAtMs }].slice(-MAX_E2E_FOR_MAC);
+      const messages = [...(cur?.messages ?? []).filter((x) => x.messageId !== msg.messageId), { messageId: msg.messageId, createdAtMs: msg.createdAtMs, ...(stepUp ? { stepUp: true as const } : {}) }].slice(-MAX_E2E_FOR_MAC);
       return { ...st, codeE2E: { ...st.codeE2E, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: cur?.atMs ?? nowMs, messages, ...(cur?.title ? { title: cur.title } : {}) } } };
     });
     this.d.log?.info({ userId, sessionId: s.sessionId }, "code_e2e_message_kept");
@@ -557,7 +564,7 @@ export class CodeFailover {
    * session's sealed messages (envelopes from its conversation) and sealed new title. The desktop
    * app on that Mac opens them, applies them, and clears them (e2eInboxDone).
    */
-  async e2eInbox(userId: string): Promise<Array<{ sessionId: string; agentId: string; conversationId: string; atMs: number; messages: E2EQueuedMessage[]; missing: string[]; title?: { e2e: Record<string, unknown>; atMs: number } }>> {
+  async e2eInbox(userId: string): Promise<Array<{ sessionId: string; agentId: string; conversationId: string; atMs: number; messages: Array<E2EQueuedMessage & { stepUp?: true }>; missing: string[]; title?: { e2e: Record<string, unknown>; atMs: number } }>> {
     const { state } = await this.load(userId);
     const out = [];
     for (const [key, q] of Object.entries(state.codeE2E ?? {})) {
@@ -568,7 +575,7 @@ export class CodeFailover {
       const have = new Set(found.map((x) => x.messageId));
       out.push({
         sessionId: q.sessionId, agentId: q.agentId, conversationId: key, atMs: q.atMs,
-        messages: q.messages.flatMap((x) => found.filter((f) => f.messageId === x.messageId)),
+        messages: q.messages.flatMap((x) => found.filter((f) => f.messageId === x.messageId).map((f) => (x.stepUp ? { ...f, stepUp: true as const } : f))),
         missing: ids.filter((id) => !have.has(id)),
         ...(q.title ? { title: q.title } : {}),
       });
@@ -715,7 +722,7 @@ export class CodeFailover {
   }
 
   /** A message from the web or the phone: into the conversation, then run when the grace period is over. */
-  private async message(userId: string, m: CodeMachineLike, s: SessionLike, text: string, via: string): Promise<Answer> {
+  private async message(userId: string, m: CodeMachineLike, s: SessionLike, text: string, via: string, stepUp = false): Promise<Answer> {
     const nowMs = this.now();
     const recent = (this.sent.get(userId) ?? []).filter((t) => nowMs - t < 60_000);
     if (recent.length >= 20) return { status: 429, body: { error: "rate_limited", message: "Too many messages; try again in a minute." } };
@@ -745,7 +752,7 @@ export class CodeFailover {
     if (blocked) {
       await this.mutate(userId, (st) => ({
         ...st,
-        codeQueue: { ...st.codeQueue, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: st.codeQueue?.[key]?.atMs ?? nowMs, forMac: [...(st.codeQueue?.[key]?.forMac ?? []), text.slice(0, 32_000)].slice(-MAX_FOR_MAC) } },
+        codeQueue: { ...st.codeQueue, [key]: keptForMac(st.codeQueue?.[key], { agentId: m.agentId, sessionId: s.sessionId, atMs: nowMs }, text.slice(0, 32_000), stepUp) },
       }));
       return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}msg-${s.sessionId}` } };
     }
@@ -1060,9 +1067,21 @@ export class CodeFailover {
       if (!m || !s || this.turnFor(m, nowMs).where === "desktop") {
         // Messages the cloud couldn't run go to the Mac now that it's back (one turn); tried again next sweep if it went away again.
         if (m && s && q.forMac?.length && this.io.send) {
-          const r = await this.io.send(userId, m.agentId, "message", { sessionId: s.sessionId, text: q.forMac.join("\n\n").slice(0, 32_000) }).catch(() => ({ status: 502, body: {} }));
-          if (r.status === 409 && (r.body as { error?: string })?.error === "agent_not_connected") continue;
-          if (r.status !== 200 && r.status !== 202) this.d.log?.warn({ userId, sessionId: s.sessionId, status: r.status }, "code_for_mac_send_failed");
+          // A session in Full access runs a message without asking: only those sent with a step-up go
+          // (A3); the others are named in a note, to be sent again. Older rows have no flags: none was.
+          const flags = q.forMac.map((_, i) => q.forMacStepUp?.[i] === true);
+          const full = s.mode === "full";
+          const texts = full ? q.forMac.filter((_, i) => flags[i]) : q.forMac;
+          const dropped = q.forMac.length - texts.length;
+          if (texts.length) {
+            const r = await this.io.send(userId, m.agentId, "message", { sessionId: s.sessionId, text: texts.join("\n\n").slice(0, 32_000) }, { stepUp: full || flags.every(Boolean) }).catch(() => ({ status: 502, body: {} }));
+            if (r.status === 409 && (r.body as { error?: string })?.error === "agent_not_connected") continue;
+            if (r.status !== 200 && r.status !== 202) this.d.log?.warn({ userId, sessionId: s.sessionId, status: r.status }, "code_for_mac_send_failed");
+          }
+          if (dropped) {
+            const content = `${dropped} message${dropped === 1 ? "" : "s"} sent while this Mac was away wasn't run: the session is in Full access now. Send ${dropped === 1 ? "it" : "them"} again to run ${dropped === 1 ? "it" : "them"}.`;
+            await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content, createdAtMs: nowMs, extra: { cloudNotice: "for_mac_not_run" } }]).catch(() => undefined);
+          }
         }
         // The Mac came back within the grace period (the message is in the conversation) or the session is gone.
         await this.mutate(userId, (st) => {

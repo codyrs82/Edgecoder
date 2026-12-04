@@ -51,6 +51,21 @@ export type PendingDestination = {
   cancelTokenHash?: string;
 };
 
+export type PendingPayoutProfile = {
+  id: string;
+  /** The fields to set, as JSON: encrypted (the 2FA codec) when a key is configured. */
+  setEnc: string;
+  /** sha256 of the set's JSON: the emailed code is for this profile only. */
+  setHash: string;
+  first: boolean;
+  createdAtMs: number;
+  codeHash: string;
+  attempts: number;
+  confirmExpiresAtMs: number;
+  confirmedAtMs?: number;
+  activatesAtMs?: number;
+};
+
 export type AccountSecurityState = {
   v: 1;
   twoFactor: {
@@ -58,7 +73,8 @@ export type AccountSecurityState = {
     pendingTotp?: { secretEnc: string; createdAtMs: number };
     recovery?: Array<{ hash: string; usedAtMs?: number }>;
     /** grantedAtMs and factor: newer rows (code-step-up.ts asks for a step-up younger than its own limit). */
-    stepUps?: Array<{ sessionHash: string; expiresAtMs: number; grantedAtMs?: number; factor?: SecondFactorMethod }>;
+    /** factorSinceMs: when the factor that made the step-up was added (code-step-up.ts refuses young ones). */
+    stepUps?: Array<{ sessionHash: string; expiresAtMs: number; grantedAtMs?: number; factor?: SecondFactorMethod; factorSinceMs?: number }>;
     failures?: { count: number; sinceMs: number };
     /** First time this account was seen as a system admin without 2FA (the grace period starts here). */
     adminGraceStartedAtMs?: number;
@@ -69,6 +85,14 @@ export type AccountSecurityState = {
   lock?: { lockedAtMs: number; source: "receipt_link" | "admin" };
   lastUnlock?: { atMs: number; by: string };
   lockTokens?: Array<{ hash: string; expiresAtMs: number }>;
+  /** Re-authentication before the first second factor is added: the emailed code and wrong passwords. */
+  reauth?: { code?: { hash: string; expiresAtMs: number; attempts: number }; passwordFailures?: { count: number; sinceMs: number } };
+  /** When emailed one-time codes were sent, per purpose (the per-account caps, emailCodeAllowed). */
+  emailCodes?: Record<string, number[]>;
+  /** A requested direct-payments payout profile (E1): confirmed by an emailed code, then cooling off. */
+  payoutProfile?: PendingPayoutProfile;
+  /** Wrong passwords at sign-in, from any address (C1: the per-account backoff). */
+  signInFailures?: { count: number; sinceMs: number };
 };
 
 export type SecondFactorMethod = "totp" | "recovery_code" | "passkey";
@@ -97,6 +121,18 @@ export const MAX_2FA_FAILURES = 5;
 export const TWO_FACTOR_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const MAX_STEP_UPS = 10;
 const MAX_LOCK_TOKENS = 25;
+/** Re-authentication (first second factor): the emailed code's lifetime and tries, and wrong passwords per window. */
+export const REAUTH_CODE_TTL_MS = 10 * 60 * 1000;
+const MAX_REAUTH_CODE_ATTEMPTS = 5;
+const MAX_REAUTH_PASSWORD_FAILURES = 5;
+const REAUTH_PASSWORD_WINDOW_MS = 15 * 60 * 1000;
+/** Emailed one-time codes, per account and purpose: at most one a minute and ten a day. */
+export const EMAIL_CODE_MIN_GAP_MS = 60 * 1000;
+export const EMAIL_CODE_DAILY_CAP = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Password sign-in, per account (C1): this many wrong passwords in the window pause sign-in for the rest of it. */
+export const MAX_SIGNIN_FAILURES = 5;
+export const SIGNIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_LOCK_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -268,22 +304,25 @@ export class AccountSecurity {
         return { write: true, result: { ok: false as const, error: "two_factor_code_invalid" as const } };
       }
       tf.failures = undefined;
-      if (sessionHash) this.addStepUp(s, sessionHash, now, via);
+      if (sessionHash) this.addStepUp(s, sessionHash, now, via, tf.totp.enabledAtMs);
       return { write: true, result: { ok: true as const, via } };
     });
   }
 
-  private addStepUp(s: AccountSecurityState, sessionHash: string, now: number, factor: SecondFactorMethod): void {
+  private addStepUp(s: AccountSecurityState, sessionHash: string, now: number, factor: SecondFactorMethod, factorSinceMs?: number): void {
     const live = (s.twoFactor.stepUps ?? []).filter((x) => x.expiresAtMs > now && x.sessionHash !== sessionHash);
-    live.push({ sessionHash, expiresAtMs: now + this.cfg.stepUpTtlMs, grantedAtMs: now, factor });
+    live.push({ sessionHash, expiresAtMs: now + this.cfg.stepUpTtlMs, grantedAtMs: now, factor, ...(typeof factorSinceMs === "number" ? { factorSinceMs } : {}) });
     s.twoFactor.stepUps = live.slice(-MAX_STEP_UPS);
   }
 
-  /** A passkey assertion was verified for this account in this session (routes/account-security.ts). */
-  async grantStepUp(userId: string, sessionHash: string, factor: SecondFactorMethod = "passkey"): Promise<void> {
+  /**
+   * A passkey assertion was verified for this account in this session (routes/account-security.ts).
+   * factorSinceMs: when that passkey was added (the Code step-up refuses young factors).
+   */
+  async grantStepUp(userId: string, sessionHash: string, factor: SecondFactorMethod = "passkey", factorSinceMs?: number): Promise<void> {
     const now = this.now();
     await this.update(userId, (s) => {
-      this.addStepUp(s, sessionHash, now, factor);
+      this.addStepUp(s, sessionHash, now, factor, factorSinceMs);
       return { write: true, result: undefined };
     });
   }
@@ -292,7 +331,7 @@ export class AccountSecurity {
    * This session's step-up, when it was made at most `maxAgeMs` ago by the server clock (and has
    * not expired): when it was made and with which factor. Another session's step-up never counts.
    */
-  async freshStepUp(userId: string, sessionHash: string | null, maxAgeMs: number): Promise<{ grantedAtMs: number; factor: SecondFactorMethod | null } | null> {
+  async freshStepUp(userId: string, sessionHash: string | null, maxAgeMs: number): Promise<{ grantedAtMs: number; factor: SecondFactorMethod | null; factorSinceMs: number | null } | null> {
     if (!sessionHash) return null;
     const state = await this.load(userId);
     const now = this.now();
@@ -301,7 +340,101 @@ export class AccountSecurity {
     // Rows from before grantedAtMs was kept: made a full step-up lifetime before they expire.
     const grantedAtMs = typeof s.grantedAtMs === "number" ? s.grantedAtMs : s.expiresAtMs - this.cfg.stepUpTtlMs;
     if (grantedAtMs > now || now - grantedAtMs > maxAgeMs) return null;
-    return { grantedAtMs, factor: s.factor ?? null };
+    // Rows without factorSinceMs (made before it was kept): an authenticator code dates from when it was turned on.
+    const factorSinceMs = typeof s.factorSinceMs === "number" ? s.factorSinceMs : s.factor === "totp" || s.factor === "recovery_code" ? (state.twoFactor.totp?.enabledAtMs ?? null) : null;
+    return { grantedAtMs, factor: s.factor ?? null, factorSinceMs };
+  }
+
+  // ── Password sign-in backoff (C1) ──
+
+  /** Whether a password sign-in may be tried now for this account; when not, how long until it may. */
+  async signInAllowed(userId: string): Promise<{ ok: true } | { ok: false; retryAfterMs: number }> {
+    const f = (await this.load(userId)).signInFailures;
+    const now = this.now();
+    if (!f || now - f.sinceMs >= SIGNIN_FAILURE_WINDOW_MS || f.count < MAX_SIGNIN_FAILURES) return { ok: true };
+    return { ok: false, retryAfterMs: Math.max(1000, SIGNIN_FAILURE_WINDOW_MS - (now - f.sinceMs)) };
+  }
+
+  /** A wrong password counts; a full sign-in clears the count. */
+  async recordSignIn(userId: string, ok: boolean): Promise<void> {
+    const now = this.now();
+    await this.update(userId, (s) => {
+      const f = s.signInFailures;
+      if (ok) {
+        if (!f) return { write: false, result: undefined };
+        delete s.signInFailures;
+        return { write: true, result: undefined };
+      }
+      s.signInFailures = !f || now - f.sinceMs >= SIGNIN_FAILURE_WINDOW_MS ? { count: 1, sinceMs: now } : { count: f.count + 1, sinceMs: f.sinceMs };
+      return { write: true, result: undefined };
+    });
+  }
+
+  // ── Re-authentication before the first second factor (A4) ──
+
+  /**
+   * Per-account cap on emailed one-time codes for `purpose` (at most one a minute, EMAIL_CODE_DAILY_CAP
+   * a day). Records the send when allowed; the caller sends only then.
+   */
+  async emailCodeAllowed(userId: string, purpose: string): Promise<{ ok: true } | { ok: false; retryAfterMs: number }> {
+    const now = this.now();
+    type R = { ok: true } | { ok: false; retryAfterMs: number };
+    return this.update<R>(userId, (s) => {
+      const all = s.emailCodes ?? {};
+      const sent = (all[purpose] ?? []).filter((t) => now - t < DAY_MS && t <= now);
+      const last = sent.at(-1);
+      if (last !== undefined && now - last < EMAIL_CODE_MIN_GAP_MS) return { write: false, result: { ok: false, retryAfterMs: EMAIL_CODE_MIN_GAP_MS - (now - last) } };
+      if (sent.length >= EMAIL_CODE_DAILY_CAP) return { write: false, result: { ok: false, retryAfterMs: DAY_MS - (now - sent[0]) } };
+      s.emailCodes = { ...all, [purpose]: [...sent, now] };
+      return { write: true, result: { ok: true } };
+    });
+  }
+
+  /** A new emailed re-authentication code (the caller checks emailCodeAllowed and sends it). */
+  async issueReauthCode(userId: string): Promise<string> {
+    const now = this.now();
+    const code = String(100000 + (randomBytes(4).readUInt32BE() % 900000));
+    await this.update(userId, (s) => {
+      s.reauth = { ...s.reauth, code: { hash: sha256(`reauth:${userId}:${code}`), expiresAtMs: now + REAUTH_CODE_TTL_MS, attempts: 0 } };
+      return { write: true, result: undefined };
+    });
+    return code;
+  }
+
+  /** Checks (and on success uses up) the emailed re-authentication code. Five wrong tries end it. */
+  async checkReauthCode(userId: string, code: string): Promise<boolean> {
+    const now = this.now();
+    const h = sha256(`reauth:${userId}:${code.trim()}`);
+    return this.update(userId, (s) => {
+      const c = s.reauth?.code;
+      if (!c || c.expiresAtMs <= now || c.attempts >= MAX_REAUTH_CODE_ATTEMPTS) return { write: false, result: false };
+      if (eq(c.hash, h)) {
+        delete s.reauth!.code;
+        return { write: true, result: true };
+      }
+      c.attempts += 1;
+      return { write: true, result: false };
+    });
+  }
+
+  /** Whether another re-authentication password try is allowed now. */
+  async reauthPasswordAllowed(userId: string): Promise<boolean> {
+    const f = (await this.load(userId)).reauth?.passwordFailures;
+    return !f || this.now() - f.sinceMs > REAUTH_PASSWORD_WINDOW_MS || f.count < MAX_REAUTH_PASSWORD_FAILURES;
+  }
+
+  async recordReauthPassword(userId: string, ok: boolean): Promise<void> {
+    const now = this.now();
+    await this.update(userId, (s) => {
+      const f = s.reauth?.passwordFailures;
+      if (ok) {
+        if (!f) return { write: false, result: undefined };
+        delete s.reauth!.passwordFailures;
+        return { write: true, result: undefined };
+      }
+      s.reauth = { ...s.reauth, passwordFailures: !f || now - f.sinceMs > REAUTH_PASSWORD_WINDOW_MS ? { count: 1, sinceMs: now } : { count: f.count + 1, sinceMs: f.sinceMs } };
+      return { write: true, result: undefined };
+    });
   }
 
   /** Turning TOTP off needs a valid code (or recovery code); the codes go with it. */
@@ -484,6 +617,84 @@ export class AccountSecurity {
   async listPendingUserIds(): Promise<string[]> {
     const rows = await this.cfg.store.listKeyedRows(SECURITY_KEY_PREFIX);
     return rows.filter((r) => normalize(r.state).payout?.confirmedAtMs).map((r) => r.key.slice(SECURITY_KEY_PREFIX.length));
+  }
+
+  // ── Direct-payments payout profile (E1) ──
+
+  private profileText(userId: string, json: string, encode: boolean): string {
+    if (!this.encryptionConfigured) return json;
+    return encode ? this.cfg.codec.encodeText(json, `payoutprofile:${userId}`) : this.cfg.codec.decodeText(json, `payoutprofile:${userId}`);
+  }
+
+  /** Records a requested payout profile (replacing any earlier request) and returns the emailed code. */
+  async requestPayoutProfile(userId: string, set: Record<string, string>, first: boolean): Promise<{ id: string; code: string; expiresAtMs: number }> {
+    const now = this.now();
+    const json = JSON.stringify(set);
+    const id = randomUUID();
+    const code = String(100000 + (randomBytes(4).readUInt32BE() % 900000));
+    const expiresAtMs = now + this.cfg.confirmTtlMs;
+    const setEnc = this.profileText(userId, json, true);
+    await this.update(userId, (s) => {
+      s.payoutProfile = { id, setEnc, setHash: sha256(json), first, createdAtMs: now, codeHash: sha256(`profile:${id}:${code}`), attempts: 0, confirmExpiresAtMs: expiresAtMs };
+      return { write: true, result: undefined };
+    });
+    return { id, code, expiresAtMs };
+  }
+
+  /** The emailed code for this request and this exact profile: starts the cooling-off. Five wrong tries end the request. */
+  async confirmPayoutProfile(userId: string, id: string, code: string, set: Record<string, string>): Promise<PendingPayoutProfile | null> {
+    const now = this.now();
+    const h = sha256(`profile:${id}:${code.trim()}`);
+    const setHash = sha256(JSON.stringify(set));
+    return this.update<PendingPayoutProfile | null>(userId, (s) => {
+      const p = s.payoutProfile;
+      if (!p || p.confirmedAtMs || p.id !== id || p.confirmExpiresAtMs <= now || p.attempts >= 5 || s.lock) return { write: false, result: null };
+      if (!eq(p.codeHash, h) || !eq(p.setHash, setHash)) {
+        p.attempts += 1;
+        return { write: true, result: null };
+      }
+      p.confirmedAtMs = now;
+      p.activatesAtMs = now + (p.first ? this.cfg.firstCooldownMs : this.cfg.cooldownMs);
+      return { write: true, result: { ...p } };
+    });
+  }
+
+  /** The profile whose cooling-off is over (taken off the row), with its fields. Not while locked. */
+  async takeDuePayoutProfile(userId: string): Promise<Record<string, string> | null> {
+    const now = this.now();
+    const p = await this.update<PendingPayoutProfile | null>(userId, (s) => {
+      const q = s.payoutProfile;
+      if (!q || !q.confirmedAtMs || !q.activatesAtMs || q.activatesAtMs > now || s.lock) return { write: false, result: null };
+      delete s.payoutProfile;
+      return { write: true, result: q };
+    });
+    return p ? (JSON.parse(this.profileText(userId, p.setEnc, false)) as Record<string, string>) : null;
+  }
+
+  /** Puts a taken profile back (its activation failed), unless another request replaced it. */
+  async restorePayoutProfile(userId: string, set: Record<string, string>): Promise<void> {
+    const now = this.now();
+    const json = JSON.stringify(set);
+    const setEnc = this.profileText(userId, json, true);
+    await this.update(userId, (s) => {
+      if (s.payoutProfile) return { write: false, result: undefined };
+      s.payoutProfile = { id: randomUUID(), setEnc, setHash: sha256(json), first: false, createdAtMs: now, codeHash: "", attempts: 0, confirmExpiresAtMs: now, confirmedAtMs: now, activatesAtMs: now };
+      return { write: true, result: undefined };
+    });
+  }
+
+  async cancelPayoutProfile(userId: string): Promise<boolean> {
+    return this.update(userId, (s) => {
+      if (!s.payoutProfile) return { write: false, result: false };
+      delete s.payoutProfile;
+      return { write: true, result: true };
+    });
+  }
+
+  /** Accounts with a confirmed profile change cooling off (the activation sweep). */
+  async listPendingProfileUserIds(): Promise<string[]> {
+    const rows = await this.cfg.store.listKeyedRows(SECURITY_KEY_PREFIX);
+    return rows.filter((r) => normalize(r.state).payoutProfile?.confirmedAtMs).map((r) => r.key.slice(SECURITY_KEY_PREFIX.length));
   }
 
   // ── Lock ──

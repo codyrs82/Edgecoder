@@ -87,6 +87,12 @@ command without asking, except hard refusals (sudo, wiping a disk or the project
 into a shell, writing secrets). Each change is noted in the session with who made it, when, and from
 the phone or the web. See [permission modes](https://github.com/codyrs82/Edgecoder/blob/main/docs/permission-modes.md).
 
+**Auto and Full access are off from the phone and the web until you allow them on the computer:**
+desktop app, **Settings → General → Auto and Full access from the web and iPhone**. Switching to Auto
+or Full access, allowing a command, and messaging a session in Full access also ask you to confirm
+it's you (passkey or authenticator code); the computer checks that confirmation itself. A passkey or
+authenticator added in the last 24 hours doesn't count yet.
+
 A reply on a paid model that passes its spending limit pauses with a cost check (see
 [Long and paid replies](/guide/ide-integration#long-and-paid-replies)). From the phone you can answer
 **Keep going** or **Stop**; switching to a cheaper model is done in the desktop app.
@@ -135,7 +141,8 @@ project is set on the computer only), mode changes are noted in the session and 
 long commands must be approved on the computer. Nothing from a session runs in the browser; code and output are shown as text.
 
 If **Code from your phone** is **Off** or **View only** on a computer, the page says so: open the
-EdgeCoder desktop app on it, go to **Settings**, and set **Code from your phone** to **On**. If the
+EdgeCoder desktop app on it, go to **Settings**, and set **Code from your phone** to **On**. The same
+setting covers that computer's bits. If the
 computer is away, its sessions can [continue in the cloud](/guide/cloud-code#when-your-mac-is-away).
 
 ### Running tasks

@@ -72,8 +72,24 @@ export type NodeEnrollment = {
   dnsLastUpdatedMs?: number;
   /** Enrolled node id of the coordinator whose coordinator-token validate call last saw this node (scopes /internal/nodes/lookup). */
   lastValidatedByCoordinator?: string;
+  /** The machine's name (listNodesByOwner only); undefined when none was sent. */
+  machineName?: string;
+  /** 'computer' (from the computer, refreshed) or 'user' (set by the owner, kept). */
+  machineNameSetBy?: "computer" | "user";
+  /** The machine's own Ed25519 key (SPKI PEM), pinned by the owner's app; proves the machine for POST /nodes/claim. */
+  machineKeyPem?: string;
   createdAtMs: number;
   updatedAtMs: number;
+};
+
+/** One machine moved between accounts (portal_node_transfers). */
+export type NodeTransferRecord = {
+  transferId: string;
+  nodeId: string;
+  oldOwnerHash: string;
+  newOwnerUserId: string;
+  movedWithUnpaidEarnings: boolean;
+  atMs: number;
 };
 
 export type PayoutDestinationRecord = {
@@ -413,6 +429,22 @@ export class PortalStore {
     // The coordinator (by its enrolled node id) whose coordinator-token call last validated this node;
     // NULL when the last validation came with the platform service token. Scopes /internal/nodes/lookup.
     await this.pool.query(`ALTER TABLE portal_node_enrollments ADD COLUMN IF NOT EXISTS last_validated_by_coordinator TEXT`);
+    // The machine's name (its computer name, sent by the desktop app on enrollment) and who set it:
+    // 'computer' names are refreshed from the computer, a 'user' name is never overwritten.
+    await this.pool.query(`ALTER TABLE portal_node_enrollments ADD COLUMN IF NOT EXISTS machine_name TEXT`);
+    await this.pool.query(`ALTER TABLE portal_node_enrollments ADD COLUMN IF NOT EXISTS machine_name_set_by TEXT`);
+    // The machine's own public key (routes/node-transfer.ts): pinned by the owner's desktop app, it is
+    // the only proof that moves a machine to another account (the registration token is not: every
+    // coordinator the agent registers with receives it).
+    await this.pool.query(`ALTER TABLE portal_node_enrollments ADD COLUMN IF NOT EXISTS machine_key_pem TEXT`);
+    // A machine moved to the account signed in on it (POST /nodes/claim, routes/node-transfer.ts):
+    // one audit row per move. The previous owner is kept only as a hash of their user id.
+    await this.pool.query(
+      `CREATE TABLE IF NOT EXISTS portal_node_transfers (
+         transfer_id TEXT PRIMARY KEY, node_id TEXT NOT NULL, old_owner_hash TEXT NOT NULL, new_owner_user_id TEXT NOT NULL,
+         moved_with_unpaid_earnings BOOLEAN NOT NULL DEFAULT FALSE, at_ms BIGINT NOT NULL)`
+    );
+    await this.pool.query(`CREATE INDEX IF NOT EXISTS portal_node_transfers_node_idx ON portal_node_transfers (node_id, at_ms)`);
     // Owner-approved 2026-11-17: the web chat reply footer survives a reload (nullable; old rows show cost only).
     await this.pool.query(`ALTER TABLE portal_messages ADD COLUMN IF NOT EXISTS usage_meta JSONB`);
     // Consent to share chat context to improve EdgeCoder (opt-in, default off; chat stays encrypted either way).
@@ -1094,6 +1126,9 @@ export class PortalStore {
       dnsIp: row.dns_ip ?? undefined,
       dnsLastUpdatedMs: row.dns_last_updated_ms ? Number(row.dns_last_updated_ms) : undefined,
       lastValidatedByCoordinator: row.last_validated_by_coordinator ?? undefined,
+      ...(row.machine_name ? { machineName: String(row.machine_name) } : {}),
+      ...(row.machine_name_set_by === "user" || row.machine_name_set_by === "computer" ? { machineNameSetBy: row.machine_name_set_by } : {}),
+      ...(row.machine_key_pem ? { machineKeyPem: String(row.machine_key_pem) } : {}),
       createdAtMs: Number(row.created_at_ms),
       updatedAtMs: Number(row.updated_at_ms),
     };
@@ -1718,14 +1753,14 @@ export class PortalStore {
     return Number(r.rows[0]?.n ?? 0);
   }
 
-  /** Single use: marks the challenge consumed and returns it, or null when unknown, used or expired. */
-  async consumeWithdrawChallenge(challengeId: string): Promise<WithdrawChallenge | null> {
+  /** Single use: marks the challenge consumed and returns it, or null when unknown, used, expired or another account's (E6: one can't burn another's). */
+  async consumeWithdrawChallenge(challengeId: string, userId: string): Promise<WithdrawChallenge | null> {
     const now = Date.now();
     const r = await this.pool.query(
       `UPDATE portal_withdraw_challenges SET consumed_at_ms = $2
-       WHERE challenge_id = $1 AND consumed_at_ms IS NULL AND expires_at_ms > $2
+       WHERE challenge_id = $1 AND user_id = $3 AND consumed_at_ms IS NULL AND expires_at_ms > $2
        RETURNING challenge_id, user_id, bolt11_hash, amount_msat, email_code_hash, expires_at_ms`,
-      [challengeId, now]
+      [challengeId, now, userId]
     );
     const row = r.rows[0];
     if (!row) return null;
@@ -1842,7 +1877,7 @@ export class PortalStore {
         node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
         email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
         last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
-        last_validated_by_coordinator, created_at_ms, updated_at_ms
+        last_validated_by_coordinator, machine_key_pem, created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        WHERE node_id = $1`,
       [nodeId]
@@ -1898,7 +1933,7 @@ export class PortalStore {
         node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
         email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
         last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
-        created_at_ms, updated_at_ms
+        machine_name, machine_name_set_by, created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        WHERE owner_user_id = $1
        ORDER BY updated_at_ms DESC`,
@@ -1978,6 +2013,104 @@ export class PortalStore {
       args
     );
     return result.rows.map((row: any) => this.mapNodeRow(row));
+  }
+
+  /**
+   * Move an agent enrollment to another account (POST /nodes/claim). Only when the row is still the
+   * one the caller proved: same owner and the machine's current registration token (by hash). The
+   * new token replaces the old one (the old owner's token stops working), and an audit row is written
+   * in the same transaction. Null when the row changed underneath (nothing is written then).
+   */
+  async transferNodeEnrollment(input: {
+    nodeId: string;
+    fromUserId: string;
+    /** The pinned machine key the claim was signed with: only that row moves. */
+    fromMachineKeyPem: string;
+    toUserId: string;
+    toEmail: string;
+    toEmailVerified: boolean;
+    newTokenHash: string;
+    oldOwnerHash: string;
+    movedWithUnpaidEarnings: boolean;
+    transferId: string;
+  }): Promise<NodeEnrollment | null> {
+    const now = Date.now();
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(
+        `UPDATE portal_node_enrollments
+         SET owner_user_id = $4, owner_email = $5, registration_token_hash = $6, email_verified = $7,
+             node_approved = $7, active = $7, updated_at_ms = $8
+         WHERE node_id = $1 AND owner_user_id = $2 AND machine_key_pem = $3 AND node_kind = 'agent'
+         RETURNING
+          node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
+          email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
+          last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+          machine_key_pem, created_at_ms, updated_at_ms`,
+        [input.nodeId, input.fromUserId, input.fromMachineKeyPem, input.toUserId, input.toEmail, input.newTokenHash, input.toEmailVerified, now]
+      );
+      const row = result.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      await client.query(
+        `INSERT INTO portal_node_transfers (transfer_id, node_id, old_owner_hash, new_owner_user_id, moved_with_unpaid_earnings, at_ms)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [input.transferId, input.nodeId, input.oldOwnerHash, input.toUserId, input.movedWithUnpaidEarnings, now]
+      );
+      await client.query("COMMIT");
+      return this.mapNodeRow(row);
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Pin (or re-pin) the machine's key: only for the owner and the current registration token
+   * (routes/node-transfer.ts checks the owner's session and a signature by the key first).
+   */
+  async pinNodeMachineKey(input: { nodeId: string; ownerUserId: string; registrationTokenHash: string; machineKeyPem: string }): Promise<boolean> {
+    const r = await this.pool.query(
+      `UPDATE portal_node_enrollments SET machine_key_pem = $4, updated_at_ms = $5
+       WHERE node_id = $1 AND owner_user_id = $2 AND registration_token_hash = $3 AND node_kind = 'agent'`,
+      [input.nodeId, input.ownerUserId, input.registrationTokenHash, input.machineKeyPem, Date.now()]
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+
+  /** Moves of one machine between accounts, newest first. */
+  async listNodeTransfers(nodeId: string): Promise<NodeTransferRecord[]> {
+    const result = await this.pool.query(
+      `SELECT transfer_id, node_id, old_owner_hash, new_owner_user_id, moved_with_unpaid_earnings, at_ms
+       FROM portal_node_transfers WHERE node_id = $1 ORDER BY at_ms DESC LIMIT 50`,
+      [nodeId]
+    );
+    return result.rows.map((r: any) => ({
+      transferId: String(r.transfer_id),
+      nodeId: String(r.node_id),
+      oldOwnerHash: String(r.old_owner_hash),
+      newOwnerUserId: String(r.new_owner_user_id),
+      movedWithUnpaidEarnings: Boolean(r.moved_with_unpaid_earnings),
+      atMs: Number(r.at_ms)
+    }));
+  }
+
+  /** The machine's stored name and who set it (null when the node is not enrolled). */
+  async getNodeMachineName(nodeId: string): Promise<{ machineName: string | null; setBy: "computer" | "user" | null } | null> {
+    const result = await this.pool.query(`SELECT machine_name, machine_name_set_by FROM portal_node_enrollments WHERE node_id = $1`, [nodeId]);
+    const row = result.rows[0];
+    if (!row) return null;
+    const setBy = row.machine_name_set_by === "user" || row.machine_name_set_by === "computer" ? row.machine_name_set_by : null;
+    return { machineName: row.machine_name ?? null, setBy };
+  }
+
+  async setNodeMachineName(nodeId: string, machineName: string, setBy: "computer" | "user"): Promise<void> {
+    await this.pool.query(`UPDATE portal_node_enrollments SET machine_name = $2, machine_name_set_by = $3 WHERE node_id = $1`, [nodeId, machineName, setBy]);
   }
 
   async deleteNodeEnrollment(nodeId: string): Promise<boolean> {

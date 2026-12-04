@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from "fastify";
-import { APP_SYNC_BODY_LIMIT, appDeviceIdSchema, appSyncSchema, type AppRelay } from "../app-relay.js";
+import { APP_DEVICE_SECRET_HEADER, APP_SYNC_BODY_LIMIT, DEVICE_SECRET_MISMATCH, appDeviceIdSchema, appDeviceSecretSchema, appSyncSchema, type AppRelay } from "../app-relay.js";
 import { MAX_SNAPSHOT_BYTES } from "../../common/bot-relay.js";
 import { cliBearer, cliLoginFor, type CliLogin } from "../cli-login.js";
 import { registerCliLoginRoutes } from "./cli-login.js";
@@ -14,7 +14,8 @@ export const APP_POLL_MS = 2_000;
  * The signed-in app's relay (src/portal/app-relay.ts), with the app's own portal session (Bearer):
  *
  *   POST   /portal/api/app/sync                { deviceId, machineName?, agentId?, code?, bots?, results? }
- *          -> { accountId, commands: [{ commandId, kind: "bot"|"code", body, requestedBy }], pollMs }
+ *          -> { accountId, commands: [{ commandId, kind: "bot"|"code", body, requestedBy }], pollMs, stepUpKeys? }
+ *          x-edgecoder-device-secret: the device's own secret (pinned on first sight; app-relay.ts, A2)
  *   DELETE /portal/api/app/devices/:deviceId   this app signed out: it leaves the account's lists
  *
  * The account is always the session's (acct-<user>); nothing in the body names one. A terminal signed
@@ -28,6 +29,8 @@ export function registerAppRelayRoutes(
     appRelay: () => AppRelay | null;
     /** The portal store (CLI login); left out in tests that don't need it. */
     store?: unknown;
+    /** The portal's public step-up keys (raw Ed25519, base64): the app checks Full-access commands with them (A2). */
+    stepUpKeys?: () => string[];
   },
 ): void {
   let login: CliLogin | null | undefined;
@@ -37,6 +40,14 @@ export function registerAppRelayRoutes(
     return typeof s?.getUserById === "function" ? s.getUserById(userId) : null;
   };
   registerCliLoginRoutes(app, { getCurrentUser: deps.getCurrentUser, getUserById, cliLogin });
+  /** The device's own secret (A2), when the app sends one; a malformed one is a 400. */
+  const deviceSecretOf = (headers: Record<string, unknown>): { ok: true; secret?: string } | { ok: false } => {
+    const raw = headers[APP_DEVICE_SECRET_HEADER];
+    if (raw === undefined) return { ok: true };
+    const p = appDeviceSecretSchema.safeParse(raw);
+    return p.success ? { ok: true, secret: p.data } : { ok: false };
+  };
+  const MISMATCH = { error: DEVICE_SECRET_MISMATCH, message: "Another app already uses this device id on your account. This app picks a new one." };
   /** The app's session, or a terminal's CLI token (a user that still exists). */
   async function appUser(req: { headers: Record<string, unknown> }): Promise<{ userId: string } | null> {
     const user = await deps.getCurrentUser(req);
@@ -56,9 +67,13 @@ export function registerAppRelayRoutes(
     for (const part of [parsed.data.code, parsed.data.bots]) {
       if (part && Buffer.byteLength(JSON.stringify(part)) > MAX_SNAPSHOT_BYTES) return reply.code(413).send({ error: "snapshot_too_large" });
     }
-    const r = await relay.sync(user.userId, parsed.data);
+    const secret = deviceSecretOf(req.headers as Record<string, unknown>);
+    if (!secret.ok) return reply.code(400).send({ error: "invalid_device_secret" });
+    const r = await relay.sync(user.userId, parsed.data, secret.secret);
     if (!r) return reply.code(503).send({ error: "busy" });
-    return reply.send({ accountId: `acct-${user.userId}`, commands: r.commands, pollMs: APP_POLL_MS });
+    if (r === DEVICE_SECRET_MISMATCH) return reply.code(409).send(MISMATCH);
+    const keys = deps.stepUpKeys?.() ?? [];
+    return reply.send({ accountId: `acct-${user.userId}`, commands: r.commands, pollMs: APP_POLL_MS, ...(keys.length ? { stepUpKeys: keys } : {}) });
   });
 
   app.delete("/portal/api/app/devices/:deviceId", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -68,7 +83,11 @@ export function registerAppRelayRoutes(
     if (!relay) return reply.code(503).send({ error: "portal_database_not_configured" });
     const deviceId = appDeviceIdSchema.safeParse((req.params as { deviceId?: unknown }).deviceId);
     if (!deviceId.success) return reply.code(400).send({ error: "invalid_device" });
-    if (!(await relay.forget(user.userId, deviceId.data))) return reply.code(503).send({ error: "busy" });
+    const secret = deviceSecretOf(req.headers as Record<string, unknown>);
+    if (!secret.ok) return reply.code(400).send({ error: "invalid_device_secret" });
+    const gone = await relay.forget(user.userId, deviceId.data, secret.secret);
+    if (gone === DEVICE_SECRET_MISMATCH) return reply.code(409).send(MISMATCH);
+    if (!gone) return reply.code(503).send({ error: "busy" });
     return reply.send({ ok: true });
   });
 }

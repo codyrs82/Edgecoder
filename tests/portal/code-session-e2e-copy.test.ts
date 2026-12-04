@@ -246,6 +246,17 @@ describe("an end-to-end encrypted Code session's account copy", () => {
     expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: { messageId: "cq-x-123456", createdAtMs: NOW, e2e: one.envelope } })).toMatchObject({ status: 409, body: { error: "agent_connected" } });
   });
 
+  it("remembers which sealed messages were sent with a step-up (the inbox signs those for the Mac)", async () => {
+    const c = deviceCrypto(await generateChatKey());
+    const t = setup();
+    const a = (await sealAwayMessage(c, SESSION, "with step-up", NOW))!;
+    const b = (await sealAwayMessage(c, SESSION, "without", NOW + 1))!;
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: { messageId: a.messageId, createdAtMs: a.createdAtMs, e2e: a.envelope }, stepUp: true });
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: { messageId: b.messageId, createdAtMs: b.createdAtMs, e2e: b.envelope }, stepUp: false });
+    expect((await t.state()).codeE2E?.[SESSION].messages).toEqual([{ messageId: a.messageId, createdAtMs: a.createdAtMs, stepUp: true }, { messageId: b.messageId, createdAtMs: b.createdAtMs }]);
+    expect((await t.failover.e2eInbox("u1"))[0].messages.map((m) => [m.messageId, m.stepUp])).toEqual([[a.messageId, true], [b.messageId, undefined]]);
+  });
+
   it("works with the cloud off on the server too (failover isn't needed to keep a sealed message for the Mac)", async () => {
     const c = deviceCrypto(await generateChatKey());
     const t = setup();

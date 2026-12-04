@@ -1,6 +1,8 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { AccountSecurity } from "../account-security.js";
+import type { SecondFactorGate } from "./account-security.js";
 import { portalActionHeaders } from "../portal-action-signer.js";
 import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
@@ -87,6 +89,9 @@ export interface PayoutCallbackRouteDeps {
   generateSixDigitCode: () => string;
   sha256Hex: (v: string) => string;
   secureCompare: (a: string, b: string) => boolean;
+  /** E5: the account's lock, the per-account cap on emailed codes, and the second factor (with 2FA on). */
+  security?: Pick<AccountSecurity, "load" | "emailCodeAllowed"> | null;
+  secondFactor?: SecondFactorGate | null;
 }
 
 /** Challenge rows are shared with destination changes; this prefix keeps the two from being swapped. */
@@ -110,9 +115,19 @@ export function registerPayoutCallbackRoutes(app: FastifyInstance, d: PayoutCall
     if (change === undefined) return reply.code(503).send({ error: "payout_service_unreachable", detail: "The payout service could not be reached. Try again in a minute." });
     if (!change) return reply.code(409).send({ error: "callback_change_not_pending", detail: "There is no payment server change to confirm." });
     const bound = challengeDestination(current.destination, change.newOrigin);
+    // E5: a locked account confirms nothing; asking for a code needs the second factor when 2FA is on.
+    if (d.security && (await d.security.load(user.userId)).lock) return reply.code(423).send({ error: "account_locked", detail: "This account is locked: payouts and payout address changes are paused. Contact support to unlock it." });
 
     if (!body.challengeId || !body.emailCode) {
       if (!d.emailConfigured) return reply.code(503).send({ error: "email_mfa_not_configured", detail: "Confirming needs an email code, and email is not configured on this portal." });
+      if (d.secondFactor) {
+        const check = await d.secondFactor(req, user);
+        if (!check.ok) return reply.code(check.status).send(check.body);
+      }
+      if (d.security) {
+        const allowed = await d.security.emailCodeAllowed(user.userId, "payout_callback");
+        if (!allowed.ok) return reply.code(429).header("retry-after", String(Math.ceil(allowed.retryAfterMs / 1000))).send({ error: "email_code_rate_limited", detail: "A code was sent recently. Use that one, or wait and try again." });
+      }
       const challengeId = randomUUID();
       const code = d.generateSixDigitCode();
       const expiresAtMs = Date.now() + d.codeTtlMs;

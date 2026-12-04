@@ -31,7 +31,8 @@ const SOURCES = sourceFiles(join(ROOT, "src")).map((p) => ({ path: relative(ROOT
 const NOT_ACCOUNT_ROWS: Record<string, string> = {
   eck_: "API_KEY_PREFIX: the visible start of an API key, not a stored row",
   "passkey:": "chat-e2e.ts PASSKEY_PREFIX: a recipient inside portal_chat_e2e_wraps (deleted by user_id)",
-  "clilogin:": "cli-login.ts CLI_LOGIN_KEY_PREFIX: one row of pending terminal sign-ins (hashed codes, each gone within 10 minutes), not an account's row"
+  "clilogin:": "cli-login.ts CLI_LOGIN_KEY_PREFIX: one row of pending terminal sign-ins (hashed codes, each gone within 10 minutes), not an account's row",
+  "nodeclaim:": "node-transfer.ts NODE_CLAIM_KEY_PREFIX: a hashed claim challenge (2 minutes) and hourly claim counters, not an account's data"
 };
 
 /**

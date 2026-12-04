@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isIP } from "node:net";
+import { blockedAddressReason } from "../web-tool/ssrf.js";
 
 /*
  * Which coordinator URLs the portal may call with its credentials (x-portal-service-token).
@@ -57,12 +58,15 @@ export function isPrivateHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
   const kind = isIP(h);
-  if (kind === 4) return ipv4Private(h);
+  if (kind === 4) return ipv4Private(h) || blockedAddressReason(h) !== null;
   if (kind === 6) {
     if (h === "::" || h === "::1") return true;
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
     if (mapped) return ipv4Private(mapped[1]);
-    return /^f[cd]/.test(h) || /^fe[89ab]/.test(h);
+    if (/^f[cd]/.test(h) || /^fe[89ab]/.test(h)) return true;
+    // Every other spelling: URL parsing rewrites [::ffff:127.0.0.1] to [::ffff:7f00:1], and NAT64 /
+    // 6to4 prefixes carry an IPv4 address too. One address table decides (src/web-tool/ssrf.ts).
+    return blockedAddressReason(h) !== null;
   }
   return false;
 }

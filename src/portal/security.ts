@@ -218,7 +218,7 @@ export interface PortalSecurityOptions {
   /** PORTAL_SERVICE_TOKEN_PREVIOUS during a rotation, accepted until previousUntil (TOKEN_PREVIOUS_UNTIL). */
   serviceTokenPrevious?: string;
   previousUntil?: string;
-  /** PORTAL_COORDINATOR_TOKEN: coordinators calling /internal/* directly also pass the origin lock. */
+  /** Deprecated, unused: PORTAL_COORDINATOR_TOKEN no longer passes the origin lock. */
   coordinatorToken?: string;
   /**
    * Postgres pool (PORTAL_DATABASE_URL) for the shared rate-limit store, so every portal machine
@@ -279,7 +279,8 @@ export async function registerPortalSecurity(app: FastifyInstance, opts: PortalS
       if (cameThroughEdge(req, lock)) return;
       if (opts.serviceToken && headerEquals(req.headers["x-portal-service-token"], opts.serviceToken)) return;
       if (previousServiceTokens && matchesTokenSet(req.headers["x-portal-service-token"], previousServiceTokens)) return;
-      if (opts.coordinatorToken && headerEquals(req.headers["x-portal-service-token"], opts.coordinatorToken)) return;
+      // The deprecated PORTAL_COORDINATOR_TOKEN does not pass: outside coordinators call the public
+      // domain (through the edge); only the platform's own service token may reach the origin directly.
       return reply.code(403).send({ error: "origin_locked", detail: "This portal is only reachable through its public domain." });
     });
   }
@@ -303,6 +304,14 @@ export async function registerPortalSecurity(app: FastifyInstance, opts: PortalS
   // own onRequest hook builds the header, and written into HTML bodies on send.
   app.addHook("onRequest", async (_req, reply) => {
     (reply.raw as NonceResponse).cspNonce = newCspNonce();
+  });
+  // Authenticated JSON (a session cookie or an Authorization header) is never stored by a browser
+  // or a shared cache unless the route chose its own Cache-Control (Low hardening).
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (reply.hasHeader("cache-control")) return payload;
+    if (!String(reply.getHeader("content-type") ?? "").includes("application/json")) return payload;
+    if (req.headers.authorization || String(req.headers.cookie ?? "").includes("session")) reply.header("cache-control", "no-store");
+    return payload;
   });
   app.addHook("onSend", async (_req, reply, payload) => {
     if (typeof payload !== "string") return payload;

@@ -166,7 +166,10 @@ Where it is offered:
   refuses it without that confirm (`confirm_full`) and when a session is created (`full_after_create`).
   The portal also needs a passkey or authenticator step-up made in that session in the last 5
   minutes, for Full access and for every command that makes the Mac act
-  ([account security](security/account-security.md#driving-your-computers-from-the-web-iphone-or-another-desktop)).
+  ([account security](security/account-security.md#driving-your-computers-from-the-web-iphone-or-another-desktop)),
+  and the Mac checks the portal's signed assertion for it itself. Auto and Full access from the web
+  and iPhone also need the Mac's own **Settings → General → Auto and Full access from the web and
+  iPhone** (off by default; see [remote control](security/remote-control.md)).
   Each change from there is noted in the session ("Mode set to Full access from the web by acct-… at
   …", seen on every surface) and in the coordinator's audit and security log
   (`code_session_mode_change`). The owner's own phone or web turns then run as that mode does on

@@ -3,6 +3,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
+import { sendSafeError } from "../common/production-errors.js";
 
 /** True for the error a route's `schema.parse(req.body | req.query | req.params)` throws. */
 export function isRequestValidationError(error: unknown): error is ZodError {
@@ -19,16 +20,11 @@ export function isRequestValidationError(error: unknown): error is ZodError {
  * exactly as Fastify's default handler would answer it.
  */
 export function registerRequestValidationErrors(app: FastifyInstance): void {
-  app.setErrorHandler((error: unknown, _req, reply) => {
-    if (isRequestValidationError(error)) {
-      return reply.code(400).send({
-        error: "invalid_request",
-        // Field path and the rule it broke; never the submitted value.
-        issues: error.issues.map((issue) => ({ path: issue.path.join("."), code: issue.code }))
-      });
-    }
-    // An Error sent from a root error handler goes on to Fastify's default handler.
-    if (error instanceof Error) return reply.send(error);
+  app.setErrorHandler((error: unknown, req, reply) => {
+    // ZodError: 400 with field paths and rule codes, never the submitted value. Other Errors: a 5xx
+    // in production is masked with a request id; the rest go on to Fastify's default handler
+    // (src/common/production-errors.ts, shared with the coordinator and the control plane).
+    if (error instanceof Error) return sendSafeError(error, req, reply);
     // Anything else thrown (the rate limiter throws a plain `{ statusCode: 429, ... }` body) is
     // sent as an ordinary payload, so its status and headers have to be applied here, the way
     // the default handler applies them. Without this a 429 would go out as a 200.
