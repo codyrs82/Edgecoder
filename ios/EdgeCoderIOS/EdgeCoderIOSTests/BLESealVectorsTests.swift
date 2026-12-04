@@ -64,6 +64,15 @@ final class BLEOfflineConsentTests: XCTestCase {
         XCTAssertFalse(c.admitsSealed(requesterId: "mac-2", senderKey: Data(repeating: 1, count: 32)))
     }
 
+    /// F2 (security audit 2026-12-03): a plain task request names its requester without proving it,
+    /// so a hosting iPhone runs none, even one naming an allowed device; only sealed requests run.
+    func testPlainTaskRequestsRunNothingEvenFromAnAllowedDeviceId() {
+        let c = BLEOfflineConsent(enabled: true, devices: [BLEOfflineDevice(agentId: "mac-1", name: "Mac", sealKey: keyA)])
+        XCTAssertFalse(c.admitsUnsealedTask(requesterId: "mac-1"))
+        XCTAssertFalse(c.admitsUnsealedTask(requesterId: "stranger"))
+        XCTAssertFalse(BLEOfflineConsent.defaultConsent.admitsUnsealedTask(requesterId: "mac-1"))
+    }
+
     func testStoreRoundTripsAndCleans() {
         let defaults = UserDefaults(suiteName: "BLEOfflineConsentTests-\(UUID().uuidString)")!
         let store = BLEOfflineConsentStore(defaults: defaults)
