@@ -142,6 +142,11 @@ export function registerTaxRoutes(app: FastifyInstance, d: TaxRouteDeps): void {
       req.log.warn({ problem: d.keyProblem ?? "no_store" }, "tax_info_not_configured");
       return reply.code(503).send({ error: "tax_info_not_configured", detail: "Tax info can't be saved on this server yet. Try again later." });
     }
+    // E6: replacing a form already on file (where 1099 income is reported) needs the second factor when 2FA is on.
+    if (d.secondFactor && (await d.store.currentProfile(user.userId))) {
+      const check = await d.secondFactor(req, user);
+      if (!check.ok) return reply.code(check.status).send(check.body);
+    }
     const v = validateTaxSubmission(req.body ?? {}, { allowReservedTestTins: d.allowReservedTestTins });
     if (!v.ok) return reply.code(400).send({ error: "invalid_tax_info", errors: v.errors });
     const profileId = randomUUID();

@@ -835,7 +835,7 @@ registerWalletRoutes(app, walletRouteDeps);
 const payoutCallbackClient = createPayoutCallbackClient({ portalServiceToken: PORTAL_SERVICE_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrls: discoverCoordinatorUrlsForPortal });
 registerPayoutCallbackRoutes(app, {
   store, getCurrentUser, client: payoutCallbackClient, codeTtlMs: WALLET_SEND_MFA_TTL_MS, emailConfigured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL),
-  sendCode: sendPayoutCallbackCodeEmail, generateSixDigitCode, sha256Hex, secureCompare
+  sendCode: sendPayoutCallbackCodeEmail, generateSixDigitCode, sha256Hex, secureCompare, security: accountSecurity, secondFactor
 });
 registerPayoutDestinationRoutes(app, {
   store, getCurrentUser, network: WALLET_DEFAULT_NETWORK, onchainEnabled: C.ONCHAIN_ENABLED, emailConfigured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), register: payoutRegistrar,

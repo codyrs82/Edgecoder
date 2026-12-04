@@ -253,6 +253,9 @@ export function registerPayoutDestinationRoutes(app: FastifyInstance, d: PayoutD
     if (user.emailVerified === false) return reply.code(403).send({ error: "email_not_verified", detail: "Verify your email first: payout addresses are confirmed by email." });
     if (!d.emailConfigured) return reply.code(503).send({ error: "email_mfa_not_configured", detail: "Payout addresses are confirmed by email, and email is not configured on this portal." });
 
+    // E5: emailed codes are capped per account (one a minute, ten a day).
+    const allowed = await sec.emailCodeAllowed(user.userId, "payout_destination");
+    if (!allowed.ok) return reply.code(429).header("retry-after", String(Math.ceil(allowed.retryAfterMs / 1000))).send({ error: "email_code_rate_limited", detail: "A code was sent recently. Use that one, or wait and try again." });
     const first = !current;
     const request = await sec.requestDestination(user.userId, { kind: v.kind, destination: v.destination, network: v.network, first });
     const hours = first ? firstCooldownHours : cooldownHours;

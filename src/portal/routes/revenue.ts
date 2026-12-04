@@ -112,7 +112,7 @@ export function registerRevenueRoutes(app: FastifyInstance, deps: RevenueRoutesD
       return reply.code(202).send({ verificationRequired: true, challengeId, amountMsat, expiresAtMs, detail: `We emailed a code to ${user.email}. Enter it to confirm the revenue withdrawal.` });
     }
 
-    const challenge = await store.consumeWithdrawChallenge(body.challengeId);
+    const challenge = await store.consumeWithdrawChallenge(body.challengeId, challengeUser);
     if (!challenge || challenge.userId !== challengeUser || !step.secureCompare(challenge.bolt11Hash, bolt11Hash) || challenge.amountMsat !== amountMsat) {
       return reply.code(400).send({ ok: false, code: "withdraw_challenge_invalid", detail: "That code has expired, was already used or was for a different invoice. Withdraw again to get a new code." });
     }
