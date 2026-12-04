@@ -17,7 +17,7 @@ function memoryStore() {
   const store: WithdrawStore = {
     async createWithdrawChallenge(i) { calls.push("create"); rows.set(i.challengeId, { ...i, createdAtMs: Date.now() }); },
     async countWithdrawChallengesSince(userId, sinceMs) { calls.push("count"); return [...rows.values()].filter((r) => r.userId === userId && r.createdAtMs > sinceMs).length; },
-    async consumeWithdrawChallenge(id) { calls.push("consume"); const r = rows.get(id); if (!r || r.consumed) return null; r.consumed = true; return r; },
+    async consumeWithdrawChallenge(id, userId) { calls.push("consume"); const r = rows.get(id); if (!r || r.consumed || r.userId !== userId) return null; r.consumed = true; return r; },
     async withdrawnMsatSince() { calls.push("withdrawn"); return 0; },
     async approveWithdrawChallenge() { calls.push("approve"); return true; },
     async releaseWithdrawChallenge() { calls.push("release"); }

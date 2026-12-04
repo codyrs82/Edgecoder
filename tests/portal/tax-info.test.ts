@@ -247,7 +247,11 @@ describe("tax routes", () => {
   it("a new form supersedes the old one, which is kept for 7 years", async () => {
     const { app, store } = await harness();
     await app.inject({ method: "PUT", url: "/portal/api/tax/profile", headers: { "x-test-user": "host" }, payload: w9() });
-    await app.inject({ method: "PUT", url: "/portal/api/tax/profile", headers: { "x-test-user": "host" }, payload: w8ben() });
+    // E6: replacing the form on file needs the second factor (when 2FA is on).
+    const refused = await app.inject({ method: "PUT", url: "/portal/api/tax/profile", headers: { "x-test-user": "host" }, payload: w8ben() });
+    expect(refused.statusCode).toBe(403);
+    expect(store.rows).toHaveLength(1);
+    await app.inject({ method: "PUT", url: "/portal/api/tax/profile", headers: { "x-test-user": "host", "x-test-2fa": "ok" }, payload: w8ben() });
     expect(store.rows).toHaveLength(2);
     expect(store.rows[0]!.supersededAtMs).toEqual(expect.any(Number));
     expect(store.rows[0]!.retainUntilMs).toBe(retainUntilMs(store.rows[0]!.supersededAtMs!));
