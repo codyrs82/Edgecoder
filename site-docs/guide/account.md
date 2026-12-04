@@ -32,6 +32,17 @@ Before you delete:
   forms for 7 years. The [Privacy Policy](https://edgecoder.io/privacy) lists what is deleted and
   what is kept.
 
+## Signing in and confirming it's you
+
+- **Wrong passwords.** After 5 wrong passwords for your account in 15 minutes, password sign-in
+  pauses for the rest of those 15 minutes.
+- **Your first passkey or authenticator app** needs your password (or a code we email you, if you
+  sign in with Google, GitHub or Microsoft).
+- **Payout addresses and payout settings** are confirmed with a code or link we email you, then wait
+  before they take effect (1 hour for the first, 24 hours for a change). The email has a cancel link.
+- **Driving your computers** from the web or the iPhone: see
+  [Code from your phone](/guide/ios-app).
+
 ## Open-source licenses
 
 The desktop and iPhone apps list the open-source packages they include, each with its license, under

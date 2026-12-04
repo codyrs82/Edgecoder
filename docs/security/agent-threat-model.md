@@ -87,6 +87,7 @@ Listeners on an agent install:
 | IDE provider 4304 | 127.0.0.1 unless `IDE_PROVIDER_HOST` (then a token is required) | token, CORS, Host allowlist |
 | All-in-one / desktop 4301, 4302, 4303 | `LISTEN_HOST` (127.0.0.1 in the desktop app) | coordinator global hook, `INFERENCE_AUTH_TOKEN`, `ADMIN_API_TOKEN` |
 | BLE (macOS, `EDGECODER_BLE`) | radio | `BleRequestGuard`: requires a proof keyed with an operator-configured mesh token; without one, remote BLE work is refused |
+| BLE (hosting iPhone) | radio | only sealed task requests from devices the owner allowed (the key pinned for that device); a plain request is refused |
 | Mesh WebSocket | outbound to the verified coordinator only | signed bind by the agent key |
 
 ## 1. Lateral movement to other agents
@@ -310,10 +311,25 @@ They keep running on the Mac, with its folder and tools.
   what asks.
 - **Host policy.** `AGENT_BOT_RELAY=view`, or `AGENT_REMOTE_CONTROL=off`, makes the web
   read-only, and approvals show "Approve on your Mac". `AGENT_BOT_RELAY=off` publishes nothing.
+  Once the owner chooses **Code from your phone** in the desktop app, that choice covers bits on
+  both relays: the app starts its agent with `AGENT_BOT_RELAY` set to it, and the app relay applies
+  it itself (Off: nothing listed or run; View only: reads only).
 - **Residual risk.** A stolen portal session can message the owner's bots and answer their
   approvals while the Mac is online, within the bot's allowed tools and budget. The mitigation is
   `AGENT_BOT_RELAY=view`. Snapshots (conversation tails) sit in coordinator memory. They are
   readable by the coordinator's operator, like the inference traffic the coordinator already relays.
+
+## Code sessions from the web and iPhone
+
+Code sessions on a Mac are driven through the same two relays as bits, with more checks: a step-up
+made in the sending session for anything that raises what a session may do, a signed step-up
+assertion the Mac verifies itself, and two on-Mac settings (Code from your phone, and Auto and Full
+access from the web and iPhone, off by default). Sealed messages for end-to-end encrypted sessions,
+applied by the desktop app when the Mac is back, go through the same checks, with the assertion
+bound to the sealed message. Details: [remote-control.md](remote-control.md).
+
+A computer moves to another account only with a signature from its own claim key
+(`~/.edgecoder/machine-key.json`) over a fresh portal challenge; the registration token is not proof.
 
 ## Cloud workspaces
 
@@ -528,6 +544,7 @@ servers ([docs/cloud-workspaces.md](../cloud-workspaces.md), Phase 2; off unless
 | Claim hoarding: no per-agent cap on open claims; an expired holder could re-claim and burn every retry, failing any subtask | `max(maxConcurrentTasks, 16)` open claims per agent; a second lease lapse on a subtask bars that agent from it |
 | A buyer could get honest workers blacklisted: three `print('OK')` jobs tripped BHV003 (CRITICAL, instant blacklist, gossiped to every coordinator); empty and tiny outputs added strikes | BHV002, BHV003 and BHV010 flag the agent for re-execution verification and never strike |
 | Direct-work offers: unbounded size, count and lifetime, all carried in the victim's heartbeat | see section 1 |
+| A buyer's price ceiling (`routing.maxCSats`) far under a call's cost held host slots for long replies its hosts were paid almost nothing for | a ceiling that can't pay for the prompt and a short reply (16 tokens) is refused before anything is reserved (`409 price_ceiling_too_low`, reason `price`, `neededCSats`); otherwise the reply cap is lowered to what the ceiling pays for, so a host is never asked for more work than the ceiling covers |
 | Inference streams: tool calls not counted against the size cap; a stream that never finished was never freed | 8 MB cap on everything in a stream; streams dropped 2 h after opening |
 | Lightning invoice flood: every `/account/buy` created a real invoice and an intent never pruned; the reconcile loop reads the 500 oldest | at most 5 open invoices per account |
 | On-chain deposit address flood (`/account/onchain/address`, `ONCHAIN_ENABLED`): each call could ask LND for a new address | an account keeps one address until a deposit to it is seen, so a new address needs a real on-chain payment; the portal route shares the top-up rate limit |
