@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { bwrapArgs, darwinUserTemp, macProfile, sandboxSupport, secretPaths, type SandboxPaths } from "../../src/apps/ide/sandbox.js";
 
@@ -22,7 +22,7 @@ describe("secretPaths covers the usual credential stores", () => {
     ".config/rclone", ".s3cfg", ".m2/settings.xml", ".gradle/gradle.properties", ".zsh_history", ".bash_history", ".ollama",
     ".local/share/com.vercel.cli", "Library/Application Support/com.vercel.cli", ".config/configstore",
   ])("%s", (p) => {
-    expect(s).toContain(join(home, p));
+    expect(s.map((x) => x.replace(/\\/g, "/"))).toContain(posix.join(home, p));
   });
 });
 

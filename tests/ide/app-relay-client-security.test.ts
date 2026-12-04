@@ -125,7 +125,7 @@ describe("A2: the device secret and the portal's step-up keys", () => {
     const [a, b] = calls.map((c) => c.headers?.[APP_DEVICE_SECRET_HEADER]);
     expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(b).toBe(a);
-    expect(statSync(join(dir, "app-relay-device.json")).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(join(dir, "app-relay-device.json")).mode & 0o777).toBe(0o600);
     expect(client.stepUpKeys()).toHaveLength(1);
     expect(client.stepUpKeys()[0].export({ format: "der", type: "spki" })).toEqual(pair.publicKey.export({ format: "der", type: "spki" }));
     client.stop();
