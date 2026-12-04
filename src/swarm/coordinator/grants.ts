@@ -54,7 +54,7 @@ export function grantSubtaskToPeer(subtaskId: string, peerId: string, nowMs = Da
   const ttlMs = remoteGrantTtlMs(claim.subtask.timeoutMs, LEASE_CONFIG.maxTimeoutMs);
   remoteGrants.grant(claim.subtask, peerId, nowMs, ttlMs);
   app.log.info({ subtaskId, taskId: claim.subtask.taskId, peerId, ttlMs }, "task_granted_to_peer");
-  return { granted: true, ttlMs };
+  return { granted: true, ttlMs, input: claim.subtask.input };
 }
 
 /** Is there a live local agent that could run `subtask`? */
@@ -72,11 +72,12 @@ export function hasLiveAgentFor(subtask: { kind: string }, nowMs = Date.now()): 
  */
 export async function requestOfferGrant(
   origin: MeshPeerIdentity,
-  subtask: Subtask,
+  offered: Omit<Subtask, "input"> & { input?: string },
   budgetMsat: number,
   bid?: { computeClass: ComputeClassId | "any"; maxMsatPerCredit?: number; premiumBps?: number }
 ): Promise<boolean> {
-  if (peerGrants.has(subtask.id) || queue.getSubtask(subtask.id)) return false;
+  if (peerGrants.has(offered.id) || queue.getSubtask(offered.id)) return false;
+  let subtask = offered as Subtask;
   const claimMsg = protocol.createMessage(
     "task_claim",
     identity.peerId,
@@ -88,6 +89,15 @@ export async function requestOfferGrant(
   if (!granted) {
     app.log.info({ subtaskId: subtask.id, origin: origin.peerId, status: res?.statusCode, reason: res?.body?.reason ?? res?.body?.error }, "task_offer_not_granted");
     return false;
+  }
+  // D2: an offer without its input gets it with the grant (only the granted peer sees it).
+  if (typeof offered.input !== "string") {
+    const input = res!.body?.input;
+    if (typeof input !== "string") {
+      app.log.warn({ subtaskId: subtask.id, origin: origin.peerId }, "task_offer_grant_without_input");
+      return false;
+    }
+    subtask = { ...subtask, input };
   }
   const ttl = Number(res!.body?.grantTtlMs);
   const ttlMs = Number.isFinite(ttl) && ttl > 0 ? Math.min(ttl, MAX_PEER_GRANT_TTL_MS) : 0;

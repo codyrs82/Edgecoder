@@ -160,6 +160,8 @@ export const coordinatorConfigSchema = z.object({
   // Signed peer auth: true (default) keeps the mesh token required on peer routes; false also
   // admits a request signed by an allowlisted peer coordinator's key without the token.
   MESH_TOKEN_REQUIRED_FOR_PEERS: envBool(true),
+  /** D2: task offers gossip without the subtask input; the granted peer gets it with the grant. Turn on once every peer runs this version. */
+  MESH_OFFER_INPUT_AFTER_GRANT: envBool(false),
   // Ledger service (src/ledger-service, phase 4). Seeds: LEDGER_SERVICE_ENABLED (default off) serves
   // /ledger/v1/* to outside coordinators that are active registry members with billing approved.
   LEDGER_SERVICE_ENABLED: envBool(false),

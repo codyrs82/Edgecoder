@@ -334,6 +334,8 @@ export function peerUrlPins(): PeerUrlPins {
 }
 /** false: a peer route also admits a request signed by a trusted peer key without the mesh token. */
 export const MESH_TOKEN_REQUIRED_FOR_PEERS = CC.MESH_TOKEN_REQUIRED_FOR_PEERS;
+/** D2: offers leave the subtask input out; it travels with the grant. */
+export const MESH_OFFER_INPUT_AFTER_GRANT = CC.MESH_OFFER_INPUT_AFTER_GRANT;
 /** #118 review: forwarded-result replay protection and the subtasks we actually offered to peers. */
 export const forwardReplayCache = new ReplayCache();
 const OFFERED_SUBTASK_TTL_MS = 24 * 60 * 60 * 1000;
