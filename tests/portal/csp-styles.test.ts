@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { messagePage } from "../../src/portal/assets.js";
+import { X_PIXEL_JS, messagePage } from "../../src/portal/assets.js";
 import { chartLibSource, chartLibStyleHashes, inlineStyleHashes } from "../../src/portal/chart-lib.js";
 import { CSP_NONCE } from "../../src/portal/csp-nonce.js";
 import { oauthErrorPage } from "../../src/portal/oauth-identity.js";
@@ -68,7 +68,7 @@ describe("styles under the enforced CSP (#27)", () => {
       const nonce = /'nonce-([A-Za-z0-9+/=]{20,})'/.exec(style)?.[1];
       expect(nonce, url).toBeTruthy();
       expect(style, url).toBe(["style-src 'self'", `'nonce-${nonce}'`, ...chartLibStyleHashes()].join(" "));
-      expect(script, url).toBe(`script-src 'self' 'nonce-${nonce}'`);
+      expect(script, url).toBe(`script-src 'self' 'nonce-${nonce}' https://static.ads-twitter.com`);
     }
   });
 
@@ -162,9 +162,12 @@ describe("the static mirror's style hashes (#27)", () => {
       expect(html, page).not.toContain(CSP_NONCE);
       expect(html, page).not.toContain("nonce=");
       expect(STYLE_ATTR.test(html), `${page}: style attribute`).toBe(false);
-      // no inline scripts: the mirror's default-src 'self' has no nonce for them
+      // no inline scripts but the X pixel's base code, which the mirror's CSP allows by hash
       // (JSON-LD is a data block the browser never executes, so CSP does not apply to it)
-      for (const tag of html.match(/<script\b[^>]*>/g) ?? []) if (tag !== '<script type="application/ld+json">') expect(tag, page).toMatch(/\bsrc="\/assets\//);
+      const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+      expect(inline, page).toEqual([X_PIXEL_JS]);
+      expect(files._headers).toContain(`'sha256-${createHash("sha256").update(X_PIXEL_JS, "utf8").digest("base64")}'`);
+      for (const tag of html.match(/<script\b[^>]*>/g) ?? []) if (tag !== '<script type="application/ld+json">' && tag !== "<script>") expect(tag, page).toMatch(/\bsrc="\/assets\//);
       const blocks = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
       expect(blocks.length, page).toBeGreaterThan(0);
       expect((html.match(/<style\b/g) ?? []).length, page).toBe(blocks.length);

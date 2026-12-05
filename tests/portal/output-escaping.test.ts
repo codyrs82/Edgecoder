@@ -6,6 +6,7 @@ import { CLIENT_ESCAPE_JS, displayEnrollmentToken, escapeHtml } from "../../src/
 import { registerAccountApiRoutes } from "../../src/portal/routes/account.js";
 import { registerPortalSecurity } from "../../src/portal/security.js";
 import { CSP_NONCE } from "../../src/portal/csp-nonce.js";
+import { X_PIXEL_JS } from "../../src/portal/assets.js";
 
 const EVIL = `<img src=x onerror="alert(1)">'"\`&`;
 const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";
@@ -96,7 +97,7 @@ function fakeElement(): FakeEl {
 }
 
 async function runPage(html: string, responses: Record<string, unknown>) {
-  const scripts = [...html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const scripts = [...html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g)].map((m) => m[1]).filter((js) => js !== X_PIXEL_JS);
   expect(scripts.length).toBeGreaterThan(0);
   const els = new Map<string, FakeEl>();
   const document = {

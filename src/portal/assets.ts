@@ -125,11 +125,45 @@ export function themeJsHref(): string {
   return `/assets/theme.js?v=${hash(THEME_JS)}`;
 }
 
-/** `<head>` tags every portal page includes: the tokens stylesheet, the theme script and the iOS Smart App Banner. */
+/** X (Twitter) Ads pixel ID for conversion tracking. */
+export const X_PIXEL_ID = "rk0es";
+
+/**
+ * X conversion tracking base code, exactly as X Ads Manager gives it. It runs inline with the
+ * request's CSP nonce (the static mirror allows it by hash); security.ts allows the script it loads
+ * (static.ads-twitter.com) and the hosts it reports to (X_PIXEL_CONNECT_ORIGINS).
+ */
+export const X_PIXEL_JS = `
+!function(e,t,n,s,u,a){e.twq||(s=e.twq=function(){s.exe?s.exe.apply(s,arguments):s.queue.push(arguments);
+},s.version='1.1',s.queue=[],u=t.createElement(n),u.async=!0,u.src='https://static.ads-twitter.com/uwt.js',
+a=t.getElementsByTagName(n)[0],a.parentNode.insertBefore(u,a))}(window,document,'script');
+twq('config','${X_PIXEL_ID}');
+`;
+
+/** Where the X pixel's script comes from, and where it sends conversion events. */
+export const X_PIXEL_SCRIPT_ORIGINS = ["https://static.ads-twitter.com"];
+export const X_PIXEL_CONNECT_ORIGINS = [
+  "https://static.ads-twitter.com",
+  "https://analytics.twitter.com",
+  "https://ads-twitter.com",
+  "https://ads-api.twitter.com",
+  "https://ads-api.x.com",
+  "https://analytics.x.com",
+  "https://t.co",
+];
+
+export function xPixelHeadTag(): string {
+  return `<!-- X conversion tracking base code -->
+      <script nonce="${CSP_NONCE}">${X_PIXEL_JS}</script>
+      <!-- End X conversion tracking base code -->`;
+}
+
+/** `<head>` tags every portal page includes: the tokens stylesheet, the theme script, the iOS Smart App Banner and the X pixel. */
 export function themeHeadTags(): string {
   return `${smartAppBannerTag()}
       <link rel="stylesheet" href="${tokensCssHref()}" />
-      <script src="${themeJsHref()}"></script>`;
+      <script src="${themeJsHref()}"></script>
+      ${xPixelHeadTag()}`;
 }
 
 /** Opening `<html>` tag with the default theme, so the first paint matches before theme.js runs. */
