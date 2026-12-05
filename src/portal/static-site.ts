@@ -14,7 +14,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { acceptableUseHtml, bluetoothPageHtml, hostAgreementHtml, marketingHomeHtml, privacyPolicyHtml, termsOfServiceHtml } from "./pages/public.js";
 import type { PublicPricing } from "./public-pricing.js";
-import { THEME_JS, portalTokensCss } from "./assets.js";
+import { THEME_JS, X_PIXEL_CONNECT_ORIGINS, X_PIXEL_JS, X_PIXEL_SCRIPT_ORIGINS, portalTokensCss } from "./assets.js";
 import { CSP_NONCE } from "./csp-nonce.js";
 import { llmsTxt, robotsTxt, sitemapXml } from "./pages/seo.js";
 
@@ -60,7 +60,8 @@ export function staticSiteFiles(opts: StaticSiteOptions): Record<string, string>
     "  X-Frame-Options: DENY",
     "  Referrer-Policy: strict-origin-when-cross-origin",
     "  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload",
-    `  Content-Security-Policy: default-src 'self'; style-src 'self' ${styleHashes.join(" ")}; img-src 'self' data: https:; connect-src 'self' ${origin}; frame-ancestors 'none'`,
+    // The X pixel's inline base code is allowed by hash, the script it loads and the hosts it reports to by origin.
+    `  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-${createHash("sha256").update(X_PIXEL_JS, "utf8").digest("base64")}' ${X_PIXEL_SCRIPT_ORIGINS.join(" ")}; style-src 'self' ${styleHashes.join(" ")}; img-src 'self' data: https:; connect-src 'self' ${origin} ${X_PIXEL_CONNECT_ORIGINS.join(" ")}; frame-ancestors 'none'`,
     "",
   ].join("\n");
   return {

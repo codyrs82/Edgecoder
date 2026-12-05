@@ -7,6 +7,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ServerResponse } from "node:http";
+import { X_PIXEL_CONNECT_ORIGINS, X_PIXEL_SCRIPT_ORIGINS } from "./assets.js";
 import { chartLibStyleHashes } from "./chart-lib.js";
 import { applyCspNonce, newCspNonce } from "./csp-nonce.js";
 import { edgeClient, edgeTrustFromEnv, type EdgeTrust } from "../common/client-ip.js";
@@ -335,12 +336,12 @@ export async function registerPortalSecurity(app: FastifyInstance, opts: PortalS
         "default-src": ["'self'"],
         // Inline scripts run only with this request's nonce; inline event handlers
         // (script-src-attr 'none', a helmet default) and injected <script> tags do not.
-        "script-src": ["'self'", (_req, res) => `'nonce-${(res as NonceResponse).cspNonce ?? ""}'`],
+        "script-src": ["'self'", (_req, res) => `'nonce-${(res as NonceResponse).cspNonce ?? ""}'`, ...X_PIXEL_SCRIPT_ORIGINS],
         // #27: no 'unsafe-inline'. <style> blocks carry the same nonce, pages have no style
         // attributes, and the one stylesheet the chart library injects is allowed by hash.
         "style-src": ["'self'", (_req, res) => `'nonce-${(res as NonceResponse).cspNonce ?? ""}'`, ...chartLibStyleHashes()],
         "img-src": ["'self'", "data:", "https:"],
-        "connect-src": ["'self'", ...(opts.connectOrigins ?? [])],
+        "connect-src": ["'self'", ...X_PIXEL_CONNECT_ORIGINS, ...(opts.connectOrigins ?? [])],
         "frame-ancestors": ["'none'"],
         // Only for an https deployment: on a plain-http dev portal it would break same-origin fetches.
         "upgrade-insecure-requests": enforce && httpsOrigin ? [] : null,

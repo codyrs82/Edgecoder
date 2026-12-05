@@ -127,13 +127,26 @@ describe("portal tokens and theme (#89)", () => {
     await app.close();
   });
 
+  it("every page loads the X pixel base code once, in <head>, with the request's nonce", async () => {
+    const app = await pagesApp(true);
+    for (const url of PAGES) {
+      const res = await app.inject({ url });
+      const head = res.body.slice(0, res.body.indexOf("</head>"));
+      expect(head.split("twq('config','rk0es')").length - 1, url).toBe(1);
+      expect(res.body.split("static.ads-twitter.com/uwt.js").length - 1, url).toBe(1);
+      expect(head, url).toMatch(/<!-- X conversion tracking base code -->\s*<script nonce="[^"]+">\s*!function\(e,t,n,s,u,a\)/);
+    }
+    expect(messagePage("t", "b")).toContain("twq('config','rk0es')");
+    await app.close();
+  });
+
   it("the CSP still allows no inline scripts: script-src is 'self' plus a nonce, and every inline <script> carries it", async () => {
     const app = await pagesApp(true);
     for (const url of PAGES) {
       const res = await app.inject({ url });
       const csp = String(res.headers["content-security-policy"] ?? res.headers["content-security-policy-report-only"]);
       const scriptSrc = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src "));
-      expect(scriptSrc, url).toMatch(/^script-src 'self' 'nonce-[A-Za-z0-9+/=]+'$/);
+      expect(scriptSrc, url).toMatch(/^script-src 'self' 'nonce-[A-Za-z0-9+/=]+' https:\/\/static\.ads-twitter\.com$/);
       expect(csp, url).not.toMatch(/script-src[^;]*'unsafe-inline'/);
       const nonce = scriptSrc!.match(/'nonce-([^']+)'/)![1];
       for (const tag of res.body.match(/<script\b[^>]*>/g) ?? []) {

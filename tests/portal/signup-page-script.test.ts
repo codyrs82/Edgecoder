@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { registerPortalPages } from "../../src/portal/pages/index.js";
 import { portalAuthedPageHtml } from "../../src/portal/pages/layout.js";
+import { X_PIXEL_JS } from "../../src/portal/assets.js";
 
 /*
  * The portal's Create account button (pages/home.ts) and the shell's "Verify your email" banner
@@ -82,7 +83,7 @@ function domFrom(html: string) {
 }
 
 function scriptsOf(html: string): string[] {
-  return [...html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  return [...html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g)].map((m) => m[1]).filter((js) => js !== X_PIXEL_JS);
 }
 
 type Route = (body: Record<string, unknown>) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
