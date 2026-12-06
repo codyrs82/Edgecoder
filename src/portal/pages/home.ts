@@ -18,6 +18,8 @@ app.get("/portal", async (_req, reply) => {
   const microsoftOn = Boolean(process.env.OAUTH_MICROSOFT_CLIENT_ID && process.env.OAUTH_MICROSOFT_CLIENT_SECRET);
   const ssoButtons = [googleOn ? `<a href="/auth/oauth/google/start"><button type="button"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.4z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14a6 6 0 0 1 0-3.9V7.5H3.1a10 10 0 0 0 0 9z"/><path fill="#EA4335" d="M12 6c1.5 0 2.8.5 3.8 1.5l2.8-2.8A10 10 0 0 0 3.1 7.5L6.4 10c.8-2.3 3-4 5.6-4z"/></svg> Google</button></a>` : "", microsoftOn ? `<a href="/auth/oauth/microsoft/start"><button type="button"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="9" height="9" fill="#F25022"/><rect x="13" y="2" width="9" height="9" fill="#7FBA00"/><rect x="2" y="13" width="9" height="9" fill="#00A4EF"/><rect x="13" y="13" width="9" height="9" fill="#FFB900"/></svg> Microsoft 365</button></a>` : ""].filter(Boolean).join("");
   const ssoBlock = ssoButtons ? `<div class="or">or continue with</div><div class="sso">${ssoButtons}</div>` : "";
+  // Sign-up leads with single sign-on (one tap on a phone); email and password follow.
+  const ssoSignupBlock = ssoButtons ? `<div class="sso">${ssoButtons}</div><div class="or">or with email</div>` : "";
   const html = `<!doctype html>
   ${htmlOpenTag()}
     <head>
@@ -62,6 +64,14 @@ app.get("/portal", async (_req, reply) => {
         .link-btn:hover { color: var(--brand-2); background: none; }
         @media (max-width: 860px) { .auth { grid-template-columns: 1fr; } .auth-brand { border-right: none; border-bottom: 1px solid var(--card-border); padding: 24px; } .auth-brand h1 { font-size: 24px; } }
         .brand-gap { height: 48px; }
+        .mobile-brand { display: none; }
+        /* Phones: the form comes first (a visitor who tapped "Create an account" sees it at once); the pitch is dropped. */
+        @media (max-width: 860px) {
+          .auth-main { order: -1; padding: 20px 20px 28px; align-items: flex-start; }
+          .auth-brand .brand, .auth-brand .brand-gap, .auth-brand h1, .auth-brand .lead, .auth-brand .props { display: none; }
+          .auth-brand .auth-foot { margin-top: 0; }
+          .mobile-brand { display: flex; margin-bottom: 18px; }
+        }
         .agree-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; font-size: 13px; color: var(--text-secondary); line-height: 1.45; cursor: pointer; }
         .agree-row input { width: auto; min-height: 0; margin: 2px 0 0; flex: none; }
         .agree-row a { color: var(--brand-2); text-decoration: underline; }
@@ -74,8 +84,8 @@ app.get("/portal", async (_req, reply) => {
           <div>
             <div class="brand">${brandMark(30)}<span>EdgeCoder</span></div>
             <div class="brand-gap"></div>
-            <h1>Compute, priced in Bitcoin.</h1>
-            <p class="lead">Run AI coding workloads on your own machines for free, or buy capacity on a global mesh with sats at a market rate recalibrated daily. Hosting for others is by invitation during early access.</p>
+            <h1>Chat and code with AI.</h1>
+            <p class="lead">Free on your own computer. When you need more, use models on the EdgeCoder network and pay per use in sats.</p>
             <div class="props">
               <div class="prop"><span class="icon">${icon("shield", 16)}</span><div><b>Private by default</b><span>Your code runs on your machines first. Only what you allow crosses to approved public capacity.</span></div></div>
               <div class="prop"><span class="icon">${icon("bitcoin", 16)}</span><div><b>Lightning settlement</b><span>Fund with Lightning; Bitcoin on-chain coming soon. Early-access hosts are paid in sats for measured work.</span></div></div>
@@ -86,6 +96,7 @@ app.get("/portal", async (_req, reply) => {
         </section>
         <section class="auth-main">
           <div class="auth-card">
+            <a class="brand mobile-brand" href="/">${brandMark(28)}<span>EdgeCoder</span></a>
             <div class="tabs" role="tablist">
               <button id="tabSignin" class="active" role="tab" aria-selected="true">Sign in</button>
               <button id="tabSignup" role="tab" aria-selected="false">Create account</button>
@@ -106,10 +117,10 @@ app.get("/portal", async (_req, reply) => {
 
             <div class="pane" id="paneSignup">
               <h2>Create your account</h2>
-              <div class="sub">Enroll nodes, buy cSats or earn sats, and manage your wallet.</div>
+              <div class="sub">Free to start. Chat and code with AI on your own computer.</div>
+              ${ssoSignupBlock}
               <label>Email</label><input id="signupEmail" type="email" placeholder="you@company.com" autocomplete="email" />
               <label>Password</label><input id="signupPassword" type="password" placeholder="At least 8 characters" autocomplete="new-password" />
-              <label>Display name (optional)</label><input id="signupDisplayName" type="text" placeholder="Team or your name" />
               <label class="agree-row" for="signupAcceptTerms"><input id="signupAcceptTerms" type="checkbox" required aria-describedby="signupLegalNote" /><span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a>, <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/acceptable-use" target="_blank" rel="noopener">Acceptable Use Policy</a></span></label>
               <p class="muted legal-note" id="signupLegalNote">Accounts created with single sign-on are asked to agree on first sign-in.</p>
               <div id="signupError" class="callout danger u-mt-14 hidden" role="alert">
@@ -274,7 +285,6 @@ app.get("/portal", async (_req, reply) => {
               body: JSON.stringify({
                 email: document.getElementById("signupEmail").value,
                 password: document.getElementById("signupPassword").value,
-                displayName: document.getElementById("signupDisplayName").value || undefined,
                 acceptTerms: acceptTerms.checked
               })
             });

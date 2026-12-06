@@ -166,16 +166,14 @@ export function marketingHomeHtml(pricing: PublicPricing = referencePricing(), o
       <main class="shell">
         <section class="hero">
           <div>
-            <div class="eyebrow u-brand-2">Decentralized compute · settled in Bitcoin</div>
-            <h1>Code with AI on your own machines.<br />Rent out yours for sats.</h1>
+            <div class="eyebrow u-brand-2">AI chat and coding agent</div>
+            <h1>Chat and code with AI.<br />Free on your own computer.</h1>
             <p class="lead">
-              EdgeCoder turns idle machines into a coding swarm. Agents sell measured seconds of CPU and GPU time,
-              requesters buy them with Lightning, and every hardware class trades against Bitcoin on an open order book.
-              Your code runs on your machines first; only what you allow crosses to approved public capacity.
+              EdgeCoder runs open AI models on your own Mac or PC at no cost. Need more power? Use models on the
+              EdgeCoder network and pay per use in sats. Your code stays on your machines unless you choose otherwise.
             </p>
             <div class="hero-cta">
-              <a class="btn primary" href="/portal#signup">Create an account</a>
-              <a class="btn" href="/host">Host with us</a>
+              <a class="btn primary" href="/portal#signup">Create a free account</a>
               <a class="btn" href="${IOS_APP_STORE_URL}" rel="noopener">Get the iPhone app</a>
               <a class="btn ghost" href="#how">How it works ${icon("arrowRight", 14)}</a>
             </div>
