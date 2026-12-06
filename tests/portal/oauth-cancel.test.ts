@@ -1,0 +1,72 @@
+import Fastify from "fastify";
+import { describe, expect, it, vi } from "vitest";
+import { parseCookies, readCookie } from "../../src/portal/portal-utils.js";
+
+vi.mock("undici", () => ({
+  request: vi.fn(async () => ({ statusCode: 500, body: { json: async () => ({}), text: async () => "", dump: async () => {} } }))
+}));
+const { registerAuthRoutes } = await import("../../src/portal/routes/auth.js");
+
+function build(nativeRedirect?: string) {
+  const states = new Map<string, Record<string, unknown>>();
+  const store = {
+    createOauthState: vi.fn(async (s: { stateId: string }) => { states.set(s.stateId, { ...s, ...(nativeRedirect ? { nativeRedirect } : {}) }); }),
+    consumeOauthState: vi.fn(async (id: string) => { const s = states.get(id); states.delete(id); return s ?? null; })
+  };
+  const cfg = { clientId: "cid", clientSecret: "secret", scopes: "openid", authorizeUrl: "https://idp.example/auth", tokenUrl: "https://idp.example/token" };
+  const app = Fastify();
+  registerAuthRoutes(app, {
+    store, oauthProviders: { google: cfg, microsoft: cfg, github: cfg }, PORTAL_PUBLIC_URL: "https://portal.example",
+    OAUTH_MICROSOFT_PROMPT: "", oauthNativeRedirectByState: new Map(), normalizeNativeOauthRedirect: () => null, parseCookies, readCookie
+  } as any);
+  return { app, store };
+}
+
+async function startState(app: ReturnType<typeof build>["app"]) {
+  const res = await app.inject({ url: "/auth/oauth/microsoft/start" });
+  return new URL(String(res.headers.location)).searchParams.get("state")!;
+}
+
+// Seen in production: people on iPhones tapped Cancel on Microsoft's consent screen and got a bare 400.
+describe("provider sends the person back with an error (Cancel on the consent screen)", () => {
+  it("cancel -> back to the sign-in page with a message, state used up", async () => {
+    const { app, store } = build();
+    const state = await startState(app);
+    const res = await app.inject({ url: `/auth/oauth/microsoft/callback?error=access_denied&error_subcode=cancel&state=${state}` });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("/portal?sso=cancelled&provider=microsoft");
+    expect(store.consumeOauthState).toHaveBeenCalledWith(state);
+    const replay = await app.inject({ url: `/auth/oauth/microsoft/callback?code=c&state=${state}` });
+    expect(replay.statusCode).toBe(403);
+  });
+
+  it("another provider error -> sso=failed; no state needed", async () => {
+    const { app } = build();
+    const res = await app.inject({ url: "/auth/oauth/microsoft/callback?error=server_error" });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe("/portal?sso=failed&provider=microsoft");
+  });
+
+  it("POST (form_post) is handled the same way", async () => {
+    const { app } = build();
+    const res = await app.inject({ method: "POST", url: "/auth/oauth/microsoft/callback", payload: { error: "access_denied", state: "nope" } });
+    expect(res.headers.location).toBe("/portal?sso=cancelled&provider=microsoft");
+  });
+
+  it("the app's own flow (nativeRedirect) gets status=error, not the web page", async () => {
+    const { app } = build("edgecoder://oauth");
+    const state = await startState(app);
+    const res = await app.inject({ url: `/auth/oauth/microsoft/callback?error=access_denied&state=${state}` });
+    const loc = new URL(String(res.headers.location));
+    expect(loc.protocol).toBe("edgecoder:");
+    expect(loc.searchParams.get("status")).toBe("error");
+    expect(loc.searchParams.get("error")).toBe("oauth_cancelled");
+  });
+
+  it("a normal code still goes through the usual checks (no cookie -> 403)", async () => {
+    const { app } = build();
+    const state = await startState(app);
+    const res = await app.inject({ url: `/auth/oauth/microsoft/callback?code=c&state=${state}` });
+    expect(res.statusCode).toBe(403);
+  });
+});

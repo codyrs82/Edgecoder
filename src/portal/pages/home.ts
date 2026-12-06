@@ -164,6 +164,17 @@ app.get("/portal", async (_req, reply) => {
           }
           if (location.hash === "#signup") document.getElementById("tabSignup").click();
         })();
+        // Back from a provider without signing in (routes/auth.ts oauthProviderError): say so once.
+        (function ssoReturn() {
+          const q = new URLSearchParams(location.search);
+          const outcome = q.get("sso");
+          if (!outcome) return;
+          const name = { microsoft: "Microsoft", google: "Google", github: "GitHub" }[q.get("provider")] || "Single sign-on";
+          showToast(outcome === "cancelled"
+            ? name + " sign-in was cancelled. Try again, or use your email and a password instead."
+            : name + " sign-in didn\u2019t finish. Try again, or use your email and a password instead.", outcome !== "cancelled");
+          history.replaceState(null, "", location.pathname + location.hash);
+        })();
         function b64urlToArrayBuffer(base64url) {
           const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
           const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
