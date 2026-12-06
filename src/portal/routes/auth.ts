@@ -464,6 +464,8 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIF
   app.get("/auth/oauth/:provider/callback", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
     const params = z.object({ provider: z.enum(["google", "microsoft", "github"]) }).parse(req.params);
+    const providerError = await oauthProviderError(params.provider, req.query, reply);
+    if (providerError) return providerError;
     const query = z.object({ code: z.string(), state: z.string() }).parse(req.query);
     return handleOauthCallback(params.provider, query.code, query.state, req, reply);
   });
@@ -471,9 +473,34 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIF
   app.post("/auth/oauth/:provider/callback", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
     const params = z.object({ provider: z.enum(["google", "microsoft", "github"]) }).parse(req.params);
+    const providerError = await oauthProviderError(params.provider, req.body, reply);
+    if (providerError) return providerError;
     const body = z.object({ code: z.string(), state: z.string() }).parse(req.body);
     return handleOauthCallback(params.provider, body.code, body.state, req, reply);
   });
+
+  /**
+   * The provider sent the browser back with `error` instead of a code: the person tapped Cancel on
+   * the consent screen (error=access_denied, error_subcode=cancel) or the provider refused. Instead
+   * of a bare 400, the state is used up (single-use, as in handleOauthCallback) and the person goes
+   * back to the sign-in page, which says what happened; the app (nativeRedirect) gets status=error.
+   * Undefined when there is no error (the normal callback runs).
+   */
+  async function oauthProviderError(providerName: ProviderName, input: unknown, reply: any) {
+    const p = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+    if (typeof p.error !== "string" || !p.error) return undefined;
+    const cancelled = p.error === "access_denied";
+    const state = typeof p.state === "string" && p.state && store ? await store.consumeOauthState(p.state) : null;
+    appendSetCookie(reply, oauthStateClearCookie(providerName));
+    if (state && state.provider === providerName && state.nativeRedirect) {
+      const redirect = new URL(state.nativeRedirect);
+      redirect.searchParams.set("status", "error");
+      redirect.searchParams.set("provider", providerName);
+      redirect.searchParams.set("error", cancelled ? "oauth_cancelled" : "oauth_provider_error");
+      return reply.redirect(redirect.toString());
+    }
+    return reply.redirect(`/portal?sso=${cancelled ? "cancelled" : "failed"}&provider=${providerName}`);
+  }
 
   async function fetchProviderJson(url: string, accessToken: string): Promise<unknown> {
     const res = await request(url, {
