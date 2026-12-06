@@ -57,7 +57,7 @@ export const RESEND_VERIFICATION_RESPONSE = {
 } as const;
 
 /** #16: Email/password and OAuth sign-in, GitHub link (/auth/*, /portal/api/github/*). Moved unchanged from server.ts; server.ts passes in what it needs. */
-export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, clientIp, githubTokenStepUp, signInSecurity }: AuthRoutesDeps): void {
+export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVerified, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, clientIp, githubTokenStepUp, signInSecurity }: AuthRoutesDeps): void {
   registerPasswordResetRoutes(app, { store, hashPassword, normalizeEmail, sha256Hex, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail });
   // #88: HMAC key for the browser-bound OAuth state cookie (OAUTH_STATE_SECRET, or per process).
   const oauthStateHmacKey = oauthStateKey();
@@ -257,6 +257,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIF
       }
       await store.markUserEmailVerified(user.userId);
       await ensureCreditAccountForUser(user);
+      await onEmailVerified?.(user);
     }
     const sessionToken = await createSessionForUser(user.userId, reply);
     return reply.send({ ok: true, sessionToken });
@@ -629,7 +630,10 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIF
       if (!current.emailVerified && provesEmailOf(current)) {
         await portalStore.markUserEmailVerified(current.userId);
         const refreshed = await portalStore.getUserById(current.userId);
-        if (refreshed) await ensureCreditAccountForUser(refreshed);
+        if (refreshed) {
+          await ensureCreditAccountForUser(refreshed);
+          await onEmailVerified?.(refreshed);
+        }
       }
       return reply.redirect(`/portal/settings?connected=${providerName}`);
     }
@@ -650,10 +654,12 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, EMAIL_VERIF
         user = await portalStore.createUser({ userId: newUserId, email, emailVerified: profile.emailVerified, displayName: undefined, ...(state.termsVersion ? { termsVersion: state.termsVersion, termsAcceptedAtMs: Date.now() } : {}) });
         onSignup?.({ userId: user.userId, email: user.email, method: providerName, cookieHeader: typeof req.headers.cookie === "string" ? req.headers.cookie : undefined });
         await ensureCreditAccountForUser(user);
+        if (user.emailVerified) await onEmailVerified?.(user);
       }
     } else if (!user.emailVerified && provesEmailOf(user)) {
       await portalStore.markUserEmailVerified(user.userId);
       user = await portalStore.getUserById(user.userId);
+      if (user) await onEmailVerified?.(user);
     }
     if (!user) return reply.code(500).send({ error: "oauth_user_resolution_failed" });
     await linkTo(user.userId);

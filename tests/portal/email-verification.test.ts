@@ -64,6 +64,7 @@ function build() {
     deleteGitHubToken: vi.fn(async (id: string) => void githubTokens.delete(id))
   };
   const verifyPasswordSpy = vi.fn(verifyPassword);
+  const emailVerified = vi.fn(async (_user: { userId: string; email: string }) => {});
   const app = Fastify();
   registerAuthRoutes(app, {
     store,
@@ -79,6 +80,7 @@ function build() {
     verifyPassword: verifyPasswordSpy,
     clearCookies: () => [],
     ensureCreditAccountForUser: async () => {},
+    onEmailVerified: emailVerified,
     sendVerificationEmail: async (email: string, token: string) => void sent.push(`${email} ${token}`),
     createSessionForUser: async (userId: string) => {
       const token = `sess-${++n}`;
@@ -107,7 +109,7 @@ function build() {
     verifications.set(sha256Hex(token), { userId: "u1", consumed: false, createdAtMs: Date.now() });
     return token;
   };
-  return { app, users, sessions, apiKeys, passkeys, links, githubTokens, verifications, sent, seed, verifyPasswordSpy };
+  return { app, users, sessions, apiKeys, passkeys, links, githubTokens, verifications, sent, seed, verifyPasswordSpy, emailVerified };
 }
 
 describe("email verification link", () => {
@@ -160,6 +162,7 @@ describe("email verification link", () => {
     const signup = await ctx.app.inject({ method: "POST", url: "/auth/signup", payload: { email: "new@example.test", password: "correct-horse", acceptTerms: true } });
     expect(signup.statusCode).toBe(200);
     const userId = signup.json().userId as string;
+    expect(ctx.emailVerified).not.toHaveBeenCalled(); // no welcome cSats before the address is proven
     const token = ctx.sent[0].split(" ")[1];
     ctx.sessions.set("pre-verify-session", userId);
     ctx.apiKeys.set("k-old", userId);
@@ -169,6 +172,8 @@ describe("email verification link", () => {
     expect(res.statusCode).toBe(200);
     const { sessionToken } = res.json();
     expect(ctx.users.get(userId)!.emailVerified).toBe(true);
+    expect(ctx.emailVerified).toHaveBeenCalledTimes(1); // welcome cSats (welcome-grant.ts)
+    expect(ctx.emailVerified.mock.calls[0][0].userId).toBe(userId);
     expect(ctx.sessions.get(sessionToken)).toBe(userId);
     expect(ctx.sessions.has("pre-verify-session")).toBe(false);
     expect(ctx.apiKeys.size).toBe(0);
