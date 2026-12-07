@@ -26,8 +26,8 @@ RUN npm run build && npm prune --omit=dev
 FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS ollama
 # Same pinned release as deploy/docker/Dockerfile.agent; bump both values together (sha256 from the
 # release's sha256sum.txt). The archive is checked before it is unpacked.
-ARG OLLAMA_VERSION=0.40.12
-ARG OLLAMA_SHA256=f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba
+ARG OLLAMA_VERSION=0.40.21
+ARG OLLAMA_SHA256=cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl zstd && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /tmp/ollama.tar.zst "https://github.com/ollama/ollama/releases/download/v${OLLAMA_VERSION}/ollama-linux-amd64.tar.zst" \
  && echo "${OLLAMA_SHA256}  /tmp/ollama.tar.zst" | sha256sum -c - \

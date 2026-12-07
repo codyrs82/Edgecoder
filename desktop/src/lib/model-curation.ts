@@ -24,7 +24,7 @@
 /** Official base names (the part before ":"), lower case. */
 export const CURATED_MODEL_NAMES: readonly string[] = [
   // Qwen (Alibaba)
-  "qwen", "qwen2", "qwen2.5", "qwen2.5-coder", "qwen2.5vl", "qwen3", "qwen3-coder", "qwen3-coder-next", "qwen3-next", "qwen3-vl", "qwen3.5", "qwq",
+  "qwen", "qwen2", "qwen2.5", "qwen2.5-coder", "qwen2.5vl", "qwen3", "qwen3-coder", "qwen3-coder-next", "qwen3-next", "qwen3-vl", "qwen3.5", "qwen4", "qwq",
   // DeepSeek
   "deepseek-r1", "deepseek-v3", "deepseek-v3.1", "deepseek-v3.2", "deepseek-v4", "deepseek-v4.1", "deepseek-v4.1-flash", "deepseek-coder", "deepseek-coder-v2",
   // GLM (Z.ai)

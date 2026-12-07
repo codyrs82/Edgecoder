@@ -59,7 +59,7 @@ Every download is checked before anything from it runs or is unpacked:
 | --- | --- | --- |
 | Node.js 22.23.4 | `nodejs.org/dist/v22.23.4/` official tarball / zip | SHA-256 pinned in the script, per OS and arch |
 | EdgeCoder agent | GitHub release `agent-vX`: `edgecoder-agent-agent-vX-<os>-<arch>.tar.gz` | `SHA256SUMS`, whose minisign signature must verify with a release key below **and** name this tag |
-| Ollama 0.40.7 | `github.com/ollama/ollama/releases/download/v0.40.7/` official archive | SHA-256 pinned in the script |
+| Ollama 0.40.21 | `github.com/ollama/ollama/releases/download/v0.40.21/` official archive | SHA-256 pinned in the script |
 | Docker (Linux) | the distribution's `docker.io` / `moby-engine` package | the distribution's own apt/dnf package signatures |
 | NVIDIA container toolkit | NVIDIA's apt repository | repo key fingerprint `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0`, pinned |
 

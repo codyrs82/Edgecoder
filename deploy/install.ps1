@@ -53,8 +53,8 @@ if ($env:EDGECODER_INSECURE_TEST_ONLY_RELEASE_PUBKEY) {
 }
 $NodeVersion   = '22.23.4'
 $NodeSha256    = 'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20'   # node-v22.23.4-win-x64.zip
-$OllamaVersion = '0.40.7'
-$OllamaSha256  = 'e6527768c53e85ec4596495fb0f035ef07f437b4b591ebc3581684699a4668f4'   # ollama-windows-amd64.zip
+$OllamaVersion = '0.40.21'
+$OllamaSha256  = 'fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130'   # ollama-windows-amd64.zip
 $Target        = 'win-x64'
 
 function Log($m) { Write-Host "`n== $m" -ForegroundColor Cyan }
