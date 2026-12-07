@@ -18,7 +18,8 @@ import { paramsB } from "../../../inference-api/auto-route.js";
 import { contextNeeded } from "../../../inference-api/ollama.js";
 import type { ChatMessage } from "../../../inference-api/types.js";
 import { agentContextWindow, agentLoadReport, claimCandidates, claimReadiness, claimRule, freeModelSlots, modelWarmOn, preferAgent, preferenceOf, releasePreference, setClaimAdmission, setRefusalReplacement } from "../dispatch.js";
-import { promptCacheAffinity, type AffinityReason, type HostCheck } from "../prompt-cache-affinity.js";
+import { promptCacheAffinity, type AffinityReason, type HostCheck, type PrefixSignature } from "../prompt-cache-affinity.js";
+import { createHash } from "node:crypto";
 import { PROMPT_CACHE_KEY_RE } from "../../../common/prompt-cache-key.js";
 import { powerRefuses } from "../power-limits.js";
 import { agentUnavailable, circuitBlocks, circuitOpen, circuitState, memoryAdmits, modelLoadedOn, onCircuitTrip, setCircuitSlotsLookup } from "../memory-admission.js";
@@ -78,7 +79,7 @@ import { recordMeshWork } from "../world-activity.js";
 import { agentSocketLost, noteAgentHttpAlive } from "../agent-liveness.js";
 import { armAutoReplace, autoPlacementOf, cloudOverflowReserveMsat, peerFor, overrunAlternativeExists, rearmAutoDecision, placeAfterOverrun, replaceAutoNow, setReplaceAdmission, type AutoPlacement } from "../auto-replace.js";
 import { freeLocalHolders, LOCALITY_PREFER_MS, LOCALITY_PULL_HOLD_MS, nearestFreeHolder, peerWithFreeCapacity, type PeerFit } from "../locality.js";
-import { agentHeldBack, agentStolenRecently, agentWithholding, type ClassCompletion, completionByClass, completionLimitMs, hostServiceMs, hostSpeed, type HostSpeedSource, judgeCompletion, modelPickups, modelSlots, noteHeldCounts, parseCompletionPrior, promptTokenEstimate, serviceTimes, stalledClaimMs, startEtaLimitMs, startEtaMs, withholdingHolders } from "../start-eta.js";
+import { agentHeldBack, agentStolenRecently, agentWithholding, type CachedClassPrefix, type ClassCompletion, completionByClass, completionLimitMs, hostServiceMs, hostSpeed, type HostSpeedSource, judgeCompletion, modelPickups, modelSlots, noteHeldCounts, parseCompletionPrior, promptTokenEstimate, serviceTimes, stalledClaimMs, startEtaLimitMs, startEtaMs, withholdingHolders } from "../start-eta.js";
 import { expectedOutputTokens, judgedOutputOf, noteJudgedOutput, pruneJudged } from "../expected-output.js";
 import { trustedPlanRank } from "../../../common/plan-priority.js";
 import { PLAN_PASS_MAX_CHARS, planPassRank } from "../../../common/plan-priority-pass.js";
@@ -1158,7 +1159,7 @@ export function completionCheck(
   // judged on a typical long reply (COMPLETION_UNSET_MAX_TOKENS) at the speed estimate, as before.
   // Run 9: an Auto call is judged on its expected reply (expected-output.ts), at the decode rate too.
   const decode = maxTokens !== undefined || opts.outputTokens !== undefined;
-  const classes = completionByClass({ model, taskClass, neededTokens: contextNeeded(messages, tools, maxTokens ?? INFERENCE_DEFAULT_MAX_TOKENS), promptTokens, outputTokens, waiting: opts.waiting ?? queue.waitingInference(model), prior: completionPrior(), decode, ...(opts.exclude?.length ? { exclude: opts.exclude } : {}) }, nowMs);
+  const classes = completionByClass({ model, taskClass, neededTokens: contextNeeded(messages, tools, maxTokens ?? INFERENCE_DEFAULT_MAX_TOKENS), promptTokens, outputTokens, waiting: opts.waiting ?? queue.waitingInference(model), prior: completionPrior(), decode, ...(opts.exclude?.length ? { exclude: opts.exclude } : {}), ...(opts.cached ? { cached: opts.cached } : {}) }, nowMs);
   return { ...judgeCompletion(classes, limitMs, opts.explore === false ? 0 : timeoutMs - elapsedMs), limitMs: Math.round(limitMs), classes };
 }
 
@@ -1177,7 +1178,7 @@ export function completionEstimateLog(check: { classes: ClassCompletion[]; limit
       return {
         computeClass: c.computeClass, agents: c.agents.length, startEtaMs: c.startEtaMs, completionEtaMs: c.completionEtaMs, priorOnly: c.priorOnly ?? false,
         ...(p ? { promptTokens: p.promptTokens, outputTokens: p.outputTokens, bySpeedMs: p.bySpeedMs, speedFrom: p.speedFrom, slowdown: p.slowdown } : {}),
-        ...(r ? { rateMs: r.ms, prefillTps: r.prefillTps, prefillFrom: r.prefillFrom, prefillSamples: r.prefillSamples, prefillMs: r.prefillMs, decodeTps: r.decodeTps, decodeFrom: r.decodeFrom, effectiveDecodeTps: r.effectiveDecodeTps, decodeMs: r.decodeMs } : {}),
+        ...(r ? { rateMs: r.ms, prefillTps: r.prefillTps, prefillFrom: r.prefillFrom, prefillSamples: r.prefillSamples, prefillMs: r.prefillMs, decodeTps: r.decodeTps, decodeFrom: r.decodeFrom, effectiveDecodeTps: r.effectiveDecodeTps, decodeMs: r.decodeMs, ...(r.cachedTokens ? { cachedTokens: r.cachedTokens } : {}) } : {}),
       };
     }),
   };
@@ -1200,6 +1201,40 @@ export interface CompletionCheckOptions {
    * expected output (expected-output.ts). Never above max_tokens.
    */
   outputTokens?: number;
+  /** The conversation's prompt prefix one host has cached (cachedPrefixFor): its class prefills only the rest. */
+  cached?: CachedClassPrefix;
+}
+
+/**
+ * The signature of a call's first `count` messages (and its tools, which the engine reads before
+ * them): what a later call of the conversation must start with to find it in its host's KV cache.
+ */
+export function messagesSignature(messages: readonly unknown[], tools: unknown[] | undefined, count = messages.length): PrefixSignature {
+  const h = createHash("sha256").update(JSON.stringify(tools ?? [])).update("\u0000");
+  for (let i = 0; i < count; i++) h.update(JSON.stringify(messages[i] ?? null)).update("\u0000");
+  return { count, hash: h.digest("base64url") };
+}
+/** Whether a call starts with the messages (and tools) a signature was taken over. */
+export const continuesFrom = (messages: readonly unknown[], tools: unknown[] | undefined) => (p: PrefixSignature): boolean =>
+  p.count < messages.length && messagesSignature(messages, tools, p.count).hash === p.hash;
+
+/**
+ * The prefix of a named call's prompt its conversation's last host has cached (prompt-cache-affinity.ts),
+ * as the completion check credits it: only while that host still holds the model warm and is not
+ * blacklisted, and only for a conversation that grew (a prompt no longer than the cached one was
+ * compacted or rewritten, so its prefix is not the cached one).
+ */
+export function cachedPrefixFor(cacheKey: string | undefined, model: string, messages: ChatMessage[], tools: unknown[] | undefined, nowMs = Date.now()): CachedClassPrefix | undefined {
+  if (!cacheKey) return undefined;
+  const p = promptCacheAffinity.cachedPrefix(cacheKey, model, nowMs, continuesFrom(messages, tools));
+  if (!p) return undefined;
+  const cap = agentCapabilities.get(p.agentId);
+  if (!cap || activeBlacklistRecord(p.agentId) || !agentHasModel(cap, model) || !modelWarmOn(p.agentId, model, nowMs)) return undefined;
+  const { promptTokens } = completionWork(messages, tools, undefined);
+  if (promptTokens <= p.tokens) return undefined;
+  const computeClass = effectiveHardware(p.agentId)?.computeClass ?? cap.computeClass;
+  if (!computeClass) return undefined;
+  return { agentId: p.agentId, computeClass, tokens: p.tokens };
 }
 
 /** An "about" cSats figure for a message: 2 decimals under 10, whole above. */
@@ -1259,7 +1294,10 @@ function waitingCallFits(st: Subtask, model: string, cls: string, agentId: strin
   const maxTokens = input.maxTokens === INFERENCE_DEFAULT_MAX_TOKENS ? undefined : input.maxTokens;
   // Run 9: an Auto call is judged on the reply it was placed on (expected-output.ts), as at submit.
   const judgedOutput = judgedOutputOf(st.id);
-  const check = completionCheck(model, taskClass, input.messages, input.tools, maxTokens, submittedTimeoutMs(st), nowMs, { elapsedMs: nowMs - submittedAtMs, ...opts, ...(judgedOutput !== undefined ? { outputTokens: judgedOutput } : {}) });
+  // The claiming host had the conversation's prefix cached at submit: judged on the rest, as at submit.
+  const cachedTokens = agentId ? promptCacheAffinity.prefixFor(st.id, agentId) : 0;
+  const cached = cachedTokens > 0 && agentId ? { agentId, computeClass: cls, tokens: cachedTokens } : undefined;
+  const check = completionCheck(model, taskClass, input.messages, input.tools, maxTokens, submittedTimeoutMs(st), nowMs, { elapsedMs: nowMs - submittedAtMs, ...opts, ...(judgedOutput !== undefined ? { outputTokens: judgedOutput } : {}), ...(cached ? { cached } : {}) });
   return agentId ? !check.exclude.includes(agentId) : !check.none;
 }
 
@@ -1623,7 +1661,9 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       // slot (route_elsewhere) or is refused now, retryable, before anything is reserved.
       if (!routed) {
         // Run 6: a call another coordinator sent here gets no exploration: refused now if it would not finish.
-        const late = completionCheck(body.model, namedClass(body.computeClass), body.messages as ChatMessage[], body.tools, body.maxTokens, body.timeoutMs, Date.now(), { explore: !body.redirected });
+        // A turn of a conversation whose prefix its last host has cached is judged on the rest of its prompt there.
+        const cached = cachedPrefixFor(body.cacheKey, body.model, body.messages as ChatMessage[], body.tools);
+        const late = completionCheck(body.model, namedClass(body.computeClass), body.messages as ChatMessage[], body.tools, body.maxTokens, body.timeoutMs, Date.now(), { explore: !body.redirected, ...(cached ? { cached } : {}) });
         req.log.info({ taskId: body.taskId, model: body.model, auto: false, ...completionEstimateLog(late) }, "inference_completion_estimate");
         if (late.none) {
           // Run 6: only to a peer whose free host would finish it (locality.ts peerCompletionMs), else 503 now.
@@ -1778,7 +1818,7 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       affinity = routed ? { reason: "auto", ...(previous ? { previous } : {}) }
         : reservationId ? { reason: "pinned", ...(previous ? { previous } : {}) }
         : promptCacheAffinity.decide(body.cacheKey, body.model, (id) => affinityHostCheck(id, subtask, slowAgents, onlyAccountId ? ownHolders : undefined));
-      promptCacheAffinity.begin(subtask.id, body.cacheKey, body.model, affinity);
+      promptCacheAffinity.begin(subtask.id, body.cacheKey, body.model, affinity, Date.now(), { own: messagesSignature(body.messages, body.tools), continues: continuesFrom(body.messages, body.tools) });
     }
     if (routed) {
       // Run 9: judged on its expected reply from here on (claim time, the waiting sweep, re-placement).

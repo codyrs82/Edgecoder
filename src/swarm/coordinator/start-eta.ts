@@ -526,7 +526,19 @@ export function classContention(computeClass: string, hosts: number, maxSlotsPer
  * were all ahead of it in proportion to its slots). `prior`: the prior speed per class (run 5;
  * parseCompletionPrior), none: a class with too few relevant samples is not judged.
  */
-export function completionByClass(input: { model: string; taskClass: ComputeClassId | "any"; neededTokens: number; promptTokens: number; outputTokens: number; waiting: number; prior?: Readonly<Record<string, number>>; decode?: boolean; exclude?: readonly string[] }, nowMs = Date.now()): ClassCompletion[] {
+/**
+ * A prefix of the call's prompt one host has cached: its conversation's last call ran there and that
+ * host is still warm and holds the model (routes/inference.ts cachedPrefixFor). Before this, a Code
+ * session's ~45-75k-token turn on the one 4x RX 5700 XT host was judged as a cold read at ~300 tok/s
+ * (~250 s, over the 162 s limit) and refused "no_capacity", while the host read it in ~2 s from cache.
+ */
+export interface CachedClassPrefix {
+  agentId: string;
+  computeClass: string;
+  tokens: number;
+}
+
+export function completionByClass(input: { model: string; taskClass: ComputeClassId | "any"; neededTokens: number; promptTokens: number; outputTokens: number; waiting: number; prior?: Readonly<Record<string, number>>; decode?: boolean; exclude?: readonly string[]; cached?: CachedClassPrefix }, nowMs = Date.now()): ClassCompletion[] {
   const holders = modelHolders(input.model, input.taskClass, input.neededTokens, nowMs, input.exclude);
   const claims = queue.activeClaims();
   const totalSlots = holders.reduce((n, h) => n + h.slots, 0);
@@ -543,7 +555,9 @@ export function completionByClass(input: { model: string; taskClass: ComputeClas
   const out: ClassCompletion[] = [];
   for (const [cls, e] of byClass) {
     const waiting = totalSlots > 0 ? Math.round((input.waiting * e.slots) / totalSlots) : input.waiting;
-    const workMs = callWorkMs(input.model, cls, input.promptTokens, input.outputTokens);
+    // The conversation's prefix cached on a host of this class (prompt-cache affinity holds the call for it).
+    const cachedTokens = input.cached && input.cached.computeClass === cls && e.agents.includes(input.cached.agentId) ? Math.min(input.cached.tokens, input.promptTokens) : 0;
+    const workMs = callWorkMs(input.model, cls, input.promptTokens - cachedTokens, input.outputTokens);
     const est = serviceTimes.speedFor(input.model, cls, workMs, input.prior?.[cls], nowMs);
     // The calls running on the class's hosts, and the waiting ones that will take its free slots, run beside this one.
     const slowdown = classContention(cls, e.agents.length, e.maxSlots, e.running + Math.min(waiting, e.free));
@@ -553,7 +567,7 @@ export function completionByClass(input: { model: string; taskClass: ComputeClas
     // Run 9: a call without max_tokens is still judged on its prompt's prefill at the class's rates
     // (the decode estimate with no reply), so a heavy prompt is never judged at the speed of short calls.
     const usePrior = input.prior?.[cls] !== undefined;
-    const decode = input.decode === false ? decodeEstimateMs(input.model, cls, input.promptTokens, 0, nowMs, usePrior) : decodeEstimateMs(input.model, cls, input.promptTokens, input.outputTokens, nowMs, usePrior);
+    const decode = decodeEstimateMs(input.model, cls, input.promptTokens, input.decode === false ? 0 : input.outputTokens, nowMs, usePrior, cachedTokens);
     const bySpeed = est.speed === null ? null : est.speed * workMs;
     const own = bySpeed === null && decode === null ? null : Math.max(bySpeed ?? 0, decode?.ms ?? 0);
     const ownMs = own === null ? null : own * slowdown;
@@ -782,13 +796,16 @@ export const DECODE_ESTIMATE_OVERHEAD_MS = 2_000;
  * false: measured rates only (admission passes false for a class whose speed prior is off,
  * INFERENCE_COMPLETION_PRIOR_SPEED, so "off" turns off both priors).
  */
-export function decodeEstimateMs(model: string, computeClass: string, promptTokens: number, outputTokens: number, nowMs = Date.now(), usePrior = true): DecodeEstimate | null {
+export function decodeEstimateMs(model: string, computeClass: string, promptTokens: number, outputTokens: number, nowMs = Date.now(), usePrior = true, cachedTokens = 0): DecodeEstimate | null {
   const prior = usePrior ? priorDecodeTps(model, computeClass) : undefined;
   const decode = decodeRates.rate(model, computeClass, prior, nowMs);
   if (decode === null) return null;
   const prompt = Math.max(0, promptTokens);
-  const prefill = completionPrefillTps(model, computeClass, prompt, decode.tps, nowMs, usePrior);
-  const prefillMs = (prompt / prefill.tps) * 1000;
+  // A prefix the host has cached (the conversation's last call ran there) is not read again: only the
+  // rest is prefilled, at the rate measured on reads of that size. The reply still attends over all of it.
+  const toRead = Math.max(0, prompt - Math.max(0, cachedTokens));
+  const prefill = completionPrefillTps(model, computeClass, toRead, decode.tps, nowMs, usePrior);
+  const prefillMs = (toRead / prefill.tps) * 1000;
   // Run 10: the decode rate is measured on calls with short contexts; after a long prompt every token
   // attends over it, so the reply is written slower (decodeContextFactor).
   const contextFactor = decodeContextFactor(computeClass, prompt);
@@ -798,6 +815,7 @@ export function decodeEstimateMs(model: string, computeClass: string, promptToke
   return {
     ms: Math.round(ms), prior: decode.prior, decodeTps: decode.tps, decodeFrom: decode.prior ? "prior" : "measured", effectiveDecodeTps: round2(effectiveDecodeTps), contextFactor: round2(contextFactor),
     prefillTps: round2(prefill.tps), prefillFrom: prefill.from, prefillSamples: prefill.samples, prefillMs: Math.round(prefillMs), decodeMs: Math.round(decodeMs),
+    ...(toRead < prompt ? { cachedTokens: prompt - toRead } : {}),
   };
 }
 
@@ -819,6 +837,8 @@ export interface DecodeEstimate {
   prefillSamples: number;
   prefillMs: number;
   decodeMs: number;
+  /** Prompt tokens taken as cached on the host (not prefilled), when any. */
+  cachedTokens?: number;
 }
 
 /**

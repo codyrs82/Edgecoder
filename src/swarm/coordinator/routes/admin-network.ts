@@ -428,7 +428,12 @@ export function observeInference(url: string | undefined, status: number, body: 
       noteCallEnded(claim.claimedBy, nowMs);
       return;
     }
-    const tokens = sampleTokens(b, claim.subtask.input, inferenceStreams.replyBytes(b.subtaskId) ?? 0);
+    const read = sampleTokens(b, claim.subtask.input, inferenceStreams.replyBytes(b.subtaskId) ?? 0);
+    // A prompt whose prefix this host had cached (its conversation's last call ran here) read only the
+    // rest: the samples count that, or one cache hit (~31k tokens in 66 ms) reads as a ~10k tok/s prefill
+    // and the next cold read of the same size is let in on it, or a cold rate refuses every cached turn.
+    const cached = read ? Math.min(promptCacheAffinity.prefixFor(b.subtaskId, claim.claimedBy), read.promptTokens) : 0;
+    const tokens = read && cached > 0 ? { ...read, promptTokens: read.promptTokens - cached } : read;
     // Run 7: the class's decode and prefill rates (first piece to last, claim to first piece).
     const running = claim.claimedBy ? queue.activeClaims().get(claim.claimedBy)?.inference ?? 1 : 1;
     noteServiceTime(claim.subtask.requestedModel, claim.claimedBy, claim.claimedAt, nowMs, tokens, running);
