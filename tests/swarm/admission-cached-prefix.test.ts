@@ -138,7 +138,7 @@ describe("the conversation's cached prefix at admission", () => {
     const grown = conversation(9);
     await finish(pa.taskId!, pa.id!, promptOf(first));
     // The served call left its prompt tokens and its messages on the key's memo.
-    expect(affinity.cachedPrefix(k, MODEL, Date.now(), inference.continuesFrom(grown, undefined))?.tokens).toBe(promptOf(first));
+    expect(affinity.cachedPrefix(k, MODEL, Date.now(), inference.prefixCreditFor(grown, undefined))?.tokens).toBe(promptOf(first));
     servedBefore(k, conversation(8));
     // Cold (no key): ~4.6k tokens at 27 tok/s is ~170 s: refused before anything runs.
     const cold = await submit(grown);
@@ -152,12 +152,45 @@ describe("the conversation's cached prefix at admission", () => {
     await finish(pw.taskId!, pw.id!, promptOf(grown));
   });
 
-  test("a prompt no longer than the cached one (compacted, rewritten) is judged cold", async () => {
+  test("a history rewritten from its first message (compacted from the start) is judged cold", async () => {
     const k = key();
-    const grown = conversation(9);
-    servedBefore(k, grown);
-    const r = await submit(grown, k);
+    servedBefore(k, conversation(8));
+    const rewritten = conversation(9).map((m, i) => (i === 0 ? { ...m, content: "(older tool results compacted)" + m.content } : m));
+    const r = await submit(rewritten, k);
     expect(r.r.statusCode, r.r.body).toBe(503);
+  });
+
+  test("partial: a note appended to the last cached message keeps the credit of the messages before it", async () => {
+    const k = key();
+    servedBefore(k, conversation(8));
+    const noted = conversation(9).map((m, i) => (i === 7 ? { ...m, content: m.content + "\n\n(note: keep going)" } : m));
+    const credit = inference.prefixCreditFor(noted, undefined)(affinity.memo(k)!.prefix!, promptOf(conversation(8)));
+    expect(credit.messages).toBe(7);
+    expect(credit.tokens).toBe(promptOf(conversation(7)));
+    const r = await submit(noted, k);
+    expect(r.r.statusCode, r.r.body).toBe(200);
+    const p = await pull();
+    expect(p.id).toBe(r.r.json().subtaskId);
+    await finish(p.taskId!, p.id!, promptOf(noted));
+  });
+
+  test("the same prompt again (a retry) is credited in full", () => {
+    const msgs = conversation(8);
+    const sig = inference.messagesSignature(msgs, undefined);
+    expect(inference.prefixCreditFor(msgs, undefined)(sig, 4_000)).toEqual({ tokens: 4_000, messages: 8 });
+    // Tools are read before the messages: other tools, nothing shared.
+    expect(inference.prefixCreditFor(msgs, [{ type: "function", function: { name: "x" } }])(sig, 4_000)).toEqual({ tokens: 0, messages: 0 });
+  });
+
+  test("a very long conversation keeps its last boundaries and is still credited", () => {
+    const msgs = Array.from({ length: inference.PREFIX_SIGNATURE_MAX + 40 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }));
+    const sig = inference.messagesSignature(msgs, undefined);
+    expect(sig.from).toBe(40);
+    expect(sig.hashes).toHaveLength(inference.PREFIX_SIGNATURE_MAX);
+    expect(inference.prefixCreditFor([...msgs, { role: "user", content: "next" }], undefined)(sig, 9_000)).toEqual({ tokens: 9_000, messages: msgs.length });
+    // Rewritten before the kept boundaries: nothing can be matched.
+    const early = msgs.map((m, i) => (i === 10 ? { ...m, content: "changed" } : m));
+    expect(inference.prefixCreditFor(early, undefined)(sig, 9_000).messages).toBe(0);
   });
 
   test("a key whose last call sent other messages (parallel workers share a session's key) is judged cold", async () => {
@@ -189,22 +222,26 @@ describe("the estimate and the samples", () => {
 
   test("the affinity memo keeps the last call's prompt tokens; a submitted call keeps its host's prefix", () => {
     const a = new PromptCacheAffinity({ ...DEFAULT_PROMPT_CACHE_CONFIG });
-    const sig1 = { count: 3, hash: "h1" };
-    const yes = (p: { hash: string }) => p.hash === "h1";
-    a.begin("s1", "k", "m", { reason: "first_call" }, 1_000, { own: sig1, continues: () => false });
+    const sig1 = { count: 3, from: 0, hashes: ["a", "b", "h1"] };
+    const all = (p: { hashes: string[]; count: number }, t: number) => (p.hashes.includes("h1") ? { tokens: t, messages: p.count } : { tokens: 0, messages: 0 });
+    const none = () => ({ tokens: 0, messages: 0 });
+    a.begin("s1", "k", "m", { reason: "first_call" }, 1_000, { own: sig1, credit: none });
     a.served("s1", "agent-a", "m", { promptTokens: 30_000, promptMs: 110_000 }, 2_000);
-    expect(a.cachedPrefix("k", "m", 3_000, yes)).toEqual({ agentId: "agent-a", tokens: 30_000 });
-    expect(a.cachedPrefix("k", "m", 3_000, () => false)).toBeUndefined(); // not a continuation
-    expect(a.cachedPrefix("k", "m", 3_000)).toBeUndefined();
-    expect(a.cachedPrefix("k", "other", 3_000, yes)).toBeUndefined();
-    a.begin("s2", "k", "m", { reason: "preferred", previous: "agent-a" }, 3_000, { own: { count: 5, hash: "h2" }, continues: yes });
+    expect(a.cachedPrefix("k", "m", 3_000, all)).toEqual({ agentId: "agent-a", tokens: 30_000, messages: 3, of: 3 });
+    expect(a.prefixCredit("k", "m", 3_000, none)).toEqual({ miss: "diverged" });
+    expect(a.prefixCredit("k", "m", 3_000)).toEqual({ miss: "no_signature" });
+    expect(a.prefixCredit("k", "other", 3_000, all)).toEqual({ miss: "model_changed" });
+    expect(a.prefixCredit("k2", "m", 3_000, all)).toEqual({ miss: "no_memo" });
+    // A partial credit is never more than the memo's tokens.
+    expect(a.cachedPrefix("k", "m", 3_000, () => ({ tokens: 99_000, messages: 2 }))?.tokens).toBe(30_000);
+    a.begin("s2", "k", "m", { reason: "preferred", previous: "agent-a" }, 3_000, { own: { count: 5, from: 0, hashes: ["a", "b", "h1", "c", "h2"] }, credit: all });
     expect(a.prefixFor("s2", "agent-a")).toBe(30_000);
     expect(a.prefixFor("s2", "agent-b")).toBe(0);
     a.served("s2", "agent-a", "m", { promptTokens: 38_000 }, 4_000);
     expect(a.prefixFor("s2", "agent-a")).toBe(30_000); // still readable by the samples after served
-    expect(a.cachedPrefix("k", "m", 5_000, (p) => p.hash === "h2")?.tokens).toBe(38_000);
+    expect(a.cachedPrefix("k", "m", 5_000, (p, t) => (p.hashes.includes("h2") ? { tokens: t, messages: 5 } : { tokens: 0, messages: 0 }))?.tokens).toBe(38_000);
     a.config = { ...a.config, enabled: false };
-    expect(a.cachedPrefix("k", "m", 5_000, () => true)).toBeUndefined();
+    expect(a.prefixCredit("k", "m", 5_000, all)).toEqual({ miss: "off" });
   });
 
   test("a cache hit's prefill sample counts only the tokens it read", async () => {

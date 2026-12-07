@@ -138,8 +138,15 @@ export const RELEVANT_WORK_SHARE = 1 / 8;
  * the bound). Macs and GPUs run well above their class's slow-host rate (a 9b Mac writes ~20 tok/s
  * against the bound's ~3; a GPU's MoE model is sized by its total, not its active, parameters),
  * hence lower priors there. The cloud host is not judged by a prior (hosted APIs).
+ *
+ * gpu 0.05 (was 0.1, Dec 2026): right after a deploy (no samples) a Code session's 24.9k-token call to
+ * qwen3-coder:30b on the 4x RX 5700 XT host was judged at 154 s and took 81 s (speed ~0.053); before
+ * the deploy its measured speed on a 26.6k-token call was ~0.085 for 66 s. At 0.1 a ~30k-token turn
+ * read cold is judged past the 162 s limit and refused "no_capacity" until three relevant samples
+ * replace the prior, though the host finishes it in ~100 s. Exploration and the timed-out lower bound
+ * still correct a slower GPU within its first calls.
  */
-export const COMPLETION_PRIOR_SPEED: Readonly<Record<string, number>> = { cpu: 0.5, apple: 0.15, gpu: 0.1, "gpu.dc": 0.1 };
+export const COMPLETION_PRIOR_SPEED: Readonly<Record<string, number>> = { cpu: 0.5, apple: 0.15, gpu: 0.05, "gpu.dc": 0.1 };
 
 /**
  * INFERENCE_COMPLETION_PRIOR_SPEED: unset, the defaults above; "off" or 0, no prior (a class with
