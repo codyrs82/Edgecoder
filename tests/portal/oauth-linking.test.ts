@@ -40,7 +40,8 @@ function build(opts: { nativeRedirect?: string } = {}) {
   const mail = {
     confirm: [] as Array<{ email: string; providerLabel: string; token: string }>,
     connected: [] as Array<{ email: string; providerLabel: string }>,
-    claim: [] as Array<{ email: string; providerLabel: string }>
+    claim: [] as Array<{ email: string; providerLabel: string }>,
+    verify: [] as string[]
   };
   const links = new Map<string, { userId: string; tenantId?: string; email?: string }>();
   const states = new Map<string, Record<string, unknown>>();
@@ -88,6 +89,8 @@ function build(opts: { nativeRedirect?: string } = {}) {
       return { ...r };
     }),
     getUserById: vi.fn(async (id: string) => (users.has(id) ? { ...users.get(id)! } : null)),
+    countRecentEmailVerifications: vi.fn(async () => 0),
+    createEmailVerification: vi.fn(async () => {}),
     getUserByEmail: vi.fn(async (email: string) => {
       const u = [...users.values()].find((x) => x.email === email);
       return u ? { ...u } : null;
@@ -120,6 +123,7 @@ function build(opts: { nativeRedirect?: string } = {}) {
     normalizeNativeOauthRedirect: (v?: string) => (opts.nativeRedirect && v ? opts.nativeRedirect : null),
     sha256Hex,
     clientIp: (req: { ip: string }) => req.ip,
+    sendVerificationEmail: vi.fn(async (email: string) => void mail.verify.push(email)),
     sendOauthLinkConfirmEmail: vi.fn(async (m: { email: string; providerLabel: string; token: string }) => (mail.confirm.push(m), true)),
     sendOauthConnectedEmail: vi.fn(async (m: { email: string; providerLabel: string }) => (mail.connected.push(m), true)),
     sendOauthLinkClaimNoticeEmail: vi.fn(async (m: { email: string; providerLabel: string }) => (mail.claim.push(m), true)),
@@ -308,6 +312,8 @@ describe("OAuth sign-in links only by a provider-verified email", () => {
       expect(res.statusCode).toBe(302);
       expect(ctx.links.get("microsoft|tid-7:oid-7")).toEqual({ userId: sessionUser, tenantId: "tid-7" });
       expect(ctx.users.get(sessionUser!)!.emailVerified).toBe(false);
+      // The address isn't proven, so the verification link goes out at once (as with email sign-up).
+      expect(ctx.mail.verify).toEqual(["ms-user@example.test"]);
     });
 
     it("the same oid in another tenant is a different identity", async () => {

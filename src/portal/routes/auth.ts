@@ -655,6 +655,9 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
         onSignup?.({ userId: user.userId, email: user.email, method: providerName, cookieHeader: typeof req.headers.cookie === "string" ? req.headers.cookie : undefined });
         await ensureCreditAccountForUser(user);
         if (user.emailVerified) await onEmailVerified?.(user);
+        // A provider that doesn't prove the address (a personal Microsoft account): send the link at
+        // once, as email sign-up does, so the account can verify (and get its welcome cSats).
+        else await handleResend(user.email).catch(() => undefined);
       }
     } else if (!user.emailVerified && provesEmailOf(user)) {
       await portalStore.markUserEmailVerified(user.userId);
