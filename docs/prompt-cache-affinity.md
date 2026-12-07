@@ -84,13 +84,19 @@ if no class of host would. That estimate counts the prompt it has to read at the
 prefill rate.
 
 A turn of a conversation whose prefix is cached on its last host is judged on the rest of its prompt
-there. Each served call leaves on its key's memo the prompt tokens the host reported and a hash of
-the messages (and tools) it sent. A later call with the same key, for the same model, is credited
-that many tokens on that host's class when:
+there. Each served call leaves on its key's memo the prompt tokens the host reported and a signature
+of its tools and messages: a chained hash at every message boundary (the last 256). A later call
+with the same key, for the same model, is credited on that host's class while the host still holds
+the model, is not blacklisted, and has it warm:
 
-- the host still holds the model, is not blacklisted, and the model is still warm there;
-- the call starts with exactly those messages (`continuesFrom`): parallel workers sharing a key, or
-  a compacted or rewritten history, get no credit, since the host has none of their prompt cached.
+- the longest leading run of messages it shares with that call (tools first: other tools, nothing);
+- all of them: the tokens the host reported for that call; fewer (older tool results compacted, a
+  note appended to a message): the estimate of the shared messages' tokens, never more;
+- none (a key shared by parallel workers, a history rewritten from the start): no credit.
+
+Every completion estimate and refusal logs `promptCache`: `credited` tokens, the shared messages
+(`messages` of `of`), and when nothing was credited, why (`no_key`, `no_memo`, `model_changed`,
+`no_tokens`, `no_signature`, `diverged`, `host_gone`, `host_cold`, `off`).
 
 The pull-time re-check credits the same prefix to the host that had it at submit. The prefill rate
 samples count only the tokens a hit actually read, so a cache hit (~31k tokens in 66 ms) no longer

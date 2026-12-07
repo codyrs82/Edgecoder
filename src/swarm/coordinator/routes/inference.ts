@@ -18,7 +18,7 @@ import { paramsB } from "../../../inference-api/auto-route.js";
 import { contextNeeded } from "../../../inference-api/ollama.js";
 import type { ChatMessage } from "../../../inference-api/types.js";
 import { agentContextWindow, agentLoadReport, claimCandidates, claimReadiness, claimRule, freeModelSlots, modelWarmOn, preferAgent, preferenceOf, releasePreference, setClaimAdmission, setRefusalReplacement } from "../dispatch.js";
-import { promptCacheAffinity, type AffinityReason, type HostCheck, type PrefixSignature } from "../prompt-cache-affinity.js";
+import { promptCacheAffinity, type AffinityReason, type HostCheck, type PrefixCredit, type PrefixCreditMiss, type PrefixSignature } from "../prompt-cache-affinity.js";
 import { createHash } from "node:crypto";
 import { PROMPT_CACHE_KEY_RE } from "../../../common/prompt-cache-key.js";
 import { powerRefuses } from "../power-limits.js";
@@ -1205,18 +1205,46 @@ export interface CompletionCheckOptions {
   cached?: CachedClassPrefix;
 }
 
-/**
- * The signature of a call's first `count` messages (and its tools, which the engine reads before
- * them): what a later call of the conversation must start with to find it in its host's KV cache.
- */
-export function messagesSignature(messages: readonly unknown[], tools: unknown[] | undefined, count = messages.length): PrefixSignature {
-  const h = createHash("sha256").update(JSON.stringify(tools ?? [])).update("\u0000");
-  for (let i = 0; i < count; i++) h.update(JSON.stringify(messages[i] ?? null)).update("\u0000");
-  return { count, hash: h.digest("base64url") };
+/** Message boundaries a signature keeps (the last ones of a longer conversation). */
+export const PREFIX_SIGNATURE_MAX = 256;
+
+/** Chained hashes of a call's tools and first `upTo` messages: [i] covers the tools and messages 0..i. */
+function boundaryHashes(messages: readonly unknown[], tools: unknown[] | undefined, upTo = messages.length): string[] {
+  let h = createHash("sha256").update(JSON.stringify(tools ?? [])).digest("base64url");
+  const out: string[] = [];
+  for (let i = 0; i < Math.min(upTo, messages.length); i++) {
+    h = createHash("sha256").update(h).update("\u0000").update(JSON.stringify(messages[i] ?? null)).digest("base64url");
+    out.push(h.slice(0, 16));
+  }
+  return out;
 }
-/** Whether a call starts with the messages (and tools) a signature was taken over. */
-export const continuesFrom = (messages: readonly unknown[], tools: unknown[] | undefined) => (p: PrefixSignature): boolean =>
-  p.count < messages.length && messagesSignature(messages, tools, p.count).hash === p.hash;
+
+/**
+ * The signature of a call's messages (and its tools, which the engine reads before them), at every
+ * message boundary: a later call of the conversation finds in its host's KV cache the part of it
+ * that starts the same way (prefixCreditFor).
+ */
+export function messagesSignature(messages: readonly unknown[], tools: unknown[] | undefined): PrefixSignature {
+  const all = boundaryHashes(messages, tools);
+  const from = Math.max(0, all.length - PREFIX_SIGNATURE_MAX);
+  return { count: messages.length, from, hashes: all.slice(from) };
+}
+
+/**
+ * How much of a signed call's cached prompt this call can use: the longest leading run of messages
+ * it shares with it. All of them: the tokens that call read (`promptTokens`, the engine's count);
+ * fewer (older tool results compacted, a note appended): the estimate of the shared messages', never more.
+ */
+export const prefixCreditFor = (messages: readonly unknown[], tools: unknown[] | undefined): PrefixCredit => (p, promptTokens) => {
+  const n = Math.min(p.count, messages.length);
+  const mine = boundaryHashes(messages, tools, n);
+  for (let k = n; k > p.from; k--) {
+    if (mine[k - 1] !== p.hashes[k - 1 - p.from]) continue;
+    const tokens = k === p.count ? promptTokens : Math.min(promptTokens, completionWork(messages.slice(0, k) as ChatMessage[], tools, undefined).promptTokens);
+    return { tokens, messages: k };
+  }
+  return { tokens: 0, messages: 0 };
+};
 
 /**
  * The prefix of a named call's prompt its conversation's last host has cached (prompt-cache-affinity.ts),
@@ -1224,17 +1252,27 @@ export const continuesFrom = (messages: readonly unknown[], tools: unknown[] | u
  * blacklisted, and only for a conversation that grew (a prompt no longer than the cached one was
  * compacted or rewritten, so its prefix is not the cached one).
  */
-export function cachedPrefixFor(cacheKey: string | undefined, model: string, messages: ChatMessage[], tools: unknown[] | undefined, nowMs = Date.now()): CachedClassPrefix | undefined {
-  if (!cacheKey) return undefined;
-  const p = promptCacheAffinity.cachedPrefix(cacheKey, model, nowMs, continuesFrom(messages, tools));
-  if (!p) return undefined;
+export function cachedPrefixFor(cacheKey: string | undefined, model: string, messages: ChatMessage[], tools: unknown[] | undefined, nowMs = Date.now()): { cached?: CachedClassPrefix; log: CachedPrefixLog } {
+  if (!cacheKey) return { log: { credited: 0, miss: "no_key" } };
+  const r = promptCacheAffinity.prefixCredit(cacheKey, model, nowMs, prefixCreditFor(messages, tools));
+  const p = r.prefix;
+  if (!p) return { log: { credited: 0, miss: r.miss ?? "no_memo" } };
+  const shared = { messages: p.messages, of: p.of };
   const cap = agentCapabilities.get(p.agentId);
-  if (!cap || activeBlacklistRecord(p.agentId) || !agentHasModel(cap, model) || !modelWarmOn(p.agentId, model, nowMs)) return undefined;
-  const { promptTokens } = completionWork(messages, tools, undefined);
-  if (promptTokens <= p.tokens) return undefined;
+  if (!cap || activeBlacklistRecord(p.agentId) || !agentHasModel(cap, model)) return { log: { credited: 0, miss: "host_gone", ...shared } };
+  if (!modelWarmOn(p.agentId, model, nowMs)) return { log: { credited: 0, miss: "host_cold", ...shared } };
   const computeClass = effectiveHardware(p.agentId)?.computeClass ?? cap.computeClass;
-  if (!computeClass) return undefined;
-  return { agentId: p.agentId, computeClass, tokens: p.tokens };
+  if (!computeClass) return { log: { credited: 0, miss: "host_gone", ...shared } };
+  return { cached: { agentId: p.agentId, computeClass, tokens: p.tokens }, log: { credited: p.tokens, ...shared } };
+}
+
+/** The cached-prefix credit of a call, for its completion estimate's log line. */
+export interface CachedPrefixLog {
+  credited: number;
+  miss?: PrefixCreditMiss | "no_key" | "host_gone" | "host_cold";
+  /** Leading messages shared with the conversation's last call, of that call's. */
+  messages?: number;
+  of?: number;
 }
 
 /** An "about" cSats figure for a message: 2 decimals under 10, whole above. */
@@ -1662,13 +1700,13 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       if (!routed) {
         // Run 6: a call another coordinator sent here gets no exploration: refused now if it would not finish.
         // A turn of a conversation whose prefix its last host has cached is judged on the rest of its prompt there.
-        const cached = cachedPrefixFor(body.cacheKey, body.model, body.messages as ChatMessage[], body.tools);
+        const { cached, log: promptCache } = cachedPrefixFor(body.cacheKey, body.model, body.messages as ChatMessage[], body.tools);
         const late = completionCheck(body.model, namedClass(body.computeClass), body.messages as ChatMessage[], body.tools, body.maxTokens, body.timeoutMs, Date.now(), { explore: !body.redirected, ...(cached ? { cached } : {}) });
-        req.log.info({ taskId: body.taskId, model: body.model, auto: false, ...completionEstimateLog(late) }, "inference_completion_estimate");
+        req.log.info({ taskId: body.taskId, model: body.model, auto: false, promptCache, ...completionEstimateLog(late) }, "inference_completion_estimate");
         if (late.none) {
           // Run 6: only to a peer whose free host would finish it (locality.ts peerCompletionMs), else 503 now.
           const peer = body.routeRedirect && !restrictedTier ? await peerWithFreeCapacity(body.model, body.computeClass, clientRegion, Date.now(), peerFit(body.messages as ChatMessage[], body.tools, body.maxTokens, body.timeoutMs)).catch(() => null) : null;
-          req.log.info({ model: body.model, computeClass: body.computeClass, completionEtaMs: late.etaMs, limitMs: late.limitMs, peer: peer?.coordinatorId ?? null }, "inference_completion_over_limit");
+          req.log.info({ taskId: body.taskId, model: body.model, computeClass: body.computeClass, completionEtaMs: late.etaMs, limitMs: late.limitMs, promptCache, peer: peer?.coordinatorId ?? null }, "inference_completion_over_limit");
           if (peer) {
             recordMeshWork(peer.coordinatorId);
             return reply.code(409).send({ error: "route_elsewhere", coordinatorId: peer.coordinatorId, coordinatorUrl: peer.url, model: body.model, reason: "completion_eta", ...(late.etaMs !== null ? { completionEtaMs: late.etaMs } : {}) });
@@ -1818,7 +1856,7 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
       affinity = routed ? { reason: "auto", ...(previous ? { previous } : {}) }
         : reservationId ? { reason: "pinned", ...(previous ? { previous } : {}) }
         : promptCacheAffinity.decide(body.cacheKey, body.model, (id) => affinityHostCheck(id, subtask, slowAgents, onlyAccountId ? ownHolders : undefined));
-      promptCacheAffinity.begin(subtask.id, body.cacheKey, body.model, affinity, Date.now(), { own: messagesSignature(body.messages, body.tools), continues: continuesFrom(body.messages, body.tools) });
+      promptCacheAffinity.begin(subtask.id, body.cacheKey, body.model, affinity, Date.now(), { own: messagesSignature(body.messages, body.tools), credit: prefixCreditFor(body.messages, body.tools) });
     }
     if (routed) {
       // Run 9: judged on its expected reply from here on (claim time, the waiting sweep, re-placement).

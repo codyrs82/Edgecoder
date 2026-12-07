@@ -96,11 +96,25 @@ interface Memo {
   prefix?: PrefixSignature;
 }
 
-/** The first `count` messages of a call, hashed (routes/inference.ts messagesSignature). */
+/**
+ * A call's messages (and tools), hashed at every message boundary (routes/inference.ts
+ * messagesSignature): `hashes[i]` covers the tools and messages 0..from+i. Only the last
+ * boundaries are kept (`from` > 0 for a very long conversation).
+ */
 export interface PrefixSignature {
   count: number;
-  hash: string;
+  from: number;
+  hashes: string[];
 }
+
+/**
+ * How much of a memo's cached prompt a call can use (routes/inference.ts prefixCreditFor): the tokens
+ * of the longest leading run of messages it shares with the memo's call, and how many messages that is.
+ */
+export type PrefixCredit = (prefix: PrefixSignature, promptTokens: number) => { tokens: number; messages: number };
+
+/** Why a call got no cached-prefix credit (logged with its completion estimate). */
+export type PrefixCreditMiss = "off" | "no_memo" | "model_changed" | "no_tokens" | "no_signature" | "diverged";
 
 /** The prefix a call's conversation has cached on one host (cachedPrefix, prefixFor). */
 export interface CachedPrefix {
@@ -162,15 +176,30 @@ export class PromptCacheAffinity {
   /**
    * The prefix the key's conversation has cached for `model`: its last call's prompt tokens on the
    * host that served it, while the memo is fresh. Undefined without one (or when affinity is off: a
-   * host the call is not steered to says nothing about where it runs). `continues`: whether this call
-   * starts with the last call's messages (a key shared by parallel workers, or a compacted history,
-   * is not a continuation, so the host has none of it cached); a memo without a signature never is.
+   * host the call is not steered to says nothing about where it runs). `credit`: how much of the last
+   * call's messages this one starts with (a key shared by parallel workers starts with none of them,
+   * so the host has none of its prompt cached); a memo without a signature is never credited.
    */
-  cachedPrefix(key: string, model: string, nowMs = Date.now(), continues: (prefix: PrefixSignature) => boolean = () => false): CachedPrefix | undefined {
-    if (!this.config.enabled) return undefined;
+  cachedPrefix(key: string, model: string, nowMs = Date.now(), credit?: PrefixCredit): CachedPrefix | undefined {
+    return this.prefixCredit(key, model, nowMs, credit).prefix;
+  }
+
+  /**
+   * As cachedPrefix, with why a call got no credit, and how many of the memo's messages it shares.
+   * Partial: a call that shares only the first messages of the last one (older tool results
+   * compacted, a note appended to a message) is credited the tokens of that shared part, which is
+   * what the host's cache still serves; the rest is read again.
+   */
+  prefixCredit(key: string, model: string, nowMs = Date.now(), credit?: PrefixCredit): { prefix?: CachedPrefix & { messages: number; of: number }; miss?: PrefixCreditMiss } {
+    if (!this.config.enabled) return { miss: "off" };
     const m = this.memo(key, nowMs);
-    if (!m || m.model !== model || !(m.promptTokens! > 0) || !m.prefix || !continues(m.prefix)) return undefined;
-    return { agentId: m.agentId, tokens: m.promptTokens! };
+    if (!m) return { miss: "no_memo" };
+    if (m.model !== model) return { miss: "model_changed" };
+    if (!(m.promptTokens! > 0)) return { miss: "no_tokens" };
+    if (!m.prefix || !credit) return { miss: "no_signature" };
+    const c = credit(m.prefix, m.promptTokens!);
+    if (!(c.tokens > 0) || c.messages <= 0) return { miss: "diverged" };
+    return { prefix: { agentId: m.agentId, tokens: Math.min(c.tokens, m.promptTokens!), messages: c.messages, of: m.prefix.count } };
   }
 
   /**
@@ -203,15 +232,15 @@ export class PromptCacheAffinity {
   }
 
   /** The call was submitted (with the decision made for it). */
-  begin(subtaskId: string, key: string, model: string, decision: { previous?: string; reason: AffinityReason }, nowMs = Date.now(), prefix?: { own: PrefixSignature; continues: (p: PrefixSignature) => boolean }): void {
+  begin(subtaskId: string, key: string, model: string, decision: { previous?: string; reason: AffinityReason }, nowMs = Date.now(), prefix?: { own: PrefixSignature; credit: PrefixCredit }): void {
     this.counts.submitted++;
     if (decision.reason === "preferred") this.counts.preferred++;
     this.reasons.set(decision.reason, (this.reasons.get(decision.reason) ?? 0) + 1);
     this.calls.set(subtaskId, { key, model, ...(decision.previous ? { previous: decision.previous } : {}), reason: decision.reason, atMs: nowMs, ...(prefix ? { prefix: prefix.own } : {}) });
     if (this.calls.size > this.config.maxKeys) this.calls.delete(this.calls.keys().next().value as string);
-    const cached = prefix ? this.cachedPrefix(key, model, nowMs, prefix.continues) : undefined;
+    const cached = prefix ? this.cachedPrefix(key, model, nowMs, prefix.credit) : undefined;
     if (cached) {
-      this.prefixes.set(subtaskId, { ...cached, atMs: nowMs });
+      this.prefixes.set(subtaskId, { agentId: cached.agentId, tokens: cached.tokens, atMs: nowMs });
       while (this.prefixes.size > MAX_PREFIXES) this.prefixes.delete(this.prefixes.keys().next().value as string);
     }
   }
