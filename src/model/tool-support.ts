@@ -21,7 +21,7 @@ import { catalogEntryForTag } from "./catalog.js";
 
 /** Families (the tag's name, before ":") that call tools: Ollama's "tools" label and they use it. */
 export const TOOL_FAMILIES: readonly string[] = [
-  "qwen2.5", "qwen2.5-coder", "qwen3", "qwen3-coder", "qwen3-coder-next", "qwen3.5", "qwq",
+  "qwen2.5", "qwen2.5-coder", "qwen3", "qwen3-coder", "qwen3-coder-next", "qwen3.5", "qwen4", "qwq",
   "llama3.1", "llama3.2", "llama3.3", "llama4",
   "mistral", "mistral-nemo", "mistral-small", "mistral-small3.1", "mistral-small3.2", "mistral-large", "mixtral", "devstral", "devstral-small-2", "magistral",
   "gpt-oss", "gemma4", "granite3.1-dense", "granite3.2", "granite3.3", "granite4", "command-r", "command-r-plus", "command-a",

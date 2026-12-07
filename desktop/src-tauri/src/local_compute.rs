@@ -89,10 +89,10 @@ pub struct Artifact {
 /// Universal (arm64 + x86_64) CLI/server with its dylibs, flat in the archive.
 pub const OLLAMA: Artifact = Artifact {
     name: "ollama",
-    version: "0.40.13",
-    url: "https://github.com/ollama/ollama/releases/download/v0.40.13/ollama-darwin.tgz",
-    size: 186_689_993,
-    sha256: "bae29252232b9e1358cf5801a7d65a07442af18fb5467cb68c7fc3711f59c511",
+    version: "0.40.21",
+    url: "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-darwin.tgz",
+    size: 191_122_583,
+    sha256: "f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac",
     unpack: Unpack::TarGzDir("ollama"),
 };
 

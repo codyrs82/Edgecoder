@@ -10,11 +10,11 @@ OLLAMA_SERVICE_SRC="/usr/lib/edgecoder/edgecoder-ollama.service"
 # Ollama comes only from its official release archive, pinned to this version and SHA-256
 # (source of truth: src/install/ollama-pins.ts; tests/install/ollama-pins.test.ts keeps these in
 # sync). Nothing downloaded is piped into a shell.
-OLLAMA_VERSION=0.40.7
+OLLAMA_VERSION=0.40.21
 ollama_asset() {
   case "$(uname -m)" in
-    x86_64|amd64)  echo "ollama-linux-amd64.tar.zst 7f082e625b4c334df84ed1558fe282d6d8091fe3545790aef30b3a9c50d44d41" ;;
-    aarch64|arm64) echo "ollama-linux-arm64.tar.zst c74249e87795b1437ce0f484adfd05b4628d7497472c475b13ec6db69ecc69cf" ;;
+    x86_64|amd64)  echo "ollama-linux-amd64.tar.zst cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b" ;;
+    aarch64|arm64) echo "ollama-linux-arm64.tar.zst 3c1ea88ea926ff2996ded5d2062a4fca3cccde198b2b3997603b10d121a8be67" ;;
     *) return 1 ;;
   esac
 }

@@ -8,7 +8,7 @@
  * The same values are written into scripts/{linux,macos}/payload/bin/edgecoder-install-ollama.sh
  * and deploy/install.{sh,ps1}; tests/install/ollama-pins.test.ts fails if any of them drift.
  */
-export const OLLAMA_VERSION = "0.40.7";
+export const OLLAMA_VERSION = "0.40.21";
 export const OLLAMA_RELEASE_BASE_URL = "https://github.com/ollama/ollama/releases/download";
 
 export type OllamaTarget = "linux-x64" | "linux-arm64" | "darwin" | "win-x64";
@@ -19,10 +19,10 @@ export interface OllamaAsset {
 }
 
 export const OLLAMA_ASSETS: Readonly<Record<OllamaTarget, OllamaAsset>> = {
-  "linux-x64": { name: "ollama-linux-amd64.tar.zst", sha256: "7f082e625b4c334df84ed1558fe282d6d8091fe3545790aef30b3a9c50d44d41" },
-  "linux-arm64": { name: "ollama-linux-arm64.tar.zst", sha256: "c74249e87795b1437ce0f484adfd05b4628d7497472c475b13ec6db69ecc69cf" },
-  darwin: { name: "ollama-darwin.tgz", sha256: "6c8b378e423a4c959b586c0bb62865d20ae057e817f1a8ee10abcc44bde6abab" },
-  "win-x64": { name: "ollama-windows-amd64.zip", sha256: "e6527768c53e85ec4596495fb0f035ef07f437b4b591ebc3581684699a4668f4" }
+  "linux-x64": { name: "ollama-linux-amd64.tar.zst", sha256: "cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b" },
+  "linux-arm64": { name: "ollama-linux-arm64.tar.zst", sha256: "3c1ea88ea926ff2996ded5d2062a4fca3cccde198b2b3997603b10d121a8be67" },
+  darwin: { name: "ollama-darwin.tgz", sha256: "f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac" },
+  "win-x64": { name: "ollama-windows-amd64.zip", sha256: "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130" }
 };
 
 export function ollamaAssetUrl(asset: OllamaAsset, version = OLLAMA_VERSION): string {

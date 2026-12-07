@@ -68,6 +68,19 @@ export const MODEL_CATALOG: CatalogModel[] = [
     capabilities: ["tools", "vision"]
   },
   {
+    modelId: "qwen4:35b-a3b",
+    name: "Qwen 4 35B MoE",
+    paramSize: "35B (3B active)",
+    diskSize: "37 GB",
+    description:
+      "Qwen 4's mixture-of-experts model: coding, reasoning, tool use and thinking modes, up to 1M context. Needs Ollama 0.40.21 or newer and a 48 GB machine.",
+    category: "coding",
+    minMemoryGb: 48,
+    contextTokens: 1_048_576,
+    license: "Apache-2.0",
+    capabilities: ["tools", "thinking", "vision"]
+  },
+  {
     modelId: "qwen3.5:35b",
     name: "Qwen 3.5 35B MoE",
     paramSize: "35B (3B active)",
