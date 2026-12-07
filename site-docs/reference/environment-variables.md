@@ -876,6 +876,9 @@ The schemas are collected in `src/config/index.ts`. `tests/common/env-docs.test.
 | `HOST_APPROVED_EMAILS` | comma list: emails always treated as approved hosts | unset (only admins and approved hosts) |
 | `COORDINATOR_ADMIN_EMAILS` | string | unset |
 | `IOS_OAUTH_CALLBACK_PREFIX` | string | `edgecoder://oauth-callback` |
+| `WELCOME_GRANT_CSATS` | integer cSats, up to 10,000: what a new account gets once its email is proven (a plan bonus, spent first, never withdrawable); `0` = off | unset (off) |
+| `WELCOME_GRANT_EXPIRES_DAYS` | integer days, 1 to 400: when an unspent welcome grant lapses | `30` |
+| `WELCOME_GRANT_DAILY_CAP` | integer: welcome grants per portal machine per UTC day | `25` |
 | `OAUTH_GOOGLE_CLIENT_ID` | string | unset |
 | `OAUTH_GOOGLE_CLIENT_SECRET` | string | unset |
 | `OAUTH_GOOGLE_AUTHORIZE_URL` | http(s) URL | `https://accounts.google.com/o/oauth2/v2/auth` |
