@@ -90,6 +90,22 @@ interface Memo {
   agentId: string;
   model: string;
   atMs: number;
+  /** The prompt tokens of the key's last served call: the prefix its host holds in its KV cache. */
+  promptTokens?: number;
+  /** Which messages that call sent (prefixSignature): a later call is its continuation only if it starts with them. */
+  prefix?: PrefixSignature;
+}
+
+/** The first `count` messages of a call, hashed (routes/inference.ts messagesSignature). */
+export interface PrefixSignature {
+  count: number;
+  hash: string;
+}
+
+/** The prefix a call's conversation has cached on one host (cachedPrefix, prefixFor). */
+export interface CachedPrefix {
+  agentId: string;
+  tokens: number;
 }
 
 interface CallRecord {
@@ -99,7 +115,12 @@ interface CallRecord {
   previous?: string;
   reason: AffinityReason;
   atMs: number;
+  /** The call's own messages, kept on the key's memo once it is served. */
+  prefix?: PrefixSignature;
 }
+
+/** How many submitted calls' cached prefixes are kept for the service-time samples (prefixFor). */
+const MAX_PREFIXES = 5_000;
 
 /** One served call, as measured. */
 export interface PromptCacheSample {
@@ -120,6 +141,8 @@ function percentile(sorted: number[], p: number): number | null {
 export class PromptCacheAffinity {
   private readonly memos = new Map<string, Memo>();
   private readonly calls = new Map<string, CallRecord>();
+  /** subtaskId -> the conversation's cached prefix when it was submitted (kept past served: the samples read it). */
+  private readonly prefixes = new Map<string, CachedPrefix & { atMs: number }>();
   private readonly samples: PromptCacheSample[] = [];
   private readonly reasons = new Map<AffinityReason, number>();
   private counts = { submitted: 0, served: 0, repeat: 0, hits: 0, preferred: 0, preferredHits: 0 };
@@ -134,6 +157,29 @@ export class PromptCacheAffinity {
       return undefined;
     }
     return m;
+  }
+
+  /**
+   * The prefix the key's conversation has cached for `model`: its last call's prompt tokens on the
+   * host that served it, while the memo is fresh. Undefined without one (or when affinity is off: a
+   * host the call is not steered to says nothing about where it runs). `continues`: whether this call
+   * starts with the last call's messages (a key shared by parallel workers, or a compacted history,
+   * is not a continuation, so the host has none of it cached); a memo without a signature never is.
+   */
+  cachedPrefix(key: string, model: string, nowMs = Date.now(), continues: (prefix: PrefixSignature) => boolean = () => false): CachedPrefix | undefined {
+    if (!this.config.enabled) return undefined;
+    const m = this.memo(key, nowMs);
+    if (!m || m.model !== model || !(m.promptTokens! > 0) || !m.prefix || !continues(m.prefix)) return undefined;
+    return { agentId: m.agentId, tokens: m.promptTokens! };
+  }
+
+  /**
+   * The tokens of a submitted call's prompt `agentId` had cached when it was submitted (its
+   * conversation's last call ran there), else 0: a hit's prefill is only the rest of its prompt.
+   */
+  prefixFor(subtaskId: string, agentId: string | undefined): number {
+    const p = this.prefixes.get(subtaskId);
+    return p && agentId && p.agentId === agentId ? p.tokens : 0;
   }
 
   /**
@@ -157,12 +203,17 @@ export class PromptCacheAffinity {
   }
 
   /** The call was submitted (with the decision made for it). */
-  begin(subtaskId: string, key: string, model: string, decision: { previous?: string; reason: AffinityReason }, nowMs = Date.now()): void {
+  begin(subtaskId: string, key: string, model: string, decision: { previous?: string; reason: AffinityReason }, nowMs = Date.now(), prefix?: { own: PrefixSignature; continues: (p: PrefixSignature) => boolean }): void {
     this.counts.submitted++;
     if (decision.reason === "preferred") this.counts.preferred++;
     this.reasons.set(decision.reason, (this.reasons.get(decision.reason) ?? 0) + 1);
-    this.calls.set(subtaskId, { key, model, ...(decision.previous ? { previous: decision.previous } : {}), reason: decision.reason, atMs: nowMs });
+    this.calls.set(subtaskId, { key, model, ...(decision.previous ? { previous: decision.previous } : {}), reason: decision.reason, atMs: nowMs, ...(prefix ? { prefix: prefix.own } : {}) });
     if (this.calls.size > this.config.maxKeys) this.calls.delete(this.calls.keys().next().value as string);
+    const cached = prefix ? this.cachedPrefix(key, model, nowMs, prefix.continues) : undefined;
+    if (cached) {
+      this.prefixes.set(subtaskId, { ...cached, atMs: nowMs });
+      while (this.prefixes.size > MAX_PREFIXES) this.prefixes.delete(this.prefixes.keys().next().value as string);
+    }
   }
 
   /**
@@ -173,7 +224,7 @@ export class PromptCacheAffinity {
     const call = this.calls.get(subtaskId);
     if (!call) return undefined;
     this.calls.delete(subtaskId);
-    this.remember(call.key, agentId, model ?? call.model, nowMs);
+    this.remember(call.key, agentId, model ?? call.model, nowMs, t.promptTokens, call.prefix);
     const repeat = call.previous !== undefined;
     const hit = repeat && call.previous === agentId;
     this.counts.served++;
@@ -193,9 +244,9 @@ export class PromptCacheAffinity {
   }
 
   /** The key's host is now `agentId` (also used by tests). */
-  remember(key: string, agentId: string, model: string, nowMs = Date.now()): void {
+  remember(key: string, agentId: string, model: string, nowMs = Date.now(), promptTokens?: number, prefix?: PrefixSignature): void {
     this.memos.delete(key);
-    this.memos.set(key, { agentId, model, atMs: nowMs });
+    this.memos.set(key, { agentId, model, atMs: nowMs, ...(promptTokens !== undefined && promptTokens > 0 ? { promptTokens } : {}), ...(prefix ? { prefix } : {}) });
     while (this.memos.size > this.config.maxKeys) this.memos.delete(this.memos.keys().next().value as string);
   }
 
@@ -241,6 +292,7 @@ export class PromptCacheAffinity {
     this.config = config;
     this.memos.clear();
     this.calls.clear();
+    this.prefixes.clear();
     this.samples.length = 0;
     this.reasons.clear();
     this.counts = { submitted: 0, served: 0, repeat: 0, hits: 0, preferred: 0, preferredHits: 0 };
