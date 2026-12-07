@@ -224,6 +224,10 @@ export const portalConfigSchema = z.object({
   HOST_APPROVED_EMAILS: optStr,
   COORDINATOR_ADMIN_EMAILS: optStr,
   IOS_OAUTH_CALLBACK_PREFIX: z.string().default("edgecoder://oauth-callback"),
+  /** Welcome cSats once a new account's email is proven (src/portal/welcome-grant.ts); 0 or unset = off. */
+  WELCOME_GRANT_CSATS: optStr,
+  WELCOME_GRANT_EXPIRES_DAYS: optStr,
+  WELCOME_GRANT_DAILY_CAP: optStr,
   OAUTH_GOOGLE_CLIENT_ID: optStr,
   OAUTH_GOOGLE_CLIENT_SECRET: optStr,
   OAUTH_GOOGLE_AUTHORIZE_URL: envUrl("https://accounts.google.com/o/oauth2/v2/auth"),
