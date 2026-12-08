@@ -6,7 +6,7 @@ import { makeToolRunner, planTools, toolSchemas, type ChatFn } from "../../src/a
 import { decideToolCall } from "../../src/apps/ide/permission-policy.js";
 import { BotManager, DEFAULT_BOT_TOOLS, agentBotRunner, type BotRunner } from "../../src/apps/ide/bots.js";
 import type { IdeStreamEvent, ToolName } from "../../src/apps/ide/tool-types.js";
-import { WEB_SYSTEM_NOTE, WebToolSession, webToolSchemas, type WebToolCall } from "../../src/web-tool/tools.js";
+import { WebToolSession, webSystemNote, webToolSchemas, type WebToolCall } from "../../src/web-tool/tools.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "web-tool-"));
 
@@ -136,7 +136,7 @@ describe("bots: the Search the web permission", () => {
     expect(s.executed).toContain("edit_file");
     expect(m.history(bot.id)[0].status).not.toBe("needs_approval");
     expect(s.seen[0]).toEqual(expect.arrayContaining(["web_search", "read_page", "read_file", "edit_file"]));
-    expect(s.system()).toContain(WEB_SYSTEM_NOTE);
+    expect(s.system()).toContain(webSystemNote(new Date(), { cite: "ask" }));
     const [run] = m.history(bot.id);
     expect(run.cSats).toBeCloseTo(0.7, 6);
     const reply = m.messages(bot.id).at(-1)!;
@@ -155,6 +155,6 @@ describe("bots: the Search the web permission", () => {
     await m.idle(bot.id);
     expect(s.seen[0]).not.toContain("web_search");
     expect(s.seen[0]).not.toContain("read_page");
-    expect(s.system()).not.toContain(WEB_SYSTEM_NOTE);
+    expect(s.system()).not.toContain(webSystemNote(new Date(), { cite: "ask" }));
   });
 });
