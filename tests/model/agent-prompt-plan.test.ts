@@ -43,3 +43,29 @@ describe("IDE agent system prompt", () => {
     expect(p).toContain("Never use git stash");
   });
 });
+
+describe("IDE agent system prompt: harness rules (docs/harness-tuning.md)", () => {
+  it("is a coding agent, not the chat's conversational assistant", () => {
+    const p = prompt("native");
+    expect(p).toContain("You are EdgeCoder, an autonomous coding agent");
+    expect(p).not.toContain("Give thorough answers");
+    expect(p).toContain("--- About EdgeCoder ---");
+  });
+  it("asks to finish the task, verify by running, and keep text short", () => {
+    for (const f of ["native", "text"] as const) {
+      const p = prompt(f);
+      expect(p).toContain("Finish the task");
+      expect(p).toContain("Verify by running, not by assuming");
+      expect(p).toContain("100 words or less");
+    }
+  });
+  it("tells unattended runs not to ask questions; interactive ones don't get that rule", () => {
+    expect(buildIdeAgentSystemPrompt(ctx, "/p", "", "native", { unattended: true })).toContain("Nobody is watching this run");
+    expect(prompt("native")).not.toContain("Nobody is watching this run");
+  });
+  it("doesn't change with the queue or the swarm's size (the cached conversation stays usable)", () => {
+    const busy = buildIdeAgentSystemPrompt({ ...ctx, queueDepth: 7, connectedAgents: 12 }, "/p", "", "native");
+    expect(busy).toBe(prompt("native"));
+    expect(busy).not.toContain("Queue depth");
+  });
+});

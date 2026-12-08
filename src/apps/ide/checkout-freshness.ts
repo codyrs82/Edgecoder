@@ -275,7 +275,11 @@ export async function prepareTurnCheckout(root: string, opts: { autoUpdate: bool
     if (!f.base) return { note: "" };
     const offline = f.fetchError ? ` (couldn't fetch just now: ${f.fetchError}; counts are from the last fetch)` : "";
     if (f.behind === 0) {
-      return { note: `Checkout: ${f.branch ?? "detached HEAD"} is up to date with ${f.base}${f.fetched ? " (fetched just now)" : offline}${f.ahead ? `, with ${plural(f.ahead, "local commit")} on top` : ""}.` };
+      // The same words every turn while nothing needs saying: the note is in the system prompt, so a
+      // "fetched just now" or a count of local commits that moved with each commit changed the start
+      // of the prompt every turn, and no host could reuse the cached conversation
+      // (docs/prompt-cache-affinity.md). The model sees its own commits in the conversation.
+      return { note: `Checkout: ${f.branch ?? "detached HEAD"} is up to date with ${f.base}${f.fetched ? "" : offline}.` };
     }
     const why = updateBlocker(f, { otherTurns: others() }) ?? (opts.autoUpdate ? null : "\"Keep the checkout current\" is off");
     if (!why) {

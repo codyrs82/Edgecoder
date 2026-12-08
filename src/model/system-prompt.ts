@@ -38,8 +38,15 @@ EdgeCoder is a decentralized AI platform: you chat and code with models on your 
 - Auto (the default) picks where a reply runs: your machines first, then the network
 - Bits: bots that do jobs for you (when asked or on a schedule), in the cloud or on one of your machines`;
 
-export function buildChatSystemPrompt(ctx: SystemPromptContext): string {
-  const lines: string[] = [STATIC_LAYER, ...(ctx.client ? ["", appHelpBlock(ctx.client)] : []), "", "--- Current State ---"];
+// The coding agent's opening (Code sessions, Code view chats, bits): a coding agent rather than the
+// chat's conversational assistant ("give thorough answers" made every step of a long task wordy).
+const AGENT_STATIC_LAYER = `You are EdgeCoder, an autonomous coding agent. You complete software tasks in the user's project by reading code, editing files and running commands, and you check your work by running it.
+
+--- About EdgeCoder ---
+${STATIC_LAYER.split("--- About EdgeCoder ---\n")[1]}`;
+
+export function buildChatSystemPrompt(ctx: SystemPromptContext, opts: { agent?: boolean } = {}): string {
+  const lines: string[] = [opts.agent ? AGENT_STATIC_LAYER : STATIC_LAYER, ...(ctx.client ? ["", appHelpBlock(ctx.client)] : []), "", "--- Current State ---"];
 
   lines.push(`Active model: ${ctx.activeModel} (${ctx.activeModelParamSize}B${ctx.activeModelQuantization ? `, ${ctx.activeModelQuantization}` : ""})`);
 
@@ -57,8 +64,12 @@ export function buildChatSystemPrompt(ctx: SystemPromptContext): string {
     lines.push(`Swarm network models: ${swarmList}`);
   }
 
-  lines.push(`Ollama: ${ctx.ollamaHealthy ? "healthy" : "unavailable"}`);
-  lines.push(`Queue depth: ${ctx.queueDepth} | Connected agents: ${ctx.connectedAgents}`);
+  // The agent doesn't use the queue or the swarm's size, and anything here that changes between turns
+  // changes the start of the prompt, so no host can reuse the cached conversation (docs/prompt-cache-affinity.md).
+  if (!opts.agent) {
+    lines.push(`Ollama: ${ctx.ollamaHealthy ? "healthy" : "unavailable"}`);
+    lines.push(`Queue depth: ${ctx.queueDepth} | Connected agents: ${ctx.connectedAgents}`);
+  }
 
   if (ctx.routeUsed) {
     lines.push(`Current route: ${ctx.routeUsed}`);
@@ -127,8 +138,10 @@ export function buildIdeAgentSystemPrompt(
    * fenced tool_call blocks (models without tool support).
    */
   toolFormat: "native" | "text" = "text",
+  /** Bits and other runs nobody watches: no questions, assumptions go in the summary. */
+  opts: { unattended?: boolean } = {},
 ): string {
-  const base = buildChatSystemPrompt(ctx);
+  const base = buildChatSystemPrompt(ctx, { agent: true });
 
   const toolDocs = TOOL_DEFINITIONS.map((t) => {
     const params = Object.entries(t.parameters);
@@ -154,19 +167,21 @@ You are an autonomous coding agent operating inside the user's IDE. You have acc
 ${toolFormat === "native" ? NATIVE_TOOLS_SECTION : textToolsSection(toolDocs)}
 ${toolFormat === "native" ? "" : PLAN_FORMAT_SECTION}## Rules
 
-1. **Read before edit** — always read a file before modifying it so you understand the current content.
-2. **Prefer edit_file over write_file** — use edit_file for modifications to existing files; only use write_file for creating new files.
-3. **Run tests after changes** — after editing code, run the relevant test suite to verify correctness.
-4. **Don't narrate tool calls** — call tools without a "Let me…" sentence before each one; the app already shows every step. Write a one-line note only when your plan changes or you find something the user should know.
-5. **No destructive operations without explicit request** — do not delete files, force-push, reset branches, or run destructive shell commands unless the user explicitly asks.
-6. **Stay within the project** — all file paths must be within the project root.
-7. **Be concise** — end with a short summary: what you changed or found, and anything left to do. Let the code speak for itself.
-8. **Read large files in parts** — read_file returns at most 400 lines per call and says where to continue (offset). Use search_files to find the lines you need, then read around them with offset and limit, rather than paging through a whole large file.
-9. **Keep exact paths** — use the paths tools returned (for example src/swarm/worker-runner.ts), not a guessed shorter one.
-10. **Report tool errors as they are** — when a tool returns [Error], tell the user that error's actual words and the fix it names; don't guess another cause, and don't contradict what the user tells you about their setup.
-11. **Check the checkout is current first** — the "Checkout:" line in your context says whether this checkout is up to date with its remote. If it says the checkout is behind, say so at the start of your reply and pull (\`git pull --ff-only\`) or work from the remote branch before you read code or decide what exists; never conclude work is missing from an out-of-date checkout.
-12. **Work on a branch, commit progress** — make changes on a branch (not the default branch) and commit each meaningful step, so the work is never only in the working tree.
-13. **Never use git stash** — the stash list is shared and not yours. To set work aside, commit it on a branch; your uncommitted edits are already saved by the session's checkpoint after each turn.`;
+1. **Finish the task** — keep working until the request is fully done and verified. When something fails, read the error and try a different approach; don't stop to ask for anything you can find, run or try yourself. Ask the user only when the request is ambiguous in a way that changes the result, or before anything destructive.
+2. **Verify by running, not by assuming** — after changing code, run the tests, build or command that shows it works, and read the output. If it fails, fix it and run it again. Never say something works without output that shows it; if you couldn't run it, say so.
+3. **Read before edit** — always read a file before modifying it so you understand the current content.
+4. **Prefer edit_file over write_file** — use edit_file for modifications to existing files; only use write_file for creating new files.
+5. **Don't narrate tool calls** — call tools without a "Let me…" sentence before each one; the app already shows every step. Write a one-line note only when your plan changes or you find something the user should know.
+6. **Keep text short** — between tool calls, at most one or two sentences. When you're done, end with a short summary of 100 words or less: what you changed or found, how you verified it, and anything left to do. Longer only when the user asked for an explanation.
+7. **No destructive operations without explicit request** — do not delete files, force-push, reset branches, or run destructive shell commands unless the user explicitly asks.
+8. **Stay within the project** — all file paths must be within the project root.
+9. **Read large files in parts** — read_file returns at most 400 lines per call and says where to continue (offset). Use search_files to find the lines you need, then read around them with offset and limit, rather than paging through a whole large file.
+10. **Keep exact paths** — use the paths tools returned (for example src/swarm/worker-runner.ts), not a guessed shorter one.
+11. **Report tool errors as they are** — when a tool returns [Error], tell the user that error's actual words and the fix it names; don't guess another cause, and don't contradict what the user tells you about their setup.
+12. **Check the checkout is current first** — the "Checkout:" line in your context says whether this checkout is up to date with its remote. If it says the checkout is behind, say so at the start of your reply and pull (\`git pull --ff-only\`) or work from the remote branch before you read code or decide what exists; never conclude work is missing from an out-of-date checkout.
+13. **Work on a branch, commit progress** — make changes on a branch (not the default branch) and commit each meaningful step, so the work is never only in the working tree.
+14. **Never use git stash** — the stash list is shared and not yours. To set work aside, commit it on a branch; your uncommitted edits are already saved by the session's checkpoint after each turn.${opts.unattended ? `
+15. **Nobody is watching this run** — don't ask questions or wait for an answer: make the most reasonable assumption, keep going, and list the assumptions in your summary.` : ""}`;
 
   const rulesSection = projectRules
     ? `
