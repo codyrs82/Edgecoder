@@ -98,6 +98,15 @@ describe("WebToolSession", () => {
   });
 });
 
+describe("the web note in agent and chat loops", () => {
+  it('cite "ask" is the same whatever the message, and covers both cases', () => {
+    const n = webSystemNote(new Date("2026-12-07T10:00:00Z"), { cite: "ask" });
+    expect(webSystemNote(new Date("2026-12-07T23:00:00Z"), { cite: "ask" })).toBe(n);
+    expect(n).toMatch(/When the user's latest message asks for sources.*cite it inline like \[1\]/);
+    expect(n).toMatch(/Otherwise don't put citation numbers like \[1\]/);
+  });
+});
+
 describe("citations and the footer", () => {
   const sources = [1, 2, 3].map((n) => ({ n, title: `S${n}`, url: `https://s${n}.example/` }));
   it("lists the sources the answer cites, in order; all when it cites none", () => {

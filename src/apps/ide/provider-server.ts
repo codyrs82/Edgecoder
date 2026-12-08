@@ -105,7 +105,6 @@ import { FrontierKeyError, FrontierKeyStore } from "../../inference-api/frontier
 import { FrontierSpend } from "../../inference-api/frontier-usage.js";
 import { frontierContextWindow, isFrontierModelId } from "../../inference-api/frontier-models.js";
 import { request as undiciRequest } from "undici";
-import { asksForSources, lastUserMessage } from "../../web-tool/sources-display.js";
 import { FREE_USED_NOTE, webSystemNote, webGrounding, WebToolSession, forgetWebAvailability, isWebTool, webAvailability, webReplyLimitsFromEnv, webStatusReason, webToolSchemas, type WebToolCall } from "../../web-tool/tools.js";
 import { modelCallsTools } from "../../web-tool/model-support.js";
 import { toolchainFailureHint, toolchainNote } from "./toolchain.js";
@@ -1373,7 +1372,7 @@ const bots = new BotManager({
       const root = botWorkRoot(bot);
       const rules = readProjectRules(root);
       const node = toolchainNote(root);
-      return (format) => [buildIdeAgentSystemPrompt(ctx, root, rules, format), node].filter(Boolean).join("\n\n");
+      return (format) => [buildIdeAgentSystemPrompt(ctx, root, rules, format, { unattended: true }), node].filter(Boolean).join("\n\n");
     },
     checkpoints,
     // "Search the web" (docs/web-tool.md): through EdgeCoder's servers; refused once today's budget is spent.
@@ -1803,15 +1802,21 @@ const repoActivity = new RepoActivityCache((root) => (process.env.VITEST ? Promi
 // Prompt cache affinity (docs/prompt-cache-affinity.md): the briefing is in the system prompt, ahead
 // of the whole conversation, and its "5 min ago" times change between turns, which made every turn's
 // prompt differ from the previous one right there, so no host could reuse the cached conversation.
-// A chat's briefing is kept for BRIEFING_STABLE_MS, so turns within that window send the same prefix.
-const BRIEFING_STABLE_MS = 10 * 60_000;
+// A chat's briefing is kept while the chat is in use: it's written again only after the chat has been
+// idle BRIEFING_STABLE_MS (the coordinator's prompt-cache memo lasts 20 minutes, so by then no host is
+// counted on to hold the conversation anyway). It used to be rewritten 10 minutes after it was made,
+// which made a busy session's next turn read the whole conversation again from scratch.
+const BRIEFING_STABLE_MS = 20 * 60_000;
 const briefingsShown = new Map<string, { text: string; atMs: number }>();
 async function workstreamBriefing(projectRoot: string, exclude: { sessionId?: string; chatId?: string }, appChats: Array<BriefingChat & { key: string }> = []): Promise<string> {
   if (process.env.EDGECODER_BRIEFING === "0") return "";
   const key = exclude.sessionId || exclude.chatId ? `${projectRoot}\u0000${exclude.sessionId ?? ""}\u0000${exclude.chatId ?? ""}` : undefined;
   const nowMs = Date.now();
   const kept = key ? briefingsShown.get(key) : undefined;
-  if (kept && nowMs - kept.atMs < BRIEFING_STABLE_MS) return kept.text;
+  if (kept && nowMs - kept.atMs < BRIEFING_STABLE_MS) {
+    kept.atMs = nowMs;
+    return kept.text;
+  }
   try {
     const repo = await repoActivity.get(projectRoot);
     const chats = mergeBriefingChats([appChats.filter((c) => c.key !== exclude.chatId), sessions.briefingChats(projectRoot, exclude)]);
@@ -1944,7 +1949,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   if (helperId) abort.signal.addEventListener("abort", () => void tentacles.cancelAll(helperId), { once: true });
   const baseTools = web ? [...projectTools, ...webToolSchemas()] : projectTools;
   const tools = helpersOn ? withTentacleTools(baseTools, true)! : baseTools;
-  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote(new Date(), { cite: asksForSources(typeof lastUser?.content === "string" ? lastUser.content : "") }) : "", briefing, checkout.note].filter(Boolean).join("\n\n");
+  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote(new Date(), { cite: "ask" }) : "", briefing, checkout.note].filter(Boolean).join("\n\n");
   const executeTool = (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean; sandbox?: boolean; callId?: string }) => executor.execute(tool, args, opts);
   reply.raw.on("close", () => tracked.end("cancelled"));
   // Compaction (context-budget.ts): the lead's real window, a cheap summary call, and for a paid
@@ -2191,7 +2196,7 @@ app.post("/v1/ide/web-chat", async (req, reply) => {
     chat: isFrontierModelId(chatModel)
       ? frontierChatFn(chatModel, { sessionKey: `chat:${turnId}` }, sendEvent, abort.signal)
       : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined, undefined, chatSpendOrigin("chat", body.chatId, body.chatTitle, body.chatEncrypted)),
-    systemPrompt: () => `${buildChatSystemPrompt(promptCtx)}\n\n${webSystemNote(new Date(), { cite: asksForSources(lastUserMessage(body.messages)) })}`,
+    systemPrompt: () => `${buildChatSystemPrompt(promptCtx)}\n\n${webSystemNote(new Date(), { cite: "ask" })}`,
     messages: body.messages,
     ...webGrounding(web, body.messages),
     sendEvent,
