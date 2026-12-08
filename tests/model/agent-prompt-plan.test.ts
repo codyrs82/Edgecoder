@@ -44,7 +44,7 @@ describe("IDE agent system prompt", () => {
   });
 });
 
-describe("IDE agent system prompt: harness rules (docs/harness-tuning.md)", () => {
+describe("IDE agent system prompt: harness rules", () => {
   it("is a coding agent, not the chat's conversational assistant", () => {
     const p = prompt("native");
     expect(p).toContain("You are EdgeCoder, an autonomous coding agent");
