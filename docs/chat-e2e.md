@@ -330,14 +330,14 @@ synced chat, so iOS and other desktops open them with the code they already have
   id and permission mode are kept in the clear: the Mac's session list already sends them to the
   portal, its provider applies them, and they say nothing about the content. They're applied on the
   Mac by the sweep as before; the sealed title waits for the Mac's app (below).
-- **Messages while its Mac is away.** The cloud can't run an E2E session (it can't read it), so a
-  message waits for the Mac. A client with the key seals it (`{ action: "message", sessionId, e2e:
+- **Messages while its Mac is away.** A client with the key seals it (`{ action: "message", sessionId, e2e:
   { messageId, createdAtMs, envelope } }`, no `text`; the envelope's time must be the message's and
   within 10 minutes of the portal's clock); the portal adds it to the session's conversation sealed
   and keeps only its id in the account's failover row (`codeE2E`, at most 20 per session). A plain
-  message for such a session is refused. Clients say it in one line: "End-to-end encrypted: new
-  turns run when its computer is back." If the Mac is back by then, the portal answers 409
-  `agent_connected` and the client sends it as usual.
+  message for such a session is refused. When the cloud can run it (the snapshot's
+  `session.e2eCloud`), the client adds a cloud turn and the cloud runs it (below, "Cloud turns");
+  otherwise it waits for the Mac and clients say why in one line. If the Mac is back by then, the
+  portal answers 409 `agent_connected` and the client sends it as usual.
 - **Applying them.** The Mac's app reads `GET /portal/api/code/e2e-inbox` on each pass (envelopes
   from the conversation, the sealed title), opens them, runs the messages as one turn and renames
   the session through the provider's local command route, then clears them
@@ -347,6 +347,46 @@ synced chat, so iOS and other desktops open them with the code they already have
   coordinator holds while the Mac is connected) still carries session titles in the clear; that
   list isn't stored by the portal and is unchanged here.
 
+## Cloud turns
+
+Owner, 2026-12-08: a Code session shouldn't wait for its Mac because its chats are end-to-end
+encrypted. The device that sends the message holds the key, so it lets the cloud read the session
+for that one turn; storage stays end-to-end encrypted.
+
+- **What the device sends.** With its sealed message (above), `cloud: { turnKid, turnKey, wrap,
+  history }`: a fresh one-time **turn key** (32 random bytes from the OS CSPRNG, id `t_` + 16
+  base64url characters), that key **wrapped** under the current chat key (AES-256-GCM, AAD
+  `edgecoder-chat-e2e/v1:turnkey:<conversationId>:<turnKid>:<chat kid>`, plaintext the 32 bytes),
+  and the session's recent **history** as opened on the device (user and assistant turns, at most
+  40, each at most 32,000 characters and 400,000 in all, the new message last). Desktop:
+  `chat-e2e-crypto.ts` `newTurnKey`, `session-e2e-sync.ts` `cloudTurnFor`; iOS: `ChatE2ECrypto`.
+- **What the portal does with it** (`src/portal/cloud-workspaces/e2e-turn.ts`, `code-failover.ts`
+  `e2eMessageCloud`). It stores the sealed message (and keeps it for the Mac, as above, so the Mac
+  runs it if it's back first) and holds the turn key and history **in memory on that portal machine
+  only**. When the turn starts, the history is the model's input and everything the turn says
+  (its reply with steps, its notices) is stored sealed under the turn key: an ordinary message
+  envelope with `kid` = the turn key's id and `w` = the device's wrap. The key and history are
+  dropped when the turn starts running (the turn keeps them until it ends); nothing of them is
+  written to the database. While the turn runs, the account's failover row keeps no activity text and
+  approval requests keep only the tool name (the command waits in memory for the approval screen).
+  The commit message in the workspace is generic, never the user's words.
+- **Opening the replies.** A device sees `kid` `t_…` with `w`, opens `w` with the chat key it names
+  (`unwrapTurnKey`; the AAD binds it to the conversation and the turn key id), and opens the
+  message as usual with the turn key (`keysFor`). The portal can't make a `w`: only a device with the
+  chat key can, so it can't pass off a key of its own as one the device made. A device never seals
+  its own messages under a turn key (the route refuses a client envelope with `w` or a `t_` id).
+- **Another portal machine** that sweeps the session doesn't have the key, so it never takes the
+  session or runs the turn. If a lease waits for a turn whose key went with a restarted machine for
+  more than 2 minutes, the wait is dropped with a note ("send it again, or it runs when its computer
+  is back"); the sealed message is still kept for the Mac.
+- **What this changes in the threat model.** As with any inference ("Does not protect against"),
+  whoever runs a turn sees it: for a cloud turn that's the portal and the workspace, and only for
+  that turn and the history the device chose to send. A compromised portal could keep the key and
+  history it was given; it still can't read any message it wasn't handed for a turn, add a device,
+  or forge a wrap. Every message stays sealed at rest.
+- **Not yet:** sessions started in the cloud (no Mac) on an E2E account are still refused
+  (`createCloudSession` 409 `e2e`); and the web, which holds no key, can't send to an E2E session.
+
 ## What breaks or changes when E2E is on
 
 - **Web app history:** E2E chats list as "Encrypted chat" and messages read "[End-to-end encrypted:
@@ -354,8 +394,9 @@ synced chat, so iOS and other desktops open them with the code they already have
   web chat sends history to the model from the portal, which can't read it. A Code session's sealed
   messages read the same on the web's Code page; while its Mac is away the web can't send to it or
   rename it (the portal refuses plaintext for it).
-- **Cloud workspaces:** an E2E chat or Code session never continues in the cloud (the portal can't
-  read it). Its messages wait for its Mac, sealed (above).
+- **Cloud workspaces:** an E2E Code session continues in the cloud only for turns a device with the
+  key sends with a turn key ("Cloud turns"); everything stored stays sealed. Plain E2E chats and
+  sessions started in the cloud don't.
 - **Web chat itself is not E2E** and can't be: the portal runs the inference for web chat.
 - **iOS:** with the switch on, an approved (or recovered) iPhone opens E2E chats when it pulls them
   and shows their real titles; placeholders it stored earlier are replaced once they open. It seals

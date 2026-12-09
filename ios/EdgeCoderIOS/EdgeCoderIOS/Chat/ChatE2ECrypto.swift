@@ -18,6 +18,39 @@ struct ChatE2EEnvelope: Codable, Equatable {
     var t: Int64?
     let n: String
     let c: String
+    /// A cloud turn's reply (docs/chat-e2e.md "Cloud turns"): `kid` is the one-time turn key's
+    /// (`t_…`), and this is that key wrapped under a chat key. Never on what a device seals.
+    var w: ChatE2ETurnKeyWrap? = nil
+
+    /// The chat key it takes to open this (a cloud reply's: the one its turn key is wrapped under).
+    var chatKid: String { w?.kid ?? kid }
+}
+
+/// A turn key wrapped under a chat key (docs/chat-e2e.md "Cloud turns"): its 32 bytes under AES-GCM.
+struct ChatE2ETurnKeyWrap: Codable, Equatable {
+    var v: Int = 1
+    let kid: String
+    let n: String
+    let c: String
+}
+
+/// Turn keys opened from cloud replies' wraps, per conversation and turn key (opened once per turn).
+final class ChatE2ETurnKeyCache: @unchecked Sendable {
+    static let shared = ChatE2ETurnKeyCache()
+    private let lock = NSLock()
+    private var keys: [String: ChatE2EKey] = [:]
+    private var order: [String] = []
+
+    func get(_ id: String) -> ChatE2EKey? {
+        lock.lock(); defer { lock.unlock() }
+        return keys[id]
+    }
+
+    func set(_ id: String, _ key: ChatE2EKey) {
+        lock.lock(); defer { lock.unlock() }
+        if keys.updateValue(key, forKey: id) == nil { order.append(id) }
+        if order.count > 500 { keys[order.removeFirst()] = nil }
+    }
 }
 
 /// The chat key wrapped for one device. v1: ECIES (ephemeral P-256, HKDF, AES-GCM). v2 (iOS 26+,
@@ -184,6 +217,11 @@ enum ChatE2ECrypto {
         "\(label):passkey-wrap:\(userId):\(credentialId):\(kid)"
     }
 
+    /// A turn key wrapped under chat key `kid`: bound to its conversation and its own id.
+    static func turnKeyAad(conversationId: String, turnKid: String, kid: String) -> String {
+        "\(label):turnkey:\(conversationId):\(turnKid):\(kid)"
+    }
+
     // MARK: HKDF, AES-GCM, HMAC
 
     static func hkdf(_ ikm: Data, salt: Data, info: String, count: Int = 32) -> Data {
@@ -259,12 +297,54 @@ enum ChatE2ECrypto {
     /// A printed recovery code: 160 random bits, Crockford base32 in groups of four (desktop generateRecoveryCode).
     static func generateRecoveryCode() -> String { group(base32(randomBytes(20))) }
 
-    static func decryptMessage(keys: (String) -> ChatE2EKey?, conversationId: String, messageId: String, role: String, envelope env: ChatE2EEnvelope) throws -> (body: ChatE2EMessageBody, updatedAtMs: Int64) {
+    /// A message: sealed under a chat key, or (a cloud reply) under the turn key its `w` holds.
+    static func decryptMessage(keys: (String) -> ChatE2EKey?, conversationId: String, messageId: String, role: String, envelope env: ChatE2EEnvelope, turnKeys: ChatE2ETurnKeyCache? = .shared) throws -> (body: ChatE2EMessageBody, updatedAtMs: Int64) {
         guard env.v == 1, let t = env.t else { throw ChatE2EError.badEnvelope }
-        guard let key = keys(env.kid) else { throw ChatE2EError.unknownKey }
+        let key = try messageKey(keys: keys, conversationId: conversationId, role: role, envelope: env, cache: turnKeys)
         let plain = try open(key.enc, n: env.n, c: env.c, aad: messageAad(conversationId: conversationId, messageId: messageId, updatedAtMs: t, role: role, kid: env.kid))
         guard let body = try? JSONDecoder().decode(ChatE2EMessageBody.self, from: plain) else { throw ChatE2EError.badEnvelope }
         return (body, t)
+    }
+
+    // MARK: cloud turns (docs/chat-e2e.md "Cloud turns")
+
+    /// A turn key's id: `t_` and 16 base64url characters (never a chat key's, which start `k_`/`kq_`).
+    static func isTurnKid(_ kid: String) -> Bool {
+        kid.count == 18 && kid.hasPrefix("t_") && kid.dropFirst(2).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    /// A one-time key for one cloud turn (desktop newTurnKey): its raw bytes go to the portal for
+    /// that turn only; `wrap` (under the current chat key) travels with every reply it seals, so any
+    /// device with the chat key opens them. A given raw key, id and nonce only for tests.
+    static func newTurnKey(_ chat: ChatE2EKey, conversationId: String, raw: Data? = nil, turnKid: String? = nil, nonce: Data? = nil) throws -> (key: ChatE2EKey, wrap: ChatE2ETurnKeyWrap) {
+        let key = try ChatE2EKey(kid: turnKid ?? "t_\(b64u(randomBytes(12)))", raw: raw ?? randomBytes(32))
+        let (n, c) = try seal(chat.enc, key.raw, aad: turnKeyAad(conversationId: conversationId, turnKid: key.kid, kid: chat.kid), nonce: nonce)
+        return (key, ChatE2ETurnKeyWrap(kid: chat.kid, n: n, c: c))
+    }
+
+    /// The turn key a cloud reply was sealed with, opened with the chat key that wrapped it (desktop unwrapTurnKey).
+    static func unwrapTurnKey(keys: (String) -> ChatE2EKey?, conversationId: String, turnKid: String, wrap w: ChatE2ETurnKeyWrap) throws -> ChatE2EKey {
+        guard isTurnKid(turnKid), w.v == 1, !w.kid.hasPrefix("t_") else { throw ChatE2EError.badEnvelope }
+        guard let chat = keys(w.kid) else { throw ChatE2EError.unknownKey }
+        return try ChatE2EKey(kid: turnKid, raw: open(chat.enc, n: w.n, c: w.c, aad: turnKeyAad(conversationId: conversationId, turnKid: turnKid, kid: w.kid)))
+    }
+
+    /// The key a message envelope names (desktop keysFor): a chat key, or a cloud reply's turn key
+    /// opened from its `w` (cached per conversation and turn key). Only the cloud's replies are sealed
+    /// under a turn key, never a person's message: a turn-key "user" message is refused (the portal
+    /// holds the turn key while the turn runs).
+    static func messageKey(keys: (String) -> ChatE2EKey?, conversationId: String, role: String, envelope env: ChatE2EEnvelope, cache: ChatE2ETurnKeyCache? = .shared) throws -> ChatE2EKey {
+        guard env.kid.hasPrefix("t_") else {
+            guard let key = keys(env.kid) else { throw ChatE2EError.unknownKey }
+            return key
+        }
+        guard role != "user" else { throw ChatE2EError.badEnvelope }
+        guard let w = env.w else { throw ChatE2EError.unknownKey }
+        let id = "\(conversationId):\(env.kid)"
+        if let hit = cache?.get(id) { return hit }
+        let turn = try unwrapTurnKey(keys: keys, conversationId: conversationId, turnKid: env.kid, wrap: w)
+        cache?.set(id, turn)
+        return turn
     }
 
     /// A title or meta: the decrypted JSON value's bytes (decode with the type expected).

@@ -564,16 +564,23 @@ struct CodeSessionView: View {
         }
     }
 
-    /// An end-to-end encrypted session whose Mac is away: the cloud can't run it, so messages wait for the Mac.
-    private var encryptedAwayLine: String? {
-        guard snapshot?.session.e2e == true, agentId != CodeCloud.agentId, machine?.online == false else { return nil }
-        return CodeSessionE2E.awayLine
+    /// An end-to-end encrypted session whose Mac is away: messages go sealed.
+    private var encryptedAway: Bool {
+        // (Not known to be online counts as away: if its Mac is back, the portal says so and it goes plainly.)
+        snapshot?.session.e2e == true && agentId != CodeCloud.agentId && machine?.online != true
     }
 
-    /// Sealed for the Mac while an encrypted session's Mac is away; otherwise as before.
+    /// Said while messages wait for the Mac; none when the cloud runs them (`e2eCloud`, docs/chat-e2e.md "Cloud turns").
+    private var encryptedAwayLine: String? {
+        encryptedAway && snapshot?.session.e2eCloud != true ? CodeSessionE2E.awayLine : nil
+    }
+
+    /// Sealed while an encrypted session's Mac is away (with a turn key and the history opened here
+    /// when the cloud runs it, else kept for the Mac); otherwise as before.
     private func sendMessage(_ text: String) async throws {
-        if encryptedAwayLine != nil, let cid = snapshot?.conversationId {
-            try await store.api.sendEncryptedWhileAway(agentId: agentId, sessionId: sessionId, conversationId: cid, text: text)
+        if encryptedAway, let s = snapshot, let cid = s.conversationId {
+            let history = s.session.e2eCloud ? CodeTranscript.merged(older: older, account: account, live: s.tail) : nil
+            try await store.api.sendEncryptedWhileAway(agentId: agentId, sessionId: sessionId, conversationId: cid, text: text, cloudHistory: history)
         } else {
             try await store.api.send(agentId: agentId, sessionId: sessionId, text: text)
         }

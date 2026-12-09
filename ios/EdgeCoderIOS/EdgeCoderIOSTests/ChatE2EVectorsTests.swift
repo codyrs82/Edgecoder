@@ -121,3 +121,100 @@ final class ChatE2EVectorsTests: XCTestCase {
         XCTAssertEqual(try ChatE2ECrypto.fromB64u(ChatE2ECrypto.b64u(Data([0xfb, 0xff, 0xfe]))), Data([0xfb, 0xff, 0xfe]))
     }
 }
+
+/// Cloud turns (docs/chat-e2e.md "Cloud turns"): a one-time turn key wrapped under the chat key, and
+/// the cloud's replies sealed under it carrying the wrap (`w`). The fixture was made by the desktop's
+/// newTurnKey (desktop/src/lib/chat-e2e-crypto.ts) and the portal's turnKeyFrom + sealTurnMessage
+/// (src/portal/cloud-workspaces/e2e-turn.ts), with the chat key bytes 1…32.
+final class ChatE2ECloudTurnTests: XCTestCase {
+    struct Vector: Decodable {
+        let chatKid: String
+        let chatRaw: String
+        let conversationId: String
+        let turnKid: String
+        let turnRaw: String
+        let wrap: ChatE2ETurnKeyWrap
+        let messageId: String
+        let role: String
+        let content: String
+        let envelope: ChatE2EEnvelope
+    }
+
+    static let vectorJSON = #"""
+    {"chatKid":"k_AAECAwQFBgcICQoL","chatRaw":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA","conversationId":"3f2a1c9e-1111-4222-8333-444455556666","turnKid":"t_aYM-0LYUc1z2jbMA","turnRaw":"47dx4vQGcAyaqWMSoHqVOD529aKsdB1ck_H-VRbqeV0","wrap":{"v":1,"kid":"k_AAECAwQFBgcICQoL","n":"X-8fZ3cXEgE09Jql","c":"kgzkEt1i3Z1_zPx7aH5G9s-W0kR0MpPzTIeEtnbAb3Cv87DtrB_g-2JGsQI1kHrD"},"messageId":"cloud-6b0c1d2e-0000-4000-8000-000000000001","role":"assistant","content":"Done: the tests pass. ✓","envelope":{"v":1,"kid":"t_aYM-0LYUc1z2jbMA","t":1765200000123,"n":"pw5Hg_1sdFkgFOim","c":"YTPBV4Cd6rVzwu0aZANp060dmUJ0PCgIyMedoVjcdVHsOIAaZQofroRS9BsCxYsw9NjFEvGAzO0D_COwZO1KL9ZWbvJcgslpEDtCnq8Kb8tB8LEVoZ87ubM-xpBnILXMmIzD","w":{"v":1,"kid":"k_AAECAwQFBgcICQoL","n":"X-8fZ3cXEgE09Jql","c":"kgzkEt1i3Z1_zPx7aH5G9s-W0kR0MpPzTIeEtnbAb3Cv87DtrB_g-2JGsQI1kHrD"}}}
+    """#
+
+    private var v: Vector!
+    private var chat: ChatE2EKey!
+
+    override func setUpWithError() throws {
+        v = try JSONDecoder().decode(Vector.self, from: Data(Self.vectorJSON.utf8))
+        chat = try ChatE2EKey(kid: v.chatKid, raw: ChatE2ECrypto.fromB64u(v.chatRaw))
+    }
+
+    private func ring(_ kid: String) -> ChatE2EKey? { kid == chat.kid ? chat : nil }
+
+    func testOpensTheTypeScriptWrapAndCloudReply() throws {
+        let turn = try ChatE2ECrypto.unwrapTurnKey(keys: ring, conversationId: v.conversationId, turnKid: v.turnKid, wrap: v.wrap)
+        XCTAssertEqual(ChatE2ECrypto.b64u(turn.raw), v.turnRaw)
+        XCTAssertEqual(turn.kid, v.turnKid)
+        let r = try ChatE2ECrypto.decryptMessage(keys: ring, conversationId: v.conversationId, messageId: v.messageId, role: v.role, envelope: v.envelope, turnKeys: nil)
+        XCTAssertEqual(r.body.content, v.content)
+        XCTAssertEqual(r.updatedAtMs, 1_765_200_000_123)
+    }
+
+    func testWrapsTheSameBytesAsTypeScript() throws {
+        let (turn, wrap) = try ChatE2ECrypto.newTurnKey(chat, conversationId: v.conversationId, raw: ChatE2ECrypto.fromB64u(v.turnRaw), turnKid: v.turnKid, nonce: ChatE2ECrypto.fromB64u(v.wrap.n))
+        XCTAssertEqual(wrap, v.wrap)
+        XCTAssertEqual(turn.kid, v.turnKid)
+    }
+
+    func testWrapRoundTripAndShape() throws {
+        let (turn, wrap) = try ChatE2ECrypto.newTurnKey(chat, conversationId: "conv-1")
+        XCTAssertTrue(ChatE2ECrypto.isTurnKid(turn.kid))
+        XCTAssertEqual(turn.kid.count, 18)
+        XCTAssertEqual(ChatE2ECrypto.b64u(turn.raw).count, 43)
+        XCTAssertEqual(wrap.kid, chat.kid)
+        XCTAssertEqual(wrap.c.count, 64)
+        XCTAssertEqual(try ChatE2ECrypto.fromB64u(wrap.n).count, 12)
+        let back = try ChatE2ECrypto.unwrapTurnKey(keys: ring, conversationId: "conv-1", turnKid: turn.kid, wrap: wrap)
+        XCTAssertEqual(back.raw, turn.raw)
+        // The wrap's JSON is exactly {v,kid,n,c}.
+        let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(wrap)) as? [String: Any]
+        XCTAssertEqual(Set(obj?.keys.map { $0 } ?? []), ["v", "kid", "n", "c"])
+    }
+
+    func testTheWrapIsBoundToItsConversationTurnAndKey() throws {
+        let (turn, wrap) = try ChatE2ECrypto.newTurnKey(chat, conversationId: "conv-1")
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapTurnKey(keys: ring, conversationId: "conv-2", turnKid: turn.kid, wrap: wrap)) { XCTAssertEqual($0 as? ChatE2EError, .decryptFailed) }
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapTurnKey(keys: ring, conversationId: "conv-1", turnKid: "t_AAAAAAAAAAAAAAAA", wrap: wrap)) { XCTAssertEqual($0 as? ChatE2EError, .decryptFailed) }
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapTurnKey(keys: { _ in nil }, conversationId: "conv-1", turnKid: turn.kid, wrap: wrap)) { XCTAssertEqual($0 as? ChatE2EError, .unknownKey) }
+        // A wrap must name a chat key, never another turn key; the turn id must be a turn id.
+        let byTurn = ChatE2ETurnKeyWrap(kid: turn.kid, n: wrap.n, c: wrap.c)
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapTurnKey(keys: { _ in turn }, conversationId: "conv-1", turnKid: turn.kid, wrap: byTurn)) { XCTAssertEqual($0 as? ChatE2EError, .badEnvelope) }
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapTurnKey(keys: ring, conversationId: "conv-1", turnKid: "k_notaturnkey0000", wrap: wrap)) { XCTAssertEqual($0 as? ChatE2EError, .badEnvelope) }
+    }
+
+    func testTheVectorReplyIsBoundToItsConversation() throws {
+        XCTAssertThrowsError(try ChatE2ECrypto.decryptMessage(keys: ring, conversationId: "another-conversation", messageId: v.messageId, role: v.role, envelope: v.envelope, turnKeys: nil))
+        // Without the wrap, or as a person's message, a turn-key envelope doesn't open.
+        var bare: ChatE2EEnvelope = v.envelope
+        bare.w = nil
+        XCTAssertThrowsError(try ChatE2ECrypto.decryptMessage(keys: ring, conversationId: v.conversationId, messageId: v.messageId, role: v.role, envelope: bare, turnKeys: nil)) { XCTAssertEqual($0 as? ChatE2EError, .unknownKey) }
+        XCTAssertThrowsError(try ChatE2ECrypto.decryptMessage(keys: ring, conversationId: v.conversationId, messageId: v.messageId, role: "user", envelope: v.envelope, turnKeys: nil)) { XCTAssertEqual($0 as? ChatE2EError, .badEnvelope) }
+    }
+
+    func testAnOpenedTurnKeyIsCachedPerConversationAndTurn() throws {
+        let cache = ChatE2ETurnKeyCache()
+        _ = try ChatE2ECrypto.decryptMessage(keys: ring, conversationId: v.conversationId, messageId: v.messageId, role: v.role, envelope: v.envelope, turnKeys: cache)
+        XCTAssertEqual(cache.get("\(v.conversationId):\(v.turnKid)").map { ChatE2ECrypto.b64u($0.raw) }, v.turnRaw)
+        // Opened again without the chat key: the cached turn key does it.
+        let r = try ChatE2ECrypto.decryptMessage(keys: { _ in nil }, conversationId: v.conversationId, messageId: v.messageId, role: v.role, envelope: v.envelope, turnKeys: cache)
+        XCTAssertEqual(r.body.content, v.content)
+    }
+
+    func testAMessageSealedOnThisDeviceHasNoWrap() throws {
+        let env = try ChatE2ECrypto.encryptMessage(chat, conversationId: "c", messageId: "m-12345678", role: "user", updatedAtMs: 1, content: "hi", extra: nil)
+        XCTAssertFalse(String(data: try JSONEncoder().encode(env), encoding: .utf8)!.contains("\"w\""))
+    }
+}

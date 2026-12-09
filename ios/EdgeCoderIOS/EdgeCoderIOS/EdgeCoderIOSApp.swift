@@ -29,7 +29,7 @@ struct EdgeCoderIOSApp: App {
         // End-to-end encrypted chats (docs/chat-e2e.md): opened on pull, behind the dev switch (off by default).
         if ChatE2EFeature.isAvailable {
             sync.e2eOpener = { userId, conversationId, head, messages in
-                let kids = Set(messages.compactMap { $0.e2e?.kid } + [head.e2eTitle?.kid, head.e2eMeta?.kid].compactMap { $0 })
+                let kids = Set(messages.compactMap { $0.e2e?.chatKid } + [head.e2eTitle?.kid, head.e2eMeta?.kid].compactMap { $0 })
                 await ChatE2EClient.shared.ensureLoaded(userId: userId, kids: kids)
                 return ChatE2EClient.shared.open(conversationId: conversationId, head: head, messages: messages)
             }

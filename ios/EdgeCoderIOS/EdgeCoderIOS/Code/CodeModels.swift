@@ -545,8 +545,11 @@ struct CodeSessionInfo: Decodable, Equatable {
     /// The account's copy is end-to-end encrypted (the portal's read); `e2eTitle`: its sealed title.
     let e2e: Bool
     let e2eTitle: ChatE2EEnvelope?
+    /// Its Mac away, the cloud runs an encrypted session's messages sent with a turn key from a
+    /// device that holds the chat key (docs/chat-e2e.md "Cloud turns").
+    let e2eCloud: Bool
 
-    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles, turnModel, fallbackModel, e2e, e2eTitle }
+    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles, turnModel, fallbackModel, e2e, e2eTitle, e2eCloud }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, "")
@@ -573,6 +576,7 @@ struct CodeSessionInfo: Decodable, Equatable {
         fallbackModel = c.lenient(.fallbackModel)
         e2e = c.lenient(.e2e, false)
         e2eTitle = c.lenient(.e2eTitle)
+        e2eCloud = c.lenient(.e2eCloud, false)
     }
 
     /// "421 commits behind origin/main", or nil when the checkout is current.

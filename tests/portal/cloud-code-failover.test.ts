@@ -11,6 +11,7 @@ import { workspaceConfigFromEnv } from "../../src/portal/cloud-workspaces/logic.
 import { WorkspaceManager } from "../../src/portal/cloud-workspaces/manager.js";
 import { WorkspaceBilling } from "../../src/portal/cloud-workspaces/billing.js";
 import { MemoryWorkspaceStore } from "../../src/portal/cloud-workspaces/store.js";
+import { chatKeyFromRaw, decryptMessage, encryptMessage, keysFor, newTurnKey, type ChatKey, type Envelope } from "../../desktop/src/lib/chat-e2e-crypto.js";
 
 const MIN = 60_000;
 const SESSION = "11111111-2222-4333-8444-555555555555";
@@ -35,7 +36,7 @@ class MemoryRows implements KeyedRows {
 }
 
 class MemoryConversations implements ConversationAccess {
-  convs = new Map<string, { owner: string; e2e: boolean; messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null }> }>();
+  convs = new Map<string, { owner: string; e2e: boolean; messages: Array<{ messageId: string; role: "user" | "assistant" | "system"; content: string; createdAtMs: number; extra: Record<string, unknown> | null; e2e?: Record<string, unknown> }> }>();
   async owner(id: string) {
     return this.convs.get(id)?.owner ?? null;
   }
@@ -56,6 +57,14 @@ class MemoryConversations implements ConversationAccess {
     const c = this.convs.get(id);
     if (!c) throw new Error("not_found");
     for (const m of msgs) c.messages.push({ ...m, extra: m.extra ?? null });
+  }
+  async appendE2E(_u: string, id: string, m: { messageId: string; createdAtMs: number; e2e: Record<string, unknown>; role?: "user" | "assistant" | "system" }) {
+    const c = this.convs.get(id);
+    if (!c) throw new Error("not_found");
+    c.messages.push({ messageId: m.messageId, role: m.role ?? "user", content: "", createdAtMs: m.createdAtMs, extra: null, e2e: m.e2e });
+  }
+  async envelopes(_u: string, id: string, ids: string[]) {
+    return (this.convs.get(id)?.messages ?? []).filter((m) => m.e2e && ids.includes(m.messageId)).map((m) => ({ messageId: m.messageId, createdAtMs: m.createdAtMs, e2e: m.e2e! }));
   }
 }
 
@@ -99,12 +108,13 @@ function fakeFly(log: string[]) {
   return { fetch, machines };
 }
 
-function inference(turns: ChatPiece[][]): CloudInference {
+function inference(turns: ChatPiece[][], seen?: unknown[]): CloudInference {
   return {
     async open() {
       return {
         where: "Fake",
-        backend: async function* () {
+        backend: async function* (req: unknown) {
+          seen?.push(structuredClone(req));
           for (const p of turns.shift() ?? [{ delta: "Done." }, { done: true, cSatsSpent: 0.5 }]) yield p;
         },
       };
@@ -125,7 +135,7 @@ function machine(over: Partial<CodeMachineLike> = {}, mode = "auto-edits"): Code
   };
 }
 
-function setup(opts: { github?: boolean; turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean; capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null> } = {}) {
+function setup(opts: { seen?: unknown[]; github?: boolean; turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean; capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null> } = {}) {
   let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
   const now = () => clock;
   const log: string[] = [];
@@ -145,7 +155,7 @@ function setup(opts: { github?: boolean; turns?: ChatPiece[][]; e2e?: boolean; v
     githubToken: async () => (opts.github === false ? null : "gho_token"),
     secretsEnabled: true,
     account: async () => ({ verified: opts.verified ?? true, funded: opts.isFunded ? opts.isFunded() : (opts.funded ?? true) }),
-    inference: inference([...(opts.turns ?? [])]),
+    inference: inference([...(opts.turns ?? [])], opts.seen),
     caps: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
     ...(opts.capsFor ? { capsFor: opts.capsFor } : {}),
     now,
@@ -290,12 +300,13 @@ describe("Code sessions in the cloud: the lease", () => {
 });
 
 describe("Code sessions in the cloud: who can", () => {
-  it("an end-to-end encrypted chat stays on the Mac", async () => {
+  it("an end-to-end encrypted chat: a plain message is refused (nothing of it stored in the clear); the cloud can still run sealed ones", async () => {
     const t = setup({ e2e: true });
-    // Refused at once (nothing of an encrypted chat is stored in the clear), never a wait.
     expect(await t.send("hi")).toMatchObject({ status: 409, body: { error: "e2e" } });
+    expect(t.messages().map((m) => m.content)).not.toContain("hi");
     const st = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
-    expect(st).toMatchObject({ state: "waiting", text: "End-to-end encrypted: new turns run when its computer is back." });
+    expect(st.canMessage).toBe(true);
+    expect(st.text).not.toMatch(/end-to-end/i);
   });
 
   it("verified and funded accounts only", async () => {
@@ -564,5 +575,129 @@ describe("A3: messages kept for an away Mac and Full access (security audit 2026
     t.setMac({ online: true });
     await t.failover.sweep();
     expect(sent).toEqual([{ args: { sessionId: SESSION, text: "One\n\nTwo" }, opts: { stepUp: false } }]);
+  });
+});
+
+
+/** A device with the account's chat key (the desktop's own crypto, so the portal is checked against it). */
+async function device(): Promise<{ key: ChatKey; seal: (text: string, at: number) => Promise<{ messageId: string; createdAtMs: number; e2e: Envelope }>; open: (m: { messageId: string; role: string; e2e?: Record<string, unknown> }) => Promise<{ content: string; extra: Record<string, unknown> | null }> }> {
+  const key = await chatKeyFromRaw("k_testkey0001", new Uint8Array(32).fill(7));
+  const keys = (kid: string) => (kid === key.kid ? key : undefined);
+  return {
+    key,
+    seal: async (text, at) => {
+      const messageId = `cq-${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
+      return { messageId, createdAtMs: at, e2e: await encryptMessage(key, CHAT, { messageId, role: "user", updatedAtMs: at, content: text }) };
+    },
+    open: async (m) => {
+      const env = m.e2e as unknown as Envelope;
+      return decryptMessage(await keysFor(keys, CHAT, env, undefined, m.role), CHAT, m, env);
+    },
+  };
+}
+
+describe("Code sessions in the cloud: end-to-end encrypted (docs/chat-e2e.md \"Cloud turns\")", () => {
+  it("runs a sealed message with the device's turn key: history from the device, replies stored sealed, nothing in the clear", async () => {
+    const seen: unknown[] = [];
+    const t = setup({ e2e: true, turns: writeTurn, seen });
+    const d = await device();
+    // The snapshot tells devices the cloud can run it.
+    const read = await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0], {});
+    expect((read!.body as { session: { e2e?: boolean; e2eCloud?: boolean } }).session).toMatchObject({ e2e: true, e2eCloud: true });
+
+    const text = "Make the footer purple-zebra";
+    const msg = await d.seal(text, t.now());
+    const cloud = { ...(await newTurnKey(d.key, CHAT)), history: [{ role: "user", content: "Make the header blue" }, { role: "assistant", content: "Done on the Mac." }, { role: "user", content: text }] };
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: msg, cloud })).toMatchObject({ status: 202 });
+    // Kept for the Mac too, in case it's back first.
+    expect((await t.state()).codeE2E?.[CHAT]?.messages.map((m) => m.messageId)).toEqual([msg.messageId]);
+
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+
+    // The model saw the device's history (the new message last).
+    const req = seen[0] as { messages: Array<{ role: string; content: string }> };
+    expect(req.messages.filter((m) => m.role === "user").at(-1)!.content).toContain(text);
+    // Everything the cloud stored for this turn is sealed under the turn key and opens on the device.
+    const added = t.messages().slice(2);
+    expect(added.length).toBeGreaterThanOrEqual(2);
+    for (const m of added) {
+      expect(m.content).toBe("");
+      expect(m.e2e).toBeTruthy();
+    }
+    const replies = added.filter((m) => m.role === "assistant");
+    expect((replies[0].e2e as { kid: string; w?: { kid: string } }).kid).toMatch(/^t_/);
+    expect((replies[0].e2e as { w?: { kid: string } }).w?.kid).toBe(d.key.kid);
+    const opened = await d.open(replies.at(-1)!);
+    expect(opened.content).toContain("Made the header blue in src/header.css.");
+    expect(opened.extra).toMatchObject({ ranIn: "cloud" });
+    // A turn-key envelope claiming to be the user's is refused (only the cloud seals with a turn key).
+    await expect(d.open({ ...replies.at(-1)!, role: "user" })).rejects.toThrow();
+    // No words of the session in the account row or the commit; no longer kept for the Mac.
+    const row = JSON.stringify([...t.rows.rows.values()]);
+    expect(row).not.toContain("purple-zebra");
+    expect(row).not.toContain("header.css");
+    expect(t.log.join("\n")).not.toContain("purple-zebra");
+    expect((await t.state()).codeE2E?.[CHAT]).toBeUndefined();
+    expect((await t.state()).code?.[CHAT]).toMatchObject({ turns: 1, pendingAtMs: null });
+  });
+
+  it("a plain message is refused while the cloud holds an encrypted session", async () => {
+    const t = setup({ e2e: true, turns: writeTurn });
+    const d = await device();
+    const msg = await d.seal("Go", t.now());
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: msg, cloud: { ...(await newTurnKey(d.key, CHAT)), history: [{ role: "user", content: "Go" }] } });
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    expect((await t.state()).code?.[CHAT]).toBeTruthy();
+    expect(await t.send("now in the clear")).toMatchObject({ status: 409, body: { error: "e2e" } });
+    expect(t.messages().some((m) => m.content.includes("in the clear"))).toBe(false);
+  });
+
+  it("without a turn key it's kept for the Mac; a malformed one is refused", async () => {
+    const t = setup({ e2e: true, turns: writeTurn });
+    const d = await device();
+    const msg = await d.seal("Later", t.now());
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: msg })).toMatchObject({ status: 202 });
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+    expect((await t.state()).code).toBeUndefined();
+    expect(t.log).not.toContain("fly:create");
+    const bad = await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: await d.seal("x", t.now()), cloud: { turnKid: "k_nope", turnKey: "x", wrap: {}, history: [] } });
+    expect(bad).toMatchObject({ status: 400 });
+  });
+
+  it("another portal machine never runs it without the key; a lease left waiting with no key anywhere is dropped with a note", async () => {
+    const t = setup({ e2e: true, turns: writeTurn });
+    const d = await device();
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: await d.seal("Go", t.now()), cloud: { ...(await newTurnKey(d.key, CHAT)), history: [{ role: "user", content: "Go" }] } });
+    // Another portal machine (same rows, no key in memory) sweeps: it doesn't take it.
+    const other = new CodeFailover((t.failover as unknown as { d: ConstructorParameters<typeof CodeFailover>[0] }).d);
+    other.attach({ machinesFor: async () => [t.mac()] });
+    t.tick(2 * MIN);
+    await other.sweep();
+    await other.idle();
+    expect((await t.state()).code).toBeUndefined();
+    expect(t.log).not.toContain("fly:create");
+    // Still kept for the Mac.
+    expect((await t.state()).codeE2E?.[CHAT]?.messages).toHaveLength(1);
+    // A lease waiting for a turn whose key went with a restarted machine.
+    const row = (await t.rows.getKeyedRow("cloudfailover:u1"))!;
+    const st = parseAccountState(row.state);
+    const nowMs = t.now();
+    const lease = { holder: "cloud" as const, epoch: st.epoch + 1, sinceMs: nowMs, untilMs: nowMs + 10 * MIN, agentId: "agent-mac", sessionId: SESSION, machineName: "MAW-MB-02", repo: "acme/site", branch: "feature-x", workBranch: "edgecoder/cloud/11111111-222", mode: "auto-edits", turns: 0, commits: 0, pendingAtMs: nowMs };
+    await t.rows.compareAndSetKeyedRow("cloudfailover:u1", row.version, { ...st, epoch: lease.epoch, codeQueue: undefined, code: { [CHAT]: lease } }, nowMs);
+    await other.sweep();
+    await other.idle();
+    expect((await t.state()).code?.[CHAT]).toMatchObject({ pendingAtMs: nowMs, turns: 0 });
+    t.tick(3 * MIN);
+    await other.sweep();
+    await other.idle();
+    expect((await t.state()).code?.[CHAT]).toMatchObject({ pendingAtMs: null, turns: 0 });
+    expect(t.messages().at(-1)).toMatchObject({ role: "system", extra: { cloudNotice: "e2e_lost" } });
+    expect(t.log).not.toContain("fly:create");
   });
 });

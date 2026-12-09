@@ -739,6 +739,84 @@ final class CodeSessionE2ETests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(String.self, from: data), "New name")
     }
 
+    // MARK: cloud turns (docs/chat-e2e.md "Cloud turns")
+
+    private func msg(_ id: String, _ role: String, _ content: String, at: Double = 1) throws -> CodeMessage {
+        let c = String(data: try JSONEncoder().encode(content), encoding: .utf8)!
+        return try JSONDecoder().decode(CodeMessage.self, from: Data(#"{"id":"\#(id)","role":"\#(role)","content":\#(c),"at":\#(at)}"#.utf8))
+    }
+
+    func testACloudReplyOpensInTheSessionCopy() throws {
+        let v = try JSONDecoder().decode(ChatE2ECloudTurnTests.Vector.self, from: Data(ChatE2ECloudTurnTests.vectorJSON.utf8))
+        let chat = try ChatE2EKey(kid: v.chatKid, raw: ChatE2ECrypto.fromB64u(v.chatRaw))
+        let env = String(data: try JSONEncoder().encode(v.envelope), encoding: .utf8)!
+        let page = try JSONDecoder().decode(CodeMessagesPage.self, from: Data(#"{"conversationId":"\#(v.conversationId)","items":[{"id":"\#(v.messageId)","role":"assistant","content":"[End-to-end encrypted: x]","at":9,"e2e":\#(env),"e2eRole":"assistant"}],"more":false}"#.utf8))
+        XCTAssertEqual(page.items[0].e2e?.w?.kid, chat.kid)
+        let opened = CodeSessionE2E.open(page, keys: { $0 == chat.kid ? chat : nil }).items[0]
+        XCTAssertEqual(opened.content, v.content)
+        XCTAssertEqual(opened.ranIn, "cloud")
+        XCTAssertEqual(opened.turnId, "turn-9")
+        XCTAssertNil(CodeSessionE2E.openOne(page.items[0], conversationId: "another-conversation", keys: { $0 == chat.kid ? chat : nil }))
+    }
+
+    func testAMessageTheCloudRunsCarriesATurnKeyAndHistory() throws {
+        let key = try ChatE2EKey.generate()
+        let tail = [try msg("u-1", "user", "Fix it"), try msg("a-1", "assistant", "Fixed."), try msg("n-1", "event", "Started")]
+        let cloud = try CodeSessionE2E.cloudTurn(key: key, conversationId: sid, tail: tail, text: "Now the tests")
+        let args = try CodeSessionE2E.messageArgs(key: key, sessionId: sid, conversationId: sid, text: "Now the tests", nowMs: 1_733_000_000_123, messageId: "cq-test-0002", cloud: cloud)
+        guard case .object(let c)? = args["cloud"], case .string(let turnKid)? = c["turnKid"], case .string(let turnKey)? = c["turnKey"],
+              case .array(let history)? = c["history"], let wrapJSON = c["wrap"] else { return XCTFail("no cloud") }
+        XCTAssertEqual(Set(c.keys), ["turnKid", "turnKey", "wrap", "history"])
+        XCTAssertTrue(ChatE2ECrypto.isTurnKid(turnKid))
+        XCTAssertEqual(turnKey.count, 43)
+        XCTAssertEqual(history, [
+            .object(["role": .string("user"), "content": .string("Fix it")]),
+            .object(["role": .string("assistant"), "content": .string("Fixed.")]),
+            .object(["role": .string("user"), "content": .string("Now the tests")]),
+        ])
+        let wrap = try JSONDecoder().decode(ChatE2ETurnKeyWrap.self, from: JSONEncoder().encode(wrapJSON))
+        let turn = try ChatE2ECrypto.unwrapTurnKey(keys: { $0 == key.kid ? key : nil }, conversationId: sid, turnKid: turnKid, wrap: wrap)
+        XCTAssertEqual(ChatE2ECrypto.b64u(turn.raw), turnKey)
+        // The person's own message stays sealed under the chat key, with no wrap.
+        guard case .object(let e2e)? = args["e2e"], case .object(let envJSON)? = e2e["envelope"] else { return XCTFail("no e2e") }
+        XCTAssertEqual(envJSON["kid"], .string(key.kid))
+        XCTAssertNil(envJSON["w"])
+        // Without `cloud`: kept for the Mac as before.
+        XCTAssertNil(try CodeSessionE2E.messageArgs(key: key, sessionId: sid, conversationId: sid, text: "x", nowMs: 1).keys.first { $0 == "cloud" })
+    }
+
+    func testCloudHistoryLimits() throws {
+        let p = "[End-to-end encrypted: open this chat in the EdgeCoder app on one of your devices]"
+        // Placeholders, empty and still-sealed items, and events stay out; each is cut to 32,000.
+        let sealedJSON = #"{"id":"s-1","role":"assistant","content":"x","at":1,"e2e":{"v":1,"kid":"k_x","t":1,"n":"AAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"},"e2eRole":"assistant"}"#
+        let sealed = try JSONDecoder().decode(CodeMessage.self, from: Data(sealedJSON.utf8))
+        let h = CodeSessionE2E.cloudHistory([try msg("u", "user", p), try msg("e", "user", ""), sealed, try msg("n", "note", "x"), try msg("a", "assistant", String(repeating: "a", count: 40_000))], text: "go")
+        XCTAssertEqual(h.map(\.role), ["assistant", "user"])
+        XCTAssertEqual(h[0].content.utf16.count, 32_000)
+        XCTAssertEqual(h[1].content, "go")
+        // The last 40, newest last.
+        let many = try (0..<60).map { try msg("m\($0)", $0 % 2 == 0 ? "user" : "assistant", "m\($0)") }
+        let h40 = CodeSessionE2E.cloudHistory(many, text: "last")
+        XCTAssertEqual(h40.count, 40)
+        XCTAssertEqual(h40.first?.content, "m21")
+        XCTAssertEqual(h40.last?.content, "last")
+        // Then the oldest dropped while over 400,000 characters (UTF-16, as the portal counts).
+        let big = try (0..<20).map { try msg("b\($0)", "assistant", String(repeating: "\u{1F600}", count: 16_000)) } // 32,000 UTF-16 each
+        let hb = CodeSessionE2E.cloudHistory(big, text: "q")
+        XCTAssertEqual(hb.count, 13)
+        XCTAssertLessThanOrEqual(hb.reduce(0) { $0 + $1.content.utf16.count }, 400_000)
+        XCTAssertEqual(hb.last?.content, "q")
+        // A long emoji text is cut on a character, never inside one.
+        let cut = CodeSessionE2E.cloudHistory([], text: String(repeating: "\u{1F600}", count: 16_001))
+        XCTAssertEqual(cut[0].content.utf16.count, 32_000)
+    }
+
+    func testTheSessionSaysWhenTheCloudRunsSealedTurns() throws {
+        let s = try JSONDecoder().decode(CodeSessionInfo.self, from: Data(#"{"id":"x","title":"t","e2e":true,"e2eCloud":true}"#.utf8))
+        XCTAssertTrue(s.e2eCloud)
+        XCTAssertFalse(try JSONDecoder().decode(CodeSessionInfo.self, from: Data(#"{"id":"x","title":"t","e2e":true}"#.utf8)).e2eCloud)
+    }
+
     func testTheAwayLineAndTheMacIsBackRefusal() {
         XCTAssertEqual(CodeSessionE2E.awayLine, "End-to-end encrypted: new turns run when its computer is back.")
         XCTAssertTrue(CodeSessionE2E.macIsBack(PortalCodeBackend.error(status: 409, data: Data(#"{"error":"agent_connected","message":"It's back."}"#.utf8))))

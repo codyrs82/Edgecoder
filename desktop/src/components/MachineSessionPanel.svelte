@@ -11,7 +11,7 @@
   import { codeStepUpWithCode, machineCommandResult, machineSessionAccount } from "../lib/api";
   import { E2E_AWAY_LINE, mergeTails, parseCloudSnapshot, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { chatE2E, chatE2EAvailable } from "../lib/chat-e2e-app";
-  import { openAccountRead, sealAwayMessage } from "../lib/session-e2e-sync";
+  import { cloudTurnFor, openAccountRead, sealAwayMessage } from "../lib/session-e2e-sync";
   import { machineLine, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
   import JumpToLatest from "./JumpToLatest.svelte";
   import { createFollower, type FollowState } from "../lib/follow-bottom";
@@ -42,10 +42,11 @@
   const working = $derived(!!snap?.running || (snap?.session.queued ?? 0) > 0);
   const tail = $derived(mergeTails(accountTail, snap?.tail ?? []));
   const messages = $derived([...tail, ...local.filter((m) => !tail.some((t) => t.role === "user" && t.content === m.content))]);
-  // End-to-end encrypted with its Mac away: said in one line; messages wait for the Mac (sealed).
+  // End-to-end encrypted with its Mac away: messages go sealed; the cloud runs them with a turn key
+  // from this device (e2eCloud), or else they wait for the Mac (said in one line).
   const e2eAway = $derived(!!snap?.session.e2e && !machine.online);
   const statusLine = $derived(
-    e2eAway ? E2E_AWAY_LINE : snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
+    e2eAway && !snap?.session.e2eCloud ? E2E_AWAY_LINE : snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
   );
 
   function errorText(err: unknown): string {
@@ -95,13 +96,18 @@
     return chatE2EAvailable() ? openAccountRead(chatE2E, raw).catch(() => raw) : Promise.resolve(raw);
   }
 
-  /** Its Mac away and the session end-to-end encrypted: the message sealed here, kept for the Mac. False: send it as usual. */
+  /**
+   * Its Mac away and the session end-to-end encrypted: the message sealed here, with a turn key and
+   * the history opened here when the cloud can run it (docs/chat-e2e.md "Cloud turns"), else kept
+   * for the Mac. False: send it as usual.
+   */
   async function sendSealed(text: string): Promise<boolean> {
     if (!e2eAway || !snap?.conversationId || !chatE2EAvailable()) return false;
     const sealed = await sealAwayMessage(chatE2E, snap.conversationId, text);
     if (!sealed) return false;
+    const cloud = snap.session.e2eCloud ? await cloudTurnFor(chatE2E, snap.conversationId, tail, text) : null;
     try {
-      await machineCommandResult(session.agentId, "message", { sessionId: session.sessionId, e2e: sealed });
+      await machineCommandResult(session.agentId, "message", { sessionId: session.sessionId, e2e: sealed, ...(cloud ? { cloud } : {}) });
       return true;
     } catch (err) {
       // The Mac came back meanwhile: it takes the message as usual.

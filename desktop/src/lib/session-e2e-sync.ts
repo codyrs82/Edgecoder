@@ -15,7 +15,7 @@
 // Nothing happens unless the account has E2E on and this device holds the current key (pushMode gives
 // a kid): with E2E off the provider sends the copy itself; locked, nothing is sent at all.
 import type { ChatSyncCrypto } from "./chat-e2e";
-import type { Envelope } from "./chat-e2e-crypto";
+import type { Envelope, TurnKeyWrap } from "./chat-e2e-crypto";
 import type { SyncMessage } from "./chat-sync";
 
 /** The portal's per-request limits (conversation-sync.ts), less room for the envelopes. */
@@ -217,6 +217,32 @@ export async function sealAwayMessage(c: Pick<ChatSyncCrypto, "pushMode" | "seal
   const createdAtMs = Math.floor(now);
   const sealed = await c.sealMessage(conversationId, { messageId, role: "user", content: text, createdAtMs, updatedAtMs: createdAtMs, extra: null });
   return { messageId, createdAtMs, envelope: sealed.e2e! };
+}
+
+/** How much history a cloud turn gets (the portal's HISTORY_MESSAGES and limits, e2e-turn.ts turnHistory). */
+const CLOUD_TURN_HISTORY = 40;
+const CLOUD_TURN_MESSAGE_CHARS = 32_000;
+const CLOUD_TURN_TOTAL_CHARS = 400_000;
+
+/**
+ * What the cloud needs to run this message (docs/chat-e2e.md "Cloud turns"): the session's recent
+ * history as opened here (user and assistant turns, newest last, ending with `text`) and a one-time
+ * turn key wrapped under the current chat key. null: this device can't make one.
+ */
+export async function cloudTurnFor(
+  c: Pick<ChatSyncCrypto, "turnKey">,
+  conversationId: string,
+  tail: Array<{ role: string; content: string }>,
+  text: string,
+): Promise<{ turnKid: string; turnKey: string; wrap: TurnKeyWrap; history: Array<{ role: "user" | "assistant"; content: string }> } | null> {
+  if (!c.turnKey) return null;
+  const earlier = tail
+    .filter((m): m is { role: "user" | "assistant"; content: string } => (m.role === "user" || m.role === "assistant") && !!m.content && !m.content.startsWith(SESSION_E2E_PLACEHOLDER_PREFIX))
+    .map((m) => ({ role: m.role, content: m.content.slice(0, CLOUD_TURN_MESSAGE_CHARS) }));
+  const history = [...earlier, { role: "user" as const, content: text.slice(0, CLOUD_TURN_MESSAGE_CHARS) }].slice(-CLOUD_TURN_HISTORY);
+  while (history.length > 1 && history.reduce((n, m) => n + m.content.length, 0) > CLOUD_TURN_TOTAL_CHARS) history.shift();
+  const key = await c.turnKey(conversationId).catch(() => null);
+  return key ? { ...key, history } : null;
 }
 
 const statusOf = (err: unknown) => (err as { status?: unknown } | null)?.status;

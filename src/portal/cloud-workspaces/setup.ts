@@ -71,7 +71,7 @@ export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "g
     appendE2E: async (userId, id, m) => {
       const r = await store.conversationSync.sync({
         conversationId: id, userId, source: "editor", codeSession: true,
-        messages: [{ messageId: m.messageId, role: "user", content: "", createdAtMs: m.createdAtMs, updatedAtMs: Number(m.e2e.t), extra: null, e2e: m.e2e }],
+        messages: [{ messageId: m.messageId, role: m.role ?? "user", content: "", createdAtMs: m.createdAtMs, updatedAtMs: Number(m.e2e.t), extra: null, e2e: m.e2e }],
       });
       if (!r.ok) throw new Error(`conversation ${r.error}`);
     },

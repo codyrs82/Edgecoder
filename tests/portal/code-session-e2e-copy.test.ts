@@ -3,10 +3,10 @@ import type { CloudInference } from "../../src/portal/cloud-bots/runner.js";
 import { parseAccountState } from "../../src/portal/cloud-failover/logic.js";
 import type { KeyedRows } from "../../src/portal/cloud-failover/service.js";
 import { CHAT_E2E_PLACEHOLDER } from "../../src/portal/chat-e2e.js";
-import { CodeFailover, E2E_AWAY_TEXT, type AccessMessage, type CodeMachineLike, type ConversationAccess } from "../../src/portal/cloud-workspaces/code-failover.js";
+import { CodeFailover, type AccessMessage, type CodeMachineLike, type ConversationAccess } from "../../src/portal/cloud-workspaces/code-failover.js";
 import { sealedCommand } from "../../src/portal/routes/code.js";
 import { accountMessage as macAccountMessage } from "../../src/apps/ide/session-account-sync.js";
-import { decryptField, decryptMessage, encryptField, encryptMessage, generateChatKey, type ChatKey, type Envelope } from "../../desktop/src/lib/chat-e2e-crypto.js";
+import { decryptField, decryptMessage, encryptField, encryptMessage, generateChatKey, newTurnKey, unwrapTurnKey, type ChatKey, type Envelope } from "../../desktop/src/lib/chat-e2e-crypto.js";
 import { accountMessage, openAccountRead, sealAwayMessage } from "../../desktop/src/lib/session-e2e-sync.js";
 import type { SyncMessage } from "../../desktop/src/lib/chat-sync.js";
 
@@ -222,9 +222,10 @@ describe("an end-to-end encrypted Code session's account copy", () => {
     expect(raw).not.toContain("deploy");
     expect((await t.state()).codeE2E?.[SESSION].messages.map((m) => m.messageId)).toEqual([one.messageId, two.messageId]);
 
-    // One line, never a cloud turn; the snapshot says something waits.
+    // One line (here the cloud is off, so the Mac runs them), never a cloud turn without a turn key; the snapshot says something waits.
     const status = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
-    expect(status).toMatchObject({ text: E2E_AWAY_TEXT, reason: "e2e", canMessage: true });
+    expect(status).toMatchObject({ reason: "server_off", canMessage: true });
+    expect(status.text).toMatch(/when its computer is back/);
     expect(((await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0])).body as any).session.queued).toBe(1);
     await t.failover.sweep();
     await t.failover.idle();
@@ -277,6 +278,23 @@ describe("sealed commands from clients (routes/code.ts)", () => {
     expect(sealedCommand("message", args, NOW + 3_600_000)).toBe("bad");
     expect(sealedCommand("message", { ...args, e2e: { ...args.e2e, envelope: { ...m.envelope, v: 2 } } }, NOW)).toBe("bad");
     expect(sealedCommand("message", { sessionId: SESSION, text: "plain" }, NOW)).toBeNull();
+  });
+
+  it("a sealed message with a cloud turn (docs/chat-e2e.md \"Cloud turns\"): passed on; the device's own envelope never under a turn key", async () => {
+    const key = await generateChatKey();
+    const c = deviceCrypto(key);
+    const m = (await sealAwayMessage(c, SESSION, "hi", NOW))!;
+    const cloud = { ...(await newTurnKey(key, SESSION)), history: [{ role: "user", content: "hi" }] };
+    const args = { sessionId: SESSION, e2e: { messageId: m.messageId, createdAtMs: m.createdAtMs, envelope: m.envelope }, cloud };
+    expect(sealedCommand("message", args, NOW)).toEqual({ sessionId: SESSION, message: { messageId: m.messageId, createdAtMs: NOW, e2e: m.envelope }, cloud });
+    expect(sealedCommand("message", { ...args, cloud: { ...cloud, extra: 1 } }, NOW)).toBe("bad");
+    expect(sealedCommand("message", { ...args, cloud: { ...cloud, history: [] } }, NOW)).toBe("bad");
+    expect(sealedCommand("message", { ...args, e2e: { ...args.e2e, envelope: { ...m.envelope, w: cloud.wrap } } }, NOW)).toBe("bad");
+    expect(sealedCommand("message", { ...args, e2e: { ...args.e2e, envelope: { ...m.envelope, kid: cloud.turnKid } } }, NOW)).toBe("bad");
+    // The turn key opens only under the chat key that wrapped it, for this conversation.
+    expect((await unwrapTurnKey((k) => (k === key.kid ? key : undefined), SESSION, cloud.turnKid, cloud.wrap)).kid).toBe(cloud.turnKid);
+    await expect(unwrapTurnKey((k) => (k === key.kid ? key : undefined), "another-chat", cloud.turnKid, cloud.wrap)).rejects.toThrow();
+    await expect(unwrapTurnKey(() => undefined, SESSION, cloud.turnKid, cloud.wrap)).rejects.toThrow();
   });
 
   it("a sealed title: a field envelope instead of the title, never both", async () => {

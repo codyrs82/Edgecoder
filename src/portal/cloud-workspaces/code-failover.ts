@@ -42,6 +42,7 @@ import type { CloudSession } from "../cloud-failover/logic.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import type { WorkspaceManager } from "./manager.js";
 import type { WorkspaceRow } from "./store.js";
+import { sealTurnMessage, turnHistory, turnKeyFrom, type TurnKey } from "./e2e-turn.js";
 
 /** One more message kept for a Mac, with whether its session had a fresh step-up (oldest dropped together). */
 function keptForMac(prev: CodeQueued | undefined, base: { agentId: string; sessionId: string; atMs: number }, text: string, stepUp: boolean): CodeQueued {
@@ -107,7 +108,7 @@ export interface ConversationAccess {
   /** End-to-end encrypted sessions: a sealed title (made by a device with the key). */
   setE2ETitle?(userId: string, conversationId: string, e2eTitle: Record<string, unknown>): Promise<void>;
   /** End-to-end encrypted sessions: a sealed user message (made by a device with the key). */
-  appendE2E?(userId: string, conversationId: string, m: { messageId: string; createdAtMs: number; e2e: Record<string, unknown> }): Promise<void>;
+  appendE2E?(userId: string, conversationId: string, m: { messageId: string; createdAtMs: number; e2e: Record<string, unknown>; role?: "user" | "assistant" | "system" }): Promise<void>;
   /** The envelopes of these messages (created at or after `fromMs`). */
   envelopes?(userId: string, conversationId: string, ids: string[], fromMs: number): Promise<Array<{ messageId: string; createdAtMs: number; e2e: Record<string, unknown> }>>;
   /** Change the conversation's title and/or meta (a session's settings while its Mac is away). */
@@ -204,7 +205,24 @@ interface SessionSettings {
   /** End-to-end encrypted session copy; its sealed title (a field envelope). */
   e2e?: boolean;
   e2eTitle?: Record<string, unknown>;
+  /** End-to-end encrypted and the cloud can run it: devices send their message with a turn key (e2e-turn.ts). */
+  e2eCloud?: boolean;
 }
+
+/** What a device sent to run one turn of an end-to-end encrypted session here (memory only, e2e-turn.ts). */
+interface E2ETurn {
+  key: TurnKey;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  atMs: number;
+}
+
+/** How long a device's turn key and history wait here for their turn. */
+const E2E_TURN_TTL_MS = 10 * 60_000;
+/** A waiting end-to-end encrypted turn whose key isn't on this machine: another may still claim it; past this, it's lost. */
+const E2E_TURN_LOST_MS = 2 * 60_000;
+
+/** A plain message for an end-to-end encrypted session (the web, or an app too old to seal it). */
+export const E2E_PLAIN_REFUSED = "This session is end-to-end encrypted, so only the EdgeCoder app can send to it. Send it from the app on your phone, tablet or Mac (update the app if it's out of date).";
 
 /** Said when an end-to-end encrypted message can't be kept here (an older portal setup). */
 const AWAY_MESSAGE_E2E = "This session is end-to-end encrypted: send it once its computer is back online.";
@@ -218,6 +236,10 @@ export class CodeFailover {
   private readonly sent = new Map<string, number[]>();
   /** Turns running on this portal machine, by conversation id. */
   private readonly running = new Map<string, Promise<void>>();
+  /** End-to-end encrypted turns waiting on this machine (never stored), by conversation id. */
+  private readonly e2eTurns = new Map<string, E2ETurn>();
+  /** What an end-to-end encrypted turn asks approval for (kept here, not in the account row), by call id. */
+  private readonly e2eApprovalDetail = new Map<string, string>();
   /** Per-conversation facts that rarely change (synced, e2e), for a minute. */
   private readonly convCache = new Map<string, { atMs: number; owner: string | null; e2e: boolean }>();
   private readonly accountCache = new Map<string, { atMs: number; verified: boolean; funded: boolean; github: boolean }>();
@@ -334,7 +356,8 @@ export class CodeFailover {
   }
 
   /** Why this session can't continue in the cloud, or null. */
-  async blockFor(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike): Promise<CodeBlock | null> {
+  /** e2eRun: the session's own device sends the turn key (e2e-turn.ts), so end-to-end encryption doesn't block it. */
+  async blockFor(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike, opts: { e2eRun?: boolean } = {}): Promise<CodeBlock | null> {
     const key = sessionKeyOf(s);
     const project = m.projects.find((p) => p.projectId === s.projectId);
     // A cloud session with no repository yet needs no GitHub (nothing is cloned or pushed).
@@ -354,7 +377,7 @@ export class CodeFailover {
     const [spent, counts, live] = await Promise.all([mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key)]);
     return codeBlock({
       failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo,
-      synced: c.owner === userId || c.owner === null, e2e, hasGithubConnection: repoless || !!token, secretsEnabled: repoless || this.d.secretsEnabled,
+      synced: c.owner === userId || c.owner === null, e2e: e2e && !opts.e2eRun, hasGithubConnection: repoless || !!token, secretsEnabled: repoless || this.d.secretsEnabled,
       verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: spent.session, accountSpentToday: spent.account,
       accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: await this.caps(userId),
     });
@@ -374,15 +397,16 @@ export class CodeFailover {
         const running = !!lease?.turn && lease.turn.untilMs > nowMs;
         return [s.sessionId, { state: "cloud", text: running ? "Running in the cloud" : "In the cloud", lastHeardMs: null, canMessage: true }] as const;
       }
-      // End-to-end encrypted: never the cloud's (it can't read it), whatever else is set; said in one line.
+      // End-to-end encrypted: the cloud runs it when a device with the key sends the turn (e2e-turn.ts);
+      // anything else that stops the cloud is said in one line, as for any session.
       const e2e = m.online || lease ? false : await this.sessionE2E(userId, key).catch(() => false);
-      const block = m.online || lease ? null : e2e ? ("e2e" as const) : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
+      const block = m.online || lease ? null : await this.blockFor(userId, state, m, s, { e2eRun: e2e }).catch(() => "server_off" as const);
       const st = runnerStatus({
         machineName: m.name, online: m.online, lastHeardMs: m.updatedAtMs || null, nowMs, graceMs: this.messageGraceMs, messageGraceMs: this.messageGraceMs,
         pendingMessage: !!state.codeQueue?.[key] || !!state.codeE2E?.[key]?.messages.length, block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
       });
       // The session's own reason (CodeBlock). Never a wait: messages are kept and run on its computer when it's back.
-      return [s.sessionId, block ? { ...st, text: block === "e2e" ? E2E_AWAY_TEXT : `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never, canMessage: true } : st] as const;
+      return [s.sessionId, block ? { ...st, text: `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never, canMessage: true } : st] as const;
     }));
     for (const [id, st] of found) out.set(id, st as RunnerStatus);
     return out;
@@ -413,8 +437,13 @@ export class CodeFailover {
     // A sealed message for an end-to-end encrypted session whose Mac is away: kept (sealed) for its
     // Mac's desktop app, the only thing there that can open it. Never run here.
     // (Not a turn decision: an online Mac takes the message itself, so the client sends it as usual.)
+    // With `cloud` (a turn key and the history, e2e-turn.ts) the cloud runs it when it can.
     if (action === "message" && args.e2e && typeof args.e2e === "object" && m.agentId !== CLOUD_SESSIONS_AGENT_ID) {
-      return !m.online ? this.e2eMessageAway(userId, m, s, args.e2e as E2EQueuedMessage, args.stepUp === true) : { status: 409, body: { error: "agent_connected", message: "Its computer is back: send it again." } };
+      if (!m.online) {
+        if (args.cloud && typeof args.cloud === "object") return this.e2eMessageCloud(userId, m, s, args.e2e as E2EQueuedMessage, args.cloud as Record<string, unknown>, args.stepUp === true);
+        return this.e2eMessageAway(userId, m, s, args.e2e as E2EQueuedMessage, args.stepUp === true);
+      }
+      return { status: 409, body: { error: "agent_connected", message: "Its computer is back: send it again." } };
     }
     if (!this.enabled) return null;
     const { state } = await this.load(userId);
@@ -560,6 +589,37 @@ export class CodeFailover {
   }
 
   /**
+   * A sealed message for an end-to-end encrypted session whose Mac is away, with what the cloud
+   * needs to run it (e2e-turn.ts): the device's turn key, that key wrapped under the chat key, and
+   * the session's recent history. The sealed copy is stored (and kept for the Mac, which runs it if
+   * it's back first); the key and history stay in memory on this machine until the turn starts.
+   * When the cloud can't run it, it's only kept for the Mac (e2eMessageAway).
+   */
+  private async e2eMessageCloud(userId: string, m: CodeMachineLike, s: SessionLike, msg: E2EQueuedMessage, cloud: Record<string, unknown>, stepUp = false): Promise<Answer> {
+    const turnKey = turnKeyFrom(cloud.turnKid, cloud.turnKey, cloud.wrap);
+    const history = turnHistory(cloud.history, HISTORY_MESSAGES);
+    if (!turnKey || !history) return { status: 400, body: { error: "bad_request", message: "That message couldn't be read; try again." } };
+    const key = sessionKeyOf(s);
+    const { state } = await this.load(userId);
+    const blocked = !this.enabled ? ("server_off" as const) : state.code?.[key] ? null : await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off" as const);
+    const kept = await this.e2eMessageAway(userId, m, s, msg, stepUp);
+    if (blocked || kept.status !== 202) return kept;
+    const nowMs = this.now();
+    for (const [k, t] of this.e2eTurns) if (nowMs - t.atMs > E2E_TURN_TTL_MS) this.e2eTurns.delete(k);
+    this.e2eTurns.set(key, { key: turnKey, history, atMs: nowMs });
+    await this.mutate(userId, (st) => {
+      const lease = st.code?.[key];
+      if (lease) return { ...st, code: { ...st.code, [key]: { ...lease, pendingAtMs: nowMs } } };
+      return { ...st, codeQueue: { ...st.codeQueue, [key]: { agentId: m.agentId, sessionId: s.sessionId, atMs: st.codeQueue?.[key]?.atMs ?? nowMs } } };
+    });
+    this.d.log?.info({ userId, sessionId: s.sessionId }, "code_e2e_message_cloud");
+    if (this.turnFor(m, nowMs).where === "cloud") {
+      await this.takeOver(userId, m, s).catch((err) => this.d.log?.warn({ err: (err as Error).message }, "cloud_code_takeover_failed"));
+    }
+    return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}msg-${s.sessionId}` } };
+  }
+
+  /**
    * What waits for end-to-end encrypted sessions' Macs (GET /portal/api/code/e2e-inbox): each
    * session's sealed messages (envelopes from its conversation) and sealed new title. The desktop
    * app on that Mac opens them, applies them, and clears them (e2eInboxDone).
@@ -617,7 +677,7 @@ export class CodeFailover {
     // No account copy yet (its Mac hasn't sent it): the session, no messages.
     const items = owner === null ? [] : await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : ACCOUNT_PAGE);
     if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { conversationId: key, items } } };
-    const settings = owner === null ? {} : await this.settingsOf(userId, key, state);
+    const settings = owner === null ? {} : await this.withE2ECloud(userId, state, found.machine, found.session, await this.settingsOf(userId, key, state));
     return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, this.queuedFor(state, key), settings) } };
   }
 
@@ -644,7 +704,19 @@ export class CodeFailover {
     const more = msgs.length > limit;
     const items = this.items(more ? msgs.slice(1) : msgs);
     const lease = state.code?.[key] ?? null;
-    return { status: 200, body: { ...this.snapshot(m, s, lease, items, this.queuedFor(state, key), await this.settingsOf(userId, key, state)), more, synced: true } };
+    return { status: 200, body: { ...this.snapshot(m, s, lease, items, this.queuedFor(state, key), await this.withE2ECloud(userId, state, m, s, await this.settingsOf(userId, key, state))), more, synced: true } };
+  }
+
+  /**
+   * An end-to-end encrypted session whose Mac is away: whether the cloud would run a message sent
+   * with a turn key (e2eMessageCloud), so devices with the key send one.
+   */
+  private async withE2ECloud(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike, settings: SessionSettings): Promise<SessionSettings> {
+    if (!settings.e2e || !this.enabled || !this.d.conversations.appendE2E || m.agentId === CLOUD_SESSIONS_AGENT_ID) return settings;
+    // (Only while its Mac is away: an online Mac takes the message itself.)
+    if (m.online === true) return settings;
+    const can = !!state.code?.[sessionKeyOf(s)] || !(await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off"));
+    return can ? { ...settings, e2eCloud: true } : settings;
   }
 
   /** The session's settings as the account keeps them: changed while its Mac was away, else what the Mac last sent. */
@@ -703,7 +775,7 @@ export class CodeFailover {
     const waiting = lease?.approval && lease.approval.answer === undefined ? lease.approval : null;
     return {
       // Settings from the account's copy (changed from anywhere while its Mac was away, else the Mac's last).
-      session: { id: s.sessionId, title: settings.title ?? s.title, projectId: s.projectId, model: settings.model ?? s.model ?? "auto", mode: lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? cloudMode(settings.mode ?? s.mode) : sessionMode(settings.mode ?? s.mode), ...(settings.changedAway ? { settingsPending: true } : {}), ...(settings.e2e ? { e2e: true } : {}), ...(settings.e2eTitle ? { e2eTitle: settings.e2eTitle } : {}), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
+      session: { id: s.sessionId, title: settings.title ?? s.title, projectId: s.projectId, model: settings.model ?? s.model ?? "auto", mode: lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? cloudMode(settings.mode ?? s.mode) : sessionMode(settings.mode ?? s.mode), ...(settings.changedAway ? { settingsPending: true } : {}), ...(settings.e2e ? { e2e: true } : {}), ...(settings.e2eTitle ? { e2eTitle: settings.e2eTitle } : {}), ...(settings.e2eCloud ? { e2eCloud: true } : {}), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
         // In the cloud: a cloud session, or one the cloud holds; otherwise only read from the account's copy (its Mac away or slow).
         ...(lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? { cloud: true } : { accountCopy: true }),
         tasks: true, ...(turn ? { runningTasks: 1 } : {}) },
@@ -711,7 +783,7 @@ export class CodeFailover {
       // The conversation its messages are sealed for (end-to-end encrypted ones name it in their AAD).
       conversationId: sessionKeyOf(s),
       running: turn ? { turnId: turn.id, text: turn.activity ? `${turn.activity}…` : "", steps: [] } : null,
-      pending: waiting ? [{ callId: waiting.callId, tool: waiting.tool, detail: waiting.detail, approvable: true }] : [],
+      pending: waiting ? [{ callId: waiting.callId, tool: waiting.tool, detail: waiting.detail || this.e2eApprovalDetail.get(waiting.callId) || "", approvable: true }] : [],
       queue: [],
       tail,
       machineName: m.name,
@@ -733,11 +805,11 @@ export class CodeFailover {
     // It can't continue in the cloud: kept for its Mac, sent there when it's back (sweepAccount).
     const { state: before } = await this.load(userId);
     // End-to-end encrypted first: whatever else blocks it, nothing of it may be stored here in the clear.
-    const blocked = !cloudOwned && !before.code?.[key]
-      ? ((await this.sessionE2E(userId, key).catch(() => true)) ? ("e2e" as const) : await this.blockFor(userId, before, m, s).catch(() => "server_off" as const))
-      : null;
+    // (Also while the cloud holds it: an encrypted session's messages come sealed, with a turn key: e2eMessageCloud.)
+    const e2e = !cloudOwned && (await this.sessionE2E(userId, key).catch(() => true));
+    const blocked = e2e ? ("e2e" as const) : !cloudOwned && !before.code?.[key] ? await this.blockFor(userId, before, m, s).catch(() => "server_off" as const) : null;
     // Nothing of an encrypted chat (or another account's) is stored here in the clear.
-    if (blocked === "e2e" || blocked === "no_sync") return { status: 409, body: { error: blocked, message: blocked === "e2e" ? "This session is end-to-end encrypted: send it from the EdgeCoder app, and it runs when its computer is back." : "This session belongs to another account." } };
+    if (blocked === "e2e" || blocked === "no_sync") return { status: 409, body: { error: blocked, message: blocked === "e2e" ? E2E_PLAIN_REFUSED : "This session belongs to another account." } };
     // A Mac session with no synced conversation (started from the web or the iPhone): the account's copy starts here.
     // (Its Mac sends the session's earlier messages to the same conversation: session-account-sync.ts.)
     if (!cloudOwned && (await this.conv(key)).owner === null) {
@@ -775,7 +847,7 @@ export class CodeFailover {
   private async takeOver(userId: string, m: CodeMachineLike, s: SessionLike): Promise<void> {
     const key = sessionKeyOf(s);
     const { state } = await this.load(userId);
-    if (!state.code?.[key] && (await this.blockFor(userId, state, m, s))) return;
+    if (!state.code?.[key] && (await this.blockFor(userId, state, m, s, { e2eRun: this.e2eTurns.has(key) }))) return;
     const project = m.projects.find((p) => p.projectId === s.projectId);
     const repo = projectRepo(project?.remote) ?? (m.agentId === CLOUD_SESSIONS_AGENT_ID && !project?.remote ? "" : null);
     if (repo === null) return;
@@ -806,22 +878,48 @@ export class CodeFailover {
     this.running.set(key, p);
   }
 
-  private async say(userId: string, key: string, role: "assistant" | "system", content: string, extra: Record<string, unknown>): Promise<void> {
-    await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role, content, createdAtMs: this.now(), extra: { ranIn: "cloud", ...extra } }]);
+  /** sealed: an end-to-end encrypted turn's key: stored sealed (e2e-turn.ts), never in the clear. */
+  private async say(userId: string, key: string, role: "assistant" | "system", content: string, extra: Record<string, unknown>, sealed?: TurnKey): Promise<void> {
+    const messageId = `cloud-${randomUUID()}`;
+    const createdAtMs = this.now();
+    if (sealed) {
+      if (!this.d.conversations.appendE2E) throw new Error("conversation e2e_unsupported");
+      const e2e = sealTurnMessage(sealed, key, { messageId, role, updatedAtMs: createdAtMs, content, extra: { ranIn: "cloud", ...extra } });
+      await this.d.conversations.appendE2E(userId, key, { messageId, createdAtMs, e2e, role });
+      return;
+    }
+    await this.d.conversations.append(userId, key, [{ messageId, role, content, createdAtMs, extra: { ranIn: "cloud", ...extra } }]);
   }
 
   /** One turn for the waiting message(s), on this portal machine. */
   private async runTurn(userId: string, key: string, m: CodeMachineLike): Promise<void> {
     const turnId = randomUUID();
     const startMs = this.now();
+    // End-to-end encrypted: only the machine that has the device's turn key runs it (e2e-turn.ts).
+    const e2e = m.agentId !== CLOUD_SESSIONS_AGENT_ID && (await this.sessionE2E(userId, key).catch(() => true));
+    const sealed = e2e ? this.e2eTurns.get(key) : undefined;
+    if (e2e && !sealed) return this.e2eTurnLost(userId, key, startMs);
     // Claim the turn: only when none is running anywhere and a message waits.
     const claimed = await this.mutate(userId, (st) => {
       const cur = st.code?.[key];
       if (!cur || cur.pendingAtMs === null || cur.cancel || (cur.turn && cur.turn.untilMs > startMs)) return null;
-      return { ...st, code: { ...st.code, [key]: { ...cur, turn: { id: turnId, startedAtMs: startMs, untilMs: startMs + LEASE_TTL_MS } } } };
+      const next = { ...st, code: { ...st.code, [key]: { ...cur, turn: { id: turnId, startedAtMs: startMs, untilMs: startMs + LEASE_TTL_MS } } } };
+      // The cloud runs what was kept for the Mac: no longer kept (its sealed title still is).
+      if (sealed && st.codeE2E?.[key]) {
+        const q = st.codeE2E[key];
+        const codeE2E = { ...st.codeE2E };
+        if (q.title) codeE2E[key] = { ...q, messages: [] };
+        else delete codeE2E[key];
+        next.codeE2E = codeE2E;
+      }
+      return next;
     });
     const lease = claimed?.code?.[key];
     if (!lease) return;
+    // This turn's key and history: dropped here (a newer message's stay for the next turn).
+    if (sealed && this.e2eTurns.get(key) === sealed) this.e2eTurns.delete(key);
+    const tk = sealed?.key;
+    const asked = new Set<string>();
     const epoch = lease.epoch;
     const mgr = this.d.manager!;
     const ac = new AbortController();
@@ -853,7 +951,7 @@ export class CodeFailover {
         const first = lease.agentId === CLOUD_SESSIONS_AGENT_ID
           ? cloudStartText({ repo: lease.repo || null, branch: lease.branch, mode: lease.mode })
           : continuingText({ machineName: lease.machineName, branch: lease.branch, ahead: project?.ahead, dirty: project?.dirty, mode: lease.mode });
-        await this.say(userId, key, "system", first, { cloudNotice: "continuing", workBranch: lease.workBranch });
+        await this.say(userId, key, "system", first, { cloudNotice: "continuing", workBranch: lease.workBranch }, tk);
         await this.patchLease(userId, key, epoch, { noted: true });
       }
       const spentBefore = await mgr.spentToday(userId, key);
@@ -862,8 +960,8 @@ export class CodeFailover {
       if (budgetLeft() <= 0) throw new StopTurn("Today's cloud budget is spent. It resets at 00:00 UTC.");
       const opened2 = await this.d.inference.open({ userId, compute: "auto", signal: ac.signal, maxCSats: () => Math.max(0, budgetLeft()) });
       if ("error" in opened2) throw new StopTurn(opened2.error);
-      // Never an end-to-end encrypted message (the cloud doesn't run those sessions; this only makes sure).
-      const history = modelHistory((await this.d.conversations.latest(userId, key, HISTORY_MESSAGES)).filter((x) => !x.e2e));
+      // End-to-end encrypted: the history the device opened and sent; otherwise the account's copy (never an envelope).
+      const history = sealed ? sealed.history : modelHistory((await this.d.conversations.latest(userId, key, HISTORY_MESSAGES)).filter((x) => !x.e2e));
       const ws = workspace;
       let lastBeat = 0;
       const check = async (activity?: string) => {
@@ -893,10 +991,16 @@ export class CodeFailover {
           ac.abort();
           throw new StopTurn(stopped);
         }
-        await this.patchLease(userId, key, epoch, { untilMs: nowMs + LEASE_TTL_MS, turn: { id: turnId, startedAtMs: startMs, untilMs: nowMs + LEASE_TTL_MS, ...(activity ? { activity } : {}) } });
+        // (An encrypted session's activity names its files and commands: not kept in the account row.)
+        await this.patchLease(userId, key, epoch, { untilMs: nowMs + LEASE_TTL_MS, turn: { id: turnId, startedAtMs: startMs, untilMs: nowMs + LEASE_TTL_MS, ...(activity && !tk ? { activity } : {}) } });
       };
       const approve = async (call: { callId: string; tool: string; detail: string }) => {
-        await this.patchLease(userId, key, epoch, { approval: { ...call, askedAtMs: this.now() } });
+        // An encrypted session's command stays on this machine (the snapshot adds it back here).
+        if (tk) {
+          this.e2eApprovalDetail.set(call.callId, call.detail);
+          asked.add(call.callId);
+        }
+        await this.patchLease(userId, key, epoch, { approval: { ...call, ...(tk ? { detail: "" } : {}), askedAtMs: this.now() } });
         const until = this.now() + APPROVAL_WAIT_MS;
         while (this.now() < until) {
           await new Promise((r) => setTimeout(r, 2_000));
@@ -939,7 +1043,8 @@ export class CodeFailover {
       // Commit and push what the turn changed (the push helper takes only edgecoder/cloud/*).
       let commits = 0;
       if (outcome.changed && !ac.signal.aborted) {
-        const firstLine = history.filter((h) => h.role === "user").pop()?.content.split("\n")[0].slice(0, 72) || "Changes from EdgeCoder in the cloud";
+        // (Not an encrypted session's words: the commit goes to GitHub.)
+        const firstLine = (!tk && history.filter((h) => h.role === "user").pop()?.content.split("\n")[0].slice(0, 72)) || "Changes from EdgeCoder in the cloud";
         const c = await mgr.call<{ committed: boolean }>(ws, "/v1/git/commit", { message: `${firstLine}\n\nMade in the cloud while ${lease.machineName} was away.` }).catch((err) => ({ committed: false, error: (err as Error).message }));
         // The repository may have been chosen during the turn (attachRepo).
         const repoNow = lease.repo || (await this.lease(userId, key))?.repo || "";
@@ -954,17 +1059,37 @@ export class CodeFailover {
         } else if ((c as { error?: string }).error) outcome.text += `\n\n_The changes couldn't be committed: ${(c as { error?: string }).error}._`;
       }
       const reply = outcome.text || (outcome.failed ? `I couldn't finish this turn in the cloud: ${outcome.failed}` : stopped ? `_${stopped}_` : "");
-      if (reply) await this.say(userId, key, "assistant", reply, { turnId, steps: outcome.steps, usage: { cSats: Number(spent.toFixed(3)) } });
+      if (reply) await this.say(userId, key, "assistant", reply, { turnId, steps: outcome.steps, usage: { cSats: Number(spent.toFixed(3)) } }, tk);
       await mgr.addModelCost(ws.id, spent);
       const cur = await this.lease(userId, key);
       await finish({ turns: (cur?.turns ?? lease.turns) + 1, commits: (cur?.commits ?? lease.commits) + commits });
     } catch (err) {
       const why = err instanceof StopTurn ? err.message : "The turn failed.";
       if (!(err instanceof StopTurn)) this.d.log?.warn({ err: (err as Error).message.slice(0, 200) }, "cloud_code_turn_failed");
-      if (!outcome) await this.say(userId, key, "assistant", `I couldn't continue in the cloud: ${why}`, { turnId, failed: true }).catch(() => undefined);
+      if (!outcome) await this.say(userId, key, "assistant", `I couldn't continue in the cloud: ${why}`, { turnId, failed: true }, tk).catch(() => undefined);
       if (workspace && spent > 0) await mgr.addModelCost(workspace.id, spent).catch(() => undefined);
       await finish({}).catch(() => undefined);
+    } finally {
+      for (const callId of asked) this.e2eApprovalDetail.delete(callId);
     }
+  }
+
+  /**
+   * An end-to-end encrypted turn waits, but its key isn't on this machine: another machine took the
+   * message and will run it, unless it's been waiting too long (that machine restarted and the key
+   * went with it). Then it's dropped with a note to send it again (no words of it are stored here).
+   */
+  private async e2eTurnLost(userId: string, key: string, nowMs: number): Promise<void> {
+    const lease = await this.lease(userId, key);
+    if (!lease || lease.pendingAtMs === null || (lease.turn && lease.turn.untilMs > nowMs) || nowMs - lease.pendingAtMs < E2E_TURN_LOST_MS) return;
+    const saved = await this.mutate(userId, (st) => {
+      const cur = st.code?.[key];
+      if (!cur || cur.epoch !== lease.epoch || cur.pendingAtMs !== lease.pendingAtMs) return null;
+      return { ...st, code: { ...st.code, [key]: { ...cur, pendingAtMs: null } } };
+    });
+    if (!saved) return;
+    this.d.log?.warn({ userId }, "cloud_code_e2e_turn_lost");
+    await this.say(userId, key, "system", "Your last message didn't run in the cloud (the server restarted). Send it again, or it runs when its computer is back.", { cloudNotice: "e2e_lost" }).catch(() => undefined);
   }
 
   /** The Mac is back: hand-back message (with the branch), workspace destroyed, lease deleted. */

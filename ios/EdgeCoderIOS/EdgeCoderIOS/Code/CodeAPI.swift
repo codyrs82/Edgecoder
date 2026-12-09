@@ -48,8 +48,9 @@ struct CodeAPI {
         return read
     }
 
+    /// The chat keys these envelopes need (a cloud reply's: the one its turn key is wrapped under).
     private static func kids(_ items: [CodeMessage], title: ChatE2EEnvelope? = nil) -> Set<String> {
-        Set(items.compactMap { $0.e2e?.kid } + [title?.kid].compactMap { $0 })
+        Set(items.compactMap { $0.e2e?.chatKid } + [title?.kid].compactMap { $0 })
     }
 
     /// The computer's live snapshot (running turn, approvals), given up after `seconds`: the account's
@@ -105,11 +106,14 @@ struct CodeAPI {
         _ = try await backend.run(agentId: agentId, action: "message", args: ["sessionId": .string(sessionId), "text": .string(text)])
     }
 
-    /// A message for an end-to-end encrypted session whose Mac is away: sealed, and kept on the portal
-    /// for the Mac (its app opens it when it's back). With no key here, or once the Mac is back, plainly as before.
-    func sendEncryptedWhileAway(agentId: String, sessionId: String, conversationId: String, text: String) async throws {
+    /// A message for an end-to-end encrypted session whose Mac is away: sealed, and run by the cloud
+    /// with a one-time turn key and `cloudHistory` (the session as opened here) when the portal says it
+    /// can (`e2eCloud`; docs/chat-e2e.md "Cloud turns"), else kept on the portal for the Mac (its app
+    /// opens it when it's back). With no key here, or once the Mac is back, plainly as before.
+    func sendEncryptedWhileAway(agentId: String, sessionId: String, conversationId: String, text: String, cloudHistory: [CodeMessage]? = nil) async throws {
         guard let key = await ChatE2EClient.shared.codeSealingKey() else { return try await send(agentId: agentId, sessionId: sessionId, text: text) }
-        let args = try CodeSessionE2E.messageArgs(key: key, sessionId: sessionId, conversationId: conversationId, text: text, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        let cloud = try cloudHistory.map { try CodeSessionE2E.cloudTurn(key: key, conversationId: conversationId, tail: $0, text: text) }
+        let args = try CodeSessionE2E.messageArgs(key: key, sessionId: sessionId, conversationId: conversationId, text: text, nowMs: Int64(Date().timeIntervalSince1970 * 1000), cloud: cloud)
         do {
             _ = try await backend.run(agentId: agentId, action: "message", args: args)
         } catch where CodeSessionE2E.macIsBack(error) {
@@ -379,7 +383,8 @@ enum CodeSessionE2E {
 
     /// One item opened and mapped as the portal maps a plaintext one; nil when it can't be opened.
     static func openOne(_ m: CodeMessage, conversationId: String, keys: Keys) -> CodeMessage? {
-        guard let env = m.e2e, let role = m.e2eRole, let t = env.t, env.v == 1, let key = keys(env.kid) else { return nil }
+        guard let env = m.e2e, let role = m.e2eRole, let t = env.t, env.v == 1,
+              let key = try? ChatE2ECrypto.messageKey(keys: keys, conversationId: conversationId, role: role, envelope: env) else { return nil }
         let aad = ChatE2ECrypto.messageAad(conversationId: conversationId, messageId: m.id, updatedAtMs: t, role: role, kid: env.kid)
         guard let plain = try? ChatE2ECrypto.open(key.enc, n: env.n, c: env.c, aad: aad),
               let body = try? JSONDecoder().decode(Body.self, from: plain) else { return nil }
@@ -409,9 +414,53 @@ enum CodeSessionE2E {
 
     /// A message sealed for the portal to keep for the Mac (the Mac's app opens it when it's back):
     /// the "message" command's arguments, with no `text`.
-    static func messageArgs(key: ChatE2EKey, sessionId: String, conversationId: String, text: String, nowMs: Int64, messageId: String = "cq-\(UUID().uuidString.lowercased())") throws -> [String: CodeJSON] {
+    /// `cloud`: the cloud runs it (cloudTurn); the message itself stays sealed under the chat key.
+    static func messageArgs(key: ChatE2EKey, sessionId: String, conversationId: String, text: String, nowMs: Int64, messageId: String = "cq-\(UUID().uuidString.lowercased())", cloud: CodeJSON? = nil) throws -> [String: CodeJSON] {
         let env = try ChatE2ECrypto.encryptMessage(key, conversationId: conversationId, messageId: messageId, role: "user", updatedAtMs: nowMs, content: String(text.prefix(32_000)), extra: nil)
-        return ["sessionId": .string(sessionId), "e2e": .object(["messageId": .string(messageId), "createdAtMs": .number(Double(nowMs)), "envelope": try json(env)])]
+        var args: [String: CodeJSON] = ["sessionId": .string(sessionId), "e2e": .object(["messageId": .string(messageId), "createdAtMs": .number(Double(nowMs)), "envelope": try json(env)])]
+        if let cloud { args["cloud"] = cloud }
+        return args
+    }
+
+    // MARK: cloud turns (docs/chat-e2e.md "Cloud turns")
+
+    /// The portal's limits on a cloud turn's history (e2e-turn.ts turnHistory), in UTF-16 units as it counts.
+    static let cloudHistoryMessages = 40
+    static let cloudMessageChars = 32_000
+    static let cloudTotalChars = 400_000
+    /// The portal's placeholder for a sealed message's content (never history).
+    static let placeholderPrefix = "[End-to-end encrypted"
+
+    /// What the cloud reads (desktop cloudTurnFor): the session's user and assistant turns as opened
+    /// here, newest last, ending with `text`; each cut to 32,000 characters, the last 40, then the
+    /// oldest dropped while they hold more than 400,000.
+    static func cloudHistory(_ tail: [CodeMessage], text: String) -> [(role: String, content: String)] {
+        let earlier = tail
+            .filter { ($0.role == "user" || $0.role == "assistant") && $0.e2e == nil && !$0.content.isEmpty && !$0.content.hasPrefix(placeholderPrefix) }
+            .map { (role: $0.role, content: utf16Prefix($0.content, cloudMessageChars)) }
+        var history = Array((earlier + [(role: "user", content: utf16Prefix(text, cloudMessageChars))]).suffix(cloudHistoryMessages))
+        var total = history.reduce(0) { $0 + $1.content.utf16.count }
+        while history.count > 1, total > cloudTotalChars { total -= history.removeFirst().content.utf16.count }
+        return history
+    }
+
+    /// The `cloud` part of a sealed message: a new turn key (raw, for the portal this turn only),
+    /// it wrapped under the current chat key, and the history.
+    static func cloudTurn(key: ChatE2EKey, conversationId: String, tail: [CodeMessage], text: String) throws -> CodeJSON {
+        let (turn, wrap) = try ChatE2ECrypto.newTurnKey(key, conversationId: conversationId)
+        return .object([
+            "turnKid": .string(turn.kid),
+            "turnKey": .string(ChatE2ECrypto.b64u(turn.raw)),
+            "wrap": try JSONDecoder().decode(CodeJSON.self, from: JSONEncoder().encode(wrap)),
+            "history": .array(cloudHistory(tail, text: text).map { .object(["role": .string($0.role), "content": .string($0.content)]) }),
+        ])
+    }
+
+    /// At most `max` UTF-16 units, never splitting a character.
+    private static func utf16Prefix(_ s: String, _ max: Int) -> String {
+        guard s.utf16.count > max else { return s }
+        var n = 0
+        return String(s.prefix(while: { ch in n += ch.utf16.count; return n <= max }))
     }
 
     /// A new title sealed like a chat's (`e2eTitle` in "settings" instead of `title`).
@@ -424,7 +473,8 @@ enum CodeSessionE2E {
         try JSONDecoder().decode(CodeJSON.self, from: JSONEncoder().encode(env))
     }
 
-    /// The one line shown while an encrypted session's Mac is away (the portal's E2E_AWAY_TEXT; no machine names).
+    /// The one line shown while an encrypted session's Mac is away and the cloud can't run it (the
+    /// portal's E2E_AWAY_TEXT; no machine names). Not shown when the session says `e2eCloud`.
     static let awayLine = "End-to-end encrypted: new turns run when its computer is back."
 
     /// The portal refused the sealed write because the Mac is back: send it plainly to the Mac.
