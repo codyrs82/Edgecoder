@@ -8,7 +8,7 @@
 // device already trusts endorsed it (a rotation). A wrap from the portal alone is never enough:
 // anyone who knows a device's public key (the portal does) can wrap something for it.
 import {
-  certifyDevice, decryptField, decryptMessage, E2EError, encryptField, encryptMessage, endorseKey,
+  certifyDevice, decryptField, decryptMessage, keysFor, newTurnKey, type TurnKeyWrap, E2EError, encryptField, encryptMessage, endorseKey,
   generateChatKey, generateDeviceKeyPair, generateRecoveryCode, randomBytes, b64u, offProof, safetyCode, unwrapForDevice,
   unwrapWithRecovery, verifyDeviceCert, verifyDeviceKemCert, verifyEndorsement, verifyOffProof, wrapForDevice, wrapForRecovery,
   type ChatKey, type DeviceKeyPair, type DeviceWrap, type DeviceWrapV2, type Envelope,
@@ -82,6 +82,8 @@ export interface ChatSyncCrypto {
   sealField(conversationId: string, field: "title" | "meta", value: unknown): Promise<Envelope>;
   openMessage(conversationId: string, m: SyncMessage): Promise<SyncMessage>;
   openField(conversationId: string, field: "title" | "meta", env: Envelope): Promise<unknown>;
+  /** A one-time key for a cloud turn (docs/chat-e2e.md "Cloud turns"), wrapped under the current key. */
+  turnKey?(conversationId: string): Promise<{ turnKid: string; turnKey: string; wrap: TurnKeyWrap }>;
 }
 
 export type E2EPhase =
@@ -95,6 +97,8 @@ export type E2EPhase =
 export class ChatE2E implements ChatSyncCrypto {
   private state: E2ELocalState | null = null;
   private keys = new Map<string, ChatKey>();
+  /** Cloud turns' keys, opened once each (keysFor). */
+  private turnKeys = new Map<string, ChatKey>();
   private view: E2EStatusView | null = null;
   private unsavedCode: string | null = null;
 
@@ -409,7 +413,9 @@ export class ChatE2E implements ChatSyncCrypto {
 
   async openMessage(conversationId: string, m: SyncMessage): Promise<SyncMessage> {
     if (!m.e2e) return m;
-    const r = await decryptMessage((kid) => this.keys.get(kid), conversationId, m, m.e2e);
+    // A cloud turn's reply: sealed under its turn key, wrapped under a chat key (keysFor).
+    const keys = await keysFor((kid) => this.keys.get(kid), conversationId, m.e2e, this.turnKeys, m.role);
+    const r = await decryptMessage(keys, conversationId, m, m.e2e);
     const out: SyncMessage = { messageId: m.messageId, role: m.role, content: r.content, createdAtMs: m.createdAtMs, updatedAtMs: r.updatedAtMs };
     if (m.inProgress) out.inProgress = true;
     if (r.extra) out.extra = r.extra;
@@ -418,6 +424,13 @@ export class ChatE2E implements ChatSyncCrypto {
 
   openField(conversationId: string, field: "title" | "meta", env: Envelope): Promise<unknown> {
     return decryptField((kid) => this.keys.get(kid), conversationId, field, env);
+  }
+
+  /** For a cloud turn of an end-to-end encrypted session: a one-time key wrapped under the current key. */
+  async turnKey(conversationId: string): Promise<{ turnKid: string; turnKey: string; wrap: TurnKeyWrap }> {
+    const cur = this.current();
+    if (!cur) throw new Error("chat_e2e_locked");
+    return newTurnKey(cur, conversationId);
   }
 
   /** For tests and the settings page: a key this device holds. */

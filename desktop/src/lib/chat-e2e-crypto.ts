@@ -26,6 +26,16 @@ export interface Envelope {
   n: string;
   /** base64url ciphertext with the 16-byte GCM tag at the end. */
   c: string;
+  /** Cloud turns: sealed under a one-time turn key (`kid` t_…), which `w` holds wrapped under a chat key. */
+  w?: TurnKeyWrap;
+}
+
+/** A turn key wrapped under a chat key (docs/chat-e2e.md "Cloud turns"): 32 bytes under AES-GCM. */
+export interface TurnKeyWrap {
+  v: 1;
+  kid: string;
+  n: string;
+  c: string;
 }
 
 /**
@@ -139,6 +149,10 @@ export function messageAad(conversationId: string, messageId: string, updatedAtM
 export function fieldAad(conversationId: string, field: "title" | "meta", kid: string): string {
   return `${LABEL}:${field}:${conversationId}:${kid}`;
 }
+/** AAD for a turn key wrapped under chat key `kid`: bound to its conversation and its own id. */
+export function turnKeyAad(conversationId: string, turnKid: string, kid: string): string {
+  return `${LABEL}:turnkey:${conversationId}:${turnKid}:${kid}`;
+}
 
 // ── HKDF ──
 
@@ -234,6 +248,49 @@ export async function decryptField(keys: (kid: string) => ChatKey | undefined, c
   if (!key) throw new E2EError("unknown_key");
   const plain = await open(key.enc, env.n, env.c, fieldAad(conversationId, field, env.kid));
   try { return JSON.parse(dec.decode(plain)); } catch { throw new E2EError("bad_envelope"); }
+}
+
+// ── cloud turns (docs/chat-e2e.md "Cloud turns") ──
+
+/** A turn key's id: never a chat key's (those start `k_`). */
+export const TURN_KID = /^t_[A-Za-z0-9_-]{16}$/;
+
+/**
+ * A one-time key for one cloud turn of an end-to-end encrypted session: its raw bytes go to the
+ * portal for that turn only (it seals the turn's replies with it, then drops it); `wrap` is kept
+ * with every reply so any device with the chat key can open them.
+ */
+export async function newTurnKey(chat: ChatKey, conversationId: string): Promise<{ turnKid: string; turnKey: string; wrap: TurnKeyWrap }> {
+  const raw = randomBytes(32);
+  const turnKid = `t_${b64u(randomBytes(12))}`;
+  const { n, c } = await seal(chat.enc, raw, turnKeyAad(conversationId, turnKid, chat.kid));
+  return { turnKid, turnKey: b64u(raw), wrap: { v: 1, kid: chat.kid, n, c } };
+}
+
+/** The turn key a cloud reply was sealed with, opened with the chat key that wrapped it. */
+export async function unwrapTurnKey(keys: (kid: string) => ChatKey | undefined, conversationId: string, turnKid: string, w: TurnKeyWrap): Promise<ChatKey> {
+  if (!TURN_KID.test(turnKid) || !w || w.v !== 1 || typeof w.kid !== "string" || w.kid.startsWith("t_") || typeof w.n !== "string" || typeof w.c !== "string") throw new E2EError("bad_envelope");
+  const chat = keys(w.kid);
+  if (!chat) throw new E2EError("unknown_key");
+  return chatKeyFromRaw(turnKid, await open(chat.enc, w.n, w.c, turnKeyAad(conversationId, turnKid, w.kid)));
+}
+
+/**
+ * Keys for opening messages: chat keys, plus a cloud reply's turn key when its envelope carries the
+ * wrap (opened once per turn key, under the chat key that wrapped it).
+ */
+export async function keysFor(keys: (kid: string) => ChatKey | undefined, conversationId: string, env: Envelope, cache?: Map<string, ChatKey>, role?: string): Promise<(kid: string) => ChatKey | undefined> {
+  if (!env.kid.startsWith("t_")) return keys;
+  // Only the cloud's replies and notices are sealed under a turn key: a "user" one would be the portal's own.
+  if (role === "user") throw new E2EError("bad_envelope");
+  if (!env.w) throw new E2EError("unknown_key");
+  const id = `${conversationId}:${env.kid}`;
+  const turn = cache?.get(id) ?? (await unwrapTurnKey(keys, conversationId, env.kid, env.w));
+  if (cache) {
+    cache.set(id, turn);
+    if (cache.size > 500) cache.delete(cache.keys().next().value!);
+  }
+  return (kid) => (kid === env.kid ? turn : keys(kid));
 }
 
 export function checkEnvelope(env: unknown): asserts env is Envelope {

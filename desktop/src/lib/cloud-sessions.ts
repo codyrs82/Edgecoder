@@ -178,8 +178,11 @@ export interface CloudTailItem {
 
 /** A cloud session as the snapshot command answers it (code-failover.ts snapshot()). */
 export interface CloudSnapshot {
-  /** e2e: the session's account copy is end-to-end encrypted (docs/chat-e2e.md). */
-  session: { id: string; title: string; mode: string; running: boolean; pending: number; queued: number; e2e?: boolean };
+  /**
+   * e2e: the session's account copy is end-to-end encrypted (docs/chat-e2e.md). e2eCloud: its Mac
+   * is away and the cloud runs a message sent with a turn key ("Cloud turns").
+   */
+  session: { id: string; title: string; mode: string; running: boolean; pending: number; queued: number; e2e?: boolean; e2eCloud?: boolean };
   /** The account conversation its messages are sealed for (account-copy reads only). */
   conversationId?: string;
   running: { turnId: string; text: string } | null;
@@ -197,7 +200,7 @@ export function parseCloudSnapshot(raw: unknown): CloudSnapshot | null {
     .filter((t) => t && typeof t.id === "string" && typeof t.content === "string" && (t.role === "user" || t.role === "assistant" || t.role === "event"))
     .map((t) => ({ id: t.id, role: t.role, content: t.content, at: Number(t.at) || 0, ...(Array.isArray(t.steps) ? { steps: t.steps.slice(0, 50) } : {}) }));
   return {
-    session: { id: r.session.id, title: String(r.session.title ?? ""), mode: String(r.session.mode ?? "ask"), running: r.session.running === true, pending: Number(r.session.pending) || 0, queued: Number(r.session.queued) || 0, ...(r.session.e2e === true ? { e2e: true } : {}) },
+    session: { id: r.session.id, title: String(r.session.title ?? ""), mode: String(r.session.mode ?? "ask"), running: r.session.running === true, pending: Number(r.session.pending) || 0, queued: Number(r.session.queued) || 0, ...(r.session.e2e === true ? { e2e: true } : {}), ...((r.session as { e2eCloud?: unknown }).e2eCloud === true ? { e2eCloud: true } : {}) },
     ...(typeof r.conversationId === "string" ? { conversationId: r.conversationId } : {}),
     running: r.running && typeof r.running === "object" ? { turnId: String(r.running.turnId ?? ""), text: String(r.running.text ?? "") } : null,
     pending: (Array.isArray(r.pending) ? r.pending : []).filter((p) => p && typeof p.callId === "string").map((p) => ({ callId: p.callId, tool: String(p.tool ?? ""), ...(p.detail ? { detail: String(p.detail) } : {}), approvable: p.approvable !== false })),

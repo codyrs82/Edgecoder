@@ -38,10 +38,15 @@ const p256 = z.string().length(87).regex(B64U);
 /** 12-byte nonce. */
 const nonce = z.string().length(16).regex(B64U);
 
-export const messageEnvelope = z.object({ v: z.literal(1), kid: id, t: z.number().int().nonnegative(), n: nonce, c: b64u(22, CHAT_E2E_MESSAGE_MAX_CHARS) }).strict();
-export const fieldEnvelope = z.object({ v: z.literal(1), kid: id, n: nonce, c: b64u(22, CHAT_E2E_FIELD_MAX_CHARS) }).strict();
 /** A 32-byte key under AES-GCM: 48 bytes = 64 characters. */
 const keyCiphertext = z.string().length(64).regex(B64U);
+/**
+ * `w` (cloud turns, docs/chat-e2e.md "Cloud turns"): the message is sealed under a one-time turn key
+ * (`kid` t_…), and `w` is that key wrapped under the chat key by the device that sent the turn.
+ */
+const turnKeyWrap = z.object({ v: z.literal(1), kid: id, n: nonce, c: keyCiphertext }).strict();
+export const messageEnvelope = z.object({ v: z.literal(1), kid: id, t: z.number().int().nonnegative(), n: nonce, c: b64u(22, CHAT_E2E_MESSAGE_MAX_CHARS), w: turnKeyWrap.optional() }).strict();
+export const fieldEnvelope = z.object({ v: z.literal(1), kid: id, n: nonce, c: b64u(22, CHAT_E2E_FIELD_MAX_CHARS) }).strict();
 /** v1: ECDH P-256 + HKDF + AES-256-GCM. */
 export const deviceWrapV1 = z.object({ v: z.literal(1), kid: id, epk: p256, n: nonce, c: keyCiphertext }).strict();
 /** ML-KEM-768 public key (1184 bytes). */

@@ -224,6 +224,9 @@ const SEALED_CLOCK_SKEW_MS = 10 * 60_000;
 const sealedMessageSchema = z.object({
   sessionId: z.string().uuid(),
   e2e: z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), createdAtMs: z.number().int().nonnegative(), envelope: messageEnvelope }).strict(),
+  // Run it in the cloud (docs/chat-e2e.md "Cloud turns"): a one-time turn key, it wrapped under the
+  // chat key, and the session's recent history opened on the device. Checked in full by e2e-turn.ts.
+  cloud: z.object({ turnKid: z.string().max(32), turnKey: z.string().max(64), wrap: z.record(z.string(), z.unknown()), history: z.array(z.unknown()).min(1).max(40) }).strict().optional(),
   via: z.string().optional(),
 }).strict();
 
@@ -232,11 +235,13 @@ const sealedMessageSchema = z.object({
  * or a title (`e2eTitle`, a field envelope, instead of `title`). null: not one; "bad": malformed.
  * The envelope's time must be the message's time (it's in the AAD) and near the portal's clock.
  */
-export function sealedCommand(action: unknown, args: Record<string, unknown>, nowMs: number): null | "bad" | { sessionId: string; message?: { messageId: string; createdAtMs: number; e2e: Record<string, unknown> }; title?: Record<string, unknown> } {
+export function sealedCommand(action: unknown, args: Record<string, unknown>, nowMs: number): null | "bad" | { sessionId: string; message?: { messageId: string; createdAtMs: number; e2e: Record<string, unknown> }; cloud?: Record<string, unknown>; title?: Record<string, unknown> } {
   if (action === "message" && args.e2e !== undefined) {
     const r = sealedMessageSchema.safeParse(args);
     if (!r.success || r.data.e2e.envelope.t !== r.data.e2e.createdAtMs || Math.abs(r.data.e2e.createdAtMs - nowMs) > SEALED_CLOCK_SKEW_MS) return "bad";
-    return { sessionId: r.data.sessionId, message: { messageId: r.data.e2e.messageId, createdAtMs: r.data.e2e.createdAtMs, e2e: r.data.e2e.envelope } };
+    // A device's own message is sealed under the chat key, never a turn key (only the cloud's replies are).
+    if (r.data.e2e.envelope.w || r.data.e2e.envelope.kid.startsWith("t_")) return "bad";
+    return { sessionId: r.data.sessionId, message: { messageId: r.data.e2e.messageId, createdAtMs: r.data.e2e.createdAtMs, e2e: r.data.e2e.envelope }, ...(r.data.cloud ? { cloud: r.data.cloud } : {}) };
   }
   if (action === "settings" && args.e2eTitle !== undefined) {
     const t = fieldEnvelope.safeParse(args.e2eTitle);
@@ -619,7 +624,7 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       // Whether this session had a step-up: the inbox then carries an assertion for this sealed message
       // (bound to its id and envelope), which the Mac needs to run it in a Full-access session.
       const sealedStepUp = sealedNeedsStepUp || (await deps.codeStepUp?.fresh?.(req as never, { userId }).catch(() => false)) === true;
-      const r = await deps.codeFailover.command(userId, codeMachineView(p.data.agentId, m), "message", { sessionId: sealed.sessionId, e2e: sealed.message, stepUp: sealedStepUp }).catch(() => null);
+      const r = await deps.codeFailover.command(userId, codeMachineView(p.data.agentId, m), "message", { sessionId: sealed.sessionId, e2e: sealed.message, ...(sealed.cloud ? { cloud: sealed.cloud } : {}), stepUp: sealedStepUp }).catch(() => null);
       return r ? reply.code(r.status).send(r.body) : reply.code(404).send({ error: "unknown_session" });
     }
     if (sealed?.title) delete args.e2eTitle;
