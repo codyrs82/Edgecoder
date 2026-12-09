@@ -1949,7 +1949,7 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
   if (helperId) abort.signal.addEventListener("abort", () => void tentacles.cancelAll(helperId), { once: true });
   const baseTools = web ? [...projectTools, ...webToolSchemas()] : projectTools;
   const tools = helpersOn ? withTentacleTools(baseTools, true)! : baseTools;
-  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format) : "", promptCtx ? nodeNote : "", web ? webSystemNote(new Date(), { cite: "ask" }) : "", briefing, checkout.note].filter(Boolean).join("\n\n");
+  const basePrompt = (format: "native" | "text") => [promptCtx ? buildIdeAgentSystemPrompt(promptCtx, projectRoot, projectRules, format, { leadModel: chatModel }) : "", promptCtx ? nodeNote : "", web ? webSystemNote(new Date(), { cite: "ask" }) : "", briefing, checkout.note].filter(Boolean).join("\n\n");
   const executeTool = (tool: ToolName, args: Record<string, unknown>, opts: { approved: boolean; sandbox?: boolean; callId?: string }) => executor.execute(tool, args, opts);
   reply.raw.on("close", () => tracked.end("cancelled"));
   // Compaction (context-budget.ts): the lead's real window, a cheap summary call, and for a paid
@@ -2487,7 +2487,7 @@ const sessions: SessionHub = new SessionHub({
     const node = toolchainNote(s.projectRoot);
     // What else is in flight in this project: open PRs, latest commits, other chats (workstream-briefing.ts).
     const briefing = await workstreamBriefing(s.projectRoot, { sessionId: s.id, ...(s.chatId ? { chatId: s.chatId } : {}) });
-    return withTentacleGuidance((format) => [buildIdeAgentSystemPrompt(ctx, s.projectRoot, rules, format), node, briefing].filter(Boolean).join("\n\n"), tentacles.enabled(s.id), tentacles.unreported(s.id));
+    return withTentacleGuidance((format) => [buildIdeAgentSystemPrompt(ctx, s.projectRoot, rules, format, { leadModel: modelIdOf(s) }), node, briefing].filter(Boolean).join("\n\n"), tentacles.enabled(s.id), tentacles.unreported(s.id));
   },
   executor: (s) => {
     const index = codebaseIndexFor(s.projectRoot, ollamaHostForIndex());
