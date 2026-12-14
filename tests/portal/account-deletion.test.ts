@@ -341,7 +341,7 @@ async function routes(over: Partial<AccountDeletionRouteDeps> = {}) {
       return m ? USERS[m[1]!] ?? null : null;
     },
     isAdmin: async (u) => u.role === "admin",
-    verifyPassword: (pw, enc) => enc === `hash:${pw}`,
+    verifyPassword: async (pw, enc) => enc === `hash:${pw}`,
     countPasskeys: async (userId) => (userId === "u2" ? 1 : 0),
     passkey: { options: async () => ({ ok: true, challengeId: "ch-1", options: { challenge: "abc" } }), verify: passkeyVerify },
     cutAccess: async (userId, keep) => void cut.push({ userId, keep }),

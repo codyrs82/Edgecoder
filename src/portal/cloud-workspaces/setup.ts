@@ -25,7 +25,7 @@ export interface CloudWorkspacesStore {
   conversationSync: Pick<ConversationSyncStore, "pull" | "sync" | "latest" | "head">;
   getConversationOwner(conversationId: string): Promise<string | null>;
   isE2EConversation(conversationId: string): Promise<boolean>;
-  chatE2E: { isEnabled(userId: string): Promise<boolean> };
+  chatE2E: { isEnabled(userId: string): Promise<boolean>; status?(userId: string): Promise<{ devices: Array<{ deviceId: string; publicKey: string; status: string }> }> };
   getUserById(userId: string): Promise<{ emailVerified?: boolean } | null>;
 }
 
@@ -87,6 +87,12 @@ export function conversationAccess(store: Omit<CloudWorkspacesStore, "pool" | "g
         after = page.next ?? undefined;
       }
       return out;
+    },
+    // Web turns (docs/chat-e2e.md "Web turns"): the account's approved devices, to wrap a web turn's key to.
+    e2eDevices: async (userId) => {
+      if (!store.chatE2E.status) return [];
+      const st = await store.chatE2E.status(userId);
+      return st.devices.filter((d) => d.status === "active").map((d) => ({ deviceId: d.deviceId, publicKey: d.publicKey }));
     },
     setHead: async (userId, id, head) => {
       const r = await store.conversationSync.sync({ conversationId: id, userId, source: "editor", codeSession: true, ...(head.title ? { title: head.title.slice(0, 200) } : {}), ...(head.meta ? { meta: head.meta } : {}), messages: [] });
@@ -156,6 +162,8 @@ export function createCloudWorkspaces(deps: {
       : {}),
     shell: config.shell,
     fixRerun: config.fixRerun,
+    // docs/chat-e2e.md "Sessions started in the cloud" and "Web turns": off unless CODE_E2E_ANYWHERE=on.
+    e2eAnywhere: env.CODE_E2E_ANYWHERE?.trim() === "on",
     log,
   });
   return { manager, codeFailover };

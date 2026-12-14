@@ -11,7 +11,7 @@ import type { CoordinatorOpsRoutesDeps } from "../server.js";
 export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequestHost, coordinatorAdminUrls, COORDINATOR_ADMIN_TOKEN, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, controlPlaneHeaders, discoverCoordinatorUrlsForPortal, fetchCoordinatorFederatedSummary, requireCoordinatorOperationsUser, store }: CoordinatorOpsRoutesDeps): void {
   app.get("/coordinator/ops/summary", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
-    if (!principal) return;
+    if (!principal) return reply;
     const { user, access } = principal;
     try {
       let status: Record<string, unknown> = {
@@ -312,7 +312,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
 
   app.get("/coordinator/ops/agent-diagnostics", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
-    if (!principal) return;
+    if (!principal) return reply;
     const { user, access } = principal;
     const query = z.object({ agentId: z.string().min(1) }).parse(req.query);
     const agentId = query.agentId.trim();
@@ -377,7 +377,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
 
   app.post("/coordinator/ops/node-approval", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
-    if (!principal) return;
+    if (!principal) return reply;
     const { access } = principal;
     if (!access.canManageCoordinatorOps) {
       return reply.code(403).send({ error: "coordinator_operations_forbidden" });
@@ -428,7 +428,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
   // and, with blockDays, blacklists the agent id there for that long. System admins only; audited.
   app.post("/coordinator/ops/node-dismiss", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
-    if (!principal) return;
+    if (!principal) return reply;
     const { user, access } = principal;
     if (!access.isSystemAdmin || !access.canManageCoordinatorOps) {
       return reply.code(403).send({ error: "coordinator_operations_forbidden" });
@@ -486,7 +486,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
   // System admins only; audited as node.remove. Owners delete their own machines with DELETE /nodes/:id.
   app.post("/coordinator/ops/node-remove", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
-    if (!principal) return;
+    if (!principal) return reply;
     const { user, access } = principal;
     if (!access.isSystemAdmin || !access.canManageCoordinatorOps) {
       return reply.code(403).send({ error: "coordinator_operations_forbidden" });
@@ -548,7 +548,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
 
   app.post("/coordinator/ops/coordinator-ollama", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
-    if (!principal) return;
+    if (!principal) return reply;
     const { access } = principal;
     if (!access.canManageCoordinatorOps) {
       return reply.code(403).send({ error: "coordinator_operations_forbidden" });
@@ -577,7 +577,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
 
   app.post("/coordinator/ops/agents-model", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
-    if (!principal) return;
+    if (!principal) return reply;
     const { user, access } = principal;
     if (!access.canManageCoordinatorOps) {
       return reply.code(403).send({ error: "coordinator_operations_forbidden" });

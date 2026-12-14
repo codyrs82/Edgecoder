@@ -36,7 +36,7 @@ export function registerEscalationRoutes(
    * GET /portal/api/escalations — list pending human escalations.
    */
   app.get("/portal/api/escalations", async (req, reply) => {
-    if (!(await requireOperator(req, reply))) return;
+    if (!(await requireOperator(req, reply))) return reply;
     const pending = listHumanEscalations("pending_human");
     return reply.send({ escalations: pending });
   });
@@ -46,7 +46,7 @@ export function registerEscalationRoutes(
    * that returns the number of escalations awaiting human input.
    */
   app.get("/portal/api/escalations/pending-count", async (req, reply) => {
-    if (!(await requireOperator(req, reply))) return;
+    if (!(await requireOperator(req, reply))) return reply;
     return reply.send({ count: countPendingHumanEscalations() });
   });
 
@@ -54,7 +54,7 @@ export function registerEscalationRoutes(
    * GET /portal/api/escalations/:id — get full details for a single escalation.
    */
   app.get("/portal/api/escalations/:id", async (req, reply) => {
-    if (!(await requireOperator(req, reply))) return;
+    if (!(await requireOperator(req, reply))) return reply;
     const { id } = req.params as { id: string };
     const entry = getHumanEscalation(id);
     if (!entry) return reply.code(404).send({ error: "escalation_not_found" });
@@ -67,7 +67,7 @@ export function registerEscalationRoutes(
    * Body: { action: "provide_context" | "edit_code" | "abandon", context?: string, editedCode?: string }
    */
   app.post("/portal/api/escalations/:id/respond", async (req, reply) => {
-    if (!(await requireOperator(req, reply))) return;
+    if (!(await requireOperator(req, reply))) return reply;
     const user = (await getCurrentUser(req as any))!;
     const { id } = req.params as { id: string };
     const entry = getHumanEscalation(id);
