@@ -73,6 +73,10 @@ enum CodeCloud {
             try c.encodeIfPresent(text, forKey: .text)
         }
         enum CodingKeys: String, CodingKey { case repo, branch, title, mode, text }
+
+        /// The same start with no first message and no title (an end-to-end encrypted account: the
+        /// message goes sealed once the session exists, and the portal keeps no plaintext title).
+        var empty: StartRequest { StartRequest(repo: repo, branch: branch, title: nil, mode: mode, text: nil) }
     }
 
     struct Started: Decodable, Equatable {
