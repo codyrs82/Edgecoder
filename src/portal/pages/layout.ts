@@ -5,6 +5,7 @@ import { BASE_CSS, TOKENS_CSS, brandMark, icon } from "./design-system.js";
 import { htmlOpenTag, themeHeadTags, themeToggleButton } from "../assets.js";
 import { DOCS_SITE_URL } from "./urls.js";
 import { CSP_NONCE } from "../csp-nonce.js";
+import { verifyForWelcomeLine } from "../welcome-grant-config.js";
 import { CLIENT_ESCAPE_JS } from "./escape.js";
 import { CLIENT_BOT_HELPERS_JS } from "./bot-helpers.js";
 import { LEGAL_FOOTER_CSS, legalFooterHtml } from "./legal-footer.js";
@@ -310,7 +311,7 @@ export function portalAuthedPageHtml(input: {
           </header>
           <div class="shell">
             <div id="verifyEmailBanner" class="callout warn verify-banner" role="status" hidden>
-              <div class="verify-banner-text"><strong>Verify your email:</strong> we sent a link to <span id="verifyEmailMasked"></span>. <button type="button" class="link-btn" id="verifyEmailResend">Resend</button></div>
+              <div class="verify-banner-text"><strong>${verifyForWelcomeLine() || "Verify your email"}:</strong> we sent a link to <span id="verifyEmailMasked"></span>. <button type="button" class="link-btn" id="verifyEmailResend">Resend</button></div>
               <button type="button" class="ghost verify-banner-close" id="verifyEmailDismiss" aria-label="Dismiss">${icon("x", 14)}</button>
             </div>
             <div id="deletionBanner" class="callout danger verify-banner" role="status" hidden>
@@ -486,6 +487,8 @@ export function portalAuthedPageHtml(input: {
           var email = String((user && user.email) || "");
           // Agent accounts (store.ts AGENT_EMAIL_DOMAIN) have no inbox to verify.
           if (!banner || !user || user.emailVerified !== false || !email || /@agents\\.invalid$/i.test(email)) return;
+          // Read by the chat page: out of cSats before verifying offers verification, not Buy cSats.
+          window.edgecoderUnverifiedEmail = email;
           try { if (sessionStorage.getItem("edgecoder-verify-banner-dismissed") === "1") return; } catch {}
           document.getElementById("verifyEmailMasked").textContent = maskEmail(email);
           banner.hidden = false;

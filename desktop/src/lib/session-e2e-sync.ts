@@ -157,6 +157,15 @@ export interface AccountItem {
   [k: string]: unknown;
 }
 
+/** A web turn's key id (docs/chat-e2e.md "Web turns"). */
+export const isWebTurnKid = (kid: unknown): boolean => typeof kid === "string" && kid.startsWith("w_");
+
+/** Sealed by a device under a chat key: not a cloud turn's key (t_…, `w`) nor a web turn's (w_…, `pw`). */
+export function sealedByDevice(env: Envelope | null | undefined): boolean {
+  if (!env || typeof env.kid !== "string") return false;
+  return !env.kid.startsWith("t_") && !env.kid.startsWith("w_") && env.w === undefined && env.pw === undefined;
+}
+
 /**
  * A sealed item opened here and read as the portal reads a plain one (code-failover.ts items()). One
  * that can't be opened (no key, tampered) stays as it came: the placeholder, never garbage.
@@ -164,8 +173,10 @@ export interface AccountItem {
 export async function openAccountItem(c: Pick<ChatSyncCrypto, "openMessage">, conversationId: string, item: AccountItem): Promise<AccountItem> {
   if (!item.e2e || !item.e2eRole) return item;
   let opened: SyncMessage;
+  // A web turn (docs/chat-e2e.md "Web turns"): opened with this device's key, and marked as sent from the web.
+  const web = isWebTurnKid(item.e2e.kid);
   try {
-    opened = await c.openMessage(conversationId, { messageId: item.id, role: item.e2eRole, content: "", createdAtMs: item.at, updatedAtMs: item.e2e.t ?? item.at, e2e: item.e2e });
+    opened = await c.openMessage(conversationId, { messageId: item.id, role: item.e2eRole, content: "", createdAtMs: item.at, updatedAtMs: item.e2e.t ?? item.at, e2e: item.e2e }, { webTurns: true });
   } catch {
     return item;
   }
@@ -179,7 +190,7 @@ export async function openAccountItem(c: Pick<ChatSyncCrypto, "openMessage">, co
     ...(x?.ranIn === "cloud" ? { by: "remote", ranIn: "cloud" } : {}),
     ...(typeof x?.turnId === "string" ? { turnId: x.turnId } : {}),
     ...(Array.isArray(x?.steps) ? { steps: (x!.steps as unknown[]).slice(0, 50) } : {}),
-    ...(typeof x?.by === "string" && item.e2eRole === "user" ? { by: x.by } : {}),
+    ...(web && item.e2eRole === "user" ? { by: "web" } : typeof x?.by === "string" && item.e2eRole === "user" ? { by: x.by } : {}),
     ...(Array.isArray(x?.changedFiles) ? { changedFiles: (x!.changedFiles as unknown[]).filter((f): f is string => typeof f === "string").slice(0, 50) } : {}),
     ...(x?.undone === true ? { undone: true } : {}),
     ...(x?.plan === true ? { plan: true } : {}),
@@ -243,6 +254,29 @@ export async function cloudTurnFor(
   while (history.length > 1 && history.reduce((n, m) => n + m.content.length, 0) > CLOUD_TURN_TOTAL_CHARS) history.shift();
   const key = await c.turnKey(conversationId).catch(() => null);
   return key ? { ...key, history } : null;
+}
+
+/**
+ * The first message of a new end-to-end encrypted cloud session (docs/chat-e2e.md "Sessions started
+ * in the cloud"): the portal made the session first (its id is in every AAD), so the message is
+ * sealed here under the current key, with a one-time turn key and no earlier history, as the "message"
+ * command's arguments; and the session's title, sealed (the portal keeps none in the clear), as the
+ * "settings" command's. null: this device can't seal (no key yet).
+ */
+export async function sealedFirstMessage(
+  c: Pick<ChatSyncCrypto, "pushMode" | "sealMessage" | "sealField" | "turnKey">,
+  sessionId: string,
+  text: string,
+  title: string,
+  now = Date.now(),
+): Promise<{ message: { sessionId: string; e2e: { messageId: string; createdAtMs: number; envelope: Envelope }; cloud: NonNullable<Awaited<ReturnType<typeof cloudTurnFor>>> }; title: { sessionId: string; e2eTitle: Envelope } | null } | null> {
+  const e2e = await sealAwayMessage(c, sessionId, text, now);
+  if (!e2e) return null;
+  const cloud = await cloudTurnFor(c, sessionId, [], text);
+  if (!cloud) return null;
+  const name = title.replace(/\s+/g, " ").trim().slice(0, 120);
+  const e2eTitle = name ? await c.sealField(sessionId, "title", name).catch(() => null) : null;
+  return { message: { sessionId, e2e, cloud }, title: e2eTitle ? { sessionId, e2eTitle } : null };
 }
 
 const statusOf = (err: unknown) => (err as { status?: unknown } | null)?.status;
@@ -375,6 +409,12 @@ export class SessionE2ESync {
         const sealed: Array<{ messageId: string; envelope: Envelope; stepUp?: string }> = [];
         for (const m of [...item.messages].sort((a, b) => a.createdAtMs - b.createdAtMs)) {
           ids.push(m.messageId);
+          // Only what a device sealed under a chat key runs here: never a cloud reply's turn key (t_…)
+          // or a web turn's (w_…), which the portal or anyone with a device's public key could make.
+          if (!sealedByDevice(m.e2e)) {
+            this.deps.log?.("session e2e sync: a waiting message wasn't sealed by a device: dropped");
+            continue;
+          }
           const opened = await this.deps.crypto.openMessage(item.conversationId, { messageId: m.messageId, role: "user", content: "", createdAtMs: m.createdAtMs, updatedAtMs: m.e2e.t ?? m.createdAtMs, e2e: m.e2e }).catch(() => null);
           if (opened?.content.trim()) {
             texts.push(opened.content);

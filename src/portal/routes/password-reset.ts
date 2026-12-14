@@ -42,7 +42,7 @@ export interface PasswordResetStore {
 
 export interface PasswordResetDeps {
   store: PasswordResetStore | null | undefined;
-  hashPassword: (password: string) => string;
+  hashPassword: (password: string) => Promise<string>;
   normalizeEmail: (email: string) => string;
   sha256Hex: (value: string) => string;
   sendPasswordResetEmail: (email: string, resetToken: string, ttlMinutes: number) => Promise<void>;
@@ -104,7 +104,7 @@ export function registerPasswordResetRoutes(app: FastifyInstance, deps: Password
       await store.deleteOauthLinksForUser(consumed.userId);
       await store.deleteGitHubToken(consumed.userId);
     }
-    await store.setUserPassword(consumed.userId, hashPassword(password.data));
+    await store.setUserPassword(consumed.userId, await hashPassword(password.data));
     await store.invalidatePasswordResets(consumed.userId);
     await store.deleteOauthPendingLinksForUser?.(consumed.userId);
     await store.deleteSessionsForUser(consumed.userId);

@@ -726,8 +726,10 @@ describe("Admin API authentication -- IP allowlist", () => {
       headers: adminHeaders({ "fly-client-ip": "10.0.0.1" }),
     });
     expect(res.statusCode).toBe(403);
-    const ok = await app.inject({ method: "GET", url: "/agents", remoteAddress: "10.0.0.1", headers: adminHeaders({ "fly-client-ip": "198.51.100.9" }) });
-    expect(ok.statusCode).toBe(200);
+    // An allowlisted socket that carries Fly's edge header came through the public proxy: refused.
+    const viaEdge = await app.inject({ method: "GET", url: "/agents", remoteAddress: "10.0.0.1", headers: adminHeaders({ "fly-client-ip": "198.51.100.9" }) });
+    expect(viaEdge.statusCode).toBe(403);
+    expect(viaEdge.json()).toMatchObject({ error: "admin_internal_only", reason: "public_ingress" });
   });
 
   test("IP check runs before token check", async () => {
@@ -781,19 +783,20 @@ describe("Admin API authentication -- portal service token", () => {
     expect(res.statusCode).toBe(401);
   });
 
-  test("portal service token bypasses IP allowlist too", async () => {
+  test("portal service token does not bypass the IP allowlist", async () => {
     const savedIps = process.env.ALLOWED_ADMIN_IPS;
     process.env.ALLOWED_ADMIN_IPS = "10.0.0.1";
     try {
       const res = await app.inject({
         method: "GET",
         url: "/agents",
-        headers: {
-          "x-portal-service-token": PORTAL_TOKEN,
-          "x-forwarded-for": "192.168.1.100",
-        },
+        remoteAddress: "192.168.1.100",
+        headers: { "x-portal-service-token": PORTAL_TOKEN },
       });
-      expect(res.statusCode).toBe(200);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe("admin_ip_forbidden");
+      const ok = await app.inject({ method: "GET", url: "/agents", remoteAddress: "10.0.0.1", headers: { "x-portal-service-token": PORTAL_TOKEN } });
+      expect(ok.statusCode).toBe(200);
     } finally {
       if (savedIps !== undefined) {
         process.env.ALLOWED_ADMIN_IPS = savedIps;
@@ -801,6 +804,37 @@ describe("Admin API authentication -- portal service token", () => {
         delete process.env.ALLOWED_ADMIN_IPS;
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Admin API Authentication -- internal origin (same rules as the coordinator)
+// ---------------------------------------------------------------------------
+
+describe("Admin API authentication -- internal origin", () => {
+  test("a public socket address is refused even with the admin token", async () => {
+    const res = await app.inject({ method: "GET", url: "/agents", remoteAddress: "203.0.113.7", headers: adminHeaders() });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ error: "admin_internal_only", reason: "not_internal" });
+  });
+
+  test("a public socket address is refused with the portal service token", async () => {
+    const res = await app.inject({ method: "GET", url: "/agents", remoteAddress: "203.0.113.7", headers: { "x-portal-service-token": PORTAL_TOKEN } });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe("admin_internal_only");
+  });
+
+  test("a loopback request relayed by a proxy is refused", async () => {
+    for (const h of [{ "x-forwarded-for": "203.0.113.7" }, { "fly-client-ip": "203.0.113.7" }]) {
+      const res = await app.inject({ method: "GET", url: "/agents", headers: adminHeaders(h) });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe("admin_internal_only");
+    }
+  });
+
+  test("a private-network socket with the admin token is allowed (off Fly)", async () => {
+    const res = await app.inject({ method: "GET", url: "/agents", remoteAddress: "10.1.2.3", headers: adminHeaders() });
+    expect(res.statusCode).toBe(200);
   });
 });
 

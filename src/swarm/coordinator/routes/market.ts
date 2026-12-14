@@ -34,7 +34,7 @@ import { COORDINATOR_FEE_BPS } from "../context.js";
 
 export function registerMarketRoutes(app: CoordinatorApp): void {
   app.get("/economy/market/book", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     const query = z.object({ computeClass: classParam.optional() }).parse(req.query);
     const classes = query.computeClass ? [query.computeClass] : COMPUTE_CLASS_IDS;
     // Both fees, read-only, so the apps can show what a purchase and an earning keep back (docs/economy-math.md).
@@ -43,7 +43,7 @@ export function registerMarketRoutes(app: CoordinatorApp): void {
 
   /** Candles (OHLC of the mid, trade volume) for one class; `interval` 1m|5m|15m|1h|4h|1d. Portal-token readable. */
   app.get("/economy/market/candles", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     const query = z
       .object({
         computeClass: classParam.default("cpu"),
@@ -60,7 +60,7 @@ export function registerMarketRoutes(app: CoordinatorApp): void {
   });
 
   app.get("/economy/market/trades", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     const query = z
       .object({ computeClass: classParam.default("cpu"), limit: z.coerce.number().int().min(1).max(500).default(50) })
       .parse(req.query);
@@ -68,7 +68,7 @@ export function registerMarketRoutes(app: CoordinatorApp): void {
   });
 
   app.get("/economy/market/depth", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     const query = z.object({ computeClass: classParam.default("cpu") }).parse(req.query);
     const snap = orderBook.snapshot(query.computeClass);
     return { computeClass: query.computeClass, ...MarketHistory.depth(snap.asks, snap.bids), snapshot: snap };
@@ -104,7 +104,7 @@ export function registerMarketRoutes(app: CoordinatorApp): void {
   });
 
   app.get("/economy/market/orders/:accountId", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     const params = z.object({ accountId: z.string().min(1) }).parse(req.params);
     const orders = ["buy", "sell"].map((side) => marketOrders.get(`${params.accountId}:${side}`)).filter(Boolean);
     const owned = (await pgStore?.listAgentOwnershipByAccount(params.accountId)) ?? [];
@@ -137,7 +137,7 @@ export function registerMarketRoutes(app: CoordinatorApp): void {
    * portal pages built before tiers existed.
    */
   app.get("/economy/market/classes", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     const agentsByClass = new Map<string, number>();
     const agentsByTier = new Map<string, number>();
     /** Agents paid at the tier: verified there, or at a base tier with nothing to prove. */
@@ -169,12 +169,12 @@ export function registerMarketRoutes(app: CoordinatorApp): void {
    * the seed of the published SLA / reputation score.
    */
   app.get("/economy/hardware/verifications", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     return { enabled: hardwareVerifier.config.enabled, records: hardwareVerifier.list() };
   });
 
   app.get("/economy/hardware/verifications/:agentId", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     const params = z.object({ agentId: z.string().min(1).max(128) }).parse(req.params);
     const record = hardwareVerifier.get(params.agentId);
     if (!record) return reply.code(404).send({ error: "not_found" });
