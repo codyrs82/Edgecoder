@@ -38,7 +38,7 @@ export function setupAccountSecurity(
     passkey: PasskeyStepUpDeps;
     mail: Pick<AccountSecurityRouteDeps, "sendDestinationAdded" | "sendAccountLocked" | "sendTwoFactorChanged" | "sendSecurityCode">;
     /** Re-authentication before the first second factor (createFactorEnrolGate). */
-    verifyPassword: (password: string, encoded: string) => boolean;
+    verifyPassword: (password: string, encoded: string) => Promise<boolean>;
   }
 ) {
   const { store, config: c } = d;

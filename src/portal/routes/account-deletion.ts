@@ -27,7 +27,7 @@ export interface AccountDeletionRouteDeps {
   deletion: AccountDeletion | null;
   getCurrentUser: (req: { headers: Record<string, unknown> }) => Promise<User | null>;
   isAdmin: (user: User) => Promise<boolean>;
-  verifyPassword: (password: string, encoded: string) => boolean;
+  verifyPassword: (password: string, encoded: string) => Promise<boolean>;
   countPasskeys: (userId: string) => Promise<number>;
   passkey: {
     options(user: { userId: string; email?: string }): Promise<{ ok: true; challengeId: string; options: unknown } | { ok: false; status: 409 | 503; error: string }>;
@@ -117,7 +117,7 @@ export function registerAccountDeletionRoutes(app: FastifyInstance, d: AccountDe
     if (body.method === "password") {
       if (!a.user.passwordHash) return reply.code(409).send({ error: "no_password", message: "This account has no password. Use a passkey or an emailed code." });
       if (!(await a.deletion.passwordAllowed(userId))) return reply.code(429).send({ error: "too_many_attempts", message: "Too many tries. Wait 15 minutes or use another way." });
-      ok = d.verifyPassword(body.password, a.user.passwordHash);
+      ok = await d.verifyPassword(body.password, a.user.passwordHash);
       if (!ok) await a.deletion.recordPasswordFailure(userId);
     } else if (body.method === "email_code") {
       ok = await a.deletion.checkCode(userId, body.code);
