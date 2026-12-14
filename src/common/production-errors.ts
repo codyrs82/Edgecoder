@@ -27,6 +27,12 @@ function statusOf(error: { statusCode?: unknown; status?: unknown }): number {
 
 /** Sends the answer for `error`. */
 export function sendSafeError(error: Error, req: FastifyRequest, reply: FastifyReply, opts: { production?: boolean } = {}): FastifyReply {
+  // An error raised after the answer went out (a handler that sent without `return reply`, so
+  // Fastify sent a second time) has nobody to answer: log it once as a warning and send nothing.
+  if (reply.sent || reply.raw.headersSent) {
+    req.log.warn({ err: error, requestId: req.id }, "error_after_reply_sent");
+    return reply;
+  }
   if (error instanceof ZodError) return reply.code(400).send(validationErrorBody(error));
   const status = statusOf(error as { statusCode?: unknown; status?: unknown });
   const production = opts.production ?? isProduction();
