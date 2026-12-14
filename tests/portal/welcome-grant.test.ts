@@ -60,4 +60,16 @@ describe("welcome cSats", () => {
     post.mockImplementationOnce(async () => ({ status: 200, body: { status: "granted" } }) as any);
     expect(await grant(user(2))).toBe("granted");
   });
+
+  it("logs why a grant failed: not_configured, the HTTP status, or the error", async () => {
+    const log = vi.fn();
+    const post = vi.fn()
+      .mockResolvedValueOnce({ status: 503, body: null, reason: "not_configured" })
+      .mockResolvedValueOnce({ status: 401, body: null })
+      .mockRejectedValueOnce(new Error("boom"));
+    const grant = makeWelcomeGrant({ config: { credits: 500, expiresInDays: 30, dailyCap: 5 }, post, ensureAccount: async () => {}, isPlaceholderEmail: () => false, log });
+    for (const n of [1, 2, 3]) expect(await grant(user(n))).toBe("failed");
+    expect(log.mock.calls.map((c) => c[1].reason)).toEqual(["not_configured", "http_401", "error"]);
+    expect(log.mock.calls.every((c) => c[0] === "welcome_grant_failed")).toBe(true);
+  });
 });

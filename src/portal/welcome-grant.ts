@@ -14,7 +14,7 @@
  *   throwaway accounts; past it, the account just doesn't get one.
  * - Placeholder agent accounts get none.
  */
-import { request } from "undici";
+import { controlPlaneAdminUrls, postControlPlaneAdmin } from "./control-plane-admin.js";
 import { isAgentPlaceholderEmail } from "./store.js";
 
 export interface WelcomeGrantConfig {
@@ -40,7 +40,7 @@ export type WelcomeGrantOutcome = "granted" | "already" | "off" | "capped" | "sk
 export function makeWelcomeGrant(deps: {
   config: WelcomeGrantConfig;
   /** POST to the control plane as admin; resolves to the HTTP status and JSON body. */
-  post: (path: string, body: unknown) => Promise<{ status: number; body: any }>;
+  post: (path: string, body: unknown) => Promise<{ status: number; body: any; reason?: string }>;
   ensureAccount: (user: { userId: string; email: string }) => Promise<void>;
   isPlaceholderEmail: (email: string) => boolean;
   log?: (msg: string, extra: Record<string, unknown>) => void;
@@ -65,7 +65,7 @@ export function makeWelcomeGrant(deps: {
       const res = await deps.post(`/credits/${encodeURIComponent(`acct-${user.userId}`)}/plan-grant`, { credits, expiresInDays, key: "welcome" });
       if (res.status < 200 || res.status >= 300) {
         count -= 1;
-        deps.log?.("welcome_grant_failed", { userId: user.userId, status: res.status });
+        deps.log?.("welcome_grant_failed", { userId: user.userId, status: res.status, reason: res.reason ?? `http_${res.status}` });
         return "failed";
       }
       // A repeat (same key) answers "duplicate" without granting again: it doesn't use up the day's cap.
@@ -75,7 +75,7 @@ export function makeWelcomeGrant(deps: {
       return granted ? "granted" : "already";
     } catch (err) {
       count -= 1;
-      deps.log?.("welcome_grant_failed", { userId: user.userId, error: String((err as Error)?.message ?? err) });
+      deps.log?.("welcome_grant_failed", { userId: user.userId, reason: "error", error: String((err as Error)?.message ?? err) });
       return "failed";
     }
   };
@@ -96,17 +96,8 @@ export function portalWelcomeGrant(opts: {
     ensureAccount: opts.ensureAccount,
     isPlaceholderEmail: (email) => isAgentPlaceholderEmail(email),
     ...(opts.log ? { log: opts.log } : {}),
-    post: async (path, body) => {
-      if (!opts.controlPlaneUrl || !opts.adminToken) return { status: 503, body: null };
-      const res = await request(`${opts.controlPlaneUrl}${path}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${opts.adminToken}` },
-        body: JSON.stringify(body),
-      });
-      let json: unknown = null;
-      try { json = await res.body.json(); } catch {}
-      return { status: res.statusCode, body: json };
-    },
+    // CONTROL_PLANE_URL, else CONTROL_PLANE_ADMIN_URLS (the seeds' internal control-plane listeners).
+    post: (path, body) => postControlPlaneAdmin({ urls: controlPlaneAdminUrls(opts.controlPlaneUrl), token: opts.adminToken, path, body }),
   });
   return (user: { userId: string; email: string }): Promise<void> => grant(user).then(() => undefined, () => undefined);
 }
