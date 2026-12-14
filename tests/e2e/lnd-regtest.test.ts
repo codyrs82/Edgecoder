@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { request } from "undici";
 import { describe, expect, it } from "vitest";
 import { LndRestProvider, lndDispatcher } from "../../src/economy/lightning.js";
 
@@ -25,33 +24,6 @@ function node(prefix: "ALICE" | "BOB"): LndRestProvider {
   return new LndRestProvider(url, macaroon, lndDispatcher(cert));
 }
 
-/**
- * Pay from bob with routerrpc.SendPaymentV2 (POST /v2/router/send), called directly here.
- * LndRestProvider.payInvoice uses the same endpoint since #261 (SendPaymentSync,
- * POST /v1/channels/transactions, is gone in LND v0.21); this test does not exercise payInvoice.
- * The response is newline-delimited JSON payment updates; the last one has the final status.
- */
-async function payFromBob(bolt11: string): Promise<{ status: string; paymentHash: string; preimage: string; failureReason?: string }> {
-  const { url, macaroon, cert } = nodeEnv("BOB");
-  const res = await request(`${url}/v2/router/send`, {
-    dispatcher: lndDispatcher(cert),
-    method: "POST",
-    headers: { "content-type": "application/json", "Grpc-Metadata-macaroon": macaroon },
-    body: JSON.stringify({ payment_request: bolt11, timeout_seconds: 60, fee_limit_sat: "10", no_inflight_updates: true }),
-    headersTimeout: 90_000,
-    bodyTimeout: 90_000
-  });
-  const text = await res.body.text();
-  if (res.statusCode !== 200) throw new Error(`bob /v2/router/send HTTP ${res.statusCode}: ${text}`);
-  const updates = text
-    .split("\n")
-    .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as { result?: { status: string; payment_hash: string; payment_preimage: string; failure_reason?: string }; error?: unknown });
-  const last = updates.at(-1);
-  if (!last?.result) throw new Error(`bob payment returned no result: ${text}`);
-  return { status: last.result.status, paymentHash: last.result.payment_hash, preimage: last.result.payment_preimage, failureReason: last.result.failure_reason };
-}
-
 describe.skipIf(!enabled)("LND regtest settlement (#98)", { timeout: 120_000 }, () => {
   it("detects a settled invoice paid from a second node, with a preimage that hashes to the payment hash", async () => {
     const alice = node("ALICE");
@@ -63,11 +35,14 @@ describe.skipIf(!enabled)("LND regtest settlement (#98)", { timeout: 120_000 }, 
     // Unpaid: an open invoice must not count as settled.
     expect(await alice.checkSettlement(invoice.invoiceRef, invoice.paymentHash)).toEqual({ settled: false });
 
-    const paid = await payFromBob(invoice.invoiceRef);
-    expect(paid.status, paid.failureReason).toBe("SUCCEEDED");
+    // Bob pays through the production payout path: LndRestProvider.payInvoice, which uses
+    // routerrpc.SendPaymentV2 (POST /v2/router/send) since #261 (SendPaymentSync is gone in v0.21).
+    const paid = await node("BOB").payInvoice({ bolt11: invoice.invoiceRef, maxFeeSats: 10, timeoutSeconds: 60 });
+    expect(paid.status, paid.error).toBe("succeeded");
     expect(paid.paymentHash).toBe(invoice.paymentHash);
+    expect(paid.amountMsat).toBe(1_000_000);
 
-    // SendPaymentSync returns once the HTLC settles; poll briefly in case the invoice DB lags.
+    // payInvoice returns once the HTLC settles; poll briefly in case the invoice DB lags.
     let settlement = await alice.checkSettlement(invoice.invoiceRef, invoice.paymentHash);
     for (let i = 0; i < 20 && !settlement.settled; i++) {
       await new Promise((r) => setTimeout(r, 500));

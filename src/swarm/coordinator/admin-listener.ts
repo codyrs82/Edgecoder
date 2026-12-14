@@ -14,7 +14,7 @@
 import { createServer, type Server } from "node:http";
 import type { FastifyInstance } from "fastify";
 
-export async function startAdminListener(app: FastifyInstance, port: number, host = "::"): Promise<Server | null> {
+export async function startAdminListener(app: FastifyInstance, port: number, host = "::", label = "coordinator"): Promise<Server | null> {
   if (!port) return null;
   await app.ready();
   const server = createServer((req, res) => {
@@ -29,6 +29,6 @@ export async function startAdminListener(app: FastifyInstance, port: number, hos
   });
   // The public listener keeps the process alive; this one never holds a shutdown open.
   server.unref();
-  app.log.info({ port, host }, "coordinator internal admin listener started");
+  app.log.info({ port, host }, `${label} internal admin listener started`);
   return server;
 }

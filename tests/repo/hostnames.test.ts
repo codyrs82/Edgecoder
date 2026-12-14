@@ -1,6 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readFiles, tsFilesUnder } from "../helpers/repo-files.js";
 import { allowedDownloadDomains, DEFAULT_DOWNLOAD_DOMAINS, isDownloadDomain } from "../../src/security/manifest-verifier.js";
 import { siteLabel, supportEmail } from "../../src/portal/pages/urls.js";
 
@@ -21,22 +20,16 @@ const ALLOWED = [
   /^[A-Z0-9_]+: envUrl\("https:\/\/[a-z.]*edgecoder\.io"\),$/ // #15: a config schema default; the variable it is declared for overrides it
 ];
 
-function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    return statSync(p).isDirectory() ? walk(p) : p.endsWith(".ts") ? [p] : [];
-  });
-}
-
 describe("configurable hostnames (#22)", () => {
-  it("src/ only uses EdgeCoder hostnames as overridable defaults", () => {
+  it("src/ only uses EdgeCoder hostnames as overridable defaults", async () => {
     const offenders: string[] = [];
     // The published legal documents (generated from docs/legal by scripts/sync-legal-docs.mjs) are
     // legal text naming EdgeCoder's contact addresses and website, not hostname configuration.
     const LEGAL_TEXT = "src/portal/legal/documents.ts";
-    for (const file of walk("src")) {
-      if (file.replace(/\\/g, "/") === LEGAL_TEXT) continue;
-      readFileSync(file, "utf8").split(/\r?\n/).forEach((line, i) => {
+    const files = (await tsFilesUnder("src")).filter((f) => f !== LEGAL_TEXT);
+    const texts = await readFiles(files);
+    for (const file of files) {
+      (texts.get(file) ?? "").split(/\r?\n/).forEach((line, i) => {
         if (!HOST.test(line)) return;
         const t = line.trim();
         if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
@@ -46,7 +39,7 @@ describe("configurable hostnames (#22)", () => {
       });
     }
     expect(offenders).toEqual([]);
-  });
+  }, 60_000);
 
   it("MODEL_DOWNLOAD_DOMAINS replaces the model download allowlist", () => {
     expect(allowedDownloadDomains({})).toEqual(DEFAULT_DOWNLOAD_DOMAINS);

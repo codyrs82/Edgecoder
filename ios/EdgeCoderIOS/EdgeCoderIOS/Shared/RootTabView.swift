@@ -217,12 +217,20 @@ private struct LoginSheet: View {
 
                 }
 
-                // No account creation in the iOS app until the portal has in-app account deletion
+                // Account creation is allowed now that Settings > Delete account... exists
                 // (App Store Review Guideline 5.1.1(v)); see docs/ios-app-store-release.md.
                 Section {
-                    Text("New to EdgeCoder? Create your account on edgecoder.io, then sign in here.")
-                        .font(.footnote)
-                        .foregroundColor(Theme.textSecondary)
+                    NavigationLink {
+                        CreateAccountView(onDone: { dismiss() }, onSignIn: { email, note in
+                            viewModel.email = email
+                            viewModel.password = ""
+                            viewModel.statusMessage = note
+                        })
+                        .environmentObject(sessionStore)
+                    } label: {
+                        Label("Create account", systemImage: "person.badge.plus")
+                    }
+                    .accessibilityIdentifier("createAccountLink")
                 }
 
             }
@@ -233,6 +241,130 @@ private struct LoginSheet: View {
                     Button("Skip") { dismiss() }
                 }
             }
+        }
+    }
+}
+
+// MARK: - Create account
+
+/// Email and password sign-up (Signup.swift). The portal signs the new account in, so the session is
+/// picked up only after the success line was seen: picking it up closes this sheet. If it can't be
+/// picked up, this goes back to the sign-in form with the email filled in, so the sheet never closes
+/// signed out.
+private struct CreateAccountView: View {
+    @EnvironmentObject private var sessionStore: SessionStore
+    @Environment(\.dismiss) private var back
+    let onDone: () -> Void
+    /// Back to the sign-in form with this email and a line to show there.
+    let onSignIn: (_ email: String, _ note: String) -> Void
+
+    @State private var email = ""
+    @State private var password = ""
+    @State private var acceptedTerms = false
+    @State private var isLoading = false
+    @State private var message = ""
+    @State private var created = false
+    @State private var handedOff = false
+
+    var body: some View {
+        Form {
+            if created {
+                Section {
+                    Label(Signup.successMessage, systemImage: "envelope.badge")
+                        .accessibilityIdentifier("signupSuccess")
+                    Button("Continue") {
+                        Task { await finish() }
+                    }
+                    .disabled(isLoading)
+                }
+            } else {
+                Section {
+                    TextField("Email", text: $email)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                        .textContentType(.username)
+                    SecureField("Password (8+ characters)", text: $password)
+                        .textContentType(.newPassword)
+                }
+
+                Section {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Button {
+                            acceptedTerms.toggle()
+                        } label: {
+                            Image(systemName: acceptedTerms ? "checkmark.square.fill" : "square")
+                                .font(.title3)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("I agree to the Terms, Privacy Policy and Acceptable Use Policy")
+                        .accessibilityValue(acceptedTerms ? "Checked" : "Not checked")
+                        .accessibilityIdentifier("signupAcceptTerms")
+                        Text("I agree to the [Terms](https://edgecoder.io/terms), [Privacy Policy](https://edgecoder.io/privacy) and [Acceptable Use Policy](https://edgecoder.io/acceptable-use)")
+                            .font(.footnote)
+                    }
+                }
+
+                if !message.isEmpty {
+                    Section {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundColor(Theme.red)
+                            .accessibilityIdentifier("signupStatus")
+                        if message == Signup.alreadyRegisteredMessage {
+                            Button("Sign in instead") {
+                                handedOff = true
+                                onSignIn(email.trimmingCharacters(in: .whitespacesAndNewlines), "")
+                                back()
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        if isLoading { ProgressView() } else { Text("Create account") }
+                    }
+                    .disabled(email.isEmpty || password.isEmpty || !acceptedTerms || isLoading)
+                }
+            }
+        }
+        .navigationTitle("Create account")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            // Swiped away after signing up: still pick up the new session.
+            if created && !handedOff { Task { await sessionStore.refreshSession() } }
+        }
+    }
+
+    private func submit() async {
+        isLoading = true
+        message = ""
+        let outcome = await Signup.submit(email: email, password: password, acceptedTerms: acceptedTerms, api: .shared)
+        isLoading = false
+        switch outcome {
+        case .created:
+            password = ""
+            created = true
+        case .alreadySignedIn:
+            await finish()
+        case .failed(let text):
+            message = text
+        }
+    }
+
+    private func finish() async {
+        isLoading = true
+        await sessionStore.refreshSession()
+        isLoading = false
+        handedOff = true
+        if sessionStore.isAuthenticated {
+            onDone()
+        } else {
+            onSignIn(email.trimmingCharacters(in: .whitespacesAndNewlines), Signup.signInAfterCreateMessage)
+            back()
         }
     }
 }

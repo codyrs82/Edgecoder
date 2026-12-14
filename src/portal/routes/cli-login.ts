@@ -99,7 +99,10 @@ export function cliApprovePage(): string {
             form.classList.add("hidden");
             show("Approved. Your terminal is signed in.", "ok");
           } else if (res.status === 401) {
-            show("Sign in first, then open this page again.", "warn");
+            // Sign in or create an account, then come back here (home.ts honours ?next=).
+            show("", "warn");
+            const link = (text, href) => { const a = document.createElement("a"); a.href = href; a.textContent = text; return a; };
+            msg.append("You're not signed in. ", link("Sign in", "/portal?next=%2Fportal%2Fcli"), " or ", link("create an account", "/portal?next=%2Fportal%2Fcli#signup"), ", then enter the code again.");
           } else if (res.status === 429) {
             show("Too many tries. Wait a minute.", "warn");
           } else {

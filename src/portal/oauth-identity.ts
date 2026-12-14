@@ -142,9 +142,15 @@ export function decideUnlinkedOauthLogin(profile: OauthProfile, existing: Existi
   return { kind: "confirm_by_email" };
 }
 
-export function oauthErrorMessage(kind: "already_linked" | "connect_session" | "connect_unverified" | "link_rate_limited" | "link_wrong_identity" | "link_email_failed", provider: OauthProvider): string {
+export function oauthErrorMessage(kind: "already_linked" | "connect_session" | "connect_unverified" | "link_rate_limited" | "link_wrong_identity" | "link_email_failed" | "provider_failed" | "email_missing" | "state_invalid", provider: OauthProvider): string {
   const p = OAUTH_PROVIDER_LABEL[provider];
   switch (kind) {
+    case "state_invalid":
+      return `This ${p} sign-in link has expired or was opened in a different browser. Start again from the sign-in page.`;
+    case "provider_failed":
+      return `${p} sign-in didn\u2019t finish. Try again, or use your email and a password instead.`;
+    case "email_missing":
+      return `${p} didn\u2019t share an email address for this account. Use another sign-in method, or your email and a password.`;
     case "link_rate_limited":
       return `We already sent several emails to connect ${p} to this account. Check your inbox (and spam folder), wait a while before trying again, or sign in with your password instead.`;
     case "link_wrong_identity":

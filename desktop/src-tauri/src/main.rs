@@ -14,6 +14,7 @@ use sysinfo::{System, Disks};
 use serde::Serialize;
 
 mod agent_attest;
+mod cli_approve;
 mod app_nap;
 mod agent_guard;
 mod agent_settings;
@@ -420,6 +421,45 @@ fn get_network_enrollment() -> Option<NetworkEnrollmentSummary> {
 #[tauri::command]
 fn reset_network_node_id() -> Result<String, String> {
     network_enrollment::reset_node_id()
+}
+
+/// The terminal sign-in a cli-approve link asked this app to show (once; None when there is none
+/// or the terminal stopped waiting). See cli_approve.rs.
+#[tauri::command]
+fn take_cli_approve(state: tauri::State<'_, cli_approve::PendingCliApprove>) -> Option<cli_approve::CliApprove> {
+    let code = state.0.lock().ok()?.take()?;
+    cli_approve::matching(&cli_approve::pending_path()?, &code, cli_approve::now_ms())
+}
+
+/// Tell the waiting terminal this app is showing its sign-in (it opens the browser page otherwise).
+#[tauri::command]
+fn ack_cli_approve(code: String) -> Result<(), String> {
+    let path = cli_approve::pending_path().ok_or_else(|| "no home folder".to_string())?;
+    cli_approve::ack(&path, &code, cli_approve::now_ms())
+}
+
+/// An `edgecoder://cli-approve?code=...` link: kept for the page (which asks for it) when it matches
+/// the sign-in a terminal here is waiting on; anything else is ignored. The code is never logged.
+fn route_cli_approve(handle: &tauri::AppHandle, url: &tauri::Url) -> bool {
+    let Some(code) = cli_approve::code_from_link(url) else { return false };
+    let waiting = cli_approve::pending_path().and_then(|p| cli_approve::matching(&p, &code, cli_approve::now_ms()));
+    if waiting.is_none() {
+        eprintln!("[deep-link] ignored a cli-approve link no terminal here is waiting on");
+        return true;
+    }
+    eprintln!("[deep-link] terminal sign-in to approve");
+    if let Some(state) = handle.try_state::<cli_approve::PendingCliApprove>() {
+        if let Ok(mut g) = state.0.lock() {
+            *g = Some(code);
+        }
+    }
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = window.eval("window.__edgecoderCliApprove && window.__edgecoderCliApprove()");
+    }
+    true
 }
 
 /// This computer's real name (ComputerName on macOS), for naming the machine on enrollment.
@@ -833,6 +873,7 @@ fn main() {
         .manage(LocalToken(local_token.clone()))
         .manage(applied_hosts)
         .manage(terminal::Terminals::default())
+        .manage(cli_approve::PendingCliApprove::default())
         .invoke_handler(tauri::generate_handler![
             terminal::term_spawn,
             terminal::term_write,
@@ -847,6 +888,8 @@ fn main() {
             save_network_enrollment,
             reset_network_node_id,
             get_computer_name,
+            take_cli_approve,
+            ack_cli_approve,
             get_local_compute_status,
             get_agent_settings,
             set_agent_ble,
@@ -894,11 +937,21 @@ fn main() {
                 monitor_agent(Arc::clone(&agent_mutex), dir, tokens.clone(), Arc::clone(&agent_guard), supervisor);
             }
 
-            // Listen for deep link events (edgecoder://oauth-callback?...)
+            // Listen for deep link events (edgecoder://oauth-callback?... and
+            // edgecoder://cli-approve?code=..., the latter from `edgecoder login`).
+            // A link that launched the app (macOS) is kept for the page to ask for once it loads.
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in &urls {
+                    route_cli_approve(app.handle(), url);
+                }
+            }
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 let urls = event.urls();
                 if let Some(url) = urls.first() {
+                    if route_cli_approve(&handle, url) {
+                        return;
+                    }
                     // Only the OAuth callback shape is passed on; the URL (it carries a one-time
                     // token) is never logged.
                     if !is_oauth_callback(url) {
