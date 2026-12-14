@@ -51,7 +51,7 @@ export function maxAgentsPerAccount(env: NodeJS.ProcessEnv = process.env): numbe
   return Number.isInteger(n) && n >= 1 ? n : 25;
 }
 
-export function registerAccountApiRoutes(app: FastifyInstance, { retryWelcomeGrant, deletionStatus, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, CONTROL_PLANE_URLS, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, lookupCallerCountry, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store }: AccountApiRoutesDeps): void {
+export function registerAccountApiRoutes(app: FastifyInstance, { retryWelcomeGrant, deletionStatus, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, CONTROL_PLANE_URLS, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, lookupCallerCountry, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store }: AccountApiRoutesDeps): void {
   // CONTROL_PLANE_URL, else the seeds' CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts).
   const cpUrls = CONTROL_PLANE_URLS ?? controlPlaneAdminUrls(CONTROL_PLANE_URL, {});
   const cpConfigured = cpUrls.length > 0 && Boolean(CONTROL_PLANE_ADMIN_TOKEN);

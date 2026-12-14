@@ -5,7 +5,7 @@ import type { KeyObject } from "node:crypto";
 import { request } from "undici";
 import { moduleLogger } from "../common/logger.js";
 import { PORTAL_ACCOUNT_HEADER, signPortalRequest } from "../security/service-request-signing.js";
-import { coordinatorUrlAllowed, type CoordinatorUrlPolicy } from "./coordinator-url-policy.js";
+import { coordinatorUrlAllowed, urlHost, type CoordinatorUrlPolicy } from "./coordinator-url-policy.js";
 import { signingKey } from "./portal-action-signer.js";
 
 /*
@@ -37,21 +37,13 @@ export function configurePortalCoordinatorAuth(next: Partial<PortalCoordinatorAu
   auth = { ...defaults, ...next };
 }
 
-function hostOf(url: string): string | null {
-  try {
-    return new URL(url).hostname.toLowerCase().replace(/\.$/, "");
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Where the service token may go: hosts the static policy allows (any, outside production without
  * PORTAL_COORDINATOR_HOSTS), minus every host of an outside registry member.
  */
 export function serviceTokenHostPolicy(staticPolicy: CoordinatorUrlPolicy, outsideHosts: () => ReadonlySet<string>): (url: string) => boolean {
   return (url) => {
-    const host = hostOf(url);
+    const host = urlHost(url);
     if (!host || outsideHosts().has(host)) return false;
     return coordinatorUrlAllowed(url, staticPolicy);
   };
