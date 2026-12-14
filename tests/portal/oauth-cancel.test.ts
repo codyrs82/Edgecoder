@@ -70,3 +70,53 @@ describe("provider sends the person back with an error (Cancel on the consent sc
     expect(res.statusCode).toBe(403);
   });
 });
+
+// SSO failures after the consent screen: a page that says what happened, never raw JSON.
+describe("callback failures show the sign-in error page", () => {
+  it("an invalid state (no cookie, replay, expired) -> 403 HTML page with a way back", async () => {
+    const { app } = build();
+    const state = await startState(app);
+    const res = await app.inject({ url: `/auth/oauth/microsoft/callback?code=c&state=${state}` });
+    expect(res.statusCode).toBe(403);
+    expect(res.headers["content-type"]).toContain("text/html");
+    expect(res.body).toContain("Sign-in not completed");
+    expect(res.body).toContain("expired or was opened in a different browser");
+    expect(res.body).toContain('href="/portal"');
+    expect(res.body).not.toContain("oauth_state_invalid");
+  });
+
+  async function withValidState(nativeRedirect?: string) {
+    const ctx = build(nativeRedirect);
+    const start = await ctx.app.inject({ url: "/auth/oauth/microsoft/start" });
+    const state = new URL(String(start.headers.location)).searchParams.get("state")!;
+    const setCookie = ([] as string[]).concat((start.headers["set-cookie"] as string | string[]) ?? []);
+    const pair = setCookie.map((c) => c.split(";")[0]).find((c) => c.startsWith("__Host-oauth_state"))!;
+    return { ...ctx, state, pair };
+  }
+
+  it("a failed token exchange (the stub answers 500) -> 502 HTML page", async () => {
+    const { app, state, pair } = await withValidState();
+    const res = await app.inject({ url: `/auth/oauth/microsoft/callback?code=c&state=${state}`, headers: { cookie: pair } });
+    expect(res.statusCode).toBe(502);
+    expect(res.headers["content-type"]).toContain("text/html");
+    expect(res.body).toContain("Microsoft sign-in didn");
+    expect(res.body).not.toContain("oauth_token_exchange_failed");
+  });
+
+  it("a token endpoint that can't be reached -> the same page, not a 500", async () => {
+    const undici = await import("undici");
+    vi.mocked(undici.request).mockRejectedValueOnce(new Error("ECONNRESET"));
+    const { app, state, pair } = await withValidState();
+    const res = await app.inject({ url: `/auth/oauth/microsoft/callback?code=c&state=${state}`, headers: { cookie: pair } });
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toContain("Sign-in not completed");
+  });
+
+  it("the app's own flow gets status=error with the code", async () => {
+    const { app, state, pair } = await withValidState("edgecoder://oauth");
+    const res = await app.inject({ url: `/auth/oauth/microsoft/callback?code=c&state=${state}`, headers: { cookie: pair } });
+    const loc = new URL(String(res.headers.location));
+    expect(loc.searchParams.get("status")).toBe("error");
+    expect(loc.searchParams.get("error")).toBe("oauth_token_exchange_failed");
+  });
+});
