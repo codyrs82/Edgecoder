@@ -114,10 +114,3 @@ export function registerInferenceCancelRoute(app: CoordinatorApp): void {
     return reply.send({ ok: true, outcome: await cancelInferenceCall(body.taskId, body.subtaskId) });
   });
 }
-
-/** Tests. */
-export function resetInferenceCancels(): void {
-  for (const t of graceTimers.values()) clearTimeout(t);
-  graceTimers.clear();
-  cancelled.clear();
-}

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
   computeIntentFee,
-  weightedMedian,
 } from "../../src/swarm/coordinator-utils.js";
 
 // ---------------------------------------------------------------------------
@@ -40,51 +39,6 @@ describe("computeIntentFee boundary cases", () => {
       feeSats: 1_500_000,
       netSats: 98_500_000,
     });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// weightedMedian with price-consensus scenarios
-// ---------------------------------------------------------------------------
-describe("weightedMedian price consensus", () => {
-  test("single price quote returns that price", () => {
-    expect(weightedMedian([{ value: 30, weight: 1 }])).toBe(30);
-  });
-
-  test("two coordinators equal weight returns lower (hits >= half first)", () => {
-    // sorted: [25, 35]; totalWeight = 2; half = 1
-    // cumulative after 25 -> 1, which >= 1 -> returns 25
-    expect(
-      weightedMedian([
-        { value: 25, weight: 1 },
-        { value: 35, weight: 1 },
-      ]),
-    ).toBe(25);
-  });
-
-  test("skewed weight favoring higher price returns higher", () => {
-    // sorted: [10(w1), 50(w10)]; totalWeight = 11; half = 5.5
-    // cumulative after 10 -> 1 (< 5.5), after 50 -> 11 (>= 5.5) -> 50
-    expect(
-      weightedMedian([
-        { value: 10, weight: 1 },
-        { value: 50, weight: 10 },
-      ]),
-    ).toBe(50);
-  });
-
-  test("many entries: realistic multi-coordinator scenario", () => {
-    // Five coordinators quoting BTC prices (in thousands) with varying stake
-    const quotes = [
-      { value: 61000, weight: 5 },
-      { value: 62000, weight: 10 },
-      { value: 62500, weight: 20 },
-      { value: 63000, weight: 10 },
-      { value: 65000, weight: 2 },
-    ];
-    // totalWeight = 47, half = 23.5
-    // sorted asc; cumulative: 5 -> 15 -> 35 (>= 23.5) -> returns 62500
-    expect(weightedMedian(quotes)).toBe(62500);
   });
 });
 

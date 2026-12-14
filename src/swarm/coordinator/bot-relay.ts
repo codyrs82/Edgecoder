@@ -149,11 +149,3 @@ export function botCommandState(commandId: string, accountId: string, nowMs = Da
   if (e.result) return { status: e.result.status, result: e.result, agentId: e.agentId, botId: e.botId, action: e.action };
   return { status: nowMs - e.sentAtMs > ANSWER_TIMEOUT_MS ? "expired" : "sent", agentId: e.agentId, botId: e.botId, action: e.action };
 }
-
-/** Test hook. */
-export function resetBotRelayForTests(): void {
-  snapshots.clear();
-  commands.clear();
-  windows.clear();
-  creates.clear();
-}
