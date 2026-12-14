@@ -679,11 +679,18 @@ const e2eInboxSchema = z.union([
     requestedBy: account,
     sessionId,
     text: z.string().min(1).max(32_000),
-    sealed: z.array(z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), envelope: z.record(z.string(), z.unknown()), stepUp }).strict()).min(1).max(100),
+    // Only what a device sealed under a chat key runs on this Mac: never a cloud turn's key (t_…, `w`)
+    // or a web turn's (w_…, `pw`), which the portal can make (docs/chat-e2e.md "Web turns").
+    sealed: z.array(z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), envelope: z.record(z.string(), z.unknown()).refine(sealedByDevice, { message: "not_sealed_by_a_device" }), stepUp }).strict()).min(1).max(100),
   }).strict(),
   z.object({ requestedBy: account, sessionId, title: z.string().min(1).max(120) }).strict(),
 ]);
 export type CodeE2EInboxRequest = z.infer<typeof e2eInboxSchema>;
+
+/** Sealed by a device under a chat key (desktop session-e2e-sync.ts sealedByDevice). */
+function sealedByDevice(env: Record<string, unknown>): boolean {
+  return typeof env.kid === "string" && !env.kid.startsWith("t_") && !env.kid.startsWith("w_") && env.w === undefined && env.pw === undefined;
+}
 
 /**
  * A refusal; `dropped`: the waiting messages won't run (the session says so) and the desktop app

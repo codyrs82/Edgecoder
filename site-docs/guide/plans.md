@@ -59,7 +59,8 @@ Your balance can hold two kinds of cSats:
 
 Everything is spent from the same balance: network models, code jobs, reservations, web searches and
 cloud workspace time. The Wallet shows plan cSats left and the date of the next expiry. Plan cSats
-can't be withdrawn or refunded.
+can't be withdrawn or refunded. [Welcome cSats](/guide/account#create-an-account) count as plan cSats
+(**Plan bonus** in the Wallet) and lapse after 30 days unless EdgeCoder sets another period.
 
 ## Renewal, auto-renew and grace
 

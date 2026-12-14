@@ -362,11 +362,8 @@ export function withoutRequesterAgents(agents: AgentView[], requesterAccountId: 
 
 /** Owner accounts of this coordinator's agents: agent_ownership, cached a minute, waited on at most 300 ms. */
 export type AgentOwnerSource = (agentIds: string[], nowMs: number) => Promise<ReadonlyMap<string, string | null>>;
-let ownerSource: AgentOwnerSource = (ids, nowMs) => accountsFor(ids, nowMs, OWNER_LOOKUP_WAIT_MS);
 const OWNER_LOOKUP_WAIT_MS = 300;
-export function setAgentOwnerSource(source: AgentOwnerSource): void {
-  ownerSource = source;
-}
+const ownerSource: AgentOwnerSource = (ids, nowMs) => accountsFor(ids, nowMs, OWNER_LOOKUP_WAIT_MS);
 
 // ── Resolution ───────────────────────────────────────────────────────────────────────────
 

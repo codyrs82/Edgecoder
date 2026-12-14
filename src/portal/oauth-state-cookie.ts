@@ -1,7 +1,8 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { secureCompare } from "./portal-utils.js";
 
 /*
  * #88: bind the OAuth `state` to the browser that started the flow (login CSRF / session
@@ -73,12 +74,6 @@ export function oauthStateClearCookie(provider: OauthStateProvider): string {
   return `${oauthStateCookieName(provider)}=; ${cookieAttrs(provider, 0)}`;
 }
 
-function eq(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 /** True only if the cookie was issued by this server for this provider and this state. */
 export function oauthStateCookieMatches(
   key: Buffer,
@@ -91,9 +86,9 @@ export function oauthStateCookieMatches(
   if (parts.length !== 3) return false;
   const [p, s, m] = parts;
   // evaluate every comparison so timing doesn't reveal which part differed
-  const okProvider = eq(p, provider);
-  const okState = eq(s, state);
-  const okMac = eq(m, mac(key, p, s));
+  const okProvider = secureCompare(p, provider);
+  const okState = secureCompare(s, state);
+  const okMac = secureCompare(m, mac(key, p, s));
   return okProvider && okState && okMac;
 }
 
@@ -116,4 +111,38 @@ export function pkceVerifier(key: Buffer, provider: string, state: string): stri
 
 export function pkceChallenge(verifier: string): string {
   return createHash("sha256").update(verifier, "ascii").digest("base64url");
+}
+
+/*
+ * Where to go after single sign-on (?next= on /start, e.g. /portal/cli). Kept in its own
+ * __Host- cookie bound to the state by the same HMAC key, not in the callback URL, and checked
+ * again with safePortalNextPath at the callback.
+ */
+export const OAUTH_NEXT_COOKIE = "__Host-oauth_next";
+
+function nextMac(key: Buffer, state: string, next: string): string {
+  return createHmac("sha256", key).update(`next.${state}.${next}`).digest("base64url");
+}
+
+export function oauthNextSetCookie(key: Buffer, state: string, next: string): string {
+  const encoded = Buffer.from(next, "utf8").toString("base64url");
+  return `${OAUTH_NEXT_COOKIE}=${encoded}.${nextMac(key, state, next)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${OAUTH_STATE_TTL_SECONDS}`;
+}
+
+export function oauthNextClearCookie(): string {
+  return `${OAUTH_NEXT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
+}
+
+/** The next path this server stored for this state, or null. The caller still runs safePortalNextPath. */
+export function oauthNextFromCookie(key: Buffer, cookieValue: string | undefined, state: string): string | null {
+  if (!cookieValue) return null;
+  const parts = cookieValue.split(".");
+  if (parts.length !== 2) return null;
+  let next: string;
+  try {
+    next = Buffer.from(parts[0], "base64url").toString("utf8");
+  } catch {
+    return null;
+  }
+  return secureCompare(parts[1], nextMac(key, state, next)) ? next : null;
 }

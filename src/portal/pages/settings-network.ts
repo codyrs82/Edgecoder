@@ -4,6 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { SETTINGS_HELPERS_SCRIPT, settingsPage } from "./settings-shell.js";
+import { once } from "./once.js";
 import { HOST_ADMIN_JS } from "./host-admin.js";
 
 /**
@@ -753,7 +754,6 @@ export function networkPageScript(): string {
 }
 
 export function registerSettingsNetworkPage(app: FastifyInstance): void {
-  app.get("/portal/settings/network", async (_req, reply) => {
-    return reply.type("text/html").send(settingsPage("network", "Live state of the network.", networkPageContent(), networkPageScript(), { wide: true }));
-  });
+  const page = once(() => settingsPage("network", "Live state of the network.", networkPageContent(), networkPageScript(), { wide: true }));
+  app.get("/portal/settings/network", async (_req, reply) => reply.type("text/html").send(page()));
 }

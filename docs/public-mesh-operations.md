@@ -227,7 +227,7 @@ Model access boundary:
 ## User Portal and Node Activation
 
 - Portal app runs on its own server and Postgres: `PORTAL_DATABASE_URL`.
-- Users can sign up with email/password or SSO (`Google`, `Microsoft 365`).
+- Users can sign up with email/password or SSO (Google, Microsoft work, school or personal accounts, GitHub).
 - Passkeys are supported for portal and iOS login (`/auth/passkey/*` endpoints).
 - Email verification is required (Resend integration with `RESEND_API_KEY`, `RESEND_FROM_EMAIL`).
 - First-time signup bootstraps a starter wallet onboarding record and returns seed-protection guidance.

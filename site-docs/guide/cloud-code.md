@@ -38,7 +38,7 @@ Cloud sessions are listed first on the web Code page and in the apps. They never
 ## When your Mac is away
 
 A session from your Mac runs on the Mac while it's online. If you send it a message from the web or
-the phone while the Mac is away, it shows **Waiting for (your Mac) — continues in the cloud in 2 min**,
+the phone while the Mac is away, it shows **Continues in the cloud in 2 min**,
 then **Running in the cloud**. It starts from the branch your Mac last reported. Commits and changes
 that are only on the Mac aren't in the cloud; the first message in the cloud says so.
 
@@ -56,12 +56,14 @@ Settings (web or Mac app).
 - At least **100 cSats** in your [wallet](/guide/buy-csats).
 - **GitHub connected** to your account, for a session with a repository: **Connect GitHub** on the
   web, or **Settings → Integrations** in the Mac app.
-- A chat that isn't end-to-end encrypted. An end-to-end encrypted session never runs in the cloud:
-  messages you send it from the iPhone or another Mac wait, encrypted, and run when your Mac is back.
+- For an end-to-end encrypted session: send from the EdgeCoder app (iPhone, iPad or another Mac,
+  desktop 1.5.10 or iOS 1.0.16 (72) and later). The app lets the cloud read the session for that
+  one turn, and the replies are stored encrypted. The web can't send to an encrypted session, and an
+  end-to-end encrypted account can't start a session in the cloud yet.
 - A Mac session also needs a project folder with a GitHub remote.
 
-If something is missing, the session says what, for example "Waiting for (your Mac): connect GitHub
-to continue in the cloud".
+If something is missing, the session says what, for example "Runs when its computer is back: connect
+GitHub to continue in the cloud".
 
 ## What the cloud can do
 
