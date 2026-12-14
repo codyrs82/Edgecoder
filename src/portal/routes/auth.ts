@@ -8,6 +8,10 @@ import { request } from "undici";
 import { z } from "zod";
 import {
   appendSetCookie,
+  OAUTH_NEXT_COOKIE,
+  oauthNextClearCookie,
+  oauthNextFromCookie,
+  oauthNextSetCookie,
   oauthStateClearCookie,
   oauthStateCookieMatches,
   oauthStateCookieName,
@@ -17,6 +21,7 @@ import {
   pkceVerifier
 } from "../oauth-state-cookie.js";
 import type { AuthRoutesDeps, ProviderName } from "../server.js";
+import { safePortalNextPath } from "../safe-next-path.js";
 import { isAgentPlaceholderEmail } from "../store.js";
 import { OAUTH_PROVIDER_LABEL, decideUnlinkedOauthLogin, microsoftUpnOnVerifiedDomain, oauthErrorMessage, oauthErrorPage, oauthProfileFrom, type GithubEmail } from "../oauth-identity.js";
 import {
@@ -57,7 +62,7 @@ export const RESEND_VERIFICATION_RESPONSE = {
 } as const;
 
 /** #16: Email/password and OAuth sign-in, GitHub link (/auth/*, /portal/api/github/*). Moved unchanged from server.ts; server.ts passes in what it needs. */
-export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVerified, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, clientIp, githubTokenStepUp, signInSecurity }: AuthRoutesDeps): void {
+export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVerified, onSignedIn, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, clientIp, githubTokenStepUp, signInSecurity }: AuthRoutesDeps): void {
   registerPasswordResetRoutes(app, { store, hashPassword, normalizeEmail, sha256Hex, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail });
   // #88: HMAC key for the browser-bound OAuth state cookie (OAUTH_STATE_SECRET, or per process).
   const oauthStateHmacKey = oauthStateKey();
@@ -141,7 +146,16 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
       tokenHash: sha256Hex(verifyToken),
       expiresAtMs: Date.now() + EMAIL_VERIFY_TTL_MS
     });
-    await sendVerificationEmail(user.email, verifyToken);
+    // A refused or failed send (Resend down, rate limit, bad address) must not leave a created
+    // account with no session: the user would get a 500 and then 409 on retry. The session is still
+    // made and the in-app banner offers Resend.
+    let emailVerification: "sent" | "failed" = "sent";
+    try {
+      await sendVerificationEmail(user.email, verifyToken);
+    } catch (err) {
+      emailVerification = "failed";
+      req.log.error({ err, userId: user.userId }, "verification_email_send_failed");
+    }
     await ensureCreditAccountForUser(user);
     // No wallet is created here: the user sets a payout destination from their own wallet
     // (routes/payout-destination.ts). The server never generates wallet keys.
@@ -155,7 +169,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
       userId: user.userId,
       sessionToken,
       user: authUserJson(user),
-      emailVerification: "sent",
+      emailVerification,
       termsVersion: TERMS_VERSION
     });
   });
@@ -200,6 +214,8 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
     await signInSecurity?.recordSignIn(user.userId, true).catch(() => undefined);
 
     const sessionToken = await createSessionForUser(user.userId, reply);
+    // Welcome cSats that didn't land when the address was verified (welcome-grant.ts). Fire and forget.
+    onSignedIn?.(user);
     return reply.send({ ok: true, sessionToken, user: authUserJson(user) });
   });
 
@@ -301,7 +317,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
 
   // Shared by sign-in (/start) and connect-from-Settings (/connect): for a connect the state row
   // carries the signed-in user, and the callback checks that the same session finishes it.
-  async function beginOauth(providerName: ProviderName, reply: any, opts: { nativeRedirect?: string | null; linkUserId?: string; appChallenge?: string; termsVersion?: string; pendingLinkHash?: string }) {
+  async function beginOauth(providerName: ProviderName, reply: any, opts: { nativeRedirect?: string | null; linkUserId?: string; appChallenge?: string; termsVersion?: string; pendingLinkHash?: string; next?: string | null }) {
     const portalStore = store!;
     const provider = oauthProviders[providerName];
     if (!provider.clientId || !provider.clientSecret) {
@@ -334,6 +350,10 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
       authorize.searchParams.set("prompt", OAUTH_MICROSOFT_PROMPT);
     }
     appendSetCookie(reply, oauthStateSetCookie(oauthStateHmacKey, providerName, state));
+    // Web sign-in only: where to land afterwards (e.g. /portal/cli). Always set or cleared, so an
+    // older flow's value never carries over.
+    const next = !opts.nativeRedirect && !opts.linkUserId && !opts.pendingLinkHash ? safePortalNextPath(opts.next) : null;
+    appendSetCookie(reply, next ? oauthNextSetCookie(oauthStateHmacKey, state, next) : oauthNextClearCookie());
     // Connect (Settings) and confirming an emailed link are started with fetch(); the page navigates itself.
     if (opts.linkUserId) return reply.send({ ok: true, authorizeUrl: authorize.toString() });
     if (opts.pendingLinkHash) {
@@ -346,13 +366,13 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
     const params = z.object({ provider: z.enum(["google", "microsoft", "github"]) }).parse(req.params);
     // A native app's redirect is a short fixed deep link; the length cap keeps state rows small.
-    const query = z.object({ appRedirect: z.string().max(512).optional(), appChallenge: z.string().regex(APP_CHALLENGE_RE).optional(), terms: z.string().max(64).optional() }).parse(req.query);
+    const query = z.object({ appRedirect: z.string().max(512).optional(), appChallenge: z.string().regex(APP_CHALLENGE_RE).optional(), terms: z.string().max(64).optional(), next: z.string().max(512).optional() }).parse(req.query);
     // The Create account form passes the Terms version its checkbox accepted (?terms=); recorded
     // only if the callback creates a new account. Accounts created without it (sign-in from an app)
     // are asked to accept on the dashboard (GET /portal/api/legal).
     // A form cached before a relabel (same text) still counts; the current version id is recorded.
     const termsVersion = termsVersionIsCurrent(query.terms) ? TERMS_VERSION : undefined;
-    return beginOauth(params.provider, reply, { nativeRedirect: normalizeNativeOauthRedirect(query.appRedirect), appChallenge: query.appChallenge, termsVersion });
+    return beginOauth(params.provider, reply, { nativeRedirect: normalizeNativeOauthRedirect(query.appRedirect), appChallenge: query.appChallenge, termsVersion, next: query.next });
   });
 
   /** Connect a provider to the signed-in account, from Settings. A POST (origin-checked), so other sites can't start it. */
@@ -493,6 +513,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
     const cancelled = p.error === "access_denied";
     const state = typeof p.state === "string" && p.state && store ? await store.consumeOauthState(p.state) : null;
     appendSetCookie(reply, oauthStateClearCookie(providerName));
+    appendSetCookie(reply, oauthNextClearCookie());
     if (state && state.provider === providerName && state.nativeRedirect) {
       const redirect = new URL(state.nativeRedirect);
       redirect.searchParams.set("status", "error");
@@ -529,8 +550,12 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
     const cookies = parseCookies(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined);
     // exact __Host- name only (readCookie would also accept an unprefixed, spoofable cookie)
     const stateCookie = cookies[oauthStateCookieName(providerName)];
+    const nextCookie = cookies[OAUTH_NEXT_COOKIE];
+    appendSetCookie(reply, oauthNextClearCookie());
     if (!state || state.provider !== providerName || !oauthStateCookieMatches(oauthStateHmacKey, stateCookie, providerName, stateId)) {
-      return reply.code(403).send({ error: "oauth_state_invalid" });
+      // Expired, already used, or opened in another browser: the sign-in error page, not raw JSON.
+      // The state is unknown, so there is no app to send back to.
+      return reply.code(403).type("text/html").send(oauthErrorPage(oauthErrorMessage("state_invalid", providerName)));
     }
     const nativeRedirect = state.nativeRedirect;
     const refuse = (status: number, error: string, message: string) => {
@@ -551,6 +576,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
     if (providerName === "github") {
       tokenExchangeHeaders["accept"] = "application/json";
     }
+    const exchangeFailed = () => refuse(502, "oauth_token_exchange_failed", oauthErrorMessage("provider_failed", providerName));
     const tokenRes = await request(provider.tokenUrl, {
       method: "POST",
       headers: tokenExchangeHeaders,
@@ -562,21 +588,24 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
         redirect_uri: state.redirectUri,
         code_verifier: pkceVerifier(oauthStateHmacKey, providerName, stateId)
       }).toString()
-    });
+    }).catch(() => null);
+    if (!tokenRes) return exchangeFailed();
     if (tokenRes.statusCode < 200 || tokenRes.statusCode >= 300) {
-      return reply.code(502).send({ error: "oauth_token_exchange_failed" });
+      await tokenRes.body.dump().catch(() => undefined);
+      return exchangeFailed();
     }
-    const tokenPayload = (await tokenRes.body.json()) as { access_token?: string; id_token?: string };
+    const tokenPayload = (await tokenRes.body.json().catch(() => null)) as { access_token?: string; id_token?: string } | null;
+    if (!tokenPayload) return exchangeFailed();
     const accessToken = tokenPayload.access_token;
     const idClaims = tokenPayload.id_token ? decodeJwtPayload<Record<string, unknown>>(tokenPayload.id_token) : null;
-    const userInfo = provider.userinfoUrl && accessToken ? ((await fetchProviderJson(provider.userinfoUrl, accessToken)) as Record<string, unknown> | null) : null;
+    const userInfo = provider.userinfoUrl && accessToken ? ((await fetchProviderJson(provider.userinfoUrl, accessToken).catch(() => null)) as Record<string, unknown> | null) : null;
     // GitHub: the address used is the primary one, and only if GitHub marks it verified.
-    const githubEmails = providerName === "github" && accessToken ? await fetchProviderJson("https://api.github.com/user/emails", accessToken) : null;
+    const githubEmails = providerName === "github" && accessToken ? await fetchProviderJson("https://api.github.com/user/emails", accessToken).catch(() => null) : null;
     const profile = oauthProfileFrom(providerName, idClaims, userInfo, Array.isArray(githubEmails) ? (githubEmails as GithubEmail[]) : null);
     const subject = profile.subject;
 
-    if (!subject) return reply.code(400).send({ error: "oauth_subject_missing" });
-    if (!profile.email || isAgentPlaceholderEmail(profile.email)) return reply.code(400).send({ error: "oauth_email_missing" });
+    if (!subject) return refuse(400, "oauth_subject_missing", oauthErrorMessage("provider_failed", providerName));
+    if (!profile.email || isAgentPlaceholderEmail(profile.email)) return refuse(400, "oauth_email_missing", oauthErrorMessage("email_missing", providerName));
     const email = normalizeEmail(profile.email);
 
     // Re-authentication that completes an emailed link: only the identity the link was made for.
@@ -664,7 +693,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
       user = await portalStore.getUserById(user.userId);
       if (user) await onEmailVerified?.(user);
     }
-    if (!user) return reply.code(500).send({ error: "oauth_user_resolution_failed" });
+    if (!user) return refuse(500, "oauth_user_resolution_failed", oauthErrorMessage("provider_failed", providerName));
     await linkTo(user.userId);
     await saveGithubToken(user.userId);
     if (user.emailVerified) await ensureCreditAccountForUser(user);
@@ -681,7 +710,8 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
       if (autoLinked) redirect.searchParams.set("linked", "1");
       return reply.redirect(redirect.toString());
     }
-    return reply.redirect(autoLinked ? `/portal/dashboard?sso_connected=${providerName}` : "/portal/dashboard");
+    if (autoLinked) return reply.redirect(`/portal/dashboard?sso_connected=${providerName}`);
+    return reply.redirect(safePortalNextPath(oauthNextFromCookie(oauthStateHmacKey, nextCookie, stateId)) ?? "/portal/dashboard");
   }
 
   /**

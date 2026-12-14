@@ -353,7 +353,7 @@ const localModelSchema = z.object({
 });
 
 app.get("/agents", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const now = Date.now();
   return {
     agents: [...agents.values()].map((agent) => ({
@@ -364,7 +364,7 @@ app.get("/agents", async (req, reply) => {
 });
 
 app.get("/agents/catalog", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const capacityRes = await request(`${coordinatorUrl}/capacity`, {
       method: "GET",
@@ -401,20 +401,20 @@ app.get("/agents/catalog", async (req, reply) => {
 });
 
 app.get("/network/mode", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   return { networkMode };
 });
 app.get("/deployment/plan", async () => deploymentPlan);
 
 app.post("/network/mode", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z.object({ networkMode: z.enum(["public_mesh", "enterprise_overlay"]) }).parse(req.body);
   networkMode = body.networkMode;
   return reply.send({ ok: true, networkMode });
 });
 
 app.get("/network/summary", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const [capacityRes, statusRes, priceRes] = await Promise.all([
       request(`${coordinatorUrl}/capacity`, { method: "GET" }),
@@ -476,7 +476,7 @@ app.get("/network/coordinators", async () => {
 });
 
 app.get("/mesh/peers", async (_req, reply) => {
-  if (!authorizeAdmin(_req as any, reply)) return;
+  if (!authorizeAdmin(_req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/mesh/peers`, {
       method: "GET",
@@ -490,7 +490,7 @@ app.get("/mesh/peers", async (_req, reply) => {
 });
 
 app.get("/health/runtime", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/health/runtime`, {
       method: "GET",
@@ -503,7 +503,7 @@ app.get("/health/runtime", async (req, reply) => {
 });
 
 app.get("/security/blacklist", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/security/blacklist`, {
       method: "GET",
@@ -516,7 +516,7 @@ app.get("/security/blacklist", async (req, reply) => {
 });
 
 app.get("/security/blacklist/audit", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/security/blacklist/audit`, {
       method: "GET",
@@ -529,7 +529,7 @@ app.get("/security/blacklist/audit", async (req, reply) => {
 });
 
 app.get("/agent-mesh/direct-work/audit", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const query = z.object({ limit: z.coerce.number().int().positive().max(500).default(100) }).parse(req.query);
   try {
     const res = await request(`${coordinatorUrl}/agent-mesh/direct-work/audit?limit=${query.limit}`, {
@@ -543,7 +543,7 @@ app.get("/agent-mesh/direct-work/audit", async (req, reply) => {
 });
 
 app.get("/agent-mesh/models/available", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const query = z
     .object({
       provider: z.enum(["edgecoder-local", "ollama-local"]).optional()
@@ -563,7 +563,7 @@ app.get("/agent-mesh/models/available", async (req, reply) => {
 });
 
 app.post("/security/blacklist", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z
     .object({
       agentId: z.string(),
@@ -600,7 +600,7 @@ app.post("/security/blacklist", async (req, reply) => {
 });
 
 app.get("/credits/:accountId/balance", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ accountId: z.string() }).parse(req.params);
   if (pgStore) {
     // Plans: plan and bought cSats (src/db/plan-ledger.ts); `balance` stays the total.
@@ -618,7 +618,7 @@ app.get("/credits/:accountId/balance", async (req, reply) => {
  * check). Postgres only.
  */
 app.post("/credits/:accountId/plan-grant", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ accountId: z.string().min(3).max(200) }).parse(req.params);
   const parsed = z
@@ -637,7 +637,7 @@ app.post("/credits/:accountId/plan-grant", async (req, reply) => {
 });
 
 app.get("/credits/:accountId/history", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ accountId: z.string() }).parse(req.params);
   if (pgStore) {
     return reply.send({ accountId: params.accountId, history: await pgStore.creditHistory(params.accountId) });
@@ -646,7 +646,7 @@ app.get("/credits/:accountId/history", async (req, reply) => {
 });
 
 app.post("/credits/:accountId/faucet", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!faucetAllowed(process.env.BITCOIN_NETWORK)) return reply.code(403).send({ error: "faucet_disabled_on_mainnet" });
   const params = z.object({ accountId: z.string() }).parse(req.params);
   const body = z.object({ credits: z.number().positive().max(10000).default(100) }).parse(req.body);
@@ -658,7 +658,7 @@ app.post("/credits/:accountId/faucet", async (req, reply) => {
 });
 
 app.post("/credits/accounts", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const body = z
     .object({
@@ -683,7 +683,7 @@ app.post("/credits/accounts", async (req, reply) => {
 });
 
 app.post("/credits/accounts/:accountId/members", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ accountId: z.string() }).parse(req.params);
   const body = z
@@ -702,7 +702,7 @@ app.post("/credits/accounts/:accountId/members", async (req, reply) => {
 });
 
 app.post("/credits/accounts/:accountId/agents/link", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ accountId: z.string() }).parse(req.params);
   const body = z
@@ -722,7 +722,7 @@ app.post("/credits/accounts/:accountId/agents/link", async (req, reply) => {
 });
 
 app.get("/credits/accounts/:accountId/agents", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ accountId: z.string() }).parse(req.params);
   return reply.send({
@@ -732,7 +732,7 @@ app.get("/credits/accounts/:accountId/agents", async (req, reply) => {
 });
 
 app.get("/credits/users/:userId/accounts", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ userId: z.string() }).parse(req.params);
   return reply.send({
@@ -742,7 +742,7 @@ app.get("/credits/users/:userId/accounts", async (req, reply) => {
 });
 
 app.post("/orchestration/install-model", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z
     .object({
       target: z.enum(["coordinator", "agent"]),
@@ -793,7 +793,7 @@ app.post("/orchestration/install-model", async (req, reply) => {
 });
 
 app.get("/orchestration/rollouts", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/orchestration/rollouts`, {
       method: "GET",
@@ -808,7 +808,7 @@ app.get("/orchestration/rollouts", async (req, reply) => {
 /* ── Staged Rollout Endpoints ───────────────────────────── */
 
 app.get("/rollouts", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const policies = await pgStore.listRolloutPolicies();
   const enriched = await Promise.all(
@@ -829,7 +829,7 @@ app.get("/rollouts", async (req, reply) => {
 });
 
 app.get("/rollouts/:rolloutId", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ rolloutId: z.string() }).parse(req.params);
   const policy = await pgStore.getRolloutPolicy(params.rolloutId);
@@ -839,7 +839,7 @@ app.get("/rollouts/:rolloutId", async (req, reply) => {
 });
 
 app.post("/rollouts", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const body = z
     .object({
@@ -896,7 +896,7 @@ app.post("/rollouts", async (req, reply) => {
 const STAGE_ORDER: RolloutStage[] = ["canary", "batch", "full"];
 
 app.post("/rollouts/:rolloutId/promote", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ rolloutId: z.string() }).parse(req.params);
 
@@ -969,7 +969,7 @@ app.post("/rollouts/:rolloutId/promote", async (req, reply) => {
 });
 
 app.post("/rollouts/:rolloutId/rollback", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ rolloutId: z.string() }).parse(req.params);
 
@@ -1001,7 +1001,7 @@ app.post("/rollouts/:rolloutId/rollback", async (req, reply) => {
 /* ── Agent heartbeat rollout status reporting ──────────── */
 
 app.post("/rollouts/:rolloutId/agents/:agentId/status", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z
     .object({ rolloutId: z.string(), agentId: z.string() })
@@ -1030,7 +1030,7 @@ app.post("/rollouts/:rolloutId/agents/:agentId/status", async (req, reply) => {
 });
 
 app.get("/economy/price/current", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/economy/price/current`, {
       method: "GET",
@@ -1043,7 +1043,7 @@ app.get("/economy/price/current", async (req, reply) => {
 });
 
 app.get("/economy/issuance/current", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/economy/issuance/current`, {
       method: "GET",
@@ -1056,7 +1056,7 @@ app.get("/economy/issuance/current", async (req, reply) => {
 });
 
 app.get("/economy/issuance/history", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const query = z.object({ limit: z.coerce.number().int().positive().max(200).default(24) }).parse(req.query);
   try {
     const res = await request(`${coordinatorUrl}/economy/issuance/history?limit=${query.limit}`, {
@@ -1070,7 +1070,7 @@ app.get("/economy/issuance/history", async (req, reply) => {
 });
 
 app.get("/economy/credits/:accountId/quote", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ accountId: z.string() }).parse(req.params);
   const accountSeg = upstreamPathSegment(params.accountId);
   if (!accountSeg) return reply.code(400).send({ error: "invalid_accountId" });
@@ -1086,7 +1086,7 @@ app.get("/economy/credits/:accountId/quote", async (req, reply) => {
 });
 
 app.post("/economy/price/propose", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z
     .object({
       coordinatorId: z.string(),
@@ -1109,7 +1109,7 @@ app.post("/economy/price/propose", async (req, reply) => {
 });
 
 app.post("/economy/price/consensus", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z
     .object({
       cpuCapacity: z.number().nonnegative(),
@@ -1131,7 +1131,7 @@ app.post("/economy/price/consensus", async (req, reply) => {
 });
 
 app.post("/economy/wallets/register", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const body = z
     .object({
@@ -1161,7 +1161,7 @@ app.post("/economy/wallets/register", async (req, reply) => {
 });
 
 app.get("/economy/wallets/:accountId", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ accountId: z.string() }).parse(req.params);
   const wallet = await pgStore.getWalletAccount(params.accountId);
@@ -1170,7 +1170,7 @@ app.get("/economy/wallets/:accountId", async (req, reply) => {
 });
 
 app.post("/economy/payments/intents", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z
     .object({
       accountId: z.string(),
@@ -1191,7 +1191,7 @@ app.post("/economy/payments/intents", async (req, reply) => {
 });
 
 app.get("/economy/payments/intents/:intentId", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ intentId: z.string() }).parse(req.params);
   const intentSeg = upstreamPathSegment(params.intentId);
   if (!intentSeg) return reply.code(400).send({ error: "invalid_intentId" });
@@ -1207,7 +1207,7 @@ app.get("/economy/payments/intents/:intentId", async (req, reply) => {
 });
 
 app.post("/economy/payments/intents/:intentId/confirm", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ intentId: z.string() }).parse(req.params);
   // #42: the coordinator ignores caller txRef and asks the Lightning node; it requires the admin token.
   z.object({ txRef: z.string().optional() }).passthrough().parse(req.body ?? {});
@@ -1226,7 +1226,7 @@ app.post("/economy/payments/intents/:intentId/confirm", async (req, reply) => {
 });
 
 app.post("/economy/payments/reconcile", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/economy/payments/reconcile`, {
       method: "POST",
@@ -1240,7 +1240,7 @@ app.post("/economy/payments/reconcile", async (req, reply) => {
 });
 
 app.post("/economy/treasury/policies", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z
     .object({
       treasuryAccountId: z.string().min(3),
@@ -1265,7 +1265,7 @@ app.post("/economy/treasury/policies", async (req, reply) => {
 });
 
 app.post("/economy/treasury/policies/:policyId/activate", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ policyId: z.string() }).parse(req.params);
   const body = z.object({ requestedBy: z.string().default("admin-api") }).parse(req.body);
   const policySeg = upstreamPathSegment(params.policyId);
@@ -1283,7 +1283,7 @@ app.post("/economy/treasury/policies/:policyId/activate", async (req, reply) => 
 });
 
 app.get("/economy/treasury", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   try {
     const res = await request(`${coordinatorUrl}/economy/treasury`, {
       method: "GET",
@@ -1296,7 +1296,7 @@ app.get("/economy/treasury", async (req, reply) => {
 });
 
 app.post("/bootstrap/coordinator", async (_req, reply) => {
-  if (!authorizeAdmin(_req as any, reply)) return;
+  if (!authorizeAdmin(_req as any, reply)) return reply;
   const provider = CP.LOCAL_MODEL_PROVIDER;
   const autoInstall = CP.OLLAMA_AUTO_INSTALL;
   const model = CP.OLLAMA_MODEL;
@@ -1423,7 +1423,7 @@ async function loadDashboardData() {
 }
 
 app.get("/ui/data", async (req, reply) => {
-  if (!authorizeUi(req as any, reply)) return;
+  if (!authorizeUi(req as any, reply)) return reply;
   return reply.code(410).send({
     error: "ui_retired_use_portal",
     redirectTo: UI_RETIRE_REDIRECT_URL
@@ -1431,12 +1431,12 @@ app.get("/ui/data", async (req, reply) => {
 });
 
 app.get("/ops/summary", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   return reply.send(await loadDashboardData());
 });
 
 app.post("/ui/actions/coordinator-ollama", async (req, reply) => {
-  if (!authorizeUi(req as any, reply)) return;
+  if (!authorizeUi(req as any, reply)) return reply;
   return reply.code(410).send({
     error: "ui_retired_use_portal",
     redirectTo: UI_RETIRE_REDIRECT_URL
@@ -1444,7 +1444,7 @@ app.post("/ui/actions/coordinator-ollama", async (req, reply) => {
 });
 
 app.post("/ops/coordinator-ollama", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = z
     .object({
       provider: z.enum(["edgecoder-local", "ollama-local"]).default("ollama-local"),
@@ -1470,7 +1470,7 @@ app.post("/ops/coordinator-ollama", async (req, reply) => {
 });
 
 app.post("/ui/actions/node-approval", async (req, reply) => {
-  if (!authorizeUi(req as any, reply)) return;
+  if (!authorizeUi(req as any, reply)) return reply;
   return reply.code(410).send({
     error: "ui_retired_use_portal",
     redirectTo: UI_RETIRE_REDIRECT_URL
@@ -1478,12 +1478,12 @@ app.post("/ui/actions/node-approval", async (req, reply) => {
 });
 
 app.get("/ui", async (_req, reply) => {
-  if (!authorizeUi(_req as any, reply)) return;
+  if (!authorizeUi(_req as any, reply)) return reply;
   return reply.redirect(UI_RETIRE_REDIRECT_URL);
 });
 
 app.post("/agents/upsert", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const body = upsertSchema.parse(req.body);
   const current = agents.get(body.agentId);
   const record: AgentRecord = {
@@ -1510,7 +1510,7 @@ app.post("/agents/upsert", async (req, reply) => {
 });
 
 app.post("/agents/:agentId/mode", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ agentId: z.string() }).parse(req.params);
   const body = modeSchema.parse(req.body);
   const current = agents.get(params.agentId);
@@ -1532,7 +1532,7 @@ app.post("/agents/:agentId/mode", async (req, reply) => {
 });
 
 app.post("/agents/:agentId/local-model", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ agentId: z.string() }).parse(req.params);
   const body = localModelSchema.parse(req.body);
   const current = agents.get(params.agentId);
@@ -1569,7 +1569,7 @@ app.post("/agents/:agentId/local-model", async (req, reply) => {
 });
 
 app.post("/agents/:agentId/approval", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!PORTAL_SERVICE_URL) return reply.code(503).send({ error: "portal_service_not_configured" });
   const params = z.object({ agentId: z.string() }).parse(req.params);
   const body = z.object({ approved: z.boolean() }).parse(req.body);
@@ -1589,7 +1589,7 @@ app.post("/agents/:agentId/approval", async (req, reply) => {
 });
 
 app.post("/coordinators/:coordinatorId/approval", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!PORTAL_SERVICE_URL) return reply.code(503).send({ error: "portal_service_not_configured" });
   const params = z.object({ coordinatorId: z.string() }).parse(req.params);
   const body = z.object({ approved: z.boolean() }).parse(req.body);
@@ -1608,7 +1608,7 @@ app.post("/coordinators/:coordinatorId/approval", async (req, reply) => {
 });
 
 app.get("/wallets/:accountId", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   if (!pgStore) return reply.code(503).send({ error: "postgres_required" });
   const params = z.object({ accountId: z.string() }).parse(req.params);
   const wallet = await pgStore.getWalletAccount(params.accountId);
@@ -1617,7 +1617,7 @@ app.get("/wallets/:accountId", async (req, reply) => {
 });
 
 app.get("/agents/:agentId/manifest", async (req, reply) => {
-  if (!authorizeAdmin(req as any, reply)) return;
+  if (!authorizeAdmin(req as any, reply)) return reply;
   const params = z.object({ agentId: z.string() }).parse(req.params);
   const manifest = manifests.get(params.agentId);
   if (!manifest) return reply.code(404).send({ error: "manifest_not_found" });
