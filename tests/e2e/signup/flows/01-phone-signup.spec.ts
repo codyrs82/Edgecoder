@@ -1,5 +1,4 @@
-import { test, expect } from "@playwright/test";
-import { PASSWORD, currentUser, emailsTo, fillSignup, openSignup, uniqueEmail } from "../helpers.js";
+import { PASSWORD, currentUser, emailsTo, fillSignup, openSignup, uniqueEmail, expect, test } from "../helpers.js";
 
 // #827: on a phone, /portal#signup shows the form first; single sign-on leads, then email.
 test.describe("Sign-up on a phone (390x844)", () => {

@@ -11,7 +11,9 @@
  *   POST /credits/:accountId/plan-grant (idempotent on `key`, answering "granted" then
  *   "duplicate", as src/control-plane/server.ts does). Every grant request is kept.
  * - GET /oauth/microsoft/authorize: Microsoft's consent screen with the person tapping Cancel. It
- *   sends the browser straight back to redirect_uri with error=access_denied (the #828 case).
+ *   sends the browser straight back to redirect_uri with error=access_denied (the #828 case). It
+ *   answers 400 if redirect_uri isn't the portal's callback (E2E_PORTAL_URL), as Microsoft would.
+ * - POST /__e2e/consent-error {error}: the next consent screen answers this error instead (once).
  * - GET /__e2e/emails and /__e2e/grants: what was recorded, for the specs.
  *
  * Anything else answers 404 JSON, which the portal treats as the control plane having nothing.
@@ -22,6 +24,8 @@ const port = Number(process.env.PORT || 8080);
 const emails = [];
 const grantRequests = [];
 const grantedKeys = new Set();
+const portalUrl = (process.env.E2E_PORTAL_URL ?? "").replace(/\/+$/, "");
+let nextConsentError = null;
 
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json", ...headers });
@@ -67,13 +71,28 @@ const server = createServer(async (req, res) => {
       const redirectUri = url.searchParams.get("redirect_uri");
       const state = url.searchParams.get("state") ?? "";
       if (!redirectUri) return send(res, 400, { error: "redirect_uri_missing" });
+      if (portalUrl && redirectUri !== `${portalUrl}/auth/oauth/microsoft/callback`) {
+        return send(res, 400, { error: "redirect_uri_mismatch", redirectUri });
+      }
       const back = new URL(redirectUri);
-      back.searchParams.set("error", "access_denied");
-      back.searchParams.set("error_subcode", "cancel");
-      back.searchParams.set("error_description", "AADSTS65004: User declined to consent to access the app.");
+      const error = nextConsentError;
+      nextConsentError = null;
+      if (error) {
+        back.searchParams.set("error", error);
+        back.searchParams.set("error_description", "The provider could not finish the request.");
+      } else {
+        back.searchParams.set("error", "access_denied");
+        back.searchParams.set("error_subcode", "cancel");
+        back.searchParams.set("error_description", "AADSTS65004: User declined to consent to access the app.");
+      }
       back.searchParams.set("state", state);
       res.writeHead(302, { location: back.toString() });
       return res.end();
+    }
+    if (req.method === "POST" && path === "/__e2e/consent-error") {
+      const body = await readJson(req);
+      nextConsentError = typeof body.error === "string" && body.error ? body.error : null;
+      return send(res, 200, { ok: true, nextConsentError });
     }
     if (req.method === "GET" && path === "/__e2e/emails") return send(res, 200, { emails });
     if (req.method === "GET" && path === "/__e2e/grants") return send(res, 200, { grants: grantRequests });

@@ -1,9 +1,8 @@
-import { test, expect } from "@playwright/test";
-import { PASSWORD, currentUser, emailsTo, grantsFor, loadContext, uniqueEmail, verificationLink } from "../helpers.js";
+import { PASSWORD, currentUser, emailsTo, grantsFor, loadContext, uniqueEmail, verificationLink, expect, test } from "../helpers.js";
 
 // #829: welcome cSats once, when the address is proven (WELCOME_GRANT_CSATS on in this stack).
 test.describe("Welcome cSats", () => {
-  test("granted once when the email is verified, never again", async ({ page }) => {
+  test("granted once when the email is verified, never again", async ({ page, request }) => {
     const { welcomeGrantCsats } = loadContext();
     const email = uniqueEmail("welcome");
     // Sign up in this browser (the response sets the session cookie, as the form does).
@@ -30,10 +29,18 @@ test.describe("Welcome cSats", () => {
     await expect(page.getByText("This verification link has expired or was already used.")).toBeVisible();
     const login = await page.request.post("/auth/login", { data: { email, password: PASSWORD } });
     expect(login.ok()).toBeTruthy();
+    // The resend answer is the same either way (no account probing), so a second, unverified
+    // address asks right after: once its new email has arrived, the request for the verified
+    // address has been handled too, and must have sent nothing.
+    const sentinel = uniqueEmail("welcome-sentinel");
+    expect((await request.post("/auth/signup", { data: { email: sentinel, password: PASSWORD, acceptTerms: true } })).ok()).toBeTruthy();
+    await verificationLink(sentinel);
+    const sentinelBefore = (await emailsTo(sentinel)).length;
     const mailsBefore = (await emailsTo(email)).length;
     const resend = await page.request.post("/auth/resend-verification", { data: { email } });
     expect(resend.ok()).toBeTruthy();
-    await page.waitForTimeout(1_500);
+    expect((await request.post("/auth/resend-verification", { data: { email: sentinel } })).ok()).toBeTruthy();
+    await expect.poll(async () => (await emailsTo(sentinel)).length, { message: "the second address's resend" }).toBe(sentinelBefore + 1);
     expect((await emailsTo(email)).length).toBe(mailsBefore);
     expect(await grantsFor(accountId)).toHaveLength(1);
   });

@@ -1,5 +1,4 @@
-import { test, expect } from "@playwright/test";
-import { currentUser, openSignup } from "../helpers.js";
+import { currentUser, openSignup, setNextConsentError, expect, test } from "../helpers.js";
 
 // #828: Cancel on Microsoft's consent screen brings the person back to /portal with a message,
 // not a bare JSON 400. The fake consent screen (stub/fake-services.mjs) answers error=access_denied.
@@ -27,7 +26,13 @@ test.describe("Cancelled single sign-on", () => {
   });
 
   test("a provider error other than cancel says sign-in didn't finish", async ({ page }) => {
-    await page.goto("/auth/oauth/microsoft/callback?error=server_error&error_description=temporarily_unavailable&state=unknown-state");
+    // A real round trip (a state the portal issued), the consent screen answering server_error.
+    await setNextConsentError("server_error");
+    await openSignup(page);
+    await page.locator("#signupAcceptTerms").check();
+    const callback = page.waitForRequest((r) => r.url().includes("/auth/oauth/microsoft/callback"));
+    await page.locator('#paneSignup .sso a[href^="/auth/oauth/microsoft/start"]').tap();
+    expect(new URL((await callback).url()).searchParams.get("error")).toBe("server_error");
     await page.waitForURL((u) => u.pathname === "/portal");
     await expect(page.locator("#toast")).toHaveText("Microsoft sign-in didn’t finish. Try again, or use your email and a password instead.");
     expect(await currentUser(page.request)).toBeNull();

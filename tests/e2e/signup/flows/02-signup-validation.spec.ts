@@ -1,5 +1,4 @@
-import { test, expect } from "@playwright/test";
-import { PASSWORD, currentUser, fillSignup, openSignup, uniqueEmail } from "../helpers.js";
+import { PASSWORD, currentUser, fillSignup, openSignup, uniqueEmail, expect, test } from "../helpers.js";
 
 const CHECK_INPUT = "Check the email address, and use a password of at least 8 characters.";
 

@@ -1,5 +1,4 @@
-import { test, expect } from "@playwright/test";
-import { PASSWORD, currentUser, fillSignup, openSignup, uniqueEmail, verificationLink } from "../helpers.js";
+import { PASSWORD, currentUser, fillSignup, openSignup, uniqueEmail, verificationLink, expect, test } from "../helpers.js";
 
 // The emailed link (stubbed mail sender): opening it changes nothing by itself; it verifies only
 // for whoever is signed in to the account in that browser, or who types its password.

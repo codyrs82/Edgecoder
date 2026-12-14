@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test as base, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
@@ -16,6 +16,18 @@ export interface SignupContext {
 export function loadContext(): SignupContext {
   return JSON.parse(readFileSync(CONTEXT_FILE, "utf-8"));
 }
+
+/**
+ * The specs' `test`: baseURL is the portal of this run's stack, read from test-context.json
+ * (global setup picks a random port). Read here rather than in playwright.config.ts, so it doesn't
+ * depend on the config being reloaded after global setup.
+ */
+export const test = base.extend({
+  baseURL: async ({}, use) => {
+    await use(loadContext().portalUrl);
+  },
+});
+export { expect };
 
 export const PASSWORD = "Signup-e2e-Pass1!";
 
@@ -52,6 +64,12 @@ export async function grantsFor(accountId: string): Promise<StubGrant[]> {
   const res = await fetch(`${loadContext().fakeUrl}/__e2e/grants`);
   const { grants } = (await res.json()) as { grants: StubGrant[] };
   return grants.filter((g) => g.accountId === accountId);
+}
+
+/** Makes the fake Microsoft consent screen answer `error` on its next visit (instead of Cancel). */
+export async function setNextConsentError(error: string): Promise<void> {
+  const res = await fetch(`${loadContext().fakeUrl}/__e2e/consent-error`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ error }) });
+  if (!res.ok) throw new Error(`consent-error stub: HTTP ${res.status}`);
 }
 
 /** Waits for the verification email to `to` and returns the link in it. */

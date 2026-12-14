@@ -13,7 +13,11 @@ import { fileURLToPath } from "node:url";
  * 127.0.0.1 ports. No coordinator, Ollama or agent: the signup path doesn't need them.
  *
  * Env:
- *   E2E_SIGNUP_IMAGE  use this already-built portal image instead of building one.
+ *   E2E_SIGNUP_IMAGE  use this already-built portal image instead of building one (kept after the
+ *                     run). Without it, each run builds its own image under a unique tag and
+ *                     teardown deletes it, so repeated runs don't fill the disk. To reuse one image:
+ *                     docker build -f tests/e2e/Dockerfile.e2e -t edgecoder-signup-e2e:local .
+ *                     E2E_SIGNUP_IMAGE=edgecoder-signup-e2e:local npm run test:e2e:signup
  *   E2E_SIGNUP_KEEP=1 leave the containers running after the run (for debugging).
  */
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -75,7 +79,11 @@ export default async function globalSetup(): Promise<void> {
 
   let image = process.env.E2E_SIGNUP_IMAGE ?? "";
   if (!image) {
-    image = "edgecoder-signup-e2e:local";
+    // A tag of its own per run: runs at the same time don't overwrite each other's build, and
+    // teardown deletes exactly this image.
+    image = `${id}:local`;
+    context.builtImage = image;
+    writeContext();
     console.log("[signup-e2e] Building the portal image (tests/e2e/Dockerfile.e2e)...");
     execFileSync("docker", ["build", "-q", "-f", "tests/e2e/Dockerfile.e2e", "-t", image, "."], { cwd: REPO_ROOT, stdio: ["ignore", "ignore", "inherit"] });
   }
@@ -85,12 +93,19 @@ export default async function globalSetup(): Promise<void> {
   console.log(`[signup-e2e] Starting Postgres (${names.postgres})...`);
   docker(["run", "-d", "--name", names.postgres, "--network", names.network, "-e", "POSTGRES_USER=edgecoder", "-e", `POSTGRES_PASSWORD=${DB_PASSWORD}`, "-e", "POSTGRES_DB=edgecoder", POSTGRES_IMAGE], { quiet: true });
 
+  // The portal always listens on 4310 inside its container; PORTAL_PUBLIC_URL must be the address
+  // the browser uses (verification links, the OAuth callback), so the host port is chosen first.
+  // The fake consent screen gets it too, and refuses any other redirect_uri.
+  const portalPort = await freePort();
+  const portalUrl = `http://127.0.0.1:${portalPort}`;
+
   console.log(`[signup-e2e] Starting fake services (${names.fake})...`);
-  const fakePort = await freePort();
+  let fakePort = await freePort();
+  while (fakePort === portalPort) fakePort = await freePort();
   const fakeUrl = `http://127.0.0.1:${fakePort}`;
   startWithStubs(names.fake, [
     "--network", names.network, "--network-alias", "fake",
-    "-p", `127.0.0.1:${fakePort}:8080`, "-e", `E2E_ADMIN_TOKEN=${ADMIN_TOKEN}`,
+    "-p", `127.0.0.1:${fakePort}:8080`, "-e", `E2E_ADMIN_TOKEN=${ADMIN_TOKEN}`, "-e", `E2E_PORTAL_URL=${portalUrl}`,
     image, "node", "/e2e-stub/fake-services.mjs",
   ]);
   await waitFor("fake services", async () => (await fetch(`${fakeUrl}/health`)).ok);
@@ -100,10 +115,6 @@ export default async function globalSetup(): Promise<void> {
     return true;
   });
 
-  // The portal always listens on 4310 inside its container; PORTAL_PUBLIC_URL must be the address
-  // the browser uses (verification links, the OAuth callback), so the host port is chosen first.
-  const portalPort = await freePort();
-  const portalUrl = `http://127.0.0.1:${portalPort}`;
   console.log(`[signup-e2e] Starting the portal (${names.portal}) on ${portalUrl}...`);
   const env: Record<string, string> = {
     NODE_ENV: "test",
@@ -114,7 +125,6 @@ export default async function globalSetup(): Promise<void> {
     PORTAL_DATABASE_URL: `postgresql://edgecoder:${DB_PASSWORD}@${names.postgres}:5432/edgecoder`,
     PORTAL_PUBLIC_URL: portalUrl,
     PORTAL_SERVICE_TOKEN: "e2e-signup-portal-service-token",
-    WALLET_SECRET_PEPPER: "e2e-signup-pepper",
     // The stubbed mail sender (redirect-resend.mjs): set, so the portal sends instead of skipping.
     RESEND_API_KEY: "re_e2e_stub_not_a_real_key",
     RESEND_FROM_EMAIL: "EdgeCoder <no-reply@edgecoder.test>",
@@ -136,8 +146,5 @@ export default async function globalSetup(): Promise<void> {
   Object.assign(context, { portalUrl, fakeUrl, welcomeGrantCsats: WELCOME_GRANT_CSATS });
   writeContext();
   mkdirSync(resolve(__dirname, "../../logs"), { recursive: true });
-  // Read by playwright.config.ts (baseURL) in the workers, which start after this.
-  process.env.E2E_SIGNUP_PORTAL_URL = portalUrl;
-  process.env.E2E_SIGNUP_FAKE_URL = fakeUrl;
   console.log("[signup-e2e] Ready.");
 }
