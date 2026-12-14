@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { GitBranch, LoaderCircle } from "@lucide/svelte";
+  import { tildePath } from "../lib/projects";
   import { connectRepo, getProjectsFolder, recentRepos, type RepoConnection } from "../lib/api";
 
   interface Props {
@@ -27,8 +28,6 @@
     getProjectsFolder().then((f) => (folder = f.path)).catch(() => {});
     recentRepos().then((r) => (recent = r.repos ?? [])).catch(() => {});
   });
-
-  const tilde = (p: string) => p.replace(/^\/Users\/[^/]+|^\/home\/[^/]+/, "~");
 
   async function connect(value = repo) {
     const r = value.trim();
@@ -73,7 +72,7 @@
   {:else if error}
     <p class="error" role="alert">{error}</p>
   {:else if folder}
-    <p class="hint">Cloned into {tilde(folder)}, or updated if it's already there. Your local changes are never touched.</p>
+    <p class="hint">Cloned into {tildePath(folder)}, or updated if it's already there. Your local changes are never touched.</p>
   {/if}
   {#if recent.length > 0}
     <div class="recent" aria-label="Your recent GitHub repositories">

@@ -7,6 +7,7 @@
     gitInit, gitClone, gitAddRemote, gitPublishGitHub, gitGitHubStatus, ideGetProject, connectRepo, getProjectsFolder,
     fsRead, type GitState, type GitFile, type GitHubCliStatus,
   } from "../lib/api";
+  import { tildePath } from "../lib/projects";
 
   interface Props {
     /** Bump to reload (files changed on disk, a save, the agent). */
@@ -48,8 +49,6 @@
 
   /** Where Clone… puts repositories by default (Settings → General → Projects folder). */
   let projectsFolder = $state<string | null>(null);
-  const tilde = (p: string) => p.replace(/^\/Users\/[^/]+|^\/home\/[^/]+/, "~");
-
   async function openForm(which: "clone" | "publish" | "remote") {
     setupError = null;
     form = which;
@@ -301,7 +300,7 @@
           <input class="text" bind:value={cloneUrl} placeholder="https://github.com/owner/repo or owner/repo" aria-label="Repository URL" autofocus />
         </label>
         <div class="form-actions">
-          <button type="submit" class="primary" disabled={busy || !cloneUrl.trim()} title={projectsFolder ?? undefined}><Download size={13} /> Clone into {projectsFolder ? tilde(projectsFolder) : "projects folder"}</button>
+          <button type="submit" class="primary" disabled={busy || !cloneUrl.trim()} title={projectsFolder ?? undefined}><Download size={13} /> Clone into {projectsFolder ? tildePath(projectsFolder) : "projects folder"}</button>
           <button type="button" disabled={busy || !cloneUrl.trim()} onclick={() => void cloneElsewhere()}>Choose another location…</button>
           <button type="button" disabled={busy} onclick={() => (form = null)}>Cancel</button>
         </div>

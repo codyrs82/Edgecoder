@@ -27,20 +27,6 @@ export interface CoordinatorStatus {
   results: number;
 }
 
-// From :4301/mesh/peers
-export interface MeshPeer {
-  peerId: string;
-  publicKeyPem: string;
-  coordinatorUrl: string;
-  networkMode: "public_mesh" | "enterprise_overlay";
-}
-
-// From :4301/mesh/reputation
-export interface PeerReputation {
-  peerId: string;
-  score: number;
-}
-
 // From :4301/identity
 export interface NodeIdentity {
   peerId: string;
@@ -224,16 +210,4 @@ export interface Conversation {
    * paragraph, ~200 characters. Synced with the chat; other chats in the project see it.
    */
   handoff?: { note: string; at: number };
-}
-
-export interface ChatCompletionChunk {
-  id: string;
-  object: "chat.completion.chunk";
-  created: number;
-  model: string;
-  choices: Array<{
-    index: number;
-    delta: { role?: string; content?: string };
-    finish_reason: string | null;
-  }>;
 }
