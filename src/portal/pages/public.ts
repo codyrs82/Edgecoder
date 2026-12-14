@@ -18,6 +18,7 @@ import { renderMarkdown } from "../legal/markdown.js";
 import type { ProofOfReservesReport } from "../../economy/proof-of-reserves.js";
 import { portalNetworkName, unavailableReservesReport } from "../reserves.js";
 import { shortLinkTarget } from "../short-links.js";
+import { once } from "./once.js";
 
 /** Sats-per-hour cell with the USD conversion underneath (reference mode: USD only). */
 function priceCell(c: { satsPerHour?: number; usdPerHour: number }): string {
@@ -480,10 +481,13 @@ app.get("/", async (_req, reply) => {
   return reply.type("text/html").send(marketingHomeHtml(pricing));
 });
 // The legal documents (docs/legal/*.md) and the Bluetooth explainer (docs/bluetooth-mesh.md).
+// Static: the Markdown is rendered on the first request only.
 for (const key of Object.keys(LEGAL_PAGES) as LegalPageKey[]) {
-  app.get(LEGAL_PAGES[key].path, async (_req, reply) => reply.type("text/html").send(legalPageHtml(key)));
+  const page = once(() => legalPageHtml(key));
+  app.get(LEGAL_PAGES[key].path, async (_req, reply) => reply.type("text/html").send(page()));
 }
-app.get("/bluetooth", async (_req, reply) => reply.type("text/html").send(bluetoothPageHtml()));
+const bluetoothPage = once(bluetoothPageHtml);
+app.get("/bluetooth", async (_req, reply) => reply.type("text/html").send(bluetoothPage()));
 // Short links for X posts (src/portal/short-links.ts): /x/<campaign> → a public page with UTM tags.
 app.get<{ Params: { campaign: string } }>("/x/:campaign", async (req, reply) => {
   const to = shortLinkTarget(req.params.campaign);
@@ -496,16 +500,25 @@ const reserves = async (): Promise<ProofOfReservesReport> =>
 app.get("/reserves", async (_req, reply) => reply.type("text/html").header("cache-control", "public, max-age=60").send(reservesPageHtml(await reserves())));
 app.get("/reserves.json", async (_req, reply) => reply.header("cache-control", "public, max-age=60").header("access-control-allow-origin", "*").send(await reserves()));
 // One-line installers (docs/install.md): served from the image's deploy/ copy, else from GitHub.
+// The copy is read once (no file read on each request); a missing copy is looked for again next time.
 for (const name of ["install.sh", "install.ps1"] as const) {
+  let script: string | null = null;
   app.get(`/${name}`, async (_req, reply) => {
-    for (const dir of [resolve(process.cwd(), "deploy"), resolve(process.cwd(), "..", "deploy")]) {
-      try {
-        return reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=300").send(readFileSync(resolve(dir, name), "utf8"));
-      } catch {
-        // try the next location
-      }
-    }
+    script ??= readInstaller(name);
+    if (script !== null) return reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=300").send(script);
     return reply.redirect(`${GITHUB_REPO_URL.replace("github.com", "raw.githubusercontent.com")}/main/deploy/${name}`, 302);
   });
 }
+}
+
+/** An installer from the image's deploy/ folder (or the repo's, one level up), null when neither has it. */
+function readInstaller(name: string): string | null {
+  for (const dir of [resolve(process.cwd(), "deploy"), resolve(process.cwd(), "..", "deploy")]) {
+    try {
+      return readFileSync(resolve(dir, name), "utf8");
+    } catch {
+      // try the next location
+    }
+  }
+  return null;
 }

@@ -3,30 +3,28 @@
 
 import type { FastifyInstance } from "fastify";
 import { MARKET_CONTENT, MARKET_SCRIPT, MARKET_SUBTITLE } from "./market.js";
-import { SETTINGS_HELPERS_SCRIPT, settingRow, settingsPage, settingsSection } from "./settings-shell.js";
+import { SETTINGS_HELPERS_SCRIPT, settingRow, settingsCard, settingsGroup, settingsPage, settingsSection } from "./settings-shell.js";
 import { WALLET_CSS, WALLET_HELPERS_SCRIPT } from "./wallet.js";
+import { once } from "./once.js";
 
 /**
  * Settings > Compute (/portal/settings/compute): the compute market (prices, order book, standing
  * orders) and, below it, reserving a machine and your reservations. Moved from /portal/market and
  * the old Compute section of /portal/settings; both old links land here.
  */
-const card = (rows: string) => `<div class="set-card">${rows}</div>`;
-const group = (label: string) => `<div class="set-group">${label}</div>`;
-
 const RESERVATIONS = settingsSection(
   "reservations",
   "Reserve a machine",
   "Reserve a machine: it takes only your jobs for the time you pick, paid now in cSats. Unused time comes back when you cancel.",
-  group("Reserve a machine") +
-    card(
+  settingsGroup("Reserve a machine") +
+    settingsCard(
       settingRow("Class", "What kind of machine. Shows how many are free and the price.", `<select id="reserveClass" aria-label="Machine class"><option value="">Loading…</option></select>`, { keywords: "reserve class gpu cpu apple machine lease" }) +
         settingRow("Minutes", "How long to hold it.", `<input id="reserveMinutes" type="number" min="5" max="1440" step="5" value="30" aria-label="Minutes" />`, { keywords: "reserve minutes duration time" }) +
         settingRow("Model", "Optional: only a machine that has this model installed.", `<select id="reserveModel" aria-label="Model"><option value="">Any model</option></select>`, { keywords: "reserve model" }) +
         settingRow("Cost", "Charged now; the unused part is refunded.", `<span class="set-value" id="reserveCost">—</span><button class="primary" id="reserveBtn">Reserve</button>`, { keywords: "reserve cost price" })
     ) +
-    group("Your reservations") +
-    card(`<div id="leasesList" data-keywords="reservations leases active cancel"><div class="set-row"><div class="set-empty">Loading…</div></div></div>`)
+    settingsGroup("Your reservations") +
+    settingsCard(`<div id="leasesList" data-keywords="reservations leases active cancel"><div class="set-row"><div class="set-empty">Loading…</div></div></div>`)
 );
 
 
@@ -184,8 +182,9 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + PRICE_BOARD_SCRIPT + `
 `;
 
 export function registerSettingsComputePage(app: FastifyInstance): void {
-  app.get("/portal/settings/compute", async (_req, reply) => {
+  const page = once(() => {
     const content = PRICE_BOARD + settingsSection("compute", "Market", MARKET_SUBTITLE, MARKET_CONTENT) + RESERVATIONS;
-    return reply.type("text/html").send(settingsPage("compute", "Compute market and machine reservations.", content, SCRIPT + MARKET_SCRIPT, { wide: true }));
+    return settingsPage("compute", "Compute market and machine reservations.", content, SCRIPT + MARKET_SCRIPT, { wide: true });
   });
+  app.get("/portal/settings/compute", async (_req, reply) => reply.type("text/html").send(page()));
 }

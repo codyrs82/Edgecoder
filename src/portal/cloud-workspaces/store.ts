@@ -77,6 +77,8 @@ export interface WorkspaceStore {
   countLive(userId?: string): Promise<number>;
   /** Live workspaces, oldest use first (the sweep). */
   listLive(limit: number): Promise<WorkspaceRow[]>;
+  /** The account's live workspaces (account deletion). */
+  listLiveForUser(userId: string): Promise<WorkspaceRow[]>;
   update(id: string, patch: Partial<Omit<WorkspaceRow, "id" | "userId" | "sessionKey">>): Promise<void>;
   /** Today's spend (day_csats on `dayStartMs`): the session's, and the account's. */
   spentToday(userId: string, dayStartMs: number, sessionKey?: string): Promise<number>;
@@ -161,6 +163,11 @@ export class PgWorkspaceStore implements WorkspaceStore {
     return r.rows.map(fromDb);
   }
 
+  async listLiveForUser(userId: string): Promise<WorkspaceRow[]> {
+    const r = await this.pool.query(`SELECT * FROM portal_cloud_workspaces WHERE user_id = $1 AND state <> 'destroyed' ORDER BY last_used_at_ms ASC`, [userId]);
+    return r.rows.map(fromDb);
+  }
+
   async update(id: string, patch: Partial<Omit<WorkspaceRow, "id" | "userId" | "sessionKey">>): Promise<void> {
     const sets: string[] = [];
     const values: unknown[] = [];
@@ -206,6 +213,9 @@ export class MemoryWorkspaceStore implements WorkspaceStore {
   }
   async listLive(limit: number) {
     return [...this.rows.values()].filter((x) => x.state !== "destroyed").sort((a, b) => a.lastUsedAtMs - b.lastUsedAtMs).slice(0, limit).map((x) => ({ ...x }));
+  }
+  async listLiveForUser(userId: string) {
+    return (await this.listLive(Number.MAX_SAFE_INTEGER)).filter((x) => x.userId === userId);
   }
   async update(id: string, patch: Partial<WorkspaceRow>) {
     const r = this.rows.get(id);
