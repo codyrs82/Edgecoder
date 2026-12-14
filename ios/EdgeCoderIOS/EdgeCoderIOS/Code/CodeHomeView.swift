@@ -596,7 +596,15 @@ struct NewCodeSessionSheet: View {
         error = nil
         defer { working = false }
         do {
-            let started = try await cloudClient.start(request)
+            let started: CodeCloud.Started
+            do {
+                started = try await cloudClient.start(request)
+            } catch let e as CodeCloudError where e.code == "e2e_first_message" && request.text != nil {
+                // End-to-end encrypted account: start it empty, then send the first message sealed
+                // (its session id is in every envelope's AAD; docs/chat-e2e.md).
+                started = try await cloudClient.start(request.empty)
+                try await store.api.sendEncryptedWhileAway(agentId: CodeCloud.agentId, sessionId: started.sessionId, conversationId: started.sessionId, text: request.text ?? "", cloudHistory: [])
+            }
             store.refreshInBackground()
             dismiss()
             onCreated(started.agentId ?? CodeCloud.agentId, started.sessionId)

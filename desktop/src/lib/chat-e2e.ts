@@ -414,7 +414,9 @@ export class ChatE2E implements ChatSyncCrypto {
   async openMessage(conversationId: string, m: SyncMessage): Promise<SyncMessage> {
     if (!m.e2e) return m;
     // A cloud turn's reply: sealed under its turn key, wrapped under a chat key (keysFor).
-    const keys = await keysFor((kid) => this.keys.get(kid), conversationId, m.e2e, this.turnKeys, m.role);
+    // A web turn: its key wrapped to this device's key (docs/chat-e2e.md "Web turns").
+    const self = this.state ? { deviceId: this.state.deviceId, device: this.state.device } : null;
+    const keys = await keysFor((kid) => this.keys.get(kid), conversationId, m.e2e, this.turnKeys, m.role, self);
     const r = await decryptMessage(keys, conversationId, m, m.e2e);
     const out: SyncMessage = { messageId: m.messageId, role: m.role, content: r.content, createdAtMs: m.createdAtMs, updatedAtMs: r.updatedAtMs };
     if (m.inProgress) out.inProgress = true;

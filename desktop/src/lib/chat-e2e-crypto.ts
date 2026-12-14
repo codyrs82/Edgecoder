@@ -28,6 +28,15 @@ export interface Envelope {
   c: string;
   /** Cloud turns: sealed under a one-time turn key (`kid` t_…), which `w` holds wrapped under a chat key. */
   w?: TurnKeyWrap;
+  /** Web turns: sealed under a key the web app made (`kid` w_…), wrapped by the portal for each device (by device id). */
+  pw?: Record<string, WebTurnDeviceWrap>;
+}
+
+/** A web turn's key wrapped for one device (docs/chat-e2e.md "Web turns"): ECIES to the device's P-256 key. */
+export interface WebTurnDeviceWrap {
+  epk: string;
+  n: string;
+  c: string;
 }
 
 /** A turn key wrapped under a chat key (docs/chat-e2e.md "Cloud turns"): 32 bytes under AES-GCM. */
@@ -275,11 +284,54 @@ export async function unwrapTurnKey(keys: (kid: string) => ChatKey | undefined, 
   return chatKeyFromRaw(turnKid, await open(chat.enc, w.n, w.c, turnKeyAad(conversationId, turnKid, w.kid)));
 }
 
+// ── web turns (docs/chat-e2e.md "Web turns") ──
+
+/** A web turn's key id: `w_` and 16 base64url characters (never a chat key's or a device turn's). */
+export const WEB_TURN_KID = /^w_[A-Za-z0-9_-]{16}$/;
+
+/** HKDF info and AAD of a web turn key wrapped for one device (the portal's e2e-turn.ts webTurnWrapInfo). */
+export const webTurnWrapInfo = (conversationId: string, deviceId: string, turnKid: string) => `${LABEL}:web-turn-wrap:${conversationId}:${deviceId}:${turnKid}`;
+
+/**
+ * A web turn's key, opened with this device's key from the wrap the portal made for it. Anyone who
+ * knows the device's public key can make such a wrap (the portal does), so what it opens is only as
+ * trusted as the portal: it was sent from the web, which the portal serves.
+ */
+export async function unwrapWebTurnKey(conversationId: string, turnKid: string, w: WebTurnDeviceWrap, deviceId: string, device: DeviceKeyPair): Promise<ChatKey> {
+  if (!WEB_TURN_KID.test(turnKid) || !w || typeof w.epk !== "string" || typeof w.n !== "string" || typeof w.c !== "string") throw new E2EError("bad_envelope");
+  const epk = await importDevicePublic(w.epk);
+  const shared = new Uint8Array(await subtle().deriveBits({ name: "ECDH", public: epk }, device.privateKey, 256));
+  const info = webTurnWrapInfo(conversationId, deviceId, turnKid);
+  const k = await aesKey(await hkdf(shared, concat(fromB64u(w.epk), fromB64u(device.publicKey)), info));
+  const raw = await open(k, w.n, w.c, info);
+  if (raw.length !== 32) throw new E2EError("bad_envelope");
+  return chatKeyFromRaw(turnKid, raw);
+}
+
+/** This device, for opening web turns (their keys are wrapped to device keys, not under a chat key). */
+export interface ThisDevice {
+  deviceId: string;
+  device: DeviceKeyPair;
+}
+
 /**
  * Keys for opening messages: chat keys, plus a cloud reply's turn key when its envelope carries the
- * wrap (opened once per turn key, under the chat key that wrapped it).
+ * wrap (opened once per turn key, under the chat key that wrapped it), or a web turn's key from this
+ * device's wrap in `pw`.
  */
-export async function keysFor(keys: (kid: string) => ChatKey | undefined, conversationId: string, env: Envelope, cache?: Map<string, ChatKey>, role?: string): Promise<(kid: string) => ChatKey | undefined> {
+export async function keysFor(keys: (kid: string) => ChatKey | undefined, conversationId: string, env: Envelope, cache?: Map<string, ChatKey>, role?: string, self?: ThisDevice | null): Promise<(kid: string) => ChatKey | undefined> {
+  if (env.kid.startsWith("w_")) {
+    // A web turn: its user message and the cloud's replies, under the key the web made.
+    const w = self ? env.pw?.[self.deviceId] : undefined;
+    if (!self || !w) throw new E2EError("unknown_key");
+    const id = `${conversationId}:${env.kid}`;
+    const turn = cache?.get(id) ?? (await unwrapWebTurnKey(conversationId, env.kid, w, self.deviceId, self.device));
+    if (cache) {
+      cache.set(id, turn);
+      if (cache.size > 500) cache.delete(cache.keys().next().value!);
+    }
+    return (kid) => (kid === env.kid ? turn : keys(kid));
+  }
   if (!env.kid.startsWith("t_")) return keys;
   // Only the cloud's replies and notices are sealed under a turn key: a "user" one would be the portal's own.
   if (role === "user") throw new E2EError("bad_envelope");

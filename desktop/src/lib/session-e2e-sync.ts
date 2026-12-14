@@ -245,6 +245,24 @@ export async function cloudTurnFor(
   return key ? { ...key, history } : null;
 }
 
+/**
+ * The first message of a new end-to-end encrypted cloud session (docs/chat-e2e.md "Sessions started
+ * in the cloud"): the portal made the session first (its id is in every AAD), so the message is
+ * sealed here under the current key, with a one-time turn key and no earlier history, as the "message"
+ * command's arguments. null: this device can't seal (no key yet).
+ */
+export async function sealedFirstMessage(
+  c: Pick<ChatSyncCrypto, "pushMode" | "sealMessage" | "turnKey">,
+  sessionId: string,
+  text: string,
+  now = Date.now(),
+): Promise<{ sessionId: string; e2e: { messageId: string; createdAtMs: number; envelope: Envelope }; cloud: NonNullable<Awaited<ReturnType<typeof cloudTurnFor>>> } | null> {
+  const e2e = await sealAwayMessage(c, sessionId, text, now);
+  if (!e2e) return null;
+  const cloud = await cloudTurnFor(c, sessionId, [], text);
+  return cloud ? { sessionId, e2e, cloud } : null;
+}
+
 const statusOf = (err: unknown) => (err as { status?: unknown } | null)?.status;
 const codeOf = (err: unknown) => (err as { code?: unknown } | null)?.code;
 

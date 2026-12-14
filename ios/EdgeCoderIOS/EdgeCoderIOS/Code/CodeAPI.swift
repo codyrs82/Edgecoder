@@ -32,7 +32,7 @@ struct CodeAPI {
         let s = try await run(agentId, "snapshot", ["sessionId": .string(sessionId)], as: CodeSessionSnapshot.self)
         // The account's copy answering for an away Mac may be end-to-end encrypted.
         guard s.session.e2eTitle != nil || s.tail.contains(where: { $0.e2e != nil }) else { return s }
-        return CodeSessionE2E.open(s, keys: await ChatE2EClient.shared.codeKeyRing(kids: Self.kids(s.tail, title: s.session.e2eTitle)))
+        return CodeSessionE2E.open(s, keys: await ChatE2EClient.shared.codeKeyRing(kids: Self.kids(s.tail, title: s.session.e2eTitle)), device: await ChatE2EClient.shared.codeThisDevice())
     }
 
     /// The session as the account keeps it (owner, 2026-12-02: sessions are account items): at once,
@@ -43,7 +43,7 @@ struct CodeAPI {
         // End-to-end encrypted: opened here with the account's chat keys (placeholders where it can't).
         if read.snapshot.session.e2eTitle != nil || read.snapshot.tail.contains(where: { $0.e2e != nil }) {
             let keys = await ChatE2EClient.shared.codeKeyRing(kids: Self.kids(read.snapshot.tail, title: read.snapshot.session.e2eTitle))
-            read.snapshot = CodeSessionE2E.open(read.snapshot, keys: keys)
+            read.snapshot = CodeSessionE2E.open(read.snapshot, keys: keys, device: await ChatE2EClient.shared.codeThisDevice())
         }
         return read
     }
@@ -72,7 +72,7 @@ struct CodeAPI {
         if let beforeId, let data = try await backend.account(agentId: agentId, sessionId: sessionId, beforeId: beforeId) {
             guard let page = try? JSONDecoder().decode(CodeMessagesPage.self, from: data) else { throw CodeError.unreadable }
             guard page.items.contains(where: { $0.e2e != nil }) else { return page }
-            return CodeSessionE2E.open(page, keys: await ChatE2EClient.shared.codeKeyRing(kids: Self.kids(page.items)))
+            return CodeSessionE2E.open(page, keys: await ChatE2EClient.shared.codeKeyRing(kids: Self.kids(page.items)), device: await ChatE2EClient.shared.codeThisDevice())
         }
         return try await messages(agentId: agentId, sessionId: sessionId, beforeId: beforeId)
     }
@@ -86,7 +86,7 @@ struct CodeAPI {
         if let beforeId { args["beforeId"] = .string(beforeId) }
         let page = try await run(agentId, "messages", args, as: CodeMessagesPage.self)
         guard page.items.contains(where: { $0.e2e != nil }) else { return page }
-        return CodeSessionE2E.open(page, keys: await ChatE2EClient.shared.codeKeyRing(kids: Self.kids(page.items)))
+        return CodeSessionE2E.open(page, keys: await ChatE2EClient.shared.codeKeyRing(kids: Self.kids(page.items)), device: await ChatE2EClient.shared.codeThisDevice())
     }
 
     /// A new session; an empty `projectId` starts it now in a new scratch folder on the Mac (newer Macs).
@@ -358,16 +358,16 @@ enum CodeSessionE2E {
     }
 
     /// Every encrypted item opened (the portal's items() mapping, code-failover.ts); others unchanged.
-    static func open(_ items: [CodeMessage], conversationId: String?, keys: Keys) -> [CodeMessage] {
+    static func open(_ items: [CodeMessage], conversationId: String?, keys: Keys, device: ChatE2EThisDevice? = nil) -> [CodeMessage] {
         guard let conversationId, items.contains(where: { $0.e2e != nil }) else { return items }
-        return items.map { openOne($0, conversationId: conversationId, keys: keys) ?? $0 }
+        return items.map { openOne($0, conversationId: conversationId, keys: keys, device: device) ?? $0 }
     }
 
     /// The snapshot with its messages and title opened.
-    static func open(_ s: CodeSessionSnapshot, keys: Keys) -> CodeSessionSnapshot {
+    static func open(_ s: CodeSessionSnapshot, keys: Keys, device: ChatE2EThisDevice? = nil) -> CodeSessionSnapshot {
         guard let cid = s.conversationId else { return s }
         var out = s
-        out.tail = open(s.tail, conversationId: cid, keys: keys)
+        out.tail = open(s.tail, conversationId: cid, keys: keys, device: device)
         if let env = s.session.e2eTitle, let data = try? ChatE2ECrypto.decryptField(keys: keys, conversationId: cid, field: "title", envelope: env),
            let title = try? JSONDecoder().decode(String.self, from: data), !title.isEmpty {
             out.session.title = FilesNote.sessionTitle(String(title.prefix(200)))
@@ -375,16 +375,16 @@ enum CodeSessionE2E {
         return out
     }
 
-    static func open(_ page: CodeMessagesPage, keys: Keys) -> CodeMessagesPage {
+    static func open(_ page: CodeMessagesPage, keys: Keys, device: ChatE2EThisDevice? = nil) -> CodeMessagesPage {
         var out = page
-        out.items = open(page.items, conversationId: page.conversationId, keys: keys)
+        out.items = open(page.items, conversationId: page.conversationId, keys: keys, device: device)
         return out
     }
 
     /// One item opened and mapped as the portal maps a plaintext one; nil when it can't be opened.
-    static func openOne(_ m: CodeMessage, conversationId: String, keys: Keys) -> CodeMessage? {
+    static func openOne(_ m: CodeMessage, conversationId: String, keys: Keys, device: ChatE2EThisDevice? = nil) -> CodeMessage? {
         guard let env = m.e2e, let role = m.e2eRole, let t = env.t, env.v == 1,
-              let key = try? ChatE2ECrypto.messageKey(keys: keys, conversationId: conversationId, role: role, envelope: env) else { return nil }
+              let key = try? ChatE2ECrypto.messageKey(keys: keys, conversationId: conversationId, role: role, envelope: env, device: device) else { return nil }
         let aad = ChatE2ECrypto.messageAad(conversationId: conversationId, messageId: m.id, updatedAtMs: t, role: role, kid: env.kid)
         guard let plain = try? ChatE2ECrypto.open(key.enc, n: env.n, c: env.c, aad: aad),
               let body = try? JSONDecoder().decode(Body.self, from: plain) else { return nil }

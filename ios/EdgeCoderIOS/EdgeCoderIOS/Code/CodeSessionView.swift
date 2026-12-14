@@ -567,7 +567,8 @@ struct CodeSessionView: View {
     /// An end-to-end encrypted session whose Mac is away: messages go sealed.
     private var encryptedAway: Bool {
         // (Not known to be online counts as away: if its Mac is back, the portal says so and it goes plainly.)
-        snapshot?.session.e2e == true && agentId != CodeCloud.agentId && machine?.online != true
+        // A cloud session is marked e2e only when it started encrypted (docs/chat-e2e.md): always sealed.
+        snapshot?.session.e2e == true && (agentId == CodeCloud.agentId || machine?.online != true)
     }
 
     /// Said while messages wait for the Mac; none when the cloud runs them (`e2eCloud`, docs/chat-e2e.md "Cloud turns").
