@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { tokenSet, matchesTokenSet } from "../common/token-rotation.js";
 import { socketAddressOf } from "../common/admin-origin.js";
 import { faucetAllowed } from "../economy/faucet-policy.js";
-import { normalizeIpCandidate } from "../swarm/coordinator-utils.js";
+import { normalizeIpCandidate, normalizeUrl as normalizeCoordinatorUrl } from "../swarm/coordinator-utils.js";
 import { DESKTOP_APP_ORIGINS } from "../common/desktop-origins.js";
 import { loadConfigOrExit } from "../common/config.js";
 import { controlPlaneConfigSchema } from "./config.js";
@@ -150,20 +150,6 @@ function portalHeaders(contentType = false): Record<string, string> {
   if (contentType) headers["content-type"] = "application/json";
   if (PORTAL_SERVICE_TOKEN) headers["x-portal-service-token"] = PORTAL_SERVICE_TOKEN;
   return headers;
-}
-
-function normalizeCoordinatorUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    parsed.pathname = "";
-    parsed.search = "";
-    parsed.hash = "";
-    const normalized = parsed.toString().replace(/\/$/, "");
-    return normalized.length > 0 ? normalized : null;
-  } catch {
-    return null;
-  }
 }
 
 async function collectCoordinatorDiscovery(): Promise<{

@@ -44,6 +44,7 @@ import { ResponseVerifier, responseSigningPolicyFromEnv } from "../trust/respons
 import { checkSnapshotPolicy, envelopeResultPayload, parseSnapshotEnforcement } from "./execution-policy.js";
 import { DIRECT_WORK_MARKET_HINT, isOwnAccountCall, workerAcceptsDirectWorkOffer } from "./direct-work-policy.js";
 import { MeshConnectBackoff } from "./mesh-connect-backoff.js";
+import { normalizeUrl } from "./coordinator-utils.js";
 import { BleRequestGuard, bleRequestProof } from "../mesh/ble/ble-request-guard.js";
 import { selectCoordinatorFromEnv } from "../discovery/index.js";
 import { createCoordinatorSteering, explicitCoordinatorUrl, registryUrlsFor, type SteeringResult } from "../discovery/steering.js";
@@ -1197,19 +1198,6 @@ function computeMeshTokenHash(): string {
 
 function computeTaskHash(task: string): string {
   return createHash("sha256").update(task).digest("hex");
-}
-
-function normalizeUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    parsed.pathname = "";
-    parsed.search = "";
-    parsed.hash = "";
-    return parsed.toString().replace(/\/$/, "");
-  } catch {
-    return null;
-  }
 }
 
 /**

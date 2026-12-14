@@ -43,7 +43,3 @@ export const envelopeStats = {
   /** Encrypted results that could not be opened. */
   decryptFailed: 0
 };
-
-export function resetEnvelopeStats(): void {
-  for (const k of Object.keys(envelopeStats) as Array<keyof typeof envelopeStats>) envelopeStats[k] = 0;
-}

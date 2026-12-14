@@ -593,11 +593,6 @@ export async function replaceAutoNow(agentId: string, nowMs = Date.now()): Promi
   return moved;
 }
 
-/** Waiting Auto calls placed on `agentId` (tests, the trip handler). */
-export function autoPlacedOn(agentId: string): string[] {
-  return [...placements.values()].filter((p) => p.tried[p.tried.length - 1] === agentId).map((p) => p.subtaskId);
-}
-
 /** Tests. */
 export function clearAutoReplaceTimers(): void {
   for (const t of timers.values()) clearTimeout(t);
