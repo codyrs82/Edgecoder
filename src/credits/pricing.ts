@@ -46,23 +46,6 @@ export function creditRatePerSecond(resourceClass: ResourceClass, modelParamSize
 }
 
 /**
- * Credits reserved from the requester at submit time: the expected run time at the task's rate
- * (`expectedSeconds` capped by the subtask timeout), minimum 1. Reconciled against actual
- * usage when results come in; unused reserve is refunded.
- */
-export function estimateReserveCredits(input: {
-  resourceClass: ResourceClass;
-  modelParamSizeB?: number;
-  timeoutMs: number;
-  expectedSeconds: number;
-  subtaskCount: number;
-}): number {
-  const perSubtaskSeconds = Math.max(1, Math.min(input.expectedSeconds, input.timeoutMs > 0 ? input.timeoutMs / 1000 : input.expectedSeconds));
-  const credits = perSubtaskSeconds * creditRatePerSecond(input.resourceClass, input.modelParamSizeB) * Math.max(1, input.subtaskCount);
-  return Math.max(1, Number(credits.toFixed(3)));
-}
-
-/**
  * #38: the one formula for compute credits, used for both the balance and the
  * earnings_accrual ledger payload. Failed results earn 0. `cpuSeconds`/`gpuSeconds`
  * must be server-measured (coordinator: creditedDurationMs, #44), never self-reported.
@@ -83,26 +66,4 @@ export function splitNetworkFee(grossCredits: number, feeBps: number): { worker:
   const bps = Math.max(0, Math.min(10_000, Math.floor(feeBps)));
   const fee = Number(((grossCredits * bps) / 10_000).toFixed(6));
   return { worker: Number((grossCredits - fee).toFixed(6)), fee };
-}
-
-/**
- * Compute credits earned for seeding a model to a peer.
- * @param fileSizeBytes Size of the model file transferred
- * @param seederCount Number of active seeders for this model (rarity factor)
- * @returns Credits earned
- */
-export function modelSeedCredits(fileSizeBytes: number, seederCount: number): number {
-  const sizeGB = fileSizeBytes / 1e9;
-  const baseCredits = sizeGB * 0.5;
-  const rarityMultiplier = 1 / Math.max(1, seederCount);
-  return Number((baseCredits * (1 + rarityMultiplier)).toFixed(3));
-}
-
-/**
- * Credit cost for a swarm request based on model parameter count.
- * @param paramSizeB Model size in billions of parameters (e.g. 7 for a 7B model)
- * @returns Credits to charge the requester (minimum 0.5)
- */
-export function modelCostCredits(paramSizeB: number): number {
-  return Math.max(0.5, paramSizeB);
 }

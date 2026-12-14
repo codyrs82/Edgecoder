@@ -26,8 +26,6 @@ export const LEDGER_SERVICE_PATHS = {
   balance: "/ledger/v1/balance"
 } as const;
 
-export const LEDGER_SERVICE_PREFIX = "/ledger/v1/";
-
 /** Reason of the routing coordinator operator's earn row (related_task_id = the task). */
 export const ROUTING_FEE_REASON_PREFIX = "routing_fee:";
 

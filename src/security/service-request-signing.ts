@@ -1,8 +1,12 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createHash, randomUUID, sign, verify, type KeyObject } from "node:crypto";
+import { randomUUID, sign, verify, type KeyObject } from "node:crypto";
+import { sha256Hex } from "../common/crypto-utils.js";
 import { tryPublicKeyFingerprint } from "./key-fingerprint.js";
+
+// Re-exported so existing importers of this module keep working.
+export { sha256Hex };
 
 /*
  * Signed requests between the portal and coordinators, so neither side needs a shared secret.
@@ -54,10 +58,6 @@ export type SignedRequestRefusal = { ok: false; code: 401 | 403 | 409; error: st
 function headerString(headers: Record<string, unknown>, k: string): string | undefined {
   const v = headers[k];
   return typeof v === "string" ? v : Array.isArray(v) && v.length > 0 ? String(v[0]) : undefined;
-}
-
-export function sha256Hex(body: string | Buffer | null | undefined): string {
-  return createHash("sha256").update(body ?? "").digest("hex");
 }
 
 /** The request target that is signed: path plus query string (what the receiver sees as req.url). */

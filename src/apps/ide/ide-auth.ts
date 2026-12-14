@@ -7,8 +7,9 @@
  * and DNS-rebinding (foreign Host) requests.
  */
 
+import { safeTokenEqual } from "../../common/crypto-utils.js";
 import { DESKTOP_APP_ORIGINS } from "../../common/desktop-origins.js";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -75,12 +76,7 @@ export function resolveIdeToken(env: NodeJS.ProcessEnv = process.env): string {
   return (env.IDE_PROVIDER_TOKEN ?? "").trim() || loadOrCreateIdeToken();
 }
 
-export function safeTokenEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  if (ab.length !== bb.length) return false;
-  return timingSafeEqual(ab, bb);
-}
+export { safeTokenEqual };
 
 /** Desktop (Tauri) webview origins; a web page cannot claim these. Extend with IDE_ALLOWED_ORIGINS. */
 export const DEFAULT_ALLOWED_ORIGINS = DESKTOP_APP_ORIGINS.filter((o) => o.startsWith("tauri://") || o.includes("tauri.localhost"));

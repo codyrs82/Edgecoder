@@ -487,7 +487,9 @@ export class PayoutService {
     const byHash = new Map<string, NodePayment[]>();
     for (const np of node.payments) {
       const k = np.paymentHash.toLowerCase();
-      byHash.set(k, [...(byHash.get(k) ?? []), np]);
+      const list = byHash.get(k);
+      if (list) list.push(np);
+      else byHash.set(k, [np]);
     }
     const out: PendingResolution[] = [];
     for (const p of pending) {
