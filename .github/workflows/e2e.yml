@@ -28,14 +28,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:e2e:up
-      # Playwright 1.58's browser installer hangs after the download on Node 26 (every
-      # nightly since the Node 26 move in #697 sat here until the 45-minute kill). Run
-      # only the installer on Node 22, cache the browsers, and fail fast if it stalls.
-      # Drop the Node 22 step once @playwright/test is >= 1.65 (desktop/ is, and its
-      # install works on Node 26).
-      # Browser builds follow playwright-core's version, so key the cache on it. Restore
-      # and save are split so the cache is written as soon as the install succeeds, even
-      # if the specs fail later.
+      # Playwright 1.58's browser installer hangs on Node 26 (since #697), so only the
+      # installer runs on Node 22. Drop that step once @playwright/test is >= 1.65.
+      # Cache is keyed on playwright-core and saved right after install.
       - id: pw
         run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
       - id: pw-cache
@@ -56,7 +51,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
+      # The 1.58 test runner has not run on Node 26 in CI yet; stop before the job limit if it hangs.
       - run: npm run test:e2e
+        timeout-minutes: 25
       - name: Compose logs
         if: failure()
         run: docker compose -f tests/e2e/docker-compose.e2e.yml logs --no-color > compose.log || true
