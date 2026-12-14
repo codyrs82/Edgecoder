@@ -995,7 +995,7 @@ These are not service configuration, so no schema lists them and the docs test s
 | `EDGECODER_PERMISSIONS_FILE` | IDE provider (src/apps/ide/permissions.ts) | Where the terminal and app keep per-project "always" approvals (default `~/.edgecoder/permissions.json`, or beside `EDGECODER_SESSIONS_DIR`). For tests and second profiles. |
 | `EDGECODER_MACHINE_NAME` | agent, IDE provider (src/common/machine-name.ts) | The name this computer shows as in the apps (Machines, bits, Code sessions). Unset: the host name, or the computer's own name (macOS ComputerName, Windows `COMPUTERNAME`) when the host name is a placeholder such as `mac-example`. |
 | `COMPUTERNAME` | agent, IDE provider (src/common/machine-name.ts) | Windows' computer name, read for the machine name above. Set by Windows. |
-| `PATH`, `HOME`, `SHELL`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `APPDATA`, `LOCALAPPDATA`, `USERNAME`, `USERDOMAIN` | platform helpers, installer | Operating-system environment. |
+| `PATH`, `PATHEXT`, `HOME`, `SHELL`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `APPDATA`, `LOCALAPPDATA`, `USERNAME`, `USERDOMAIN` | platform helpers, installer | Operating-system environment. |
 | `NO_COLOR`, `GIT_CONFIG_COUNT` | IDE provider, `edgecoder code` | Set by the IDE provider for the child processes it starts. `edgecoder code` prints without colour when `NO_COLOR` is set. |
 | `VITEST` | portal registry | Set by the test runner. |
 | `CUDA_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES`, `EDGECODER_GPU_INDEX`, `OLLAMA_NUM_PARALLEL` | installer (`src/install/`), worker | Written into the service units the installer generates; a worker uses them to pick its GPU. |
