@@ -30,7 +30,7 @@ import {
 
 export function registerIssuanceRoutes(app: CoordinatorApp): void {
   app.post("/economy/treasury/policies", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator: approvedCoordinatorIds drives the issuance quorum
+    if (!authorizeAdmin(req, reply)) return reply; // operator: approvedCoordinatorIds drives the issuance quorum
     const body = z
       .object({
         treasuryAccountId: z.string().min(3),
@@ -61,7 +61,7 @@ export function registerIssuanceRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/economy/treasury/policies/:policyId/activate", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator
+    if (!authorizeAdmin(req, reply)) return reply; // operator
     const params = z.object({ policyId: z.string() }).parse(req.params);
     const body = z.object({ requestedBy: z.string().default(identity.peerId) }).parse(req.body);
     if (!mutable.treasuryPolicy || mutable.treasuryPolicy.policyId !== params.policyId) {
@@ -96,7 +96,7 @@ export function registerIssuanceRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/economy/issuance/recalculate", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator; the issuance timer runs it automatically
+    if (!authorizeAdmin(req, reply)) return reply; // operator; the issuance timer runs it automatically
     const result = await runIssuanceTick();
     return { ok: true, epoch: result.epoch ?? null, allocations: result.allocations.length };
   });
@@ -127,7 +127,7 @@ export function registerIssuanceRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/economy/issuance/quorum/vote", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator: the vote is cast with this coordinator's identity
+    if (!authorizeAdmin(req, reply)) return reply; // operator: the vote is cast with this coordinator's identity
     const body = z
       .object({
         epochId: z.string(),
@@ -160,7 +160,7 @@ export function registerIssuanceRoutes(app: CoordinatorApp): void {
   // #100: each call can spend real sats, so manual anchor triggers need the admin token
   // (a mesh token is not enough). The #46 per-checkpoint lock and daily budget still apply.
   app.post("/economy/issuance/anchor", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const anchor = await maybeAnchorLatestFinalizedEpoch();
     return { ok: true, anchoring: currentAnchoringStatus(), anchor: anchor ? describeAnchor(anchor, ANCHOR_REQUIRED_CONFIRMATIONS) : null };
   });

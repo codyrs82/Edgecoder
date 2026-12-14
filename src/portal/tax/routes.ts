@@ -114,7 +114,7 @@ export function registerTaxRoutes(app: FastifyInstance, d: TaxRouteDeps): void {
 
   app.get("/portal/api/tax/status", async (req, reply) => {
     const user = await signedIn(req, reply);
-    if (!user) return;
+    if (!user) return reply;
     const profile = d.store ? await d.store.currentProfile(user.userId) : null;
     const gate = taxGate(d.policy, profile, now());
     // Buyers who never earned are never asked: "needed" only for an account with earnings.
@@ -137,7 +137,7 @@ export function registerTaxRoutes(app: FastifyInstance, d: TaxRouteDeps): void {
 
   app.put("/portal/api/tax/profile", { config: { rateLimit: WALLET_RATE_LIMIT } }, async (req, reply) => {
     const user = await signedIn(req, reply);
-    if (!user) return;
+    if (!user) return reply;
     if (!d.store || !d.sealer.enabled) {
       req.log.warn({ problem: d.keyProblem ?? "no_store" }, "tax_info_not_configured");
       return reply.code(503).send({ error: "tax_info_not_configured", detail: "Tax info can't be saved on this server yet. Try again later." });
@@ -169,7 +169,7 @@ export function registerTaxRoutes(app: FastifyInstance, d: TaxRouteDeps): void {
 
   app.get("/portal/api/tax/statement", async (req, reply) => {
     const user = await signedIn(req, reply);
-    if (!user) return;
+    if (!user) return reply;
     const q = yearQuery.safeParse(req.query ?? {});
     if (!q.success) return reply.code(400).send({ error: "invalid_year" });
     const lines = await d.coordinator.annualPayouts(q.data.year, `acct-${user.userId}`);
@@ -189,7 +189,7 @@ export function registerTaxRoutes(app: FastifyInstance, d: TaxRouteDeps): void {
 
   app.post("/portal/api/admin/tax/1099-export", { config: { rateLimit: WALLET_RATE_LIMIT } }, async (req, reply) => {
     const user = await signedIn(req, reply);
-    if (!user) return;
+    if (!user) return reply;
     if (!(await d.buildAccessContext(user)).isSystemAdmin) return reply.code(403).send({ error: "admin_only" });
     if (!d.store || !d.sealer.enabled || !d.appendAdminAudit) return reply.code(503).send({ error: "tax_info_not_configured" });
     // Re-auth: TINs leave only with a second factor, even inside the admin step-up window rules.

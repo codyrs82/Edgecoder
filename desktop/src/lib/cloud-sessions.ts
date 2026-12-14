@@ -174,6 +174,8 @@ export interface CloudTailItem {
   content: string;
   at: number;
   steps?: Array<{ tool?: string; detail?: string; status?: string }>;
+  /** "web": a web turn (docs/chat-e2e.md "Web turns"), shown as sent from the web. */
+  by?: string;
 }
 
 /** A cloud session as the snapshot command answers it (code-failover.ts snapshot()). */

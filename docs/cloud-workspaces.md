@@ -95,7 +95,10 @@ A message the cloud can't run (one of the reasons above) is added to the convers
 needs <Mac>; it will run once that machine is back online." and kept in the account's failover row
 (`codeQueue[...].forMac`); the sweep sends it to the Mac as one message when the Mac reconnects.
 An end-to-end encrypted session's message is sealed on the device that sends it and waits sealed
-(`codeE2E`) for the Mac's app, failover on or off; a plaintext one is refused (docs/chat-e2e.md). Any
+(`codeE2E`) for the Mac's app, failover on or off; a plaintext one is refused (docs/chat-e2e.md).
+With `CODE_E2E_ANYWHERE` on, the web sends one as a web turn, run in the cloud only, and accounts
+with end-to-end encryption can start sessions in the cloud (docs/chat-e2e.md, "Web turns" and
+"Sessions started in the cloud"). Any
 other command for an away Mac is refused at once ("That computer is away; this can run once it's
 back online.") instead of trying every coordinator.
 

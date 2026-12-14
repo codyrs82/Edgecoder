@@ -61,6 +61,13 @@ export const portalConfigSchema = z.object({
   CONTROL_PLANE_URL: envUrl(),
   CONTROL_PLANE_ADMIN_TOKEN: optStr,
   /**
+   * Comma list of internal control-plane URLs for the portal's credit-account calls (opening an
+   * account's credit account, welcome cSats), tried in order: e.g.
+   * http://edgecoder-seed.internal:4313 (the seeds' CONTROL_PLANE_ADMIN_LISTEN_PORT). Used when
+   * CONTROL_PLANE_URL is unset; the seeds share one database, so any of them will do.
+   */
+  CONTROL_PLANE_ADMIN_URLS: optStr,
+  /**
    * The coordinators' ADMIN_API_TOKEN, for the system-admin revenue page (routes/revenue.ts: the fee
    * pool report and withdrawing it). Sent only server-side, only to allowlisted coordinators.
    * Unset: the page says it is not configured.
@@ -158,6 +165,8 @@ export const portalConfigSchema = z.object({
   CLOUD_FAILOVER_MESSAGE_GRACE_MINUTES: envInt(2, { min: 1, max: 1_440 }),
   // Cloud workspaces (src/portal/cloud-workspaces/, docs/cloud-workspaces.md Phase 2): Code sessions continue on a Fly Machine.
   CLOUD_WORKSPACES_ENABLED: envEnum(["on", "off"]).default("off"),
+  /** End-to-end encrypted Code sessions started in the cloud, and web turns for them (docs/chat-e2e.md). */
+  CODE_E2E_ANYWHERE: envEnum(["on", "off"]).default("off"),
   CLOUD_WORKSPACES_APP: z.string().regex(/^[a-z0-9-]{1,63}$/, { message: "must be a Fly app name" }).default("edgecoder-workspaces"),
   /** A Fly deploy token for the workspaces app only (fly tokens create deploy -a edgecoder-workspaces). */
   FLY_WORKSPACES_TOKEN: optStr,

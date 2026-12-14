@@ -9,8 +9,14 @@ const api = vi.hoisted(() => ({
   cloudSessionCommand: vi.fn(),
   chooseCloudSessionRepo: vi.fn(),
   pullCodeCloudBranch: vi.fn(),
+  machineCommandResult: vi.fn(),
+  machineSessionCommand: vi.fn(),
 }));
 vi.mock("../src/lib/api", () => api);
+// End-to-end encrypted accounts (docs/chat-e2e.md "Sessions started in the cloud"): sealing is the crypto's job, tested elsewhere.
+const e2e = vi.hoisted(() => ({ available: false, sealedFirstMessage: vi.fn() }));
+vi.mock("../src/lib/chat-e2e-app", () => ({ chatE2E: {}, chatE2EAvailable: () => e2e.available }));
+vi.mock("../src/lib/session-e2e-sync", () => ({ sealedFirstMessage: e2e.sealedFirstMessage }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 const shell = vi.hoisted(() => ({ open: vi.fn().mockResolvedValue(undefined) }));
@@ -91,6 +97,36 @@ describe("New session: no computer to pick", () => {
     await fireEvent.input(screen.getByRole("textbox", { name: "Branch" }), { target: { value: "feature/x" } });
     await fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() => expect(api.startCloudSession).toHaveBeenCalledWith({ repo: "other/tool", branch: "feature/x", mode: "ask" }));
+  });
+
+  it("an encrypted account: starts it empty, sends the first message and the title sealed; trying again reuses that session", async () => {
+    e2e.available = true;
+    api.startCloudSession.mockImplementation(async (b: { text?: string }) => {
+      if (b.text) throw portalError(409, "e2e_first_message", "Your sessions are end-to-end encrypted: update the app to start one in the cloud.");
+      return { sessionId: SID, agentId: "cloud-workspaces" };
+    });
+    const sealed = { message: { sessionId: SID, e2e: { messageId: "cq-x" }, cloud: {} }, title: { sessionId: SID, e2eTitle: { kid: "k" } } };
+    e2e.sealedFirstMessage.mockResolvedValue(sealed);
+    api.machineCommandResult.mockRejectedValueOnce(portalError(0, "timeout", "Can't reach EdgeCoder right now.")).mockResolvedValue({});
+    api.machineSessionCommand.mockResolvedValue({ commandId: "cloud-done-x" });
+    const p = props();
+    render(NewCloudSessionDialog, p);
+    await fireEvent.click(await screen.findByRole("button", { name: /acme\/app/ }));
+    await fireEvent.input(screen.getByRole("textbox", { name: /First message/ }), { target: { value: "Fix the failing tests" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await screen.findByRole("alert");
+    expect(api.startCloudSession).toHaveBeenCalledTimes(2);
+    expect(api.startCloudSession.mock.calls[1][0]).toEqual({ repo: "acme/app", mode: "ask" });
+    expect(e2e.sealedFirstMessage).toHaveBeenCalledWith({}, SID, "Fix the failing tests", "Fix the failing tests");
+    expect(p.onStarted).not.toHaveBeenCalled();
+    // Again: the same empty session, not a second one.
+    await fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(p.onStarted).toHaveBeenCalled());
+    expect(api.startCloudSession).toHaveBeenCalledTimes(2);
+    expect(api.machineCommandResult).toHaveBeenLastCalledWith("cloud-workspaces", "message", sealed.message);
+    expect(api.machineSessionCommand).toHaveBeenCalledWith("cloud-workspaces", "settings", sealed.title);
+    expect(p.onStarted.mock.calls[0][0]).toMatchObject({ sessionId: SID, repo: "acme/app" });
+    e2e.available = false;
   });
 
   it("shows the portal's refusal as a friendly line", async () => {

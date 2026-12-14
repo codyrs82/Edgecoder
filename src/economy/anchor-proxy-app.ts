@@ -100,7 +100,7 @@ export function buildAnchorProxyApp(opts: AnchorProxyOptions): FastifyInstance {
   }
 
   app.post("/anchor/broadcast", async (req, reply) => {
-    if (!requireAuth(req as any, reply)) return;
+    if (!requireAuth(req as any, reply)) return reply;
     const dataHex = (req.body as { dataHex?: unknown } | undefined)?.dataHex;
     if (typeof dataHex === "string" && /^[0-9a-fA-F]+$/.test(dataHex) && dataHex.length > 160) {
       return reply.code(400).send({ error: "op_return_data_too_large", maxBytes: 80 });
@@ -117,7 +117,7 @@ export function buildAnchorProxyApp(opts: AnchorProxyOptions): FastifyInstance {
   });
 
   app.get<{ Params: { txid: string } }>("/anchor/confirm/:txid", async (req, reply) => {
-    if (!requireAuth(req as any, reply)) return;
+    if (!requireAuth(req as any, reply)) return reply;
     const { txid } = req.params;
     if (!TXID_RE.test(txid ?? "")) return reply.code(400).send({ error: "invalid_txid" });
     try {
@@ -129,7 +129,7 @@ export function buildAnchorProxyApp(opts: AnchorProxyOptions): FastifyInstance {
 
   // ---- #103 reconciliation ----
   app.get<{ Params: { dataHex: string } }>("/anchor/find/:dataHex", async (req, reply) => {
-    if (!requireAuth(req as any, reply)) return;
+    if (!requireAuth(req as any, reply)) return reply;
     const { dataHex } = req.params;
     if (!isValidPayloadHex(dataHex)) return reply.code(400).send({ error: "invalid_data_hex" });
     if (!reconcileLimit.take()) return reply.code(429).send({ error: "rate_limited", maxPerMinute: maxReconcile });
@@ -141,7 +141,7 @@ export function buildAnchorProxyApp(opts: AnchorProxyOptions): FastifyInstance {
   });
 
   app.get<{ Params: { txid: string } }>("/anchor/mempool/:txid", async (req, reply) => {
-    if (!requireAuth(req as any, reply)) return;
+    if (!requireAuth(req as any, reply)) return reply;
     const { txid } = req.params;
     if (!TXID_RE.test(txid ?? "")) return reply.code(400).send({ error: "invalid_txid" });
     if (!reconcileLimit.take()) return reply.code(429).send({ error: "rate_limited", maxPerMinute: maxReconcile });
@@ -154,7 +154,7 @@ export function buildAnchorProxyApp(opts: AnchorProxyOptions): FastifyInstance {
   });
 
   app.post("/anchor/abandon", async (req, reply) => {
-    if (!requireAuth(req as any, reply)) return;
+    if (!requireAuth(req as any, reply)) return reply;
     const txid = (req.body as { txid?: unknown } | undefined)?.txid;
     if (typeof txid !== "string" || !TXID_RE.test(txid)) return reply.code(400).send({ error: "invalid_txid" });
     if (!reconcileLimit.take()) return reply.code(429).send({ error: "rate_limited", maxPerMinute: maxReconcile });
@@ -183,7 +183,7 @@ export function buildAnchorProxyApp(opts: AnchorProxyOptions): FastifyInstance {
   });
 
   app.get("/health/detailed", async (req, reply) => {
-    if (!requireAuth(req as any, reply)) return;
+    if (!requireAuth(req as any, reply)) return reply;
     try {
       const health = await provider.healthCheck();
       recordHealth(health.reachable, health.blocks);
