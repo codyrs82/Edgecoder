@@ -183,12 +183,3 @@ export function codeCommandState(commandId: string, accountId: string, nowMs = D
   if (e.result) return { status: e.result.status, result: e.result, agentId: e.agentId, action: e.action };
   return { status: nowMs - e.sentAtMs > ANSWER_TIMEOUT_MS ? "expired" : "sent", agentId: e.agentId, action: e.action };
 }
-
-/** Test hook. */
-export function resetCodeRelayForTests(): void {
-  snapshots.clear();
-  commands.clear();
-  windows.clear();
-  audit.clear();
-  auditByCommand.clear();
-}

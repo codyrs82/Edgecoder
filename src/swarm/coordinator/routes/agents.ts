@@ -405,8 +405,9 @@ export function registerAgentRoutes(app: CoordinatorApp): void {
     noteAgentHttpAlive(body.agentId, now);
     // A busy agent is alive: without this a long job (a big prompt on a slow model) made it look
     // offline, which ended its reservation and hid it from the model list.
-    const seen = agentCapabilities.get(body.agentId);
-    if (seen) seen.lastSeenMs = now;
+    // The handler does not await from here on, so this one record serves the whole heartbeat.
+    const existing = agentCapabilities.get(body.agentId);
+    if (existing) existing.lastSeenMs = now;
     if (body.leaseOnly) {
       // #51: mid-task lease renewal. Signature was checked above (unsigned is rejected
       // when REQUIRE_SIGNED_AGENT_REQUESTS is on, the production default); nothing is drained.
@@ -415,27 +416,10 @@ export function registerAgentRoutes(app: CoordinatorApp): void {
     behaviorTracker.recordHeartbeat(body.agentId);
     // A tier claim starts (or resets) hardware verification, so only a signed heartbeat may make one.
     if (body.benchmark && verified) hardwareVerifier.reportBenchmark(body.agentId, body.benchmark, now);
-    if (body.powerTelemetry) {
-      const existing = agentCapabilities.get(body.agentId);
-      if (existing) {
-        existing.powerTelemetry = {
-          ...body.powerTelemetry,
-          updatedAtMs: body.powerTelemetry.updatedAtMs ?? now
-        };
-        existing.lastSeenMs = now;
-        agentCapabilities.set(body.agentId, existing);
-      }
-    } else {
-      const existing = agentCapabilities.get(body.agentId);
-      if (existing) {
-        existing.lastSeenMs = now;
-        agentCapabilities.set(body.agentId, existing);
-      }
-    }
+    if (body.powerTelemetry && existing) existing.powerTelemetry = { ...body.powerTelemetry, updatedAtMs: body.powerTelemetry.updatedAtMs ?? now };
     // #54: a signed heartbeat refreshes the installed-model catalog (a model pulled or removed since
     // /register). Unsigned heartbeats (non-production only) can't change what the agent is routed.
     if (body.installedModels !== undefined && verified) {
-      const existing = agentCapabilities.get(body.agentId);
       // Cloud model ids only from a cloud host (cloud-hosts.ts); a cloud host's empty list is meant
       // (its spend guard paused it) and clears what it serves.
       const cloudHost = existing?.hardwareClass?.computeClass === "cloud";
@@ -447,42 +431,33 @@ export function registerAgentRoutes(app: CoordinatorApp): void {
       }
     }
     // Owner-only models (kept off the network by the agent's memory budget): a signed heartbeat replaces them.
-    if (body.ownerModels !== undefined && verified) {
-      const existing = agentCapabilities.get(body.agentId);
-      if (existing) existing.ownerModels = filterCloudModels(normalizeReportedModels(body.ownerModels), existing.hardwareClass?.computeClass === "cloud").filter((m) => !existing.localModelCatalog.includes(m));
+    if (body.ownerModels !== undefined && verified && existing) {
+      existing.ownerModels = filterCloudModels(normalizeReportedModels(body.ownerModels), existing.hardwareClass?.computeClass === "cloud").filter((m) => !existing.localModelCatalog.includes(m));
     }
-    if (body.activeModel !== undefined) {
-      const existing = agentCapabilities.get(body.agentId);
-      if (existing) {
-        existing.activeModel = body.activeModel;
-        existing.activeModelParamSize = body.activeModelParamSize ?? 0;
-        existing.modelSwapInProgress = body.modelSwapInProgress ?? false;
-      }
+    if (body.activeModel !== undefined && existing) {
+      existing.activeModel = body.activeModel;
+      existing.activeModelParamSize = body.activeModelParamSize ?? 0;
+      existing.modelSwapInProgress = body.modelSwapInProgress ?? false;
     }
-    if (body.askMsatPerCredit !== undefined) {
-      const existing = agentCapabilities.get(body.agentId);
-      const cls = existing ? (effectiveHardware(body.agentId, existing)?.computeClass ?? existing.computeClass) : undefined;
-      if (existing && cls) orderBook.postAsk(body.agentId, cls, body.askMsatPerCredit > 0 ? body.askMsatPerCredit : undefined, now, askCapabilityOf(body.agentId, existing));
+    if (body.askMsatPerCredit !== undefined && existing) {
+      const cls = effectiveHardware(body.agentId, existing)?.computeClass ?? existing.computeClass;
+      if (cls) orderBook.postAsk(body.agentId, cls, body.askMsatPerCredit > 0 ? body.askMsatPerCredit : undefined, now, askCapabilityOf(body.agentId, existing));
     }
     if (body.memory) noteAgentMemory(body.agentId, body.memory, now);
     // Local web (src/web-tool/local-web.ts): only a signed heartbeat says what this machine does; every one replaces it.
     if (verified) noteLocalWebReport(body.agentId, body.localWeb, now);
-    if (body.sandboxMode !== undefined) {
-      const existing = agentCapabilities.get(body.agentId);
-      if (existing) {
-        existing.sandboxMode = body.sandboxMode as SandboxMode;
-      }
-    }
+    if (body.sandboxMode !== undefined && existing) existing.sandboxMode = body.sandboxMode as SandboxMode;
     // #51: lease-based requeue (timeout + grace, renewed by heartbeat, retry cap).
     const leaseExpiry = queue.expireLeases();
     const requeued = leaseExpiry.requeued.length;
     if (leaseExpiry.failed.length > 0) {
       app.log.warn({ subtaskIds: leaseExpiry.failed }, "subtask_failed_max_attempts");
     }
+    // Drained: delete rather than leave an empty list behind for every agent that ever heartbeated.
     const tunnelInvites = pendingTunnelInvites.get(body.agentId) ?? [];
-    pendingTunnelInvites.set(body.agentId, []);
+    pendingTunnelInvites.delete(body.agentId);
     const tunnelCloseNotices = pendingTunnelCloseNotices.get(body.agentId) ?? [];
-    pendingTunnelCloseNotices.set(body.agentId, []);
+    pendingTunnelCloseNotices.delete(body.agentId);
     pruneDirectWork(now);
     const directOfferIds = directWorkInbox.get(body.agentId) ?? [];
     const directWorkOffers = directOfferIds
@@ -520,7 +495,7 @@ export function registerAgentRoutes(app: CoordinatorApp): void {
         version: mutable.blacklistVersion,
         agents: [...blacklistByAgent.keys()]
       },
-      ...agentUpdateHint(agentCapabilities.get(body.agentId)?.version)
+      ...agentUpdateHint(existing?.version)
     });
   });
 

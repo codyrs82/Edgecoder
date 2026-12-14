@@ -12,7 +12,6 @@ import {
   socketRemoteAddress,
   normalizeUrl,
   pairKey,
-  weightedMedian,
   parseRecordPayload,
   computeIntentFee,
 } from "../../src/swarm/coordinator-utils.js";
@@ -212,33 +211,6 @@ describe("pairKey", () => {
 
   test("produces expected format", () => {
     expect(pairKey("a", "b")).toBe("a::b");
-  });
-});
-
-describe("weightedMedian", () => {
-  test("single entry returns that value", () => {
-    expect(weightedMedian([{ value: 42, weight: 1 }])).toBe(42);
-  });
-
-  test("equal weights returns middle value", () => {
-    const result = weightedMedian([
-      { value: 10, weight: 1 },
-      { value: 20, weight: 1 },
-      { value: 30, weight: 1 },
-    ]);
-    expect(result).toBe(20);
-  });
-
-  test("skewed weights returns weighted median", () => {
-    const result = weightedMedian([
-      { value: 10, weight: 1 },
-      { value: 50, weight: 100 },
-    ]);
-    expect(result).toBe(50);
-  });
-
-  test("empty array returns 0", () => {
-    expect(weightedMedian([])).toBe(0);
   });
 });
 

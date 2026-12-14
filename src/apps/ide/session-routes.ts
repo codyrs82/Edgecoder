@@ -31,7 +31,8 @@ import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { writeSseHead } from "../../common/sse.js";
-import { SessionError, type ClientRef, type SessionHub } from "./sessions.js";
+import { SessionError, type SessionHub } from "./sessions.js";
+import { clientFields, clientSchema, refOf, zodPathMessage } from "./route-client.js";
 import { isProjectTrusted, setProjectTrusted } from "./workspace-trust.js";
 
 const STATUS: Record<SessionError["code"], number> = {
@@ -43,25 +44,14 @@ const STATUS: Record<SessionError["code"], number> = {
   forbidden: 403,
 };
 
-const client = {
-  clientId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
-  // "remote" only makes a client stricter (sessions.ts remoteDecision; "always" ignored on approve).
-  kind: z.enum(["terminal", "desktop", "api", "remote"]).default("api"),
-  label: z.string().max(80).optional(),
-};
-const clientSchema = z.object(client);
 const idParams = z.object({ id: z.string().uuid() });
-
-function refOf(b: { clientId: string; kind: ClientRef["kind"]; label?: string }): ClientRef {
-  return { clientId: b.clientId, kind: b.kind, ...(b.label ? { label: b.label } : {}) };
-}
 
 async function handle(reply: FastifyReply, fn: () => unknown): Promise<unknown> {
   try {
     return reply.send(await fn());
   } catch (err) {
     if (err instanceof SessionError) return reply.status(STATUS[err.code]).send({ error: err.code, message: err.message, ...err.extra });
-    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: zodPathMessage(err) });
     throw err;
   }
 }
@@ -77,7 +67,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
     handle(reply, () => {
       const b = z
         .object({
-          ...client,
+          ...clientFields,
           projectRoot: z.string().min(1).max(4096).refine((p) => isAbsolute(p), "projectRoot must be an absolute path"),
           model: z.string().min(1).max(200).optional(),
           workerModel: z.string().min(1).max(200).optional(),
@@ -111,7 +101,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
 
   app.get("/v1/ide/sessions/:id/events", async (req, reply) => {
     const p = idParams.safeParse(req.params);
-    const q = z.object({ ...client, since: z.coerce.number().int().min(0).default(0) }).safeParse(req.query ?? {});
+    const q = z.object({ ...clientFields, since: z.coerce.number().int().min(0).default(0) }).safeParse(req.query ?? {});
     if (!p.success || !q.success) return reply.status(400).send({ error: "invalid" });
     let unsubscribe: (() => void) | null = null;
     try {
@@ -141,21 +131,21 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
       // model: this turn only on that network model (the failure card's "Try with <fallback>").
-      const b = z.object({ ...client, text: z.string().min(1).max(100_000), model: z.string().max(200).optional() }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, text: z.string().min(1).max(100_000), model: z.string().max(200).optional() }).parse(req.body ?? {});
       return hub.send(id, b.text, refOf(b), b.model ? { model: b.model } : {});
     }));
 
   app.post("/v1/ide/sessions/:id/unqueue", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, queuedId: z.string().min(1).max(100) }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, queuedId: z.string().min(1).max(100) }).parse(req.body ?? {});
       return { removed: hub.unqueue(id, b.queuedId, refOf(b)) };
     }));
 
   app.post("/v1/ide/sessions/:id/approve", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, callId: z.string().min(1).max(100), approved: z.boolean(), always: z.boolean().default(false), forRun: z.boolean().default(false), session: z.boolean().default(false) }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, callId: z.string().min(1).max(100), approved: z.boolean(), always: z.boolean().default(false), forRun: z.boolean().default(false), session: z.boolean().default(false) }).parse(req.body ?? {});
       // A second answer (another client answered first) is not an error: it changes nothing.
       const applied = hub.approve(id, b.callId, b.approved, refOf(b), b.always, b.forRun, b.session);
       return { ok: true, applied, ...(applied ? {} : { reason: "already_answered" }) };
@@ -164,7 +154,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
   app.post("/v1/ide/sessions/:id/control", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, release: z.boolean().default(false) }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, release: z.boolean().default(false) }).parse(req.body ?? {});
       if (b.release) {
         hub.release(id, refOf(b));
         return { controller: hub.snapshot(id).controller };
@@ -175,7 +165,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
   app.post("/v1/ide/sessions/:id/settings", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, model: z.string().min(1).max(200).optional(), leadModel: z.string().min(1).max(200).optional(), workerModel: z.string().min(1).max(200).optional(), title: z.string().max(120).optional(), autoApprove: z.enum(["none", "edits"]).optional(), mode: z.enum(["ask", "auto-edits", "auto", "plan", "full"]).optional() }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, model: z.string().min(1).max(200).optional(), leadModel: z.string().min(1).max(200).optional(), workerModel: z.string().min(1).max(200).optional(), title: z.string().max(120).optional(), autoApprove: z.enum(["none", "edits"]).optional(), mode: z.enum(["ask", "auto-edits", "auto", "plan", "full"]).optional() }).parse(req.body ?? {});
       const s = hub.update(id, { model: b.model, leadModel: b.leadModel, workerModel: b.workerModel, title: b.title, autoApprove: b.autoApprove, mode: b.mode }, refOf(b));
       return { session: s };
     }));
@@ -183,7 +173,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
   app.post("/v1/ide/sessions/:id/plan", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, mode: z.enum(["ask", "auto-edits", "auto"]).default("auto-edits") }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, mode: z.enum(["ask", "auto-edits", "auto"]).default("auto-edits") }).parse(req.body ?? {});
       return hub.approvePlan(id, refOf(b), b.mode);
     }));
 
@@ -198,7 +188,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
   app.post("/v1/ide/sessions/:id/publish", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, published: z.boolean() }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, published: z.boolean() }).parse(req.body ?? {});
       hub.publish(id, b.published, refOf(b));
       return { ok: true, published: b.published };
     }));
@@ -206,7 +196,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
   app.post("/v1/ide/sessions/:id/trust", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, trusted: z.boolean() }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, trusted: z.boolean() }).parse(req.body ?? {});
       const root = hub.snapshot(id).session.projectRoot;
       hub.assertControl(id, refOf(b));
       setProjectTrusted(root, b.trusted);
@@ -222,7 +212,7 @@ export function registerSessionRoutes(app: FastifyInstance, hub: SessionHub): vo
   app.post("/v1/ide/sessions/:id/undo", (req, reply) =>
     handle(reply, () => {
       const { id } = idParams.parse(req.params);
-      const b = z.object({ ...client, turnId: z.string().uuid().optional() }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, turnId: z.string().uuid().optional() }).parse(req.body ?? {});
       return hub.undo(id, refOf(b), b.turnId);
     }));
 

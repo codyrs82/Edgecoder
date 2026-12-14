@@ -30,7 +30,10 @@ files are current.
 
 Otherwise nothing is touched. The model's context says how far behind the checkout is and why it
 wasn't updated, and asks it to start its reply by saying so and what it will do (pull once it's
-safe, or work from the remote branch in a separate worktree, or ask). The IDE prompt's rules 11-13
+safe, or work from the remote branch in a separate worktree, or ask). Up to date, the note is the
+same words every turn ("Checkout: feature-x is up to date with origin/feature-x."), with no "fetched
+just now" or count of local commits, so the system prompt doesn't change between turns
+([prompt-cache-affinity.md](prompt-cache-affinity.md)). The IDE prompt's rules 12-14
 back this up: check the checkout first, work on a branch and commit progress, never `git stash`.
 
 The project line shows "N commits behind origin/main · Update" on the Mac (`CheckoutLine.svelte`),

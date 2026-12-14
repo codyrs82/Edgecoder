@@ -160,7 +160,7 @@ describe("workspace manager (Fly Machines API mocked)", () => {
     // Busy (a turn waiting on an approval) isn't suspended.
     const row = (await t.store.get(r.workspace.id))!;
     await t.manager.call(row, "/v1/read", { path: "README.md" });
-    expect((await t.store.get(r.workspace.id))!.state).toBe("running");
+    expect((await t.store.get(r.workspace.id))!).toMatchObject({ state: "running", runningSinceMs: t.now(), lastUsedAtMs: t.now() });
     t.tick(WORKSPACE_IDLE_SUSPEND_MS + 1);
     await t.manager.sweep(() => true);
     expect((await t.store.get(r.workspace.id))!.state).toBe("running");

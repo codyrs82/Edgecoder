@@ -17,6 +17,7 @@
 import type { FastifyInstance } from "fastify";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { settingsPage, SETTINGS_HELPERS_SCRIPT } from "./settings-shell.js";
+import { once } from "./once.js";
 import { WALLET_HELPERS_SCRIPT } from "./wallet.js";
 
 const CSS = `
@@ -240,7 +241,6 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + WALLET_HELPERS_SCRIPT + `
 `;
 
 export function registerPlansPage(app: FastifyInstance): void {
-  app.get("/portal/settings/plans", async (_req, reply) => {
-    return reply.type("text/html").send(settingsPage("plans", "Monthly or yearly cSats with perks.", CONTENT, SCRIPT, { wide: true }));
-  });
+  const page = once(() => settingsPage("plans", "Monthly or yearly cSats with perks.", CONTENT, SCRIPT, { wide: true }));
+  app.get("/portal/settings/plans", async (_req, reply) => reply.type("text/html").send(page()));
 }

@@ -3,6 +3,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { fingerprintMatches } from "../security/key-fingerprint.js";
+import { requestTarget, sha256Hex } from "../security/service-request-signing.js";
 import { signPayload, verifyPayload } from "./peer.js";
 
 /*
@@ -362,20 +363,6 @@ export function peerRequestPayload(p: { peerId: string; issuedAtMs: number; nonc
   return ["edgecoder-peer-request-v1", p.peerId, p.issuedAtMs, p.nonce, p.method.toUpperCase(), p.path, p.bodySha256.toLowerCase()].join("\n");
 }
 
-function sha256Hex(body: string | Buffer | null | undefined): string {
-  return createHash("sha256").update(body ?? "").digest("hex");
-}
-
-/** The request target a peer request signs: path plus query string, as the receiver sees it in req.url. */
-export function peerRequestPath(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.pathname}${u.search}`;
-  } catch {
-    return url;
-  }
-}
-
 /** Headers that sign one request to a peer. Sign each attempt anew: the nonce is single-use. */
 export function signPeerRequest(input: {
   peerId: string;
@@ -391,7 +378,7 @@ export function signPeerRequest(input: {
   const issuedAtMs = input.nowMs ?? Date.now();
   const nonce = input.nonce ?? randomUUID();
   const bodySha256 = sha256Hex(input.body);
-  const path = peerRequestPath(input.url);
+  const path = requestTarget(input.url); // path plus query string, as the receiver sees it in req.url
   return {
     [PEER_REQUEST_HEADERS.id]: input.peerId,
     [PEER_REQUEST_HEADERS.ts]: String(issuedAtMs),

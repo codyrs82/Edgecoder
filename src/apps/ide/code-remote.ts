@@ -46,6 +46,7 @@ import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, codeTaskIdSchem
 import type { BackgroundTask } from "../../common/background-tasks.js";
 import { NonceOnce, sealedMessageHash, verifyCodeStepUp } from "../../common/code-step-up-assertion.js";
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
+import { fitList } from "./remote-fit.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
 import { createScratchProject } from "./new-project.js";
@@ -401,13 +402,6 @@ export function accountTranscript(hub: SessionHub, account: string, sessionId: s
   };
 }
 
-/** Keeps a read's data within MAX_RESULT_BYTES (drops the oldest items first). */
-function fitList<T>(items: T[], extra: Record<string, unknown> = {}): Record<string, unknown> {
-  let list = items;
-  while (list.length > 1 && Buffer.byteLength(JSON.stringify({ items: list, ...extra })) > MAX_RESULT_BYTES) list = list.slice(1);
-  return { items: list, ...extra, ...(list.length < items.length ? { truncated: true } : {}) };
-}
-
 // ---- Commands ----
 
 const account = z.string().min(1).max(160);
@@ -685,11 +679,18 @@ const e2eInboxSchema = z.union([
     requestedBy: account,
     sessionId,
     text: z.string().min(1).max(32_000),
-    sealed: z.array(z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), envelope: z.record(z.string(), z.unknown()), stepUp }).strict()).min(1).max(100),
+    // Only what a device sealed under a chat key runs on this Mac: never a cloud turn's key (t_…, `w`)
+    // or a web turn's (w_…, `pw`), which the portal can make (docs/chat-e2e.md "Web turns").
+    sealed: z.array(z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), envelope: z.record(z.string(), z.unknown()).refine(sealedByDevice, { message: "not_sealed_by_a_device" }), stepUp }).strict()).min(1).max(100),
   }).strict(),
   z.object({ requestedBy: account, sessionId, title: z.string().min(1).max(120) }).strict(),
 ]);
 export type CodeE2EInboxRequest = z.infer<typeof e2eInboxSchema>;
+
+/** Sealed by a device under a chat key (desktop session-e2e-sync.ts sealedByDevice). */
+function sealedByDevice(env: Record<string, unknown>): boolean {
+  return typeof env.kid === "string" && !env.kid.startsWith("t_") && !env.kid.startsWith("w_") && env.w === undefined && env.pw === undefined;
+}
 
 /**
  * A refusal; `dropped`: the waiting messages won't run (the session says so) and the desktop app

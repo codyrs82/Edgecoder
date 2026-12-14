@@ -9,7 +9,8 @@
  * from a sign-in the app did not start is refused.
  */
 
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
+import { secureCompare } from "./portal-utils.js";
 
 /** base64url sha256: 43 characters. */
 export const APP_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -27,9 +28,7 @@ export function appChallengeFor(verifier: string): string {
 export function appVerifierMatches(challenge: string | undefined, verifier: string | undefined): boolean {
   if (!challenge && !verifier) return true;
   if (!challenge || !verifier) return false;
-  const a = Buffer.from(appChallengeFor(verifier));
-  const b = Buffer.from(challenge);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secureCompare(appChallengeFor(verifier), challenge);
 }
 
 /** The app's callback must be exactly the configured scheme, host and path (query allowed). */

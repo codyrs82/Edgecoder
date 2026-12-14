@@ -30,15 +30,10 @@ import { isValidRule } from "./permission-policy.js";
 import { readOnlyArgv, segmentExpansion } from "./read-only-commands.js";
 
 export type PermissionMode = "ask" | "auto-edits" | "auto" | "plan" | "full";
-export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto-edits", "auto", "plan", "full"];
 /** The modes Shift+Tab cycles through: Full access is picked on purpose (`/mode full`), never cycled into. */
 export const CYCLE_MODES: readonly PermissionMode[] = ["ask", "auto-edits", "auto", "plan"];
 /** The modes a plan can be approved into. */
 export const EXECUTION_MODES: readonly PermissionMode[] = ["ask", "auto-edits", "auto"];
-
-export function isPermissionMode(v: unknown): v is PermissionMode {
-  return typeof v === "string" && (PERMISSION_MODES as readonly string[]).includes(v);
-}
 
 /** Modes whose file edits inside the project apply without asking (older clients' autoApprove "edits"). */
 export function editsApply(m: PermissionMode): boolean {

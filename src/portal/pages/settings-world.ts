@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { CSP_NONCE } from "../csp-nonce.js";
 import * as W from "../../common/world-view.js";
 import { settingsPage } from "./settings-shell.js";
+import { once } from "./once.js";
 
 /**
  * Settings > Network (/portal/settings/world), for every signed-in user: the whole network,
@@ -698,7 +699,6 @@ export function worldPageScript(): string {
 }
 
 export function registerSettingsWorldPage(app: FastifyInstance): void {
-  app.get("/portal/settings/world", async (_req, reply) => {
-    return reply.type("text/html").send(settingsPage("world", "The network, worldwide.", worldPageContent(), worldPageScript(), { wide: true }));
-  });
+  const page = once(() => settingsPage("world", "The network, worldwide.", worldPageContent(), worldPageScript(), { wide: true }));
+  app.get("/portal/settings/world", async (_req, reply) => reply.type("text/html").send(page()));
 }

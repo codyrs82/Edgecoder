@@ -772,6 +772,13 @@ extension ChatE2EClient {
         return { ring[$0] }
     }
 
+    /// This iPhone's device key, to open web turns (docs/chat-e2e.md "Web turns"); nil: E2E is off here.
+    /// Only Code sessions' account copies pass it: a web turn anywhere else is refused.
+    func codeThisDevice() -> ChatE2EThisDevice? {
+        guard ChatE2EFeature.isAvailable, let s = state, let device else { return nil }
+        return ChatE2EThisDevice(deviceId: s.deviceId, key: device)
+    }
+
     /// The key to seal a write for an away Mac's encrypted session; nil: E2E is off here (write as before).
     func codeSealingKey() async -> ChatE2EKey? {
         guard ChatE2EFeature.isAvailable, let userId, case .sealed = await pushMode(userId: userId) else { return nil }

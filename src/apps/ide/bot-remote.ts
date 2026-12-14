@@ -28,7 +28,7 @@ import { basename, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
-  BOT_READ_ACTIONS, BOT_RELAY_FEATURES, MAX_PAGE_MESSAGES, MAX_RESULT_BYTES, PAGE_MESSAGE_CHARS, SNAPSHOT_MAX_BOTS, SNAPSHOT_MESSAGE_CHARS, SNAPSHOT_TAIL_MESSAGES,
+  BOT_READ_ACTIONS, BOT_RELAY_FEATURES, MAX_PAGE_MESSAGES, PAGE_MESSAGE_CHARS, SNAPSHOT_MAX_BOTS, SNAPSHOT_MESSAGE_CHARS, SNAPSHOT_TAIL_MESSAGES,
   botControlRequestSchema, botIdSchema, capMessage, fitSnapshot, isFrontierModel, servedSummary, toolCallDetail, toolSteps, usageCalls, webBotId,
   type BotControlRequest, type BotControlResult, type BotsSnapshot, type RelayControls, type RemoteBotMessage, type RemoteBotRun, type RemoteBotSummary, type RemoteServed,
 } from "../../common/bot-relay.js";
@@ -36,6 +36,7 @@ import { BotError, botPatchSchema, type BotInput, type BotManager, type BotMessa
 import { frontierLeadName } from "./frontier-access.js";
 import { resolvedBitAvatar, withoutPathsNote } from "../../common/bit-avatars.js";
 import { FRONTIER_ASK_TOOL } from "./bot-frontier.js";
+import { fitList } from "./remote-fit.js";
 
 /** Where each run's model calls ran, from its replies' usage events (runId -> served). */
 function servedByRun(messages: BotMessage[]): Map<string, RemoteServed> {
@@ -152,13 +153,6 @@ export function remoteSummary(b: BotView, messages: BotMessage[]): RemoteBotSumm
 export function botsSnapshot(bots: BotManager, machineName: string, controls: RelayControls, now = Date.now()): BotsSnapshot {
   const list = bots.list().slice(0, SNAPSHOT_MAX_BOTS);
   return fitSnapshot({ v: 1, machineName: machineName.slice(0, 80), controls, features: [...BOT_RELAY_FEATURES], generatedAtMs: now, bots: list.map((b) => remoteSummary(b, bots.messages(b.id))) });
-}
-
-/** Keeps a read's data within MAX_RESULT_BYTES (drops the oldest items first). */
-function fitList<T>(items: T[], extra: Record<string, unknown> = {}): Record<string, unknown> {
-  let list = items;
-  while (list.length > 1 && Buffer.byteLength(JSON.stringify({ items: list, ...extra })) > MAX_RESULT_BYTES) list = list.slice(1);
-  return { items: list, ...extra, ...(list.length < items.length ? { truncated: true } : {}) };
 }
 
 type Outcome = Omit<BotControlResult, "commandId">;

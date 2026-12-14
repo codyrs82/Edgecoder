@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import "../security/pq-tls-init.js"; /* hybrid PQ TLS first (docs/security/post-quantum.md) */ import { DESKTOP_APP_ORIGINS } from "../common/desktop-origins.js"; import { createCoordinatorAdminUrls } from "./coordinator-admin-urls.js";
-import { loadConfigOrExit } from "../common/config.js"; import { portalWelcomeGrant } from "./welcome-grant.js";
+import { loadConfigOrExit } from "../common/config.js"; import { portalWelcomeGrants } from "./welcome-grant.js";
 import { portalConfigSchema, portalProductionProblems } from "./config.js";
 import Fastify, { type FastifyRequest } from "fastify";
 import { exposeRequestId, serviceLoggerOptions } from "../common/http-logging.js";
 import { registerMetrics } from "../common/metrics.js";
 import { registerErrorTracking } from "../common/error-tracking.js";
+import { loadWalletSnapshot } from "./wallet-snapshot.js";
+import { controlPlaneAdminUrls, getControlPlaneAdmin, postControlPlaneAdmin, type ControlPlaneAdminResult } from "./control-plane-admin.js";
 import { isRequestValidationError, registerRequestValidationErrors } from "./validation-errors.js";
 import { registerPortalPages } from "./pages/index.js";
 import { appendSetCookie, assertOauthStateSecret } from "./oauth-state-cookie.js";
@@ -386,21 +388,25 @@ async function resolveIpIntelligence(sourceIp?: string): Promise<{ countryCode?:
   }
 }
 
+// Every control-plane call: CONTROL_PLANE_URL, else CONTROL_PLANE_ADMIN_URLS (the seeds' internal listeners, control-plane-admin.ts).
+const CREDIT_ADMIN_URLS = controlPlaneAdminUrls(CONTROL_PLANE_URL, { CONTROL_PLANE_ADMIN_URLS: C.CONTROL_PLANE_ADMIN_URLS });
+const CONTROL_PLANE_CONFIGURED = CREDIT_ADMIN_URLS.length > 0 && Boolean(CONTROL_PLANE_ADMIN_TOKEN);
+/** GET from the control plane, trying each URL (getControlPlaneAdmin). */
+function controlPlaneGet(path: string): Promise<ControlPlaneAdminResult> {
+  return getControlPlaneAdmin({ urls: CREDIT_ADMIN_URLS, token: CONTROL_PLANE_ADMIN_TOKEN, path, headers: controlPlaneHeaders(), timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS });
+}
+let creditAdminUnsetLogged = false;
 async function ensureCreditAccountForUser(user: { userId: string; email: string }) {
-  if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) return;
-  const accountId = `acct-${user.userId}`;
-  await request(`${CONTROL_PLANE_URL}/credits/accounts`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${CONTROL_PLANE_ADMIN_TOKEN}`
-    },
-    body: JSON.stringify({
-      accountId,
-      displayName: user.email,
-      ownerUserId: user.userId
-    })
-  }).catch(() => undefined);
+  const res = await postControlPlaneAdmin({
+    urls: CREDIT_ADMIN_URLS,
+    token: CONTROL_PLANE_ADMIN_TOKEN,
+    path: "/credits/accounts",
+    body: { accountId: `acct-${user.userId}`, displayName: user.email, ownerUserId: user.userId },
+    timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS
+  });
+  if (!res.reason || (res.reason === "not_configured" && creditAdminUnsetLogged)) return;
+  if (res.reason === "not_configured") creditAdminUnsetLogged = true;
+  app.log.warn({ userId: user.userId, status: res.status, reason: res.reason }, "credit_account_ensure_failed");
 }
 
 async function createSessionForUser(userId: string, reply: any): Promise<string> {
@@ -417,17 +423,9 @@ async function createSessionForUser(userId: string, reply: any): Promise<string>
 }
 
 async function loadIosNetworkSummary(): Promise<unknown> {
-  if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) return null;
-  try {
-    const res = await request(`${CONTROL_PLANE_URL}/network/summary`, {
-      method: "GET",
-      headers: controlPlaneHeaders()
-    });
-    if (res.statusCode < 200 || res.statusCode >= 300) return null;
-    return await res.body.json();
-  } catch {
-    return null;
-  }
+  if (!CONTROL_PLANE_CONFIGURED) return null;
+  const res = await controlPlaneGet("/network/summary");
+  return res.reason ? null : res.body;
 }
 
 function controlPlaneHeaders(contentType = false): Record<string, string> {
@@ -489,56 +487,7 @@ async function requireCoordinatorOperationsUser(req: any, reply: any) {
 }
 
 async function loadWalletSnapshotForUser(userId: string): Promise<unknown> {
-  if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) {
-    return { credits: null, creditHistory: [], wallets: [], paymentIntents: [] };
-  }
-  const accountId = `acct-${userId}`;
-  const cpTimeout = { headersTimeout: EXTERNAL_HTTP_TIMEOUT_MS, bodyTimeout: EXTERNAL_HTTP_TIMEOUT_MS };
-  try {
-    const [creditResult, historyResult, walletResult, quoteResult] = await Promise.allSettled([
-      request(`${CONTROL_PLANE_URL}/credits/${accountId}/balance`, {
-        method: "GET",
-        headers: controlPlaneHeaders(),
-        ...cpTimeout
-      }),
-      request(`${CONTROL_PLANE_URL}/credits/${accountId}/history`, {
-        method: "GET",
-        headers: controlPlaneHeaders(),
-        ...cpTimeout
-      }),
-      request(`${CONTROL_PLANE_URL}/wallets/${accountId}`, {
-        method: "GET",
-        headers: controlPlaneHeaders(),
-        ...cpTimeout
-      }),
-      request(`${CONTROL_PLANE_URL}/economy/credits/${accountId}/quote`, {
-        method: "GET",
-        headers: controlPlaneHeaders(),
-        ...cpTimeout
-      })
-    ]);
-    const creditRes = creditResult.status === "fulfilled" ? creditResult.value : null;
-    const historyRes = historyResult.status === "fulfilled" ? historyResult.value : null;
-    const walletRes = walletResult.status === "fulfilled" ? walletResult.value : null;
-    const quoteRes = quoteResult.status === "fulfilled" ? quoteResult.value : null;
-    const credits = creditRes && creditRes.statusCode >= 200 && creditRes.statusCode < 300 ? await creditRes.body.json() : null;
-    const historyPayload = historyRes && historyRes.statusCode >= 200 && historyRes.statusCode < 300
-      ? ((await historyRes.body.json()) as { history?: unknown[] })
-      : { history: [] };
-    const walletPayload = walletRes && walletRes.statusCode >= 200 && walletRes.statusCode < 300
-      ? ((await walletRes.body.json()) as { wallets?: unknown[]; paymentIntents?: unknown[] })
-      : { wallets: [], paymentIntents: [] };
-    const quote = quoteRes && quoteRes.statusCode >= 200 && quoteRes.statusCode < 300 ? await quoteRes.body.json() : null;
-    return {
-      credits,
-      quote,
-      creditHistory: historyPayload.history ?? [],
-      wallets: walletPayload.wallets ?? [],
-      paymentIntents: walletPayload.paymentIntents ?? []
-    };
-  } catch {
-    return { credits: null, quote: null, creditHistory: [], wallets: [], paymentIntents: [] };
-  }
+  return loadWalletSnapshot(userId, { configured: CONTROL_PLANE_CONFIGURED, get: controlPlaneGet });
 }
 
 /**
@@ -559,24 +508,14 @@ async function loadIosAgentActivity(agentId: string): Promise<{
   recentTaskIds: string[];
 }> {
   const empty = { contribution: { contributedTaskCount: 0 }, runtime: null, recentTaskIds: [] };
-  if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) return empty;
+  if (!CONTROL_PLANE_CONFIGURED) return empty;
   try {
     const [historyRes, catalogRes] = await Promise.all([
-      request(`${CONTROL_PLANE_URL}/credits/${encodeURIComponent(agentId)}/history`, {
-        method: "GET",
-        headers: controlPlaneHeaders()
-      }),
-      request(`${CONTROL_PLANE_URL}/agents/catalog`, {
-        method: "GET",
-        headers: controlPlaneHeaders()
-      })
+      controlPlaneGet(`/credits/${encodeURIComponent(agentId)}/history`),
+      controlPlaneGet("/agents/catalog")
     ]);
-    const historyPayload = historyRes.statusCode >= 200 && historyRes.statusCode < 300
-      ? ((await historyRes.body.json()) as { history?: Array<{ reason?: string; relatedTaskId?: string }> })
-      : { history: [] };
-    const catalog = catalogRes.statusCode >= 200 && catalogRes.statusCode < 300
-      ? ((await catalogRes.body.json()) as { agents?: Array<Record<string, unknown>> })
-      : { agents: [] };
+    const historyPayload = (!historyRes.reason && historyRes.body ? historyRes.body : { history: [] }) as { history?: Array<{ reason?: string; relatedTaskId?: string }> };
+    const catalog = (!catalogRes.reason && catalogRes.body ? catalogRes.body : { agents: [] }) as { agents?: Array<Record<string, unknown>> };
     const contributedTaskIds = Array.from(
       new Set(
         (historyPayload.history ?? [])
@@ -776,28 +715,13 @@ async function loadNetworkInsightsForUser(): Promise<{
   issuance: { epoch: Record<string, unknown> | null; allocations: Array<Record<string, unknown>> };
   modelMesh: { models: Array<Record<string, unknown>>; generatedAtMs?: number };
 }> {
-  if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) {
+  if (!CONTROL_PLANE_CONFIGURED) {
     return { issuance: { epoch: null, allocations: [] }, modelMesh: { models: [] } };
   }
   try {
-    const [issuanceRes, modelsRes] = await Promise.all([
-      request(`${CONTROL_PLANE_URL}/economy/issuance/current`, {
-        method: "GET",
-        headers: controlPlaneHeaders()
-      }),
-      request(`${CONTROL_PLANE_URL}/agent-mesh/models/available`, {
-        method: "GET",
-        headers: controlPlaneHeaders()
-      })
-    ]);
-    const issuancePayload =
-      issuanceRes.statusCode >= 200 && issuanceRes.statusCode < 300
-        ? ((await issuanceRes.body.json()) as { epoch?: Record<string, unknown> | null; allocations?: Array<Record<string, unknown>> })
-        : { epoch: null, allocations: [] };
-    const modelsPayload =
-      modelsRes.statusCode >= 200 && modelsRes.statusCode < 300
-        ? ((await modelsRes.body.json()) as { models?: Array<Record<string, unknown>>; generatedAtMs?: number })
-        : { models: [] };
+    const [issuanceRes, modelsRes] = await Promise.all([controlPlaneGet("/economy/issuance/current"), controlPlaneGet("/agent-mesh/models/available")]);
+    const issuancePayload = (!issuanceRes.reason && issuanceRes.body ? issuanceRes.body : { epoch: null, allocations: [] }) as { epoch?: Record<string, unknown> | null; allocations?: Array<Record<string, unknown>> };
+    const modelsPayload = (!modelsRes.reason && modelsRes.body ? modelsRes.body : { models: [] }) as { models?: Array<Record<string, unknown>>; generatedAtMs?: number };
     return {
       issuance: {
         epoch: issuancePayload.epoch ?? null,
@@ -818,10 +742,10 @@ app.get("/health", QUIET_ROUTE /* no request lines, only warnings and errors */,
 // Apple App Site Association for passkey webcredentials (iOS app ↔ domain link)
 registerWellKnownRoutes(app);
 const passkeyStepUpDeps = { rpId: PASSKEY_RP_ID, allowedOrigins: PASSKEY_ALLOWED_ORIGINS, challengeTtlMs: PASSKEY_CHALLENGE_TTL_MS, generateAuthenticationOptions, verifyAuthenticationResponse, uint8ArrayFromBase64Url, normalizePasskeyResponsePayload, deriveCredentialIdFromVerifyBody };
-const { accountSecurity, secondFactor, factorEnrolGate, payoutRegistrar, codeStepUp, githubTokenStepUp } = /* 2FA, payout destination cooling-off, receipts, lock */ setupAccountSecurity(app, { store, config: C, getCurrentUser, buildAccessContext, registrar: { controlPlaneUrl: CONTROL_PLANE_URL, controlPlaneAdminToken: CONTROL_PLANE_ADMIN_TOKEN, portalServiceToken: PORTAL_SERVICE_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrls: discoverCoordinatorUrlsForPortal }, passkey: passkeyStepUpDeps, mail: { sendDestinationAdded: sendPayoutDestinationAddedEmail, sendAccountLocked: sendAccountLockedEmail, sendTwoFactorChanged: sendTwoFactorChangedEmail, sendSecurityCode: sendSecurityCodeEmail }, verifyPassword });
+const { accountSecurity, secondFactor, factorEnrolGate, payoutRegistrar, codeStepUp, githubTokenStepUp } = /* 2FA, payout destination cooling-off, receipts, lock */ setupAccountSecurity(app, { store, config: C, getCurrentUser, buildAccessContext, registrar: { controlPlaneUrl: CONTROL_PLANE_URL, controlPlaneUrls: CREDIT_ADMIN_URLS, controlPlaneAdminToken: CONTROL_PLANE_ADMIN_TOKEN, portalServiceToken: PORTAL_SERVICE_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrls: discoverCoordinatorUrlsForPortal }, passkey: passkeyStepUpDeps, mail: { sendDestinationAdded: sendPayoutDestinationAddedEmail, sendAccountLocked: sendAccountLockedEmail, sendTwoFactorChanged: sendTwoFactorChangedEmail, sendSecurityCode: sendSecurityCodeEmail }, verifyPassword });
 
 const portalGrowth = setupPortalGrowth(app, { pool: store?.pool ?? null, portalUrl: PORTAL_PUBLIC_URL, getCurrentUser, buildAccessContext }); // Growth signals (src/portal/growth.ts): campaign visit counts, sign-up alerts, the daily digest
-const authRouteDeps = { onSignup: portalGrowth.onSignup, onEmailVerified: portalWelcomeGrant({ controlPlaneUrl: CONTROL_PLANE_URL, adminToken: CONTROL_PLANE_ADMIN_TOKEN, ensureAccount: ensureCreditAccountForUser, log: (msg, extra) => app.log.info(extra, msg) }) /* welcome cSats (welcome-grant.ts) */, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, encodeCookie, secureCompare, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, githubTokenStepUp, signInSecurity: accountSecurity, clientIp: (req: FastifyRequest) => clientIp(req, { ...process.env, edge: C.PORTAL_EDGE, originLockToken: C.PORTAL_ORIGIN_LOCK_TOKEN }) };
+const welcomeGrants = portalWelcomeGrants({ controlPlaneUrl: CONTROL_PLANE_URL, adminToken: CONTROL_PLANE_ADMIN_TOKEN, ensureAccount: ensureCreditAccountForUser, log: (msg, extra) => app.log.info(extra, msg) }); /* welcome cSats (welcome-grant.ts); a missed grant is retried on sign-in and /me */ const authRouteDeps = { onSignup: portalGrowth.onSignup, onEmailVerified: welcomeGrants.onEmailVerified, onSignedIn: welcomeGrants.retryIfMissing, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, encodeCookie, secureCompare, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, githubTokenStepUp, signInSecurity: accountSecurity, clientIp: (req: FastifyRequest) => clientIp(req, { ...process.env, edge: C.PORTAL_EDGE, originLockToken: C.PORTAL_ORIGIN_LOCK_TOKEN }) };
 export type AuthRoutesDeps = typeof authRouteDeps;
 registerAuthRoutes(app, authRouteDeps);
 
@@ -850,11 +774,11 @@ async function lookupCallerCountry(req: FastifyRequest): Promise<string | undefi
   if (!ip || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd|fe80)/i.test(ip)) return undefined;
   return (await resolveIpIntelligence(ip)).countryCode;
 }
-let accountDeletion: AccountDeletion | null = null; /* set below (setupAccountDeletion); /me reports a scheduled deletion */ const accountRouteDeps = { deletionStatus: (userId: string) => (accountDeletion ? accountDeletion.status(userId) : Promise.resolve(null)), lookupCallerCountry, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store };
+let accountDeletion: AccountDeletion | null = null; /* set below (setupAccountDeletion); /me reports a scheduled deletion */ const accountRouteDeps = { retryWelcomeGrant: welcomeGrants.retryIfMissing, deletionStatus: (userId: string) => (accountDeletion ? accountDeletion.status(userId) : Promise.resolve(null)), lookupCallerCountry, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, CONTROL_PLANE_URLS: CREDIT_ADMIN_URLS, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store };
 export type AccountApiRoutesDeps = typeof accountRouteDeps;
-registerAccountApiRoutes(app, accountRouteDeps); registerNodeTransferRoutes(app, nodeTransferDeps({ store, getCurrentUser, maxAgents: () => maxAgentsPerAccount(), CONTROL_PLANE_URL, CONTROL_PLANE_ADMIN_TOKEN, controlPlaneHeaders, ensureCreditAccountForUser, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal, EXTERNAL_HTTP_TIMEOUT_MS, sendMachineMovedEmail })); // a computer's agent follows the account signed in on it (POST /nodes/claim)
+registerAccountApiRoutes(app, accountRouteDeps); registerNodeTransferRoutes(app, nodeTransferDeps({ store, getCurrentUser, maxAgents: () => maxAgentsPerAccount(), CONTROL_PLANE_URL, CONTROL_PLANE_URLS: CREDIT_ADMIN_URLS, CONTROL_PLANE_ADMIN_TOKEN, controlPlaneHeaders, ensureCreditAccountForUser, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal, EXTERNAL_HTTP_TIMEOUT_MS, sendMachineMovedEmail })); // a computer's agent follows the account signed in on it (POST /nodes/claim)
 function autoRequestHost(node: Parameters<typeof autoRequestHosting>[1]) { return autoRequestHostingSafe({ store, policy: HOST_APPROVAL_POLICY, log: app.log }, node); }
-const coordinatorOpsRouteDeps = { autoRequestHost, coordinatorAdminUrls: (() => coordinatorAdminUrls()) as (() => Promise<string[]>) | undefined, COORDINATOR_ADMIN_TOKEN: C.COORDINATOR_ADMIN_TOKEN ?? "", CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, controlPlaneHeaders, discoverCoordinatorUrlsForPortal, fetchCoordinatorFederatedSummary, requireCoordinatorOperationsUser, store };
+const coordinatorOpsRouteDeps = { autoRequestHost, coordinatorAdminUrls: (() => coordinatorAdminUrls()) as (() => Promise<string[]>) | undefined, COORDINATOR_ADMIN_TOKEN: C.COORDINATOR_ADMIN_TOKEN ?? "", CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, CONTROL_PLANE_URLS: CREDIT_ADMIN_URLS, EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, controlPlaneHeaders, discoverCoordinatorUrlsForPortal, fetchCoordinatorFederatedSummary, requireCoordinatorOperationsUser, store };
 export type CoordinatorOpsRoutesDeps = typeof coordinatorOpsRouteDeps; registerCoordinatorOpsRoutes(app, coordinatorOpsRouteDeps);
 
 // Chat API — conversations CRUD + streaming chat
@@ -950,7 +874,7 @@ startUnverifiedPurge(
     : null,
   C.PORTAL_PURGE_UNVERIFIED_AFTER_DAYS
 );
-accountDeletion = setupAccountDeletion(app, { store, getCurrentUser, verifyPassword, isAdmin: async (u) => u.role === "admin" || (await buildAccessContext(u)).isSystemAdmin, passkey: store ? passkeyAssertion(passkeyStepUpDeps, store) : null, balances: (userId) => fetchAccountBalances(accountBalanceDeps, userId), destroyWorkspaces: cloudWorkspaces ? (userId) => cloudWorkspaces.manager.destroyAllForUser(userId) : null, deleteDnsRecord, controlPlane: { url: CONTROL_PLANE_URL, adminToken: CONTROL_PLANE_ADMIN_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS }, mail: { configured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), sendCode: sendAccountDeletionCodeEmail, sendScheduled: sendAccountDeletionScheduledEmail, sendDeleted: sendAccountDeletedEmail } }); // Self-serve account deletion: re-auth, 7-day grace with cancel, then the run on any portal machine (account-deletion.ts).
+accountDeletion = setupAccountDeletion(app, { store, getCurrentUser, verifyPassword, isAdmin: async (u) => u.role === "admin" || (await buildAccessContext(u)).isSystemAdmin, passkey: store ? passkeyAssertion(passkeyStepUpDeps, store) : null, balances: (userId) => fetchAccountBalances(accountBalanceDeps, userId), destroyWorkspaces: cloudWorkspaces ? (userId) => cloudWorkspaces.manager.destroyAllForUser(userId) : null, deleteDnsRecord, controlPlane: { urls: CREDIT_ADMIN_URLS, adminToken: CONTROL_PLANE_ADMIN_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS }, mail: { configured: Boolean(RESEND_API_KEY && RESEND_FROM_EMAIL), sendCode: sendAccountDeletionCodeEmail, sendScheduled: sendAccountDeletionScheduledEmail, sendDeleted: sendAccountDeletedEmail } }); // Self-serve account deletion: re-auth, 7-day grace with cancel, then the run on any portal machine (account-deletion.ts).
 
 // #16: HTML pages live in src/portal/pages/; the home page shows live sats pricing (public-pricing.ts).
 registerPortalPages(app, { getPricing: coordinatorPricingSource({ EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: everyCoordinatorUrl }), getReserves: coordinatorReservesSource({ EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: everyCoordinatorUrl }) }); // the first that answers

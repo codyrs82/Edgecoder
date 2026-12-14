@@ -371,7 +371,6 @@ interface Live {
 
 const BUFFER = 1000;
 const MAX_RESULT_CHARS = 2000;
-const SHELL_META = /[;&|`$<>(){}\\\n]/;
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The message that starts carrying out an approved plan. */
@@ -433,15 +432,6 @@ export function compactionModelOf(s: Pick<SessionData, "model" | "compute" | "wo
   const lead = modelIdOf(s);
   if (parseFrontierModelId(lead) && compactWithLead) return { id: lead, role: "lead" };
   return { id: workerModelOf(s), role: "worker" };
-}
-
-/** The command's program name when "always" may cover it: a plain command with no shell syntax. */
-export function shellPrefix(command: unknown): string | null {
-  if (typeof command !== "string") return null;
-  const c = command.trim();
-  if (!c || SHELL_META.test(c)) return null;
-  const first = c.split(/\s+/)[0];
-  return /^[A-Za-z0-9._\-/]{1,64}$/.test(first) ? first : null;
 }
 
 /** An event as kept for later: long tool output shortened. */

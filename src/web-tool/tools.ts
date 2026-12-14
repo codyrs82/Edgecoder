@@ -93,9 +93,6 @@ export function webSystemNote(now: Date = new Date(), opts: { cite?: boolean | "
   ].join("\n");
 }
 
-/** The note as of when the module loaded; use webSystemNote() so the date is current. */
-export const WEB_SYSTEM_NOTE = webSystemNote();
-
 // --- Server-side grounding: search before the model's first turn when a question needs fresh facts ---
 
 const CODE_BLOCK = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;

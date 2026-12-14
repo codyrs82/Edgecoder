@@ -8,6 +8,7 @@ import { siteLabel } from "./urls.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { legalLinksHtml } from "./legal-footer.js";
 import { TERMS_VERSION } from "../../common/legal-notices.js";
+import { verifyForWelcomeLine } from "../welcome-grant-config.js";
 
 // #16: moved verbatim from src/portal/server.ts.
 export function registerHomePage(app: FastifyInstance): void {
@@ -19,6 +20,7 @@ app.get("/portal", async (_req, reply) => {
   const ssoButtons = [googleOn ? `<a href="/auth/oauth/google/start"><button type="button"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.4z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14a6 6 0 0 1 0-3.9V7.5H3.1a10 10 0 0 0 0 9z"/><path fill="#EA4335" d="M12 6c1.5 0 2.8.5 3.8 1.5l2.8-2.8A10 10 0 0 0 3.1 7.5L6.4 10c.8-2.3 3-4 5.6-4z"/></svg> Google</button></a>` : "", microsoftOn ? `<a href="/auth/oauth/microsoft/start"><button type="button"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="9" height="9" fill="#F25022"/><rect x="13" y="2" width="9" height="9" fill="#7FBA00"/><rect x="2" y="13" width="9" height="9" fill="#00A4EF"/><rect x="13" y="13" width="9" height="9" fill="#FFB900"/></svg> Microsoft 365</button></a>` : ""].filter(Boolean).join("");
   const ssoBlock = ssoButtons ? `<div class="or">or continue with</div><div class="sso">${ssoButtons}</div>` : "";
   // Sign-up leads with single sign-on (one tap on a phone); email and password follow.
+  const verifyWelcome = verifyForWelcomeLine();
   const ssoSignupBlock = ssoButtons ? `<div class="sso">${ssoButtons}</div><div class="or">or with email</div>` : "";
   const html = `<!doctype html>
   ${htmlOpenTag()}
@@ -133,7 +135,7 @@ app.get("/portal", async (_req, reply) => {
               <div class="row u-mt-14">
                 <button class="primary u-flex-1" id="signupBtn" disabled>Create account</button>
               </div>
-              <p class="muted u-mt-12">You are signed in as soon as the account is created. We email a verification link: nodes you enroll activate once the address is verified.</p>
+              <p class="muted u-mt-12">You are signed in as soon as the account is created. ${verifyWelcome ? verifyWelcome + "." : "We email a verification link."} Machines you enroll activate once it is verified.</p>
             </div>
 
             <div id="sessionBanner" class="callout session-banner hidden">
@@ -184,8 +186,31 @@ app.get("/portal", async (_req, reply) => {
           showToast(outcome === "cancelled"
             ? name + " sign-in was cancelled. Try again, or use your email and a password instead."
             : name + " sign-in didn\u2019t finish. Try again, or use your email and a password instead.", outcome !== "cancelled");
-          history.replaceState(null, "", location.pathname + location.hash);
+          q.delete("sso");
+          q.delete("provider");
+          const rest = q.toString();
+          history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
         })();
+        // ?next=/portal/... (e.g. the terminal sign-in page, routes/cli-login.ts): where to go after
+        // signing in or up. Only a path under /portal on this site; anything else is ignored.
+        // Same rules as safePortalNextPath (src/portal/safe-next-path.ts).
+        function nextPath() {
+          let next = null;
+          try { next = new URLSearchParams(location.search).get("next"); } catch {}
+          // A single leading slash; no "//host", no backslashes (browsers read them as slashes), no spaces.
+          if (!next || next.length > 512 || next.charAt(0) !== "/" || next.charAt(1) === "/" || next.indexOf(String.fromCharCode(92)) !== -1 || next.trim() !== next || next.indexOf(" ") !== -1) return null;
+          try {
+            const base = "https://edgecoder.invalid";
+            const u = new URL(next, base);
+            if (u.origin !== base) return null;
+            // Checked again after normalizing: "/.//evil.com" becomes "//evil.com", another host.
+            const out = u.pathname + u.search + u.hash;
+            if (out.charAt(1) === "/" || out.indexOf(String.fromCharCode(92)) !== -1) return null;
+            if (u.pathname !== "/portal" && u.pathname.indexOf("/portal/") !== 0) return null;
+            return out;
+          } catch { return null; }
+        }
+        const afterSignIn = () => nextPath() || "/portal/dashboard";
         function b64urlToArrayBuffer(base64url) {
           const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
           const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
@@ -222,7 +247,7 @@ app.get("/portal", async (_req, reply) => {
           }
         }
         // Single sign-on carries the Terms version the checkbox accepted (?terms=), recorded if
-        // the callback creates a new account (routes/auth.ts).
+        // the callback creates a new account (routes/auth.ts), and ?next= (checked again there).
         const acceptTerms = document.getElementById("signupAcceptTerms");
         const TERMS_VERSION = ${JSON.stringify(TERMS_VERSION)};
         const ssoLinks = [...document.querySelectorAll(".sso a")];
@@ -230,6 +255,8 @@ app.get("/portal", async (_req, reply) => {
         const syncSso = () => {
           const q = new URLSearchParams();
           if (acceptTerms.checked) q.set("terms", TERMS_VERSION);
+          const next = nextPath();
+          if (next) q.set("next", next);
           const qs = q.toString();
           ssoLinks.forEach((a, i) => a.setAttribute("href", qs ? ssoBases[i] + "?" + qs : ssoBases[i]));
         };
@@ -242,11 +269,18 @@ app.get("/portal", async (_req, reply) => {
         const SIGNUP_ERRORS = {
           email_already_registered: "An account with this email already exists.",
           terms_not_accepted: "To create an account, agree to the Terms, Privacy Policy and Acceptable Use Policy.",
-          invalid_request: "Check the email address, and use a password of at least 8 characters."
+          invalid_request: "Check the email address, and use a password of at least 8 characters.",
+          email_not_allowed: "That email address can\u2019t be used for an account.",
+          rate_limited: "Too many attempts. Wait a minute and try again.",
+          "429": "Too many attempts. Wait a minute and try again.",
+          internal_error: "Something went wrong on our side. Try again in a minute.",
+          "500": "Something went wrong on our side. Try again in a minute."
         };
         // After sign-in or sign-up: a new account (or one with nothing set up yet) goes to Getting
         // started, as the dashboard would send it (dashboard.ts); anyone else to the dashboard.
         async function enterApp() {
+          const next = nextPath();
+          if (next) { window.location.href = next; return; }
           let target = "/portal/dashboard";
           try {
             const o = await api("/portal/api/onboarding", { method: "GET", headers: {} });
@@ -323,7 +357,7 @@ app.get("/portal", async (_req, reply) => {
                 password: document.getElementById("loginPassword").value
               })
             });
-            window.location.href = "/portal/dashboard";
+            window.location.href = afterSignIn();
           } catch (err) {
             const code = String(err.message || err);
             showToast(code === "invalid_credentials" ? 'Wrong email or password. To reset it, use \u201cForgot password?\u201d below.' : "Login failed: " + code, true);
@@ -379,13 +413,13 @@ app.get("/portal", async (_req, reply) => {
                 }
               })
             });
-            window.location.href = "/portal/dashboard";
+            window.location.href = afterSignIn();
           } catch (err) {
             showToast("Passkey login failed: " + String(err.message || err), true);
           }
         });
         continueSessionBtn.addEventListener("click", () => {
-          window.location.href = "/portal/dashboard";
+          window.location.href = afterSignIn();
         });
         switchUserBtn.addEventListener("click", async () => {
           try {

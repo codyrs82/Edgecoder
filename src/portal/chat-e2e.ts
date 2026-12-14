@@ -45,7 +45,21 @@ const keyCiphertext = z.string().length(64).regex(B64U);
  * (`kid` t_…), and `w` is that key wrapped under the chat key by the device that sent the turn.
  */
 const turnKeyWrap = z.object({ v: z.literal(1), kid: id, n: nonce, c: keyCiphertext }).strict();
-export const messageEnvelope = z.object({ v: z.literal(1), kid: id, t: z.number().int().nonnegative(), n: nonce, c: b64u(22, CHAT_E2E_MESSAGE_MAX_CHARS), w: turnKeyWrap.optional() }).strict();
+/**
+ * `pw` (web turns, docs/chat-e2e.md "Web turns"): the message is sealed under a one-time key the web
+ * app made (`kid` w_…), and `pw` is that key wrapped by the portal to each active device's P-256 key.
+ */
+const webTurnWraps = z
+  .record(z.string().regex(E2E_ID), z.object({ epk: p256, n: nonce, c: keyCiphertext }).strict())
+  .refine((r) => Object.keys(r).length >= 1 && Object.keys(r).length <= 20);
+/** Every message envelope, the portal's own web-turn ones (`pw`, kid w_…) included. */
+export const anyMessageEnvelope = z.object({ v: z.literal(1), kid: id, t: z.number().int().nonnegative(), n: nonce, c: b64u(22, CHAT_E2E_MESSAGE_MAX_CHARS), w: turnKeyWrap.optional(), pw: webTurnWraps.optional() }).strict();
+/**
+ * A message envelope as a client may send it (conversation sync, Code commands): never a web turn's.
+ * Anyone who knows a device's public key could make a `pw` wrap, so only the portal writes those
+ * (code-failover.ts e2eWebTurn), and devices open them only in Code sessions.
+ */
+export const messageEnvelope = anyMessageEnvelope.refine((e) => e.pw === undefined && !e.kid.startsWith("w_"), { message: "web_turn_envelope" });
 export const fieldEnvelope = z.object({ v: z.literal(1), kid: id, n: nonce, c: b64u(22, CHAT_E2E_FIELD_MAX_CHARS) }).strict();
 /** v1: ECDH P-256 + HKDF + AES-256-GCM. */
 export const deviceWrapV1 = z.object({ v: z.literal(1), kid: id, epk: p256, n: nonce, c: keyCiphertext }).strict();

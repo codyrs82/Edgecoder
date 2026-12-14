@@ -3,26 +3,13 @@
 
 import { BLECreditTransaction } from "../../common/types.js";
 import type { BLECreditLedgerRow, SQLiteStore } from "../../db/sqlite-store.js";
-import {
-  bleTxV3CanonicalBytes,
-  bleTxV3FieldsFromWire,
-  signBleTxV3,
-  type BleTxV3Fields
-} from "../../credits/ble-tx-v3.js";
+import { bleTxV3FieldsFromWire, signBleTxV3 } from "../../credits/ble-tx-v3.js";
 
 /**
- * #63: BLE credit payload v3. Requester AND provider each sign the canonical bytes of these
- * fields (src/credits/ble-tx-v3.ts); the coordinator rejects transactions missing either signature.
+ * Sign a wire-format transaction (credits / cpuSeconds must be exact milli-unit amounts). #63: BLE
+ * credit payload v3: requester AND provider each sign its canonical bytes (src/credits/ble-tx-v3.ts);
+ * the coordinator rejects transactions missing either signature.
  */
-export function bleTransactionSigningPayload(fields: BleTxV3Fields): Buffer {
-  return bleTxV3CanonicalBytes(fields);
-}
-
-export function signBleTransactionV3(fields: BleTxV3Fields, privateKeyPem: string): string {
-  return signBleTxV3(fields, privateKeyPem);
-}
-
-/** Sign a wire-format transaction (credits / cpuSeconds must be exact milli-unit amounts). */
 export function signBleTransaction(
   tx: Pick<BLECreditTransaction, "txId" | "requesterId" | "requesterAccountId" | "providerId" | "providerAccountId" | "taskHash" | "cpuSeconds" | "credits">,
   privateKeyPem: string

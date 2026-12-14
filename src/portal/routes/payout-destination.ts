@@ -4,6 +4,7 @@
 import { portalActionHeaders } from "../portal-action-signer.js";
 import type { FastifyInstance } from "fastify";
 import { coordinatorRequest } from "../coordinator-request.js";
+import { controlPlaneAdminUrls, postControlPlaneAdmin } from "../control-plane-admin.js";
 import { z } from "zod";
 import type { BitcoinNetwork } from "../../common/types.js";
 import { payableDestinationKinds, validatePayoutDestination } from "../../economy/payout-destination.js";
@@ -96,6 +97,8 @@ export interface PayoutDestinationRouteDeps {
 /** Registers the destination with the control plane and the coordinator. Best effort: failures are reported, not thrown. */
 export function createPayoutRegistrar(cfg: {
   controlPlaneUrl?: string;
+  /** CONTROL_PLANE_URL, else the seeds' CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts); derived from controlPlaneUrl when omitted. */
+  controlPlaneUrls?: string[];
   controlPlaneAdminToken?: string;
   portalServiceToken?: string;
   timeoutMs: number;
@@ -118,9 +121,10 @@ export function createPayoutRegistrar(cfg: {
   }
   const register: PayoutRegistrar = async ({ accountId, kind, destination, network }) => {
     const walletType = kind === "onchain" ? "onchain" : "lightning";
+    const cpUrls = cfg.controlPlaneUrls ?? controlPlaneAdminUrls(cfg.controlPlaneUrl, {});
     const controlPlane: Promise<RegistrationStatus> =
-      cfg.controlPlaneUrl && cfg.controlPlaneAdminToken
-        ? post(`${cfg.controlPlaneUrl.replace(/\/$/, "")}/economy/wallets/register`, { authorization: `Bearer ${cfg.controlPlaneAdminToken}` }, { accountId, walletType, network, payoutAddress: destination })
+      cpUrls.length && cfg.controlPlaneAdminToken
+        ? postControlPlaneAdmin({ urls: cpUrls, token: cfg.controlPlaneAdminToken, path: "/economy/wallets/register", body: { accountId, walletType, network, payoutAddress: destination }, timeoutMs: cfg.timeoutMs }).then((r): RegistrationStatus => (r.reason ? "failed" : "ok"))
         : Promise.resolve("not_configured");
     const coordinator: Promise<RegistrationStatus> = (async () => {
       if ((kind !== "lightning_address" && kind !== "onchain") || !cfg.portalServiceToken) return "not_configured";

@@ -127,7 +127,7 @@ export function registerAdminRoutes(app: CoordinatorApp): void {
   registerLedgerServiceAdminRoutes(admin as never);
 
   admin.get("/admin/dashboard", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const status = queue.status();
     const agentList = [...agentCapabilities.entries()].map(([agentId, info]) => ({
       agentId,
@@ -143,7 +143,7 @@ export function registerAdminRoutes(app: CoordinatorApp): void {
   });
 
   admin.get("/admin/dashboard/api/overview", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const status = queue.status();
     const agentList = [...agentCapabilities.entries()].map(([agentId, info]) => ({
       agentId,
@@ -163,11 +163,11 @@ export function registerAdminRoutes(app: CoordinatorApp): void {
 
   // Payout kill switch: halts withdrawals, auto payouts and fee-pool distribution (purchases keep working).
   admin.get("/admin/payouts/pause", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     return { ...(await payoutPause.state()), envForced: payoutsPausedByEnv(), limits: payoutLimits };
   });
   admin.post("/admin/payouts/pause", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const parsed = z.object({ paused: z.boolean(), reason: z.string().max(500).optional(), actor: z.string().max(128).optional() }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
     const actor = `admin:${parsed.data.actor ?? "token"}@${req.ip}`;
@@ -177,27 +177,27 @@ export function registerAdminRoutes(app: CoordinatorApp): void {
     return resumed;
   });
   admin.get("/admin/payouts/reconciliation", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     return { config: payoutReconcileConfig, webhookConfigured: Boolean(process.env.PAYOUT_ALERT_WEBHOOK_URL?.trim()), last: payoutReconciler.last() };
   });
   admin.post("/admin/payouts/reconciliation/run", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     return payoutReconciler.run();
   });
   // Settle payouts stuck in pending from the node's payment record (also runs after each reconciliation).
   admin.post("/admin/payouts/resolve-pending", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     return { results: await resolvePendingPayouts() };
   });
 
   // EdgeCoder's revenue: the network fee pool (network:fee_pool). Withdrawals go through
   // PayoutService like any account's (caps, pause, earnings hold, reconciliation, ledger record).
   admin.get("/admin/revenue", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     return revenueReport();
   });
   admin.post("/admin/revenue/withdraw", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const parsed = z.object({ bolt11: z.string().min(20).max(4096), actor: z.string().max(128).optional() }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ ok: false, code: "invalid_request", detail: parsed.error.issues.map((i) => i.message).join("; ") });
     const actor = `admin:${parsed.data.actor ?? "token"}@${req.ip}`;
@@ -207,7 +207,7 @@ export function registerAdminRoutes(app: CoordinatorApp): void {
   });
 
   admin.get("/admin/agents/:agentId/behavior", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const params = z.object({ agentId: z.string() }).parse(req.params);
     const stats = behaviorTracker.getStats(params.agentId);
     if (!stats) {

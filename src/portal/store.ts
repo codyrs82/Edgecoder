@@ -333,6 +333,11 @@ CREATE INDEX IF NOT EXISTS idx_portal_messages_conv ON portal_messages(conversat
 CREATE INDEX IF NOT EXISTS idx_portal_conversations_user ON portal_conversations(user_id, updated_at_ms DESC);
 `;
 
+/** The portal_node_enrollments columns every node read returns (mapNodeRow); queries add the rest they need. */
+const NODE_COLUMNS = `node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
+  email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
+  last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms`;
+
 export class PortalStore {
   /** Also handed to the shared rate-limit store (security.ts) before routes are declared. */
   /** chatCipher seals chat content and titles at rest (src/portal/chat-crypto.ts, PORTAL_CHAT_KEY). */
@@ -1852,9 +1857,7 @@ export class PortalStore {
       -- Re-enrolling (token rotation) is the owner's alone; another user gets no row back.
       WHERE portal_node_enrollments.owner_user_id = EXCLUDED.owner_user_id
       RETURNING
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-        email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-        last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
         created_at_ms, updated_at_ms`,
       [
         targetNodeId,
@@ -1874,9 +1877,7 @@ export class PortalStore {
   async getNodeEnrollment(nodeId: string): Promise<NodeEnrollment | null> {
     const result = await this.pool.query(
       `SELECT
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-        email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-        last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
         last_validated_by_coordinator, machine_key_pem, created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        WHERE node_id = $1`,
@@ -1891,9 +1892,7 @@ export class PortalStore {
   async getNodeEnrollmentByRegistrationTokenHash(tokenHash: string): Promise<NodeEnrollment | null> {
     const result = await this.pool.query(
       `SELECT
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-        email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-        last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
         created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        WHERE registration_token_hash = $1
@@ -1930,9 +1929,7 @@ export class PortalStore {
   async listNodesByOwner(userId: string): Promise<NodeEnrollment[]> {
     const result = await this.pool.query(
       `SELECT
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-        email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-        last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
         machine_name, machine_name_set_by, created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        WHERE owner_user_id = $1
@@ -1966,9 +1963,7 @@ export class PortalStore {
     }
     const result = await this.pool.query(
       `SELECT
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-        email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-        last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
         created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        ${where}
@@ -2002,9 +1997,7 @@ export class PortalStore {
     const where = `WHERE ${whereParts.join(" AND ")}`;
     const result = await this.pool.query(
       `SELECT
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-        email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-        last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
         created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        ${where}
@@ -2020,6 +2013,8 @@ export class PortalStore {
    * one the caller proved: same owner and the machine's current registration token (by hash). The
    * new token replaces the old one (the old owner's token stops working), and an audit row is written
    * in the same transaction. Null when the row changed underneath (nothing is written then).
+   * A transfer never approves a node: it stays approved only if it was approved and the new account
+   * is verified (an unapproved node stays unapproved), and it is active only when approved.
    */
   async transferNodeEnrollment(input: {
     nodeId: string;
@@ -2041,12 +2036,10 @@ export class PortalStore {
       const result = await client.query(
         `UPDATE portal_node_enrollments
          SET owner_user_id = $4, owner_email = $5, registration_token_hash = $6, email_verified = $7,
-             node_approved = $7, active = $7, updated_at_ms = $8
+             node_approved = (node_approved AND $7), active = (node_approved AND $7), updated_at_ms = $8
          WHERE node_id = $1 AND owner_user_id = $2 AND machine_key_pem = $3 AND node_kind = 'agent'
          RETURNING
-          node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-          email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-          last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+          ${NODE_COLUMNS},
           machine_key_pem, created_at_ms, updated_at_ms`,
         [input.nodeId, input.fromUserId, input.fromMachineKeyPem, input.toUserId, input.toEmail, input.newTokenHash, input.toEmailVerified, now]
       );
@@ -2127,9 +2120,7 @@ export class PortalStore {
            updated_at_ms = $3
        WHERE node_id = $1
        RETURNING
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-         email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-         last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
          created_at_ms, updated_at_ms`,
       [nodeId, approved, now]
     );
@@ -2165,9 +2156,7 @@ export class PortalStore {
     if (!normalized) return null;
     const result = await this.pool.query(
       `SELECT
-        node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
-        email_verified, node_approved, active, last_seen_ms, last_ip, last_country_code,
-        last_vpn_detected, dns_hostname, dns_status, dns_ip, dns_last_updated_ms,
+        ${NODE_COLUMNS},
         created_at_ms, updated_at_ms
        FROM portal_node_enrollments
        WHERE device_id IS NOT NULL
