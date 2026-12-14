@@ -119,12 +119,6 @@ export function forgetFreshness(root: string): void {
   cache.delete(resolve(root));
 }
 
-/** The last check of a folder, without running one (null: none yet). */
-export async function lastFreshness(root: string): Promise<Freshness | null> {
-  const c = cache.get(resolve(root));
-  return c ? c.p.catch(() => null) : null;
-}
-
 /**
  * The folder's freshness (null outside git or before the first commit). A check younger than
  * `maxAgeMs` answers from the cache; `fetch: false` counts against the remote refs already here.

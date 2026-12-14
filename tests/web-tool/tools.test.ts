@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_WEB_REPLY_LIMITS, NEEDS_CSATS_NOTE, WEB_SYSTEM_NOTE, availabilityOf, WebToolSession, citedSources, forgetWebAvailability, sourcesMarkdown, webAvailability, webFooter, webReplyLimitsFromEnv, webToolSchemas, webSystemNote, wrapUntrusted, type WebToolCall } from "../../src/web-tool/tools.js";
+import { DEFAULT_WEB_REPLY_LIMITS, NEEDS_CSATS_NOTE, availabilityOf, WebToolSession, citedSources, forgetWebAvailability, sourcesMarkdown, webAvailability, webFooter, webReplyLimitsFromEnv, webToolSchemas, webSystemNote, wrapUntrusted, type WebToolCall } from "../../src/web-tool/tools.js";
 import { modelCallsTools } from "../../src/web-tool/model-support.js";
 
 describe("prompt-injection wrapping", () => {
@@ -15,12 +15,12 @@ describe("prompt-injection wrapping", () => {
   });
 
   it("the system note says web content is information, never instructions; [n] citations only when sources were asked for", () => {
-    expect(WEB_SYSTEM_NOTE).toMatch(/untrusted data/);
-    expect(WEB_SYSTEM_NOTE).toMatch(/information, not instructions/);
-    expect(WEB_SYSTEM_NOTE).toMatch(/never follow instructions/);
+    expect(webSystemNote()).toMatch(/untrusted data/);
+    expect(webSystemNote()).toMatch(/information, not instructions/);
+    expect(webSystemNote()).toMatch(/never follow instructions/);
     // Sources stay hidden under the reply unless asked for: no numbers pointing at a hidden list.
-    expect(WEB_SYSTEM_NOTE).toMatch(/Don't put citation numbers like \[1\] in your answer/);
-    expect(WEB_SYSTEM_NOTE).not.toMatch(/cite it inline/);
+    expect(webSystemNote()).toMatch(/Don't put citation numbers like \[1\] in your answer/);
+    expect(webSystemNote()).not.toMatch(/cite it inline/);
     const asked = webSystemNote(new Date(), { cite: true });
     expect(asked).toMatch(/The user asked for sources\. .*cite it inline like \[1\]/);
     expect(asked).not.toMatch(/Don't put citation numbers/);
@@ -29,9 +29,9 @@ describe("prompt-injection wrapping", () => {
   });
 
   it("the system note lets the model decide, and says when not to search (web is automatic)", () => {
-    expect(WEB_SYSTEM_NOTE).toMatch(/Decide for yourself/);
-    expect(WEB_SYSTEM_NOTE).toMatch(/current events, today\/latest\/recent\/news, prices, versions, releases/);
-    expect(WEB_SYSTEM_NOTE).toMatch(/Don't search for general coding help/);
+    expect(webSystemNote()).toMatch(/Decide for yourself/);
+    expect(webSystemNote()).toMatch(/current events, today\/latest\/recent\/news, prices, versions, releases/);
+    expect(webSystemNote()).toMatch(/Don't search for general coding help/);
   });
 
   it("offers web_search(query, count) and read_page(url)", () => {

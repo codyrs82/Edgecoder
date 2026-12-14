@@ -1,20 +1,6 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-export interface OpenAiChatRequest {
-  model: string;
-  messages: Array<{ role: string; content: string }>;
-  stream?: boolean;
-  temperature?: number;
-  max_tokens?: number;
-}
-
-export interface ParsedRequest {
-  task: string;
-  model: string;
-  stream: boolean;
-}
-
 export interface OpenAiChatResponse {
   id: string;
   object: "chat.completion";
@@ -48,19 +34,6 @@ export interface OpenAiModelsResponse {
     created: number;
     owned_by: string;
   }>;
-}
-
-export function parseOpenAiRequest(body: OpenAiChatRequest): ParsedRequest {
-  const userMessages = body.messages.filter((m) => m.role === "user");
-  const task = userMessages.length > 0
-    ? userMessages[userMessages.length - 1].content
-    : "";
-
-  return {
-    task,
-    model: body.model,
-    stream: body.stream ?? false
-  };
 }
 
 export function formatOpenAiResponse(

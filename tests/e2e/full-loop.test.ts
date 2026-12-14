@@ -3,12 +3,11 @@ import { InteractiveAgent } from "../../src/agent/interactive.js";
 import { EdgeCoderLocalProvider } from "../../src/model/providers.js";
 import type { ModelProvider } from "../../src/model/providers.js";
 import {
-  parseOpenAiRequest,
   formatOpenAiResponse,
   formatOpenAiModelsResponse
 } from "../../src/apps/ide/openai-compat.js";
 import type { EscalationRequest } from "../../src/escalation/types.js";
-import { sanitizeEscalation } from "../../src/escalation/client.js";
+import { sanitizeEscalation } from "../../src/escalation/sanitize.js";
 import { validatePythonAst } from "../../src/executor/ast-python.js";
 import { validateJavaScriptAst } from "../../src/executor/ast-javascript.js";
 
@@ -34,15 +33,7 @@ describe("end-to-end: full agent loop", () => {
     expect(result.history.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("OpenAI compat parses and formats correctly for a coding task", () => {
-    const parsed = parseOpenAiRequest({
-      model: "edgecoder-local",
-      messages: [
-        { role: "user", content: "Write a function that adds two numbers in python" }
-      ]
-    });
-    expect(parsed.task).toContain("adds two numbers");
-
+  it("OpenAI compat formats a coding task reply", () => {
     const response = formatOpenAiResponse("req-123", "edgecoder-local", "def add(a, b): return a + b");
     expect(response.choices[0].message.content).toContain("def add");
     expect(response.choices[0].finish_reason).toBe("stop");

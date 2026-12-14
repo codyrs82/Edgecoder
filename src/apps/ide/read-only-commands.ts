@@ -271,9 +271,6 @@ const SPECS: Record<string, ProgramSpec> = {
   cmp: { flags: "blsz", valued: "in", long: ["--print-bytes", "--verbose", "--quiet", "--silent", "--zero-terminated"], longValued: ["--ignore-initial", "--bytes"] },
 };
 
-/** Programs whose job is only to read (each checked by its spec, find, date or git below). */
-export const READ_ONLY_PROGRAMS: ReadonlySet<string> = new Set([...Object.keys(SPECS), "find", "date", "git"]);
-
 function checkSpec(args: string[], spec: ProgramSpec, root: string): boolean {
   const operands: string[] = [];
   let patternGiven = false;
