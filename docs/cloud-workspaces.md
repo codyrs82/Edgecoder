@@ -13,8 +13,8 @@ on the same GitHub repository. Nothing says "offline". The status is always one 
 
 | State | Text | When |
 | --- | --- | --- |
-| `machine` | (its usual status) | The Mac is online and no cloud runner holds the lease. |
-| `grace` | Waiting for MAW-MB-02 — continues in the cloud in 4 min | The Mac is away, less than the grace period, and the work can fail over. |
+| `machine` | Desktop connected | The Mac is online and no cloud runner holds the lease. |
+| `grace` | Continues in the cloud in 4 min | The Mac is away, less than the grace period, and the work can fail over. |
 | `cloud` | Running in the cloud | A cloud runner holds the lease, or the grace period is over and the cloud is on duty. |
 | `waiting` | Runs when its computer is back: this folder isn't on GitHub | The work can't fail over; the reason is the part after the colon. |
 
@@ -50,7 +50,7 @@ Code sessions say "Runs when its computer is back: the cloud isn't on for this s
 | The Mac shares its sessions read-only | it shares sessions read-only |
 | The project folder has no GitHub `origin` | this folder isn't on GitHub |
 | The session's conversation belongs to another account | this session belongs to another account |
-| The chat (or, for a session with no synced chat yet, the account) uses end-to-end encryption | (the whole line) End-to-end encrypted: new turns run when its computer is back. |
+| The session is end-to-end encrypted and the cloud can't take a turn key (no `session.e2eCloud` in the snapshot) | (the whole line, shown by the apps) End-to-end encrypted: new turns run when its computer is back. |
 | GitHub isn't connected on the account | connect GitHub to continue in the cloud |
 | `PORTAL_BOT_SECRETS_KEY` is unset | cloud GitHub isn't set up on this server |
 | The email isn't verified | verify your email to continue in the cloud |
@@ -94,11 +94,13 @@ work as above (docs/chat-e2e.md, "Code sessions").
 A message the cloud can't run (one of the reasons above) is added to the conversation with "This
 needs its computer; it will run once that computer is back online." and kept in the account's failover row
 (`codeQueue[...].forMac`); the sweep sends it to the Mac as one message when the Mac reconnects.
-An end-to-end encrypted session's message is sealed on the device that sends it and waits sealed
-(`codeE2E`) for the Mac's app, failover on or off; a plaintext one is refused (docs/chat-e2e.md).
-With `CODE_E2E_ANYWHERE` on, the web sends one as a web turn, run in the cloud only, and accounts
-with end-to-end encryption can start sessions in the cloud (docs/chat-e2e.md, "Web turns" and
-"Sessions started in the cloud"). Any
+An end-to-end encrypted session's message is sealed on the device that sends it (`codeE2E`). When
+the cloud can run it (snapshot `session.e2eCloud`: none of the reasons above blocks it), the device
+also sends a one-time turn key and the cloud runs that turn with everything it stores sealed
+(docs/chat-e2e.md, "Cloud turns"); otherwise it waits sealed for the Mac's app, failover on or off.
+A plaintext message for such a session is refused with 409 `e2e`; with `CODE_E2E_ANYWHERE` on, the
+web's message is instead sealed in the cloud as a web turn, run in the cloud only, and accounts with end-to-end encryption can
+start sessions in the cloud (docs/chat-e2e.md, "Web turns" and "Sessions started in the cloud"). Any
 other command for an away Mac is refused at once ("That computer is away; this can run once it's
 back online.") instead of trying every coordinator.
 
@@ -176,7 +178,7 @@ count towards the 20-bit limit.
   shadow's id with `PORTAL_BOT_SECRETS_KEY` each time the cloud takes the lease. Tools are pinned to
   the bit's one repository whatever the token can reach.
 - **Conversation**: when the cloud takes the lease it adds an event ("Continuing in the cloud while
-  MAW-MB-02 is away") and the Mac's last reported messages, marked `seeded`, so the model has the
+  its desktop app is away") and the Mac's last reported messages, marked `seeded`, so the model has the
   context. Seeded messages are never sent back to the Mac.
 - **Results**: replies go to the shadow's conversation; the bit's page on the web and iPhone shows
   the Mac's last messages followed by the cloud's. PRs go on `edgecoder/cloud/<branch>`.
@@ -207,12 +209,14 @@ How it runs, in short:
 
 - **Which conversation.** A session continues in the cloud through its synced conversation: the
   desktop Code chat it mirrors (`chatId` in the session summary). Sessions without one (started
-  from the phone and never opened on the Mac) wait for the Mac. End-to-end encrypted chats too.
+  from the phone and never opened on the Mac) wait for the Mac. An end-to-end encrypted session
+  runs a cloud turn only when the app that sends the message hands it a turn key (docs/chat-e2e.md,
+  "Cloud turns").
 - **A message while the Mac is away** goes into that conversation (`ranIn: "cloud"`, `via`) and
   waits in the account's failover row (`codeQueue`) for the message grace period (2 min). Then the
   sweep takes the session's lease (`code[<conversation id>]`, compare-and-set, new epoch), opens or
-  resumes the session's workspace, writes the first line ("Continuing in the cloud while MAW-MB-02 is
-  away, from origin/feature-x. MAW-MB-02 had 2 commits and uncommitted changes that aren't on
+  resumes the session's workspace, writes the first line ("Continuing in the cloud while its desktop app
+  is away, from origin/feature-x. Its computer had 2 commits and uncommitted changes that aren't on
   GitHub, so they aren't here.") and runs the turn in the portal. Each tool call is one HTTP call to
   the workspace. After a turn that changed files the cloud commits and pushes to
   `edgecoder/cloud/<session id, 12 chars>`.
@@ -252,8 +256,8 @@ How it runs, in short:
   account (or the plan's), the daily budgets and
   `CLOUD_WORKSPACES_MAX_TOTAL`. The workspace is made with the first turn, not with the session.
 - **The web Code page** lists sessions, the cloud's first, and never says "Offline". A Mac's card
-  shows its `runner.text` ("Waiting for MAW-MB-02 — continues in the cloud in 2 min", "Running in the
-  cloud", "On MAW-MB-02"). Code from your phone being off is no longer a blocker: the page and the
+  shows its `runner.text` ("Continues in the cloud in 2 min", "Running in the cloud",
+  "Desktop connected"). Code from your phone being off is no longer a blocker: the page and the
   sidebar work with no Mac at all.
 - **Approvals.** A file change in Manual mode records the pending call in the lease; the web or the
   iPhone answers it (`approve`); no answer in 10 minutes refuses it.
@@ -263,7 +267,7 @@ How it runs, in short:
 One **Fly Machine per active workspace**, in a separate Fly app `edgecoder-workspaces`, not a shared
 pool. A pool starts faster, but a warm machine reused across users is the easiest place to leak a
 token or a file from one account to the next. Per-workspace machines start in a few seconds from a
-suspended state, which is good enough for "Waiting for MAW-MB-02 — continues in the cloud in N min".
+suspended state, which is good enough for "Continues in the cloud in N min".
 
 | | |
 | --- | --- |
@@ -391,8 +395,8 @@ billed as below).
   computer is back: your cSats balance is spent; add cSats to continue" until the balance is back above
   `CLOUD_WORKSPACES_MIN_BALANCE_CSATS`.
 - Caps: per session (default 100 cSats a day), per account (default 500 cSats a day and 2 workspaces
-  at once), and `CLOUD_WORKSPACES_MAX_TOTAL` across the service. At a cap the status says "Waiting
-  for MAW-MB-02: today's cloud budget is spent".
+  at once), and `CLOUD_WORKSPACES_MAX_TOTAL` across the service. At a cap the status says "Runs when
+  its computer is back: today's cloud budget is spent".
 - Phase 1 bits are capped by the shadow's own limits (100 cSats a day, 25 a run, 48 runs a day).
 
 ### Abuse and security
