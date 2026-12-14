@@ -221,8 +221,12 @@ private struct LoginSheet: View {
                 // (App Store Review Guideline 5.1.1(v)); see docs/ios-app-store-release.md.
                 Section {
                     NavigationLink {
-                        CreateAccountView { dismiss() }
-                            .environmentObject(sessionStore)
+                        CreateAccountView(onDone: { dismiss() }, onSignIn: { email, note in
+                            viewModel.email = email
+                            viewModel.password = ""
+                            viewModel.statusMessage = note
+                        })
+                        .environmentObject(sessionStore)
                     } label: {
                         Label("Create account", systemImage: "person.badge.plus")
                     }
@@ -244,10 +248,15 @@ private struct LoginSheet: View {
 // MARK: - Create account
 
 /// Email and password sign-up (Signup.swift). The portal signs the new account in, so the session is
-/// picked up only after the success line was seen: picking it up closes this sheet.
+/// picked up only after the success line was seen: picking it up closes this sheet. If it can't be
+/// picked up, this goes back to the sign-in form with the email filled in, so the sheet never closes
+/// signed out.
 private struct CreateAccountView: View {
     @EnvironmentObject private var sessionStore: SessionStore
+    @Environment(\.dismiss) private var back
     let onDone: () -> Void
+    /// Back to the sign-in form with this email and a line to show there.
+    let onSignIn: (_ email: String, _ note: String) -> Void
 
     @State private var email = ""
     @State private var password = ""
@@ -255,6 +264,7 @@ private struct CreateAccountView: View {
     @State private var isLoading = false
     @State private var message = ""
     @State private var created = false
+    @State private var handedOff = false
 
     var body: some View {
         Form {
@@ -265,6 +275,7 @@ private struct CreateAccountView: View {
                     Button("Continue") {
                         Task { await finish() }
                     }
+                    .disabled(isLoading)
                 }
             } else {
                 Section {
@@ -298,8 +309,15 @@ private struct CreateAccountView: View {
                     Section {
                         Text(message)
                             .font(.footnote)
-                            .foregroundColor(Theme.textPrimary)
+                            .foregroundColor(Theme.red)
                             .accessibilityIdentifier("signupStatus")
+                        if message == Signup.alreadyRegisteredMessage {
+                            Button("Sign in instead") {
+                                handedOff = true
+                                onSignIn(email.trimmingCharacters(in: .whitespacesAndNewlines), "")
+                                back()
+                            }
+                        }
                     }
                 }
 
@@ -317,7 +335,7 @@ private struct CreateAccountView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
             // Swiped away after signing up: still pick up the new session.
-            if created { Task { await sessionStore.refreshSession() } }
+            if created && !handedOff { Task { await sessionStore.refreshSession() } }
         }
     }
 
@@ -338,7 +356,15 @@ private struct CreateAccountView: View {
     }
 
     private func finish() async {
+        isLoading = true
         await sessionStore.refreshSession()
-        onDone()
+        isLoading = false
+        handedOff = true
+        if sessionStore.isAuthenticated {
+            onDone()
+        } else {
+            onSignIn(email.trimmingCharacters(in: .whitespacesAndNewlines), Signup.signInAfterCreateMessage)
+            back()
+        }
     }
 }

@@ -148,7 +148,8 @@ or run the `EdgeCoderIOSTests` scheme as above (the generated project contains t
 Core smoke checklist (signed in to a mainnet account with a desktop machine online):
 
 - Sign in: email + password, passkey (physical device), sign out. Create account (login sheet): email, password
-  (8+), the terms checkbox; success says "Check your email to get 500 free cSats." Delete account is in Settings (section 9).
+  (8+), the terms checkbox; success says "Check your email to get 500 free cSats." Verifying the email ends that
+  first session (as on desktop), so sign in again after verifying. Delete account is in Settings (section 9).
 - Chat (web chat API): Auto answers on your own machine first (footer "My machines · <model>", free), then the
   network (footer "N cSats · Network · best fit"); an account with 0 cSats shows "Couldn't run: out of cSats",
   the set-aside detail and "Signed in as ...", with Retry; no Buy button in a Release build.

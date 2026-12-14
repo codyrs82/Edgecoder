@@ -7,12 +7,13 @@ enum Signup {
     static let minPasswordLength = 8
     static let successMessage = "Check your email to get 500 free cSats."
 
-    static let termsURL = URL(string: "https://edgecoder.io/terms")!
-    static let privacyURL = URL(string: "https://edgecoder.io/privacy")!
-    static let acceptableUseURL = URL(string: "https://edgecoder.io/acceptable-use")!
+    /// Shown on the sign-in form when the account was made but its session could not be picked up.
+    static let signInAfterCreateMessage = "Account created. Sign in with your email and password."
+
+    static let alreadyRegisteredMessage = "An account with this email already exists."
 
     static let messages: [String: String] = [
-        "email_already_registered": "An account with this email already exists.",
+        "email_already_registered": alreadyRegisteredMessage,
         "terms_not_accepted": "To create an account, agree to the Terms, Privacy Policy and Acceptable Use Policy.",
         "rate_limited": "Too many attempts. Wait a minute and try again.",
         "email_not_allowed": "That email address can't be used for an account.",

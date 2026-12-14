@@ -74,6 +74,16 @@ final class SignupTests: XCTestCase {
         XCTAssertEqual(outcome, .failed("Check the email address, and use a password of at least 8 characters."))
     }
 
+    func testSuccessStatusWithoutOkFails() async {
+        answer(200, #"{"userId":"u1"}"#)
+        var outcome = await Signup.submit(email: "a@b.co", password: "12345678", acceptedTerms: true, api: client)
+        XCTAssertEqual(outcome, .failed("Couldn't create the account. Try again."))
+
+        answer(200, "not json")
+        outcome = await Signup.submit(email: "a@b.co", password: "12345678", acceptedTerms: true, api: client)
+        XCTAssertEqual(outcome, .failed("Couldn't create the account. Try again."))
+    }
+
     func testTermsNotCheckedSendsNothing() async {
         let outcome = await Signup.submit(email: "a@b.co", password: "12345678", acceptedTerms: false, api: client)
         XCTAssertEqual(outcome, .failed("To create an account, agree to the Terms, Privacy Policy and Acceptable Use Policy."))
