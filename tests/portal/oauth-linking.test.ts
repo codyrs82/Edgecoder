@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeJwtPayload, normalizeEmail, parseCookies, readCookie, sha256Hex } from "../../src/portal/portal-utils.js";
-import { OAUTH_STATE_COOKIE } from "../../src/portal/oauth-state-cookie.js";
+import { OAUTH_NEXT_COOKIE, OAUTH_STATE_COOKIE } from "../../src/portal/oauth-state-cookie.js";
 import { MICROSOFT_CONSUMER_TENANT_ID, decideUnlinkedOauthLogin, microsoftUpnOnVerifiedDomain, oauthProfileFrom } from "../../src/portal/oauth-identity.js";
 import { LINK_BROWSER_COOKIE, LINK_MAX_PER_ACCOUNT, LINK_MAX_PER_IP } from "../../src/portal/oauth-pending-link.js";
 
@@ -237,6 +237,41 @@ describe("OAuth sign-in links only by a provider-verified email", () => {
       expect([...ctx.users.values()].find((u) => u.email === "other@example.test")!.emailVerified).toBe(false);
     });
 
+    describe("?next= after single sign-on", () => {
+      const cookieOf = (res: { headers: Record<string, unknown> }, name: string) =>
+        ([] as string[]).concat(res.headers["set-cookie"] as string | string[]).find((c) => c.startsWith(`${name}=`))?.split(";")[0];
+      async function flow(next: string, tamper?: (cookie: string) => string) {
+        const start = await ctx.app.inject({ url: `/auth/oauth/google/start?next=${encodeURIComponent(next)}` });
+        const state = new URL(String(start.headers.location)).searchParams.get("state")!;
+        let nextCookie = cookieOf(start, OAUTH_NEXT_COOKIE)!;
+        if (tamper) nextCookie = tamper(nextCookie);
+        const res = await ctx.app.inject({ url: `/auth/oauth/google/callback?code=c&state=${state}&next=%2Fportal%2Fbilling`, headers: { cookie: `${stateCookie(start)}; ${nextCookie}` } });
+        return { start, res };
+      }
+
+      it("lands on the stored /portal path, not one from the callback URL", async () => {
+        google("new@example.test", true, "g-next");
+        const { start, res } = await flow("/portal/cli");
+        expect(cookieOf(start, OAUTH_NEXT_COOKIE)).toMatch(new RegExp(`^${OAUTH_NEXT_COOKIE}=[^;]+\\.`));
+        expect(res.headers.location).toBe("/portal/cli");
+        expect(cookieOf(res, OAUTH_NEXT_COOKIE)).toBe(`${OAUTH_NEXT_COOKIE}=`);
+      });
+
+      it.each(["/.//evil.com", "https://evil.com/", "//evil.com", "/auth/logout"])("ignores %s", async (bad) => {
+        google("new2@example.test", true, "g-next2");
+        const { start, res } = await flow(bad);
+        expect(cookieOf(start, OAUTH_NEXT_COOKIE)).toBe(`${OAUTH_NEXT_COOKIE}=`);
+        expect(res.headers.location).toBe("/portal/dashboard");
+      });
+
+      it("a cookie not signed for this state is ignored", async () => {
+        google("new3@example.test", true, "g-next3");
+        const forged = `${OAUTH_NEXT_COOKIE}=${Buffer.from("/portal/billing").toString("base64url")}.AAAA`;
+        const { res } = await flow("/portal/cli", () => forged);
+        expect(res.headers.location).toBe("/portal/dashboard");
+      });
+    });
+
     it("an already linked identity still signs in", async () => {
       ctx.links.set("google|g-9", { userId: "alice" });
       google("whatever@example.test", false, "g-9");
@@ -330,7 +365,9 @@ describe("OAuth sign-in links only by a provider-verified email", () => {
       idp.userInfo = { sub: "s" };
       const { res } = await signIn(ctx, "microsoft");
       expect(res.statusCode).toBe(400);
-      expect(res.json().error).toBe("oauth_subject_missing");
+      // The sign-in error page, not raw JSON.
+      expect(res.headers["content-type"]).toContain("text/html");
+      expect(res.body).toContain("Microsoft sign-in didn\u2019t finish");
     });
 
     it("carries a link keyed on the old per-app sub over to tid + oid", async () => {

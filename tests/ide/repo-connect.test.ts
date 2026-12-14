@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   connectRepoUrl,
   defaultProjectsFolder,
@@ -15,6 +15,9 @@ import {
   setProjectsFolder,
 } from "../../src/apps/ide/repo-connect.js";
 import { GitSetupError, repoNameFromUrl } from "../../src/apps/ide/git-setup.js";
+
+// Windows runners spawn git and shells several times slower; these ran past 15 s (tests) / 10 s (hooks) there.
+if (process.platform === "win32") vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const TOKEN = "repo-connect-test-token";
 process.env.IDE_PROVIDER_TOKEN = TOKEN;
@@ -68,7 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.EDGECODER_IDE_SETTINGS_FILE;
   delete process.env.EDGECODER_PROJECTS_DIR;
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); // Windows: git may still hold a file (EPERM)
 });
 
 describe("projects folder", () => {

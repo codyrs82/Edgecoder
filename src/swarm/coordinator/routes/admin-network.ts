@@ -487,7 +487,7 @@ export function registerAdminNetworkRoutes(app: CoordinatorApp): void {
       if (!authorizeAdmin(req, reply)) return reply;
     });
     admin.get("/admin/network", async (req, reply) => {
-      if (!authorizeAdmin(req, reply)) return;
+      if (!authorizeAdmin(req, reply)) return reply;
       const parsed = querySchema.safeParse(req.query ?? {});
       if (!parsed.success) return reply.code(400).send({ error: "invalid_range", allowed: Object.keys(SERIES_RANGES) });
       reply.header("cache-control", "no-store");
@@ -495,7 +495,7 @@ export function registerAdminNetworkRoutes(app: CoordinatorApp): void {
     });
     // Prompt cache affinity (prompt-cache-affinity.ts): hit rate and prefill time, hits against misses.
     admin.get("/admin/prompt-cache", async (req, reply) => {
-      if (!authorizeAdmin(req, reply)) return;
+      if (!authorizeAdmin(req, reply)) return reply;
       reply.header("cache-control", "no-store");
       return promptCacheAffinity.stats();
     });

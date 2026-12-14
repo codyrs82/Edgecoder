@@ -236,10 +236,12 @@ app.get("/portal/dashboard", async (_req, reply) => {
         var icon = tx.type === "earn" ? '${icon("zap", 14)}' : tx.type === "spend" ? '${icon("arrowRight", 14)}' : '${icon("bitcoin", 14)}';
         var desc = tx.reason === "compute_contribution" ? "<strong>Compute contribution</strong> earned" :
                    tx.reason === "task_completion" ? "<strong>Task completed</strong>" :
-                   tx.reason === "credit_purchase" ? "<strong>Credits purchased</strong>" :
+                   tx.reason === "credit_purchase" ? "<strong>cSats purchased</strong>" :
                    /^routing_fee:/.test(String(tx.reason || "")) ? "<strong>Routing fee</strong> earned" :
+                   /^plan_bonus:.*:welcome$/.test(String(tx.reason || "")) ? "<strong>Welcome cSats</strong>" :
+                   /^plan_bonus:/.test(String(tx.reason || "")) ? "<strong>Plan cSats</strong>" :
                    "<strong>" + escapeHtml(tx.reason || "Activity") + "</strong>";
-        var amount = tx.credits ? " <strong>" + (tx.type === "earn" ? "+" : "-") + escapeHtml(tx.credits) + "</strong> credits" : "";
+        var amount = tx.credits ? " <strong>" + (tx.type === "earn" ? "+" : "-") + escapeHtml(tx.credits) + "</strong> cSats" : "";
         var time = timeAgo(tx.createdAtMs || tx.timestamp);
         html += '<li><div class="af-icon">' + icon + '</div><div class="af-text">' + desc + amount + '</div><div class="af-time">' + time + '</div></li>';
       }

@@ -17,23 +17,8 @@
 import { controlPlaneAdminUrls, postControlPlaneAdmin } from "./control-plane-admin.js";
 import { isAgentPlaceholderEmail } from "./store.js";
 
-export interface WelcomeGrantConfig {
-  credits: number;
-  expiresInDays: number;
-  dailyCap: number;
-}
-
-export function welcomeGrantConfig(env: Record<string, string | undefined> = process.env): WelcomeGrantConfig {
-  const num = (v: string | undefined, d: number) => {
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : d;
-  };
-  return {
-    credits: Math.min(num(env.WELCOME_GRANT_CSATS, 0), 10_000),
-    expiresInDays: Math.min(Math.max(num(env.WELCOME_GRANT_EXPIRES_DAYS, 30), 1), 400),
-    dailyCap: num(env.WELCOME_GRANT_DAILY_CAP, 25),
-  };
-}
+import { welcomeGrantConfig, type WelcomeGrantConfig } from "./welcome-grant-config.js";
+export { welcomeGrantConfig, type WelcomeGrantConfig };
 
 export type WelcomeGrantOutcome = "granted" | "already" | "off" | "capped" | "skipped" | "failed";
 
@@ -81,23 +66,89 @@ export function makeWelcomeGrant(deps: {
   };
 }
 
+/** When welcome cSats shipped (#829): accounts verified before then never had one to lose. */
+export const WELCOME_GRANT_LAUNCH_MS = Date.UTC(2026, 11, 6);
+
 /**
- * The portal's hook for "this account's address is now proven": settings from the environment,
- * the control plane's admin plan-grant route. It never throws, so it can't fail the sign-in it runs in.
+ * A second chance for a verified account whose grant didn't land (the day's cap was reached, or the
+ * control plane didn't answer). Called on sign-in and on page loads (/me); fire and forget.
+ *
+ * - Only accounts verified since WELCOME_GRANT_LAUNCH_MS and within the grant's own lifetime
+ *   (expiresInDays), so older accounts get nothing retroactively.
+ * - The plan-grant key is idempotent, so a retry for an account that already has it answers
+ *   "already" and grants nothing. The daily cap still applies (a retry is just another grant).
+ * - One call per account per process once settled; after "failed" or "capped", at most one retry
+ *   per retryIntervalMs (default 10 minutes).
  */
-export function portalWelcomeGrant(opts: {
+export function makeWelcomeGrantRetry(deps: {
+  grant: (user: { userId: string; email: string }) => Promise<WelcomeGrantOutcome>;
+  config: WelcomeGrantConfig;
+  launchedAtMs?: number;
+  retryIntervalMs?: number;
+  now?: () => number;
+}) {
+  const now = deps.now ?? Date.now;
+  const launchedAtMs = deps.launchedAtMs ?? WELCOME_GRANT_LAUNCH_MS;
+  const retryIntervalMs = deps.retryIntervalMs ?? 10 * 60_000;
+  const settled = new Set<string>();
+  const nextTryAt = new Map<string, number>();
+  const inFlight = new Set<string>();
+  return async (user: { userId: string; email: string; emailVerified: boolean; createdAtMs: number; verifiedAtMs?: number }): Promise<WelcomeGrantOutcome | "ineligible" | "waiting"> => {
+    if (deps.config.credits <= 0) return "off";
+    if (!user.emailVerified) return "ineligible";
+    const t = now();
+    const verifiedAt = user.verifiedAtMs ?? user.createdAtMs;
+    if (!(verifiedAt >= launchedAtMs) || t - verifiedAt > deps.config.expiresInDays * 86_400_000) return "ineligible";
+    if (settled.has(user.userId) || inFlight.has(user.userId)) return "waiting";
+    if ((nextTryAt.get(user.userId) ?? 0) > t) return "waiting";
+    inFlight.add(user.userId);
+    try {
+      const outcome = await deps.grant(user);
+      if (outcome === "failed" || outcome === "capped") nextTryAt.set(user.userId, t + retryIntervalMs);
+      else {
+        settled.add(user.userId);
+        nextTryAt.delete(user.userId);
+      }
+      return outcome;
+    } catch {
+      nextTryAt.set(user.userId, t + retryIntervalMs);
+      return "failed";
+    } finally {
+      inFlight.delete(user.userId);
+    }
+  };
+}
+
+/**
+ * The portal's hooks: onEmailVerified for "this account's address is now proven", and
+ * retryIfMissing for sign-in and page loads (makeWelcomeGrantRetry). Settings from the environment,
+ * the control plane's admin plan-grant route. Neither throws, so they can't fail the request they run in.
+ */
+export function portalWelcomeGrants(opts: {
   controlPlaneUrl: string | undefined;
   adminToken: string | undefined;
   ensureAccount: (user: { userId: string; email: string }) => Promise<void>;
   log?: (msg: string, extra: Record<string, unknown>) => void;
 }) {
+  const config = welcomeGrantConfig();
   const grant = makeWelcomeGrant({
-    config: welcomeGrantConfig(),
+    config,
     ensureAccount: opts.ensureAccount,
     isPlaceholderEmail: (email) => isAgentPlaceholderEmail(email),
     ...(opts.log ? { log: opts.log } : {}),
     // CONTROL_PLANE_URL, else CONTROL_PLANE_ADMIN_URLS (the seeds' internal control-plane listeners).
     post: (path, body) => postControlPlaneAdmin({ urls: controlPlaneAdminUrls(opts.controlPlaneUrl), token: opts.adminToken, path, body }),
   });
-  return (user: { userId: string; email: string }): Promise<void> => grant(user).then(() => undefined, () => undefined);
+  const retry = makeWelcomeGrantRetry({ grant, config });
+  return {
+    onEmailVerified: (user: { userId: string; email: string }): Promise<void> => grant(user).then(() => undefined, () => undefined),
+    retryIfMissing: (user: { userId: string; email: string; emailVerified: boolean; createdAtMs: number; verifiedAtMs?: number }): void => {
+      void retry(user).catch(() => undefined);
+    },
+  };
+}
+
+/** The onEmailVerified hook alone (portalWelcomeGrants). */
+export function portalWelcomeGrant(opts: Parameters<typeof portalWelcomeGrants>[0]) {
+  return portalWelcomeGrants(opts).onEmailVerified;
 }
