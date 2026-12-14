@@ -150,14 +150,6 @@ export async function listEngineModels(engine: OpenAiEngine, timeoutMs = 5_000):
 }
 
 /**
- * vLLM's KV-cache size in tokens (num_gpu_blocks × block_size from the `vllm:cache_config_info`
- * metric), or undefined when /metrics does not say (an older vLLM, metrics off, MLX).
- */
-export async function engineKvCacheTokens(engine: OpenAiEngine, timeoutMs = 5_000): Promise<number | undefined> {
-  return (await engineCacheInfo(engine, timeoutMs)).kvTokens;
-}
-
-/**
  * vLLM's cache settings from /metrics: the KV-cache size (kvTokensFromMetrics) and whether
  * automatic prefix caching is on (prefixCachingFromMetrics). Empty when /metrics does not say.
  */

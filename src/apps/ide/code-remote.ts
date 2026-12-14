@@ -46,6 +46,7 @@ import { CODE_COMMAND_BODY_LIMIT, base64Bytes, codeImagesSchema, codeTaskIdSchem
 import type { BackgroundTask } from "../../common/background-tasks.js";
 import { NonceOnce, sealedMessageHash, verifyCodeStepUp } from "../../common/code-step-up-assertion.js";
 import { attachedLine, saveAttachments, savedAttachmentsText } from "./attachments.js";
+import { fitList } from "./remote-fit.js";
 import type { CheckpointStore } from "./checkpoints.js";
 import { modelIdOf, SessionError, type ClientKind, type ClientRef, type SessionData, type SessionHub, type TranscriptEntry } from "./sessions.js";
 import { createScratchProject } from "./new-project.js";
@@ -399,13 +400,6 @@ export function accountTranscript(hub: SessionHub, account: string, sessionId: s
     session: { id: s.id, title: scrubPaths(cap(s.title, 120), root), model: modelIdOf(s), mode: s.mode, projectName: projectName(root), branch: s.branch, origin: s.origin, createdAt: s.createdAt, updatedAt: s.updatedAt },
     messages: s.transcript.slice(-ACCOUNT_COPY_MAX_MESSAGES).map((e) => messageOf(e, root, pendingIds, ACCOUNT_COPY_MESSAGE_CHARS)),
   };
-}
-
-/** Keeps a read's data within MAX_RESULT_BYTES (drops the oldest items first). */
-function fitList<T>(items: T[], extra: Record<string, unknown> = {}): Record<string, unknown> {
-  let list = items;
-  while (list.length > 1 && Buffer.byteLength(JSON.stringify({ items: list, ...extra })) > MAX_RESULT_BYTES) list = list.slice(1);
-  return { items: list, ...extra, ...(list.length < items.length ? { truncated: true } : {}) };
 }
 
 // ---- Commands ----

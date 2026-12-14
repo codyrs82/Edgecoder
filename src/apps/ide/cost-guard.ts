@@ -168,12 +168,6 @@ export function makeCostCheck(d: CostCheckDeps): (ctx: CostCheckContext) => Prom
   };
 }
 
-/** A cost check answer from an approval: approve is Keep going, deny is Stop, `choice` wins when given. */
-export function costChoiceOf(approved: boolean, choice?: unknown): CostChoice {
-  if (choice === "continue" || choice === "switch" || choice === "stop") return choice;
-  return approved ? "continue" : "stop";
-}
-
 /** A network model as /inference/models lists it (the parts the suggestion needs). */
 export interface ListedModel {
   model: string;

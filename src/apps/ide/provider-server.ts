@@ -86,6 +86,7 @@ import { SessionAccountSync } from "./session-account-sync.js";
 import { PRE_TURN_SHARE, SessionHub, defaultSessionsDir, compactionModelOf, modelIdOf, parseModelId as parseModelIdForChat, workerModelOf, type ClientRef, type SessionData } from "./sessions.js";
 import { cliStatus, installCli } from "./cli-install.js";
 import { pickLocalHelperModel, TentacleManager } from "./tentacles.js";
+import { zodPathMessage } from "./route-client.js";
 import { tentacleExecutor, withTentacleGuidance, withTentacleTools } from "./delegate.js";
 import { registerTentacleRoutes } from "./tentacle-routes.js";
 import { registerTaskRoutes } from "./task-routes.js";
@@ -2581,7 +2582,7 @@ async function frontierRoute(reply: FastifyReply, fn: () => Promise<unknown>): P
   try {
     return reply.send(await fn());
   } catch (err) {
-    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: zodPathMessage(err) });
     if (err instanceof FrontierKeyError || err instanceof ChatBackendError) return reply.status(err.status).send({ error: "frontier", message: err.message });
     throw err;
   }

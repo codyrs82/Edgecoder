@@ -52,6 +52,7 @@ import { retractEvents, retractText } from "../../common/stream-retract.js";
 import { ATTACHMENT_BODY_LIMIT, AttachmentError, attachedLine, attachmentsSchema, describeSavedImages, imageNote, saveAttachments, savedAttachmentsText, type AttachmentInput, type SavedAttachment } from "./attachments.js";
 import { describedImageText, type ImageDescriber } from "./describe-images.js";
 import { READ_TOOLS, TENTACLE_TOOLS, TOOL_DEFINITIONS, WEB_TOOLS, type IdeStreamEvent, type ToolName } from "./tool-types.js";
+import { zodPathMessage } from "./route-client.js";
 import {
   CI_SCOPES, TRIGGER_KINDS, TRIGGER_POLL_MS, ghApiCli, parseGitHubRepo, pollTrigger, untrustedEventBlock,
   type BotGitHubTrigger, type GhApi, type TriggerCursor, type TriggerEvent,
@@ -3081,7 +3082,7 @@ export function registerBotRoutes(app: FastifyInstance, bots: BotManager, deps: 
       return await fn();
     } catch (err) {
       if (err instanceof BotError) return reply.status(err.status).send({ error: err.message });
-      if (err instanceof z.ZodError) return reply.status(400).send({ error: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      if (err instanceof z.ZodError) return reply.status(400).send({ error: zodPathMessage(err) });
       throw err;
     }
   };

@@ -19,12 +19,8 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { BackgroundTask, TaskBoard } from "../../common/background-tasks.js";
 import { SessionError, type ClientRef, type SessionHub } from "./sessions.js";
+import { clientSchema, zodPathMessage } from "./route-client.js";
 
-const client = {
-  clientId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
-  kind: z.enum(["terminal", "desktop", "api", "remote"]).default("api"),
-  label: z.string().max(80).optional(),
-};
 const params = z.object({ id: z.string().uuid() });
 const taskParams = z.object({ id: z.string().uuid(), taskId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/) });
 
@@ -40,7 +36,7 @@ async function handle(reply: FastifyReply, fn: () => unknown): Promise<unknown> 
     return reply.send(await fn());
   } catch (err) {
     if (err instanceof SessionError) return reply.status(err.code === "not_found" ? 404 : err.code === "invalid" ? 400 : 409).send({ error: err.code, message: err.message });
-    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: zodPathMessage(err) });
     throw err;
   }
 }
@@ -66,7 +62,7 @@ export function registerTaskRoutes(app: FastifyInstance, hub: SessionHub, deps: 
   app.post("/v1/ide/sessions/:id/tasks/:taskId/stop", (req, reply) =>
     handle(reply, () => {
       const { id, taskId } = taskParams.parse(req.params);
-      const b = z.object(client).parse(req.body ?? {});
+      const b = clientSchema.parse(req.body ?? {});
       const ref: ClientRef = { clientId: b.clientId, kind: b.kind, ...(b.label ? { label: b.label } : {}) };
       const chat = deps.chat(id);
       if (!chat) return hub.stopTask(id, taskId, ref);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UPSTREAM_MODEL_NAMES, catalogTagForEngineModel, engineModelForTag, normalizeEngineModelName, parseModelAliases } from "../../src/model/engine-models.js";
+import { UPSTREAM_MODEL_NAMES, catalogTagForEngineModel, normalizeEngineModelName, parseModelAliases } from "../../src/model/engine-models.js";
 import { MODEL_CATALOG, paramSizeBillions } from "../../src/model/catalog.js";
 import { modelWeightsGb } from "../../src/swarm/benchmark.js";
 
@@ -65,13 +65,5 @@ describe("catalog tag for a served model id", () => {
   it("normalization strips owner, quant, packaging, instruct and date suffixes", () => {
     expect(normalizeEngineModelName("Qwen/Qwen3-235B-A22B-Instruct-2507-FP8")).toBe("qwen3-235b-a22b");
     expect(normalizeEngineModelName("mlx-community/Qwen2.5-Coder-7B-Instruct-4bit")).toBe("qwen2.5-coder-7b");
-  });
-});
-
-describe("served id for a catalog tag", () => {
-  it("finds the served id that runs the tag", () => {
-    const served = ["mlx-community/Qwen2.5-Coder-7B-Instruct-4bit", "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit"];
-    expect(engineModelForTag("qwen3-coder:30b", served)).toBe("mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit");
-    expect(engineModelForTag("gpt-oss:20b", served)).toBeUndefined();
   });
 });
