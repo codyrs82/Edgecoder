@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
-import { request } from "undici";
+import { controlPlaneAdminUrls, postControlPlaneAdmin } from "../control-plane-admin.js";
 import { z } from "zod";
 import type { AccountApiRoutesDeps } from "../server.js";
 import { API_KEY_PREFIX, hashApiKey } from "./hosted.js";
@@ -51,7 +51,12 @@ export function maxAgentsPerAccount(env: NodeJS.ProcessEnv = process.env): numbe
   return Number.isInteger(n) && n >= 1 ? n : 25;
 }
 
-export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, lookupCallerCountry, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store }: AccountApiRoutesDeps): void {
+export function registerAccountApiRoutes(app: FastifyInstance, { retryWelcomeGrant, deletionStatus, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, CONTROL_PLANE_URLS, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, lookupCallerCountry, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store }: AccountApiRoutesDeps): void {
+  // CONTROL_PLANE_URL, else the seeds' CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts).
+  const cpUrls = CONTROL_PLANE_URLS ?? controlPlaneAdminUrls(CONTROL_PLANE_URL, {});
+  const cpConfigured = cpUrls.length > 0 && Boolean(CONTROL_PLANE_ADMIN_TOKEN);
+  const linkAgent = (accountId: string, body: { agentId: string; ownerUserId: string }) =>
+    postControlPlaneAdmin({ urls: cpUrls, token: CONTROL_PLANE_ADMIN_TOKEN, path: `/credits/accounts/${encodeURIComponent(accountId)}/agents/link`, body, headers: controlPlaneHeaders(), timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS });
   // iOS app summary: account, node, job-count and network info. The iPhone does not show what
   // hosting earned, so neither route returns earnings, balance or payout figures. Both stay (no 404)
   // for older app builds; no shipped build decodes the removed fields (DashboardView was unreachable
@@ -118,6 +123,8 @@ export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus,
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
     const user = await getCurrentUser(req as any);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
+    // A verified account whose welcome cSats didn't land (capped, control plane down) gets them now.
+    retryWelcomeGrant?.(user);
     const access = await buildAccessContext(user);
     const [nodes, deletion] = await Promise.all([store.listNodesByOwner(user.userId), deletionStatus(user.userId).catch(() => null)]);
     return reply.send({
@@ -240,19 +247,10 @@ export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus,
     }
     // Link agent ownership so credits earned by this node flow to the user's account. Only the
     // enrollment the caller owns (record.nodeId, which a device redirect may have changed) is linked.
-    if (CONTROL_PLANE_URL && CONTROL_PLANE_ADMIN_TOKEN) {
+    if (cpConfigured) {
       const accountId = `acct-${user.userId}`;
       await ensureCreditAccountForUser(user);
-      request(`${CONTROL_PLANE_URL}/credits/accounts/${encodeURIComponent(accountId)}/agents/link`, {
-        method: "POST",
-        headers: controlPlaneHeaders(true),
-        headersTimeout: EXTERNAL_HTTP_TIMEOUT_MS,
-        bodyTimeout: EXTERNAL_HTTP_TIMEOUT_MS,
-        body: JSON.stringify({
-          agentId: record.nodeId,
-          ownerUserId: user.userId
-        })
-      }).catch(() => undefined);
+      void linkAgent(accountId, { agentId: record.nodeId, ownerUserId: user.userId }).catch(() => undefined);
     }
     // Assign DNS hostname for coordinator nodes
     let dnsHostname: string | undefined;
@@ -396,16 +394,10 @@ export function registerAccountApiRoutes(app: FastifyInstance, { deletionStatus,
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     const [nodes, walletSnapshot] = await Promise.all([store.listNodesByOwner(user.userId), loadWalletSnapshotForUser(user.userId)]);
     // Self-heal: ensure agent ownership is linked for every node this user owns (and only those).
-    if (CONTROL_PLANE_URL && CONTROL_PLANE_ADMIN_TOKEN && nodes.length > 0) {
+    if (cpConfigured && nodes.length > 0) {
       const accountId = `acct-${user.userId}`;
       for (const node of nodes.filter((n) => n.ownerUserId === user.userId)) {
-        request(`${CONTROL_PLANE_URL}/credits/accounts/${encodeURIComponent(accountId)}/agents/link`, {
-          method: "POST",
-          headers: controlPlaneHeaders(true),
-          headersTimeout: EXTERNAL_HTTP_TIMEOUT_MS,
-          bodyTimeout: EXTERNAL_HTTP_TIMEOUT_MS,
-          body: JSON.stringify({ agentId: node.nodeId, ownerUserId: user.userId })
-        }).catch(() => undefined);
+        void linkAgent(accountId, { agentId: node.nodeId, ownerUserId: user.userId }).catch(() => undefined);
       }
     }
     return reply.send({

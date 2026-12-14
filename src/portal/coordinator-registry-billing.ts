@@ -52,7 +52,7 @@ export function registerRegistryBillingRoute(
 ): void {
   app.post("/admin/network/registry/billing", async (req, reply) => {
     const admin = await deps.requireAdmin(req, reply);
-    if (!admin) return;
+    if (!admin) return reply;
     const body = z
       .object({
         nodeId: z.string().min(1).max(256),

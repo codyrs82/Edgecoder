@@ -127,7 +127,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   };
 
   app.get("/portal/api/admin/social", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const [settings, send, queue, recent] = await Promise.all([svc.settings(), svc.canSend(), svc.queue(), svc.recent()]);
     reply.header("cache-control", "no-store");
     return { settings, sending: send, channels: svc.channels(), queue: queue.map(present), recent: recent.map(present), scheduleTimeZone: SCHEDULE_TIME_ZONE, generatedAtMs: Date.now() };
@@ -135,7 +135,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
 
   app.post("/portal/api/admin/social/settings", async (req, reply) => {
     const who = await gate(req, reply);
-    if (!who) return;
+    if (!who) return reply;
     const parsed = settingsBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
     const settings = await svc.setEnabled(parsed.data.enabled, who.email);
@@ -144,14 +144,14 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   });
 
   app.post("/portal/api/admin/social/check", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const parsed = textBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
     return { problems: await svc.problems(parsed.data.text), length: xWeightedLength(parsed.data.text), maxLength: X_MAX_WEIGHTED };
   });
 
   app.post("/portal/api/admin/social/drafts", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const parsed = draftBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
     const when = parseSchedule(parsed.data);
@@ -161,7 +161,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
 
   app.post("/portal/api/admin/social/import", { bodyLimit: IMPORT_BODY_LIMIT }, async (req, reply) => {
     const who = await gate(req, reply);
-    if (!who) return;
+    if (!who) return reply;
     const parsed = importBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues.slice(0, 10).map((i) => ({ path: i.path.join("."), message: i.message })) });
     const items: ImportItem[] = [];
@@ -181,7 +181,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   });
 
   app.post("/portal/api/admin/social/posts/:id/edit", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const id = parseId(req.params);
     const parsed = textBody.safeParse(req.body ?? {});
     if (!id.success || !parsed.success) return reply.code(400).send({ error: "invalid_request" });
@@ -190,7 +190,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
 
   app.post("/portal/api/admin/social/posts/:id/approve", async (req, reply) => {
     const who = await gate(req, reply);
-    if (!who) return;
+    if (!who) return reply;
     const id = parseId(req.params);
     const parsed = approveBody.safeParse(req.body ?? {});
     if (!id.success || !parsed.success) return reply.code(400).send({ error: "invalid_request" });
@@ -199,21 +199,21 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
 
   app.post("/portal/api/admin/social/threads/:threadId/approve", async (req, reply) => {
     const who = await gate(req, reply);
-    if (!who) return;
+    if (!who) return reply;
     const t = threadParam.safeParse(req.params ?? {});
     if (!t.success) return reply.code(400).send({ error: "invalid_request" });
     return result(await svc.approveThread(t.data.threadId, who.email), reply);
   });
 
   app.post("/portal/api/admin/social/posts/:id/reject", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const id = parseId(req.params);
     if (!id.success) return reply.code(400).send({ error: "invalid_request" });
     return result(await svc.reject(id.data.id), reply);
   });
 
   app.post("/portal/api/admin/social/posts/:id/schedule", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const id = parseId(req.params);
     const parsed = scheduleBody.safeParse(req.body ?? {});
     if (!id.success || !parsed.success) return reply.code(400).send({ error: "invalid_request" });
@@ -224,7 +224,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   });
 
   app.post("/portal/api/admin/social/posts/:id/thread", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const id = parseId(req.params);
     const parsed = threadBody.safeParse(req.body ?? {});
     if (!id.success || !parsed.success) return reply.code(400).send({ error: "invalid_request" });
@@ -232,7 +232,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   });
 
   app.post("/portal/api/admin/social/posts/:id/images", { bodyLimit: IMAGE_BODY_LIMIT }, async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const id = parseId(req.params);
     const parsed = imageBody.safeParse(req.body ?? {});
     if (!id.success || !parsed.success) return reply.code(400).send({ error: "invalid_request" });
@@ -242,7 +242,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   });
 
   app.post("/portal/api/admin/social/posts/:id/images/:imageId/delete", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const p = imageParam.safeParse(req.params ?? {});
     if (!p.success) return reply.code(400).send({ error: "invalid_request" });
     const r = await svc.removeImage(p.data.id, p.data.imageId);
@@ -251,7 +251,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   });
 
   app.get("/portal/api/admin/social/images/:imageId", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const p = z.object({ imageId: z.string().uuid() }).safeParse(req.params ?? {});
     if (!p.success) return reply.code(400).send({ error: "invalid_request" });
     const img = await svc.store.getImage(p.data.imageId);
@@ -263,7 +263,7 @@ export function registerSocialRoutes(app: FastifyInstance, d: SocialRoutesDeps):
   });
 
   app.post("/portal/api/admin/social/run", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     return { ok: true, ...(await svc.tick()) };
   });
 }

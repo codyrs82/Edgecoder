@@ -138,7 +138,7 @@ export function registerRegistryRoutes(app: FastifyInstance, { service, requireA
   });
 
   app.get("/admin/network/registry", async (req, reply) => {
-    if (!(await requireAdmin(req, reply))) return;
+    if (!(await requireAdmin(req, reply))) return reply;
     await service.load().catch(() => undefined);
     const { chain } = await service.auditTrail(1);
     return reply.send({
@@ -150,14 +150,14 @@ export function registerRegistryRoutes(app: FastifyInstance, { service, requireA
   });
 
   app.get("/admin/network/registry/audit", async (req, reply) => {
-    if (!(await requireAdmin(req, reply))) return;
+    if (!(await requireAdmin(req, reply))) return reply;
     const q = z.object({ limit: z.coerce.number().int().min(1).max(1000).default(200) }).safeParse(req.query ?? {});
     return reply.send(await service.auditTrail(q.success ? q.data.limit : 200));
   });
 
   app.post("/admin/network/registry/passkey-options", async (req, reply) => {
     const admin = await requireAdmin(req, reply);
-    if (!admin) return;
+    if (!admin) return reply;
     if (!passkey) return reply.code(503).send({ error: "passkeys_not_configured" });
     const r = await passkey.options(admin);
     if (!r.ok) return reply.code(r.status).send({ error: r.error });
@@ -166,7 +166,7 @@ export function registerRegistryRoutes(app: FastifyInstance, { service, requireA
 
   app.post("/admin/network/registry/approve", async (req, reply) => {
     const admin = await requireAdmin(req, reply);
-    if (!admin) return;
+    if (!admin) return reply;
     const body = z
       .object({
         nodeId: z.string().min(1).max(256),
@@ -190,7 +190,7 @@ export function registerRegistryRoutes(app: FastifyInstance, { service, requireA
 
   app.post("/admin/network/registry/suspend", async (req, reply) => {
     const admin = await requireAdmin(req, reply);
-    if (!admin) return;
+    if (!admin) return reply;
     const parsed = nodeBody.extend({ reason: z.string().trim().min(1).max(500).default("suspended_by_owner") }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
     const r = await service.suspend(parsed.data.nodeId, admin.userId, parsed.data.reason);

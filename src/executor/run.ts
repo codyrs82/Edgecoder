@@ -66,7 +66,10 @@ export async function runCode(
           return { ...baseResult(language, Date.now() - start), stderr: `sandbox_unavailable: ${images.error}` };
         }
       }
-      return runInDockerSandbox(language, code, timeoutMs, dockerOptions);
+      // Code from the swarm, a mesh peer or BLE never gets the network or a writable filesystem,
+      // whatever options the caller passed.
+      const options = origin === "remote" ? { ...dockerOptions, networkAccess: false, readOnly: true } : dockerOptions;
+      return runInDockerSandbox(language, code, timeoutMs, options);
     }
     if (origin !== "local" || !unsafeHostExecutionAllowed()) {
       log.error("Docker sandbox required but Docker is not available — rejecting task");

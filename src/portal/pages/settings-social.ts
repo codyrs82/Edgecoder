@@ -4,6 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { SETTINGS_HELPERS_SCRIPT, settingRow, settingsPage } from "./settings-shell.js";
+import { once } from "./once.js";
 import { TRAFFIC_PANEL_SCRIPT, trafficPanelHtml } from "./settings-traffic.js";
 
 /**
@@ -477,7 +478,6 @@ export function socialPageScript(): string {
 }
 
 export function registerSettingsSocialPage(app: FastifyInstance): void {
-  app.get("/portal/settings/social", async (_req, reply) => {
-    return reply.type("text/html").send(settingsPage("social", "The brand account's posts.", socialPageContent(), socialPageScript()));
-  });
+  const page = once(() => settingsPage("social", "The brand account's posts.", socialPageContent(), socialPageScript()));
+  app.get("/portal/settings/social", async (_req, reply) => reply.type("text/html").send(page()));
 }

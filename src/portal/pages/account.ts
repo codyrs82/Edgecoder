@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { icon } from "./design-system.js";
 import { displayEnrollmentToken, escapeHtml } from "./escape.js";
 import { settingsPage } from "./settings-shell.js";
+import { once } from "./once.js";
 import { WALLET_CONTENT, WALLET_SCRIPT } from "./wallet.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { HOST_AGREEMENT_VERSION, NOTICES } from "../../common/legal-notices.js";
@@ -21,9 +22,8 @@ export function detectOS(userAgent: string): "macos" | "windows" | "linux" | "io
 
 export function registerAccountPages(app: FastifyInstance): void {
 // Settings > Wallet: balance, Add funds, where your sats go, earnings and withdrawals, activity (pages/wallet.ts). Was /portal/wallet.
-app.get("/portal/settings/plan", async (_req, reply) => {
-  return reply.type("text/html").send(settingsPage("plan", "Balance, adding funds, earnings and withdrawals.", WALLET_CONTENT, WALLET_SCRIPT, { wide: true }));
-});
+const planPage = once(() => settingsPage("plan", "Balance, adding funds, earnings and withdrawals.", WALLET_CONTENT, WALLET_SCRIPT, { wide: true }));
+app.get("/portal/settings/plan", async (_req, reply) => reply.type("text/html").send(planPage()));
 
 // Settings > Install agent. Was /portal/download (which redirects here with its ?token=).
 app.get("/portal/settings/install", async (req, reply) => {

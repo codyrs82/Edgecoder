@@ -167,7 +167,8 @@ User-facing web application serving the signup/login flow, chat interface, code 
 
 **Key features:**
 - Email/password signup with email verification
-- SSO via Google and Microsoft 365 (OAuth 2.0)
+- SSO via Google, Microsoft (work, school and personal accounts) and GitHub (OAuth 2.0)
+- Welcome cSats once a new account's email is proven (`WELCOME_GRANT_CSATS`, off unless set)
 - Passkey (WebAuthn) enrollment and login
 - Chat interface that submits tasks to the coordinator, with a Chat / Code switch in the sidebar
 - Code page (`/portal/code`): drive coding sessions on computers running the desktop app (Code from your phone)

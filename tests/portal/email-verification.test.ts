@@ -97,9 +97,9 @@ function build() {
   } as any);
 
   /** An account someone registered, with every kind of credential attached, and a pending link. */
-  const seed = (opts: { password?: string | null } = {}) => {
+  const seed = async (opts: { password?: string | null } = {}) => {
     const password = opts.password === undefined ? "attacker-pass" : opts.password;
-    users.set("u1", { userId: "u1", email: "owner@example.test", emailVerified: false, passwordHash: password ? hashPassword(password) : null, role: "user" });
+    users.set("u1", { userId: "u1", email: "owner@example.test", emailVerified: false, passwordHash: password ? await hashPassword(password) : null, role: "user" });
     sessions.set("registrant-session", "u1");
     apiKeys.set("k1", "u1");
     passkeys.set("cred-1", "u1");
@@ -115,7 +115,7 @@ function build() {
 describe("email verification link", () => {
   it("GET only shows the confirmation page: it neither uses the link nor verifies", async () => {
     const ctx = build();
-    const token = ctx.seed();
+    const token = await ctx.seed();
     const res = await ctx.app.inject({ url: `/auth/verify-email?token=${token}` });
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toContain("text/html");
@@ -126,7 +126,7 @@ describe("email verification link", () => {
 
   it("the inbox owner without the account's session or password cannot verify it", async () => {
     const ctx = build();
-    const token = ctx.seed();
+    const token = await ctx.seed();
     const res = await ctx.app.inject({ method: "POST", url: "/auth/verify-email", payload: { token } });
     expect(res.statusCode).toBe(401);
     expect(res.json().error).toBe("verify_password_required");
@@ -140,7 +140,7 @@ describe("email verification link", () => {
 
   it("a session for another account does not count", async () => {
     const ctx = build();
-    const token = ctx.seed();
+    const token = await ctx.seed();
     ctx.users.set("u2", { userId: "u2", email: "other@example.test", emailVerified: true, role: "user" });
     ctx.sessions.set("other-session", "u2");
     const res = await ctx.app.inject({ method: "POST", url: "/auth/verify-email", headers: { cookie: "edgecoder_portal_session=other-session" }, payload: { token } });
@@ -150,7 +150,7 @@ describe("email verification link", () => {
 
   it("a passwordless account (e.g. created by a Microsoft sign-in) needs its own session", async () => {
     const ctx = build();
-    const token = ctx.seed({ password: null });
+    const token = await ctx.seed({ password: null });
     const res = await ctx.app.inject({ method: "POST", url: "/auth/verify-email", payload: { token, password: "anything-at-all" } });
     expect(res.statusCode).toBe(401);
     expect(res.json().error).toBe("verify_sign_in_required");
@@ -186,7 +186,7 @@ describe("email verification link", () => {
 
   it("confirming from the account's own session works; a passwordless account keeps its provider link", async () => {
     const ctx = build();
-    const token = ctx.seed({ password: null });
+    const token = await ctx.seed({ password: null });
     const res = await ctx.app.inject({ method: "POST", url: "/auth/verify-email", headers: { authorization: "Bearer registrant-session" }, payload: { token } });
     expect(res.statusCode).toBe(200);
     expect(ctx.users.get("u1")!.emailVerified).toBe(true);
@@ -198,7 +198,7 @@ describe("email verification link", () => {
 
   it("an unknown or used link is refused", async () => {
     const ctx = build();
-    ctx.seed();
+    await ctx.seed();
     const res = await ctx.app.inject({ method: "POST", url: "/auth/verify-email", payload: { token: "not-a-real-token-123", password: "attacker-pass" } });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("verify_link_invalid");

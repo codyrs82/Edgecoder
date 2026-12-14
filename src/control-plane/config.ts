@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import { envBool, envUrl } from "../common/config.js";
-import { modelEnv, observabilityEnv, rotationEnv, serviceUrlsEnv } from "../config/shared.js";
+import { adminOriginEnv, modelEnv, observabilityEnv, rotationEnv, serviceUrlsEnv } from "../config/shared.js";
 
 /** Minimum ADMIN_API_TOKEN length when NODE_ENV=production (same floor as INFERENCE_AUTH_TOKEN). */
 export const ADMIN_PROD_MIN_TOKEN_LENGTH = 32;
@@ -28,6 +28,8 @@ export const controlPlaneConfigSchema = z.object({
   ADMIN_API_TOKEN_PREVIOUS: z.string().optional(),
   PORTAL_SERVICE_TOKEN_PREVIOUS: z.string().optional(),
   ...rotationEnv,
+  /** Extra socket CIDRs allowed to use admin routes (src/common/admin-origin.ts), shared with the coordinator. */
+  ...adminOriginEnv,
   COORDINATOR_MESH_TOKEN: z.string().optional(),
   MESH_AUTH_TOKEN: z.string().optional(),
   PORTAL_SERVICE_URL: envUrl(),

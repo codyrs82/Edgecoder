@@ -264,7 +264,9 @@ const WELCOME_CSS = `
     .wz-howto { margin: 8px 0 12px; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; }
     .wz-howto li { line-height: 1.5; }
     .wz-howto .wz-code { margin-top: 6px; }
-    .wz-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+    /* position: relative keeps each link's visually hidden .wz-sr text (position: absolute) inside the
+       list, so on phones the sideways-scrolling step list clips it instead of widening the page. */
+    .wz-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; position: relative; }
     /* Badge and label share a 20px line, so a two-line label keeps its badge on the first line. */
     .wz-step-link { display: flex; align-items: flex-start; gap: 10px; padding: 7px 8px; border-radius: var(--radius-sm); color: var(--text-secondary); font-size: 13px; line-height: 20px; }
     .wz-step-label { min-width: 0; }

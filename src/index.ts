@@ -5,6 +5,7 @@ import "./security/pq-tls-init.js"; // hybrid post-quantum TLS before any connec
 import { inferenceService } from "./inference/service.js";
 import { coordinatorServer, initCoordinator, installCoordinatorShutdown, startCoordinatorAlerting, startCoordinatorAdminListener } from "./swarm/coordinator.js";
 import { controlPlaneServer } from "./control-plane/server.js";
+import { startAdminListener } from "./swarm/coordinator/admin-listener.js";
 import { fork } from "node:child_process";
 import { SELF_AGENT_SECRET } from "./swarm/self-agent-secret.js";
 import { fileURLToPath } from "node:url";
@@ -143,6 +144,8 @@ async function boot(): Promise<void> {
   installCoordinatorShutdown();
   // Internal-only operator listener when ADMIN_LISTEN_PORT is set (src/swarm/coordinator/admin-listener.ts).
   await startCoordinatorAdminListener();
+  // The same for the control plane (CONTROL_PLANE_ADMIN_LISTEN_PORT): the portal's admin calls reach it over 6PN.
+  await startAdminListener(controlPlaneServer, C.CONTROL_PLANE_ADMIN_LISTEN_PORT, C.CONTROL_PLANE_ADMIN_LISTEN_HOST, "control plane");
 
   // Initialize coordinator background tasks (intervals, peer mesh bootstrap, etc.)
   await initCoordinator();

@@ -27,7 +27,8 @@
  * delete removes both rows (account-admin.ts USER_DELETE_PLAN).
  */
 
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { secureCompare } from "./portal-utils.js";
 import { z } from "zod";
 import { ChatCipher } from "./chat-crypto.js";
 import { APP_CONN_KEY_PREFIX, APP_SNAP_KEY_PREFIX } from "./account-admin.js";
@@ -67,7 +68,6 @@ export const appDeviceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 export const APP_DEVICE_SECRET_HEADER = "x-edgecoder-device-secret";
 export const appDeviceSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
 const secretHash = (secret: string) => createHash("sha256").update(`edgecoder-app-device\n${secret}`).digest("hex");
-const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const agentIdSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
 
 const resultSchema = z.object({
@@ -262,7 +262,7 @@ export class AppRelay {
       if (t - lastSeen >= APP_SEEN_WRITE_MS) changed = true;
       // Checked again in this write: a secret pinned since pin() above wins.
       const pinned = conn.keys?.[s.deviceId];
-      if (pinned && !(deviceSecret && sameHash(pinned, secretHash(deviceSecret)))) return { next: null, out: DEVICE_SECRET_MISMATCH };
+      if (pinned && !(deviceSecret && secureCompare(pinned, secretHash(deviceSecret)))) return { next: null, out: DEVICE_SECRET_MISMATCH };
       const seen = Object.fromEntries(Object.entries({ ...conn.seen, [s.deviceId]: t }).filter(([, at]) => at > t - APP_DEVICE_TTL_MS).sort((a, b) => b[1] - a[1]).slice(0, APP_MAX_DEVICES * 2));
       const keys = keysFor(conn.keys, seen);
       const reply = { commands: out.map((c) => ({ commandId: c.commandId, kind: c.kind, body: c.body, requestedBy: c.requestedBy })) };
@@ -274,7 +274,7 @@ export class AppRelay {
   private async pin(userId: string, deviceId: string, deviceSecret: string | undefined): Promise<"ok" | typeof DEVICE_SECRET_MISMATCH | null> {
     return this.update<ConnState, "ok" | typeof DEVICE_SECRET_MISMATCH>("conn", userId, () => ({ seen: {}, commands: [] }), (conn) => {
       const pinned = conn.keys?.[deviceId];
-      if (pinned) return { next: null, out: deviceSecret && sameHash(pinned, secretHash(deviceSecret)) ? "ok" : DEVICE_SECRET_MISMATCH };
+      if (pinned) return { next: null, out: deviceSecret && secureCompare(pinned, secretHash(deviceSecret)) ? "ok" : DEVICE_SECRET_MISMATCH };
       if (!deviceSecret) return { next: null, out: "ok" };
       return { next: { ...conn, keys: { ...(conn.keys ?? {}), [deviceId]: secretHash(deviceSecret) } }, out: "ok" };
     });
@@ -284,7 +284,7 @@ export class AppRelay {
   async forget(userId: string, deviceId: string, deviceSecret?: string): Promise<boolean | typeof DEVICE_SECRET_MISMATCH> {
     const { value } = await this.read<ConnState>("conn", userId, { seen: {}, commands: [] });
     const pinned = value.keys?.[deviceId];
-    if (pinned && !(deviceSecret && sameHash(pinned, secretHash(deviceSecret)))) return DEVICE_SECRET_MISMATCH;
+    if (pinned && !(deviceSecret && secureCompare(pinned, secretHash(deviceSecret)))) return DEVICE_SECRET_MISMATCH;
     const a = await this.update<AppDeviceSnapshot[], true>("snap", userId, () => [], (devices) => (devices.some((d) => d.deviceId === deviceId) ? { next: devices.filter((d) => d.deviceId !== deviceId), out: true } : { next: null, out: true }));
     const b = await this.update<ConnState, true>("conn", userId, () => ({ seen: {}, commands: [] }), (conn) => {
       if (!(deviceId in conn.seen) && !conn.commands.some((c) => c.deviceId === deviceId) && !conn.keys?.[deviceId]) return { next: null, out: true };

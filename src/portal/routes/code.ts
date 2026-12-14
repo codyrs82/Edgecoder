@@ -239,8 +239,9 @@ export function sealedCommand(action: unknown, args: Record<string, unknown>, no
   if (action === "message" && args.e2e !== undefined) {
     const r = sealedMessageSchema.safeParse(args);
     if (!r.success || r.data.e2e.envelope.t !== r.data.e2e.createdAtMs || Math.abs(r.data.e2e.createdAtMs - nowMs) > SEALED_CLOCK_SKEW_MS) return "bad";
-    // A device's own message is sealed under the chat key, never a turn key (only the cloud's replies are).
-    if (r.data.e2e.envelope.w || r.data.e2e.envelope.kid.startsWith("t_")) return "bad";
+    // A device's own message is sealed under the chat key, never a turn key (only the cloud's replies
+    // and web turns are, and the portal seals those itself).
+    if (r.data.e2e.envelope.w || r.data.e2e.envelope.pw || r.data.e2e.envelope.kid.startsWith("t_") || r.data.e2e.envelope.kid.startsWith("w_")) return "bad";
     return { sessionId: r.data.sessionId, message: { messageId: r.data.e2e.messageId, createdAtMs: r.data.e2e.createdAtMs, e2e: r.data.e2e.envelope }, ...(r.data.cloud ? { cloud: r.data.cloud } : {}) };
   }
   if (action === "settings" && args.e2eTitle !== undefined) {
@@ -250,6 +251,12 @@ export function sealedCommand(action: unknown, args: Record<string, unknown>, no
   }
   return null;
 }
+
+/**
+ * A web turn (docs/chat-e2e.md "Web turns"; CODE_E2E_ANYWHERE): with the web's plain `text`, the
+ * one-time key the web made (`w_…`) and the history it could read. Checked in full by e2e-turn.ts.
+ */
+const webTurnSchema = z.object({ turnKid: z.string().max(32), turnKey: z.string().max(64), history: z.array(z.unknown()).min(1).max(40).optional() }).strict();
 
 /** A command for a Mac that's away (and that the cloud doesn't take): said at once, never a wait. */
 export const AWAY_MESSAGE = "That computer is away; this can run once it's back online.";
@@ -611,8 +618,14 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     // key, kept for the session's Mac while it's away. Never sent on to a Mac (its provider has no key).
     const sealed = sealedCommand(action, args, nowMs());
     if (sealed === "bad") return reply.code(400).send({ error: "bad_request" });
+    if (sealed?.message && p.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
+      // An encrypted cloud session (CODE_E2E_ANYWHERE): the cloud runs it with the device's turn key.
+      const view = deps.codeFailover ? await deps.codeFailover.cloudView(userId) : null;
+      if (!view) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
+      const r = await deps.codeFailover!.command(userId, view.machine, "message", { sessionId: sealed.sessionId, e2e: sealed.message, ...(sealed.cloud ? { cloud: sealed.cloud } : {}) }).catch(() => null);
+      return r ? reply.code(r.status).send(r.body) : reply.code(404).send({ error: "unknown_session", message: "That session isn't one of your cloud sessions." });
+    }
     if (sealed?.message) {
-      if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
       if (!(await agentNodes(userId)).includes(p.data.agentId)) return reply.code(403).send({ error: "not_your_machine" });
       const m = (await coordinatorView(`acct-${userId}`, [p.data.agentId])).get(p.data.agentId);
       if (m?.connected) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: send it again." });
@@ -628,6 +641,14 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
       return r ? reply.code(r.status).send(r.body) : reply.code(404).send({ error: "unknown_session" });
     }
     if (sealed?.title) delete args.e2eTitle;
+    // A web turn rides with a plain message; it never reaches a Mac (code-failover.ts e2eWebTurn).
+    let webTurn: z.infer<typeof webTurnSchema> | undefined;
+    if (action === "message" && args.webTurn !== undefined) {
+      const w = webTurnSchema.safeParse(args.webTurn);
+      if (!w.success || args.attachments !== undefined) return reply.code(400).send({ error: "bad_request" });
+      webTurn = w.data;
+      delete args.webTurn;
+    }
     const parsed = codeControlRequestSchema.safeParse({ action, args });
     if (!parsed.success) return reply.code(400).send({ error: "bad_request", message: parsed.error.issues[0] ? `${parsed.error.issues[0].path.join(".")}: ${parsed.error.issues[0].message}`.slice(0, 300) : undefined });
     // Full access, wherever the session runs (a Mac, or the cloud while it's away, or a cloud session).
@@ -635,10 +656,22 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     if (fullAsked && !(await steppedUp(req, reply, userId, "full_access", parsed.data.action, p.data.agentId))) return reply;
     // Sessions started in the cloud belong to no machine: the cloud answers everything about them.
     if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
-      if (sealed?.title) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
+      if (sealed?.title) {
+        if (!deps.codeFailover) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
+        // A model or mode change sent with the sealed title is answered first (never dropped while the title is set).
+        const rest = Object.keys(parsed.data.args as Record<string, unknown>).filter((k) => k !== "sessionId" && k !== "via");
+        if (rest.length) {
+          const view = await deps.codeFailover.cloudView(userId);
+          const r0 = view ? await deps.codeFailover.command(userId, view.machine, "settings", { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) }) : null;
+          if (!r0) return reply.code(404).send({ error: "unknown_session", message: "That session isn't one of your cloud sessions." });
+          if (r0.status >= 300) return reply.code(r0.status).send(r0.body);
+        }
+        const r = await deps.codeFailover.setCloudE2ETitle(userId, sealed.sessionId, sealed.title);
+        return reply.code(r.status).send(r.body);
+      }
       const view = deps.codeFailover ? await deps.codeFailover.cloudView(userId) : null;
       if (!view) return reply.code(404).send({ error: "cloud_sessions_off" });
-      const r = await deps.codeFailover!.command(userId, view.machine, parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) });
+      const r = await deps.codeFailover!.command(userId, view.machine, parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(webTurn ? { webTurn } : {}), via: codeClientOf(req.headers as Record<string, unknown>) });
       if (r) return reply.code(r.status).send(r.body);
       return reply.code(404).send({ error: "unknown_session", message: "That session isn't one of your cloud sessions." });
     }
@@ -667,12 +700,14 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     const awayRead = !m?.connected && (parsed.data.action === "snapshot" || parsed.data.action === "messages" || parsed.data.action === "settings");
     // A sealed title is only for the account's copy while the Mac is away (its provider can't open it).
     if (sealed?.title && m?.connected) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: change it again." });
+    // A web turn is only for the cloud: with its Mac back, the web sends the message to it as usual.
+    if (webTurn && (m?.connected || !deps.codeFailover || !m?.snapshot)) return reply.code(409).send({ error: m?.connected ? "agent_connected" : "agent_not_connected", message: m?.connected ? "Its computer is back: send it again." : AWAY_MESSAGE });
     if (deps.codeFailover && m?.snapshot && (deps.codeFailover.enabled || awayRead)) {
       // A message may be kept for the Mac: it records whether this session had a step-up, so the Mac
       // runs it later in Full access only if it had (code-failover.ts sweep).
       const stepUp = parsed.data.action === "message" ? needsStepUp || (await deps.codeStepUp?.fresh?.(req as never, { userId }).catch(() => false)) === true : undefined;
       const cloud = await deps.codeFailover
-        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(sealed?.title ? { e2eTitle: sealed.title } : {}), via: codeClientOf(req.headers as Record<string, unknown>), ...(stepUp !== undefined ? { stepUp } : {}) })
+        .command(userId, codeMachineView(p.data.agentId, m), parsed.data.action, { ...(parsed.data.args as Record<string, unknown>), ...(sealed?.title ? { e2eTitle: sealed.title } : {}), ...(webTurn ? { webTurn } : {}), via: codeClientOf(req.headers as Record<string, unknown>), ...(stepUp !== undefined ? { stepUp } : {}) })
         .catch(() => null);
       if (isRead) {
         steps.push(["account", performance.now() - t0]);
@@ -682,7 +717,7 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     }
     // Away: answered now. Asking each coordinator in turn could take longer than the app waits.
     if (!m?.connected) return reply.code(409).send({ error: "agent_not_connected", message: AWAY_MESSAGE });
-    if (sealed) return reply.code(409).send({ error: "agent_connected", message: "Its computer is back: change it again." });
+    if (sealed || webTurn) return reply.code(409).send({ error: "agent_connected", message: webTurn ? "Its computer is back: send it again." : "Its computer is back: change it again." });
     if (m?.connected && !m.snapshot) return reply.code(409).send({ error: "relay_off", message: "Code from your phone is off on this Mac." });
     if (m?.connected && m.snapshot?.controls !== "on") return reply.code(409).send({ error: "view_only", message: "This Mac shows its sessions on the phone but takes no commands." });
     if (parsed.data.action === "stop_task") {

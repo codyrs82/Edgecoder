@@ -254,7 +254,7 @@ export function registerHandshakeRoutes(
 
   app.post("/review", async (req, reply) => {
     const agentId = verifyAgent(req, reply, "/review");
-    if (!agentId) return; // reply already sent
+    if (!agentId) return reply; // reply already sent
 
     // Validate body hash
     if (!bodyHashMatches(req)) {
@@ -306,7 +306,7 @@ export function registerHandshakeRoutes(
 
   app.post("/negotiate", async (req, reply) => {
     const agentId = verifyAgent(req, reply, "/negotiate");
-    if (!agentId) return;
+    if (!agentId) return reply;
 
     if (!bodyHashMatches(req)) {
       return reply.status(400).send({ error: "body_hash_mismatch" });
@@ -376,7 +376,7 @@ export function registerHandshakeRoutes(
 
   app.get<{ Params: { id: string } }>("/result/:id", async (req, reply) => {
     const agentId = verifyAgent(req, reply, `/result/${req.params.id}`);
-    if (!agentId) return;
+    if (!agentId) return reply;
 
     const session = store.get(req.params.id);
     if (!session) {
@@ -416,7 +416,7 @@ export function registerHandshakeRoutes(
 
   app.get<{ Params: { id: string } }>("/session/:id", async (req, reply) => {
     const agentId = verifyAgent(req, reply, `/session/${req.params.id}`);
-    if (!agentId) return;
+    if (!agentId) return reply;
 
     const session = store.get(req.params.id);
     if (!session) {

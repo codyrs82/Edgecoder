@@ -70,3 +70,47 @@ describe("portal review routes", () => {
     expect(res.body).not.toContain("stack trace");
   });
 });
+
+/**
+ * A denied request is answered once. With an async onSend hook (the portal has several) the guard's
+ * 401/403 is still in flight when the handler returns, so a bare `return` made Fastify send again:
+ * ERR_HTTP_HEADERS_SENT / FST_ERR_REP_ALREADY_SENT in the log on every page load by a non-operator.
+ */
+describe("portal review routes answer a denied request once", () => {
+  it("logs no second reply for 401 or 403", async () => {
+    const lines: string[] = [];
+    const portal = Fastify({ logger: { level: "warn", stream: { write: (l: string) => void lines.push(l) } } });
+    portal.addHook("onSend", async (_req, _reply, payload) => {
+      await new Promise((r) => setTimeout(r, 5));
+      return payload;
+    });
+    const upstreamCalls: string[] = [];
+    registerReviewRoutes(portal, {
+      EXTERNAL_HTTP_TIMEOUT_MS: 1_000,
+      PORTAL_SERVICE_TOKEN: "svc",
+      buildAccessContext: async () => ({ isSystemAdmin: false, isCoordinatorAdmin: false }),
+      discoverCoordinatorUrlsForPortal: async () => {
+        upstreamCalls.push("discover");
+        return [];
+      },
+      getCurrentUser: async (req: any) => (req.headers.authorization ? { userId: "u1", email: "u@x.io" } : null),
+      store: {}
+    } as never);
+    try {
+      for (const [method, url] of [["GET", "/portal/api/reviews"], ["GET", "/portal/api/reviews/t1"], ["POST", "/portal/api/reviews/t1/decision"]] as const) {
+        const payload = method === "POST" ? { decision: "accept" } : undefined;
+        const anon = await portal.inject({ method, url, payload });
+        expect(anon.statusCode).toBe(401);
+        expect(anon.json()).toEqual({ error: "not_authenticated" });
+        const user = await portal.inject({ method, url, payload, headers: { authorization: "Bearer user" } });
+        expect(user.statusCode).toBe(403);
+        expect(user.json()).toEqual({ error: "operator_only" });
+      }
+      await new Promise((r) => setTimeout(r, 30));
+      expect(lines.join("\n")).not.toMatch(/ALREADY_SENT|HEADERS_SENT|already sent/i);
+      expect(upstreamCalls).toEqual([]);
+    } finally {
+      await portal.close();
+    }
+  });
+});

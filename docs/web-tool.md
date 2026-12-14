@@ -16,9 +16,12 @@ and **read a page** (`read_page`). The sources it used are kept with the answer 
   numbered sources (links) in place, another closes it. They're hidden by default on every client
   (web chat and bits, desktop, iPhone and iPad) and stay saved with the reply, so they open later
   and on other devices too. When your message asks for them in so many words (*sources*,
-  *citations*, *cite*, *references*, *links*), that reply shows them open and the model cites them
-  inline as [1]; otherwise it's told not to put [n] numbers in its answer
-  (`src/web-tool/sources-display.ts`). While it works the reply shows "Searching the web…" and
+  *citations*, *cite*, *references*, *links*), that reply shows them open
+  (`src/web-tool/sources-display.ts`). In Code, the desktop and web chats and bits on a computer the
+  model's note is the same every turn (`cite: "ask"`): cite inline as [1] when the latest message
+  asks for sources, otherwise no [n] numbers in the answer. Switching the note with each message's
+  wording changed the system prompt every turn ([prompt-cache-affinity.md](prompt-cache-affinity.md)).
+  Cloud bits still pick the note from the latest message. While it works the reply shows "Searching the web…" and
   "Reading example.com…".
 - **A quiet indicator, not a toggle.** Under the message box the composer shows **Web: Auto**. Its
   small menu has **Auto** and **Off for this chat** (kept per chat). **Settings → General → Search
