@@ -53,7 +53,7 @@ export function cloudToolSchemas(mode: Exclude<SessionMode, "full">, opts: { she
   return editPolicy(mode) === "refuse" ? read : [...read, ...write, ...shell];
 }
 
-export function cloudSystemPrompt(i: { machineName: string; repo: string; branch: string; mode: Exclude<SessionMode, "full">; fullAccess: boolean; shell: boolean; cloudNative?: boolean }): string {
+export function cloudSystemPrompt(i: { /** @deprecated Unused: no machine names in Code copy (the model would repeat it). */ machineName?: string; repo: string; branch: string; mode: Exclude<SessionMode, "full">; fullAccess: boolean; shell: boolean; cloudNative?: boolean }): string {
   return [
     i.cloudNative && !i.repo
       ? `You are EdgeCoder, working on a Code session in the cloud. You work in a new, empty project (a git repository with no files yet, on the branch ${i.branch}) on EdgeCoder's servers. Changes you make are committed after each turn; they're pushed once the owner chooses a GitHub repository for the session.`

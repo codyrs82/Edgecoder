@@ -101,7 +101,10 @@ function fakeFly(log: string[]) {
       mach.files[body.path] = body.content;
       return reply(200, { path: body.path, bytes: body.content.length, created: true });
     }
-    if (route === "/v1/git/commit") return reply(200, { committed: true, sha: "def" });
+    if (route === "/v1/git/commit") {
+      log.push(`commit:${body.message}`);
+      return reply(200, { committed: true, sha: "def" });
+    }
     if (route === "/v1/git/push") return reply(200, { pushed: true, branch: "edgecoder/cloud/x", commits: 1 });
     return reply(404, { error: "not_found" });
   };
@@ -215,6 +218,12 @@ describe("Code sessions in the cloud: the lease", () => {
     expect(msgs[4]).toMatchObject({ role: "assistant", content: "Made the header blue in src/header.css." });
     expect(msgs[4].extra).toMatchObject({ ranIn: "cloud", usage: { cSats: 2 } });
     expect(t.log).toEqual(expect.arrayContaining(["fly:create", "exec:/v1/clone", "exec:/v1/write", "exec:/v1/git/commit", "exec:/v1/git/push"]));
+    const commitMsgs = t.log.filter((l) => l.startsWith("commit:"));
+    expect(commitMsgs.length).toBeGreaterThan(0);
+    for (const c of commitMsgs) {
+      expect(c).toContain("Made in the cloud while its computer was away.");
+      expect(c).not.toContain("MAW-MB-02");
+    }
     expect((await t.failover.statuses("u1", [t.mac()])).get(SESSION)!.state).toBe("cloud");
   });
 
