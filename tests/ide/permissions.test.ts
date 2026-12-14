@@ -139,12 +139,18 @@ describe("modes", () => {
   });
 
   it("'always' answers keep a rule per project", async () => {
-    const file = join(root, "..", `perm-${Date.now()}.json`);
+    // Next to this test's own project folder (unique), not a name by time that two runs at once share.
+    const file = `${root}-perm.json`;
     const run = async (command: string) => {
       const { hub } = makeHub([{ content: "", toolCalls: [{ name: "run_shell", arguments: { command } }] }, { content: "ok", toolCalls: [] }], { permissionsFile: file });
       const s = hub.create({ projectRoot: root, client: TERM, mode: "ask" });
+      const events: SessionEvent[] = [];
+      hub.subscribe(s.id, TERM, 0, (e) => events.push(e));
       hub.send(s.id, "go", TERM);
-      const asked = await until(() => hub.snapshot(s.id).pending.length === 1, 1500).then(() => true, () => false);
+      // Asked (a call waits) or not (the turn ran to its end), instead of a 1.5 s race that a
+      // loaded machine could lose.
+      await until(() => hub.snapshot(s.id).pending.length === 1 || events.some((e) => e.type === "turn_end"), 12_000, "the command to ask or run");
+      const asked = hub.snapshot(s.id).pending.length === 1;
       if (asked) hub.approve(s.id, hub.snapshot(s.id).pending[0].id, true, TERM, true);
       await hub.idle(s.id);
       return asked;
