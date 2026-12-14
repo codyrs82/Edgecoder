@@ -131,9 +131,19 @@ describe("sealing", () => {
     expect(sealer.open(blob, { profileId: "p1", userId: "u1" })).toMatchObject({ tin: TEST_SSN_DIGITS });
     expect(sealer.open(blob, { profileId: "p1", userId: "u2" })).toBeNull();
     expect(new TaxSealer(randomBytes(32)).open(blob, { profileId: "p1", userId: "u1" })).toBeNull();
-    const parts = blob.split(".");
-    parts[3] = parts[3]!.slice(0, -2) + (parts[3]!.endsWith("A") ? "BB" : "AA");
-    expect(sealer.open(parts.join("."), { profileId: "p1", userId: "u1" })).toBeNull();
+    // Tamper on the decoded bytes, not the base64 text: editing trailing characters can leave the
+    // decoded bytes unchanged (unused low bits), so the open would still succeed.
+    const flipped = (blobPart: string) => {
+      const bytes = Buffer.from(blobPart, "base64url");
+      bytes[0] = bytes[0]! ^ 0x01;
+      return bytes.toString("base64url");
+    };
+    for (const i of [3, 2]) {
+      const parts = blob.split(".");
+      parts[i] = flipped(parts[i]!);
+      expect(Buffer.from(parts[i]!, "base64url").equals(Buffer.from(blob.split(".")[i]!, "base64url"))).toBe(false);
+      expect(sealer.open(parts.join("."), { profileId: "p1", userId: "u1" })).toBeNull();
+    }
     expect(JSON.stringify({ sealer })).not.toContain(key.toString("hex"));
   });
   it("uses its own key: refuses one shared with another portal key", () => {
