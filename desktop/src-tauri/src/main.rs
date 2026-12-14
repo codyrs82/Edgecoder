@@ -423,7 +423,6 @@ fn reset_network_node_id() -> Result<String, String> {
     network_enrollment::reset_node_id()
 }
 
-/// This computer's real name (ComputerName on macOS), for naming the machine on enrollment.
 /// The terminal sign-in a cli-approve link asked this app to show (once; None when there is none
 /// or the terminal stopped waiting). See cli_approve.rs.
 #[tauri::command]
@@ -463,6 +462,7 @@ fn route_cli_approve(handle: &tauri::AppHandle, url: &tauri::Url) -> bool {
     true
 }
 
+/// This computer's real name (ComputerName on macOS), for naming the machine on enrollment.
 #[tauri::command]
 fn get_computer_name() -> Option<String> {
     network_enrollment::computer_name()
