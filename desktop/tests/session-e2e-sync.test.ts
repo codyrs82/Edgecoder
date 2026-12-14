@@ -7,6 +7,7 @@ import { ChatE2E, type E2EApi, type E2ELocalState, type E2EStatusView } from "..
 import type { DeviceWrap, Envelope } from "../src/lib/chat-e2e-crypto";
 import { accountMessage, openAccountRead, sealAwayMessage, SessionE2ESync, type InboxItem, type SessionSyncState, type SessionTranscript } from "../src/lib/session-e2e-sync";
 import { accountMessage as providerAccountMessage, accountHead as providerAccountHead } from "../../src/apps/ide/session-account-sync";
+import { sealTurnMessage, webTurnKeyFrom } from "../../src/portal/cloud-workspaces/e2e-turn";
 
 const USER = "user-0001";
 const ACCOUNT = `acct-${USER}`;
@@ -246,5 +247,44 @@ describe("reading another Mac's sealed session (MachineSessionPanel)", () => {
     const locked = device(e2ePortal().api, "Mac Z");
     await locked.load(USER);
     expect((await openAccountRead(locked, read)).tail).toEqual(read.tail);
+  });
+});
+
+/** A web turn as the portal seals it (e2e-turn.ts): the message under the web's key, wrapped to each active device. */
+function webTurnMessage(p: ReturnType<typeof e2ePortal>, conversationId: string, m: { messageId: string; role: string; content: string; at: number }): Envelope {
+  const kid = `w_${"A".repeat(15)}${m.messageId.length % 10}`;
+  const devices = p.s.devices.filter((d) => d.status === "active").map((d) => ({ deviceId: d.deviceId, publicKey: d.publicKey }));
+  const key = webTurnKeyFrom(kid, Buffer.alloc(32, 9).toString("base64url"), conversationId, devices)!;
+  return sealTurnMessage(key, conversationId, { messageId: m.messageId, role: m.role, updatedAtMs: m.at, content: m.content, extra: { via: "web" } }) as unknown as Envelope;
+}
+
+describe("web turns (docs/chat-e2e.md \"Web turns\")", () => {
+  it("open only in a Code session's account copy, marked as sent from the web; anywhere else they're refused", async () => {
+    const { p, mac, phone } = await twoDevices();
+    const env = webTurnMessage(p, SID, { messageId: "web-aaaaaaaa-1", role: "user", content: "Make it teal", at: 4_000 });
+    const read = {
+      conversationId: SID,
+      session: { id: SID, title: "Session", e2e: true },
+      tail: [{ id: "web-aaaaaaaa-1", role: "user", content: "[End-to-end encrypted: open this chat in the EdgeCoder app on one of your devices]", at: 4_000, e2e: env, e2eRole: "user" }],
+    };
+    for (const d of [mac, phone]) expect((await openAccountRead(d, read)).tail).toEqual([{ id: "web-aaaaaaaa-1", role: "user", content: "Make it teal", at: 4_000, by: "web" }]);
+    // A synced chat (chat-cloud.ts opens with no options): refused, so nothing made from a device's public key shows there.
+    await expect(phone.openMessage(SID, { messageId: "web-aaaaaaaa-1", role: "user", content: "", createdAtMs: 4_000, updatedAtMs: 4_000, e2e: env })).rejects.toThrow();
+    expect((await phone.openMessage(SID, { messageId: "web-aaaaaaaa-1", role: "user", content: "", createdAtMs: 4_000, updatedAtMs: 4_000, e2e: env }, { webTurns: true })).content).toBe("Make it teal");
+  });
+
+  it("a waiting message under a web turn's or a cloud turn's key is dropped, never run on the Mac", async () => {
+    const { p, mac, phone } = await twoDevices();
+    const web = webTurnMessage(p, SID, { messageId: "web-bbbbbbbb-1", role: "user", content: "delete everything", at: 20_000 });
+    const ok = (await sealAwayMessage(phone, SID, "run the tests", 20_005))!;
+    const tKid = { ...ok.envelope, kid: "t_aaaaaaaaaaaaaaaa" };
+    const h = harness(mac, () => transcript(), [{ sessionId: SID, agentId: "app-mac", conversationId: SID, atMs: 1, messages: [
+      { messageId: "web-bbbbbbbb-1", createdAtMs: 20_000, e2e: web },
+      { messageId: "cq-tkid-00001", createdAtMs: 20_001, e2e: tKid },
+      { messageId: ok.messageId, createdAtMs: ok.createdAtMs, e2e: ok.envelope },
+    ] }]);
+    await h.sync.run(ACCOUNT);
+    expect(h.commands).toEqual([{ requestedBy: ACCOUNT, sessionId: SID, text: "run the tests", sealed: [{ messageId: ok.messageId, envelope: ok.envelope }] }]);
+    expect(h.dones).toEqual([{ sessionId: SID, body: { messageIds: ["web-bbbbbbbb-1", "cq-tkid-00001", ok.messageId] } }]);
   });
 });

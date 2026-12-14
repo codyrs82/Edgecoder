@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { scryptSync } from "node:crypto";
 import {
   sha256Hex,
   normalizeEmail,
@@ -93,18 +94,38 @@ describe("secureCompare", () => {
 // hashPassword / verifyPassword
 // ---------------------------------------------------------------------------
 describe("hashPassword / verifyPassword", () => {
-  test("round-trip: hashed password verifies with correct password", () => {
-    const encoded = hashPassword("mySecret!");
-    expect(verifyPassword("mySecret!", encoded)).toBe(true);
+  test("round-trip: hashed password verifies with correct password", async () => {
+    const encoded = await hashPassword("mySecret!");
+    expect(await verifyPassword("mySecret!", encoded)).toBe(true);
   });
 
-  test("wrong password does not verify", () => {
-    const encoded = hashPassword("mySecret!");
-    expect(verifyPassword("wrongPassword", encoded)).toBe(false);
+  test("wrong password does not verify", async () => {
+    const encoded = await hashPassword("mySecret!");
+    expect(await verifyPassword("wrongPassword", encoded)).toBe(false);
   });
 
-  test("malformed encoded string returns false", () => {
-    expect(verifyPassword("anything", "not-a-valid-hash")).toBe(false);
+  test("malformed encoded string returns false", async () => {
+    expect(await verifyPassword("anything", "not-a-valid-hash")).toBe(false);
+  });
+
+  test("hashes made by the old scryptSync code still verify (same format and parameters)", async () => {
+    const salt = "00112233445566778899aabbccddeeff";
+    const legacy = `scrypt$${salt}$${scryptSync("legacy-pass", salt, 64).toString("hex")}`;
+    expect(await verifyPassword("legacy-pass", legacy)).toBe(true);
+    expect(await verifyPassword("other-pass", legacy)).toBe(false);
+    const fresh = await hashPassword("legacy-pass");
+    const [algo, freshSalt, freshHash] = fresh.split("$");
+    expect(algo).toBe("scrypt");
+    expect(freshHash).toBe(scryptSync("legacy-pass", freshSalt!, 64).toString("hex"));
+  });
+
+  test("verification runs off the event loop", async () => {
+    const encoded = await hashPassword("mySecret!");
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 0);
+    await Promise.all(Array.from({ length: 8 }, () => verifyPassword("mySecret!", encoded)));
+    clearInterval(timer);
+    expect(ticks).toBeGreaterThan(0);
   });
 });
 

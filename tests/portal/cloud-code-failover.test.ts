@@ -11,7 +11,7 @@ import { workspaceConfigFromEnv } from "../../src/portal/cloud-workspaces/logic.
 import { WorkspaceManager } from "../../src/portal/cloud-workspaces/manager.js";
 import { WorkspaceBilling } from "../../src/portal/cloud-workspaces/billing.js";
 import { MemoryWorkspaceStore } from "../../src/portal/cloud-workspaces/store.js";
-import { chatKeyFromRaw, decryptMessage, encryptMessage, keysFor, newTurnKey, type ChatKey, type Envelope } from "../../desktop/src/lib/chat-e2e-crypto.js";
+import { b64u, chatKeyFromRaw, decryptMessage, encryptField, encryptMessage, generateDeviceKeyPair, keysFor, newTurnKey, type ChatKey, type DeviceKeyPair, type Envelope } from "../../desktop/src/lib/chat-e2e-crypto.js";
 
 const MIN = 60_000;
 const SESSION = "11111111-2222-4333-8444-555555555555";
@@ -66,6 +66,19 @@ class MemoryConversations implements ConversationAccess {
   async envelopes(_u: string, id: string, ids: string[]) {
     return (this.convs.get(id)?.messages ?? []).filter((m) => m.e2e && ids.includes(m.messageId)).map((m) => ({ messageId: m.messageId, createdAtMs: m.createdAtMs, e2e: m.e2e! }));
   }
+  /** The account's active E2E devices (web turns wrap their key to each). */
+  devices: Array<{ deviceId: string; publicKey: string }> = [];
+  async e2eDevices() {
+    return this.devices;
+  }
+  titles = new Map<string, Record<string, unknown>>();
+  async setE2ETitle(_u: string, id: string, t: Record<string, unknown>) {
+    this.titles.set(id, t);
+  }
+  async head(_u: string, id: string) {
+    const t = this.titles.get(id);
+    return t ? { title: "Encrypted chat", meta: null, e2eTitle: t } : null;
+  }
 }
 
 /** Fly and the executor in one fake (see cloud-workspaces-manager.test.ts). */
@@ -101,7 +114,10 @@ function fakeFly(log: string[]) {
       mach.files[body.path] = body.content;
       return reply(200, { path: body.path, bytes: body.content.length, created: true });
     }
-    if (route === "/v1/git/commit") return reply(200, { committed: true, sha: "def" });
+    if (route === "/v1/git/commit") {
+      log.push(`commit:${body.message}`);
+      return reply(200, { committed: true, sha: "def" });
+    }
     if (route === "/v1/git/push") return reply(200, { pushed: true, branch: "edgecoder/cloud/x", commits: 1 });
     return reply(404, { error: "not_found" });
   };
@@ -135,7 +151,7 @@ function machine(over: Partial<CodeMachineLike> = {}, mode = "auto-edits"): Code
   };
 }
 
-function setup(opts: { seen?: unknown[]; github?: boolean; turns?: ChatPiece[][]; e2e?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean; capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null> } = {}) {
+function setup(opts: { seen?: unknown[]; github?: boolean; turns?: ChatPiece[][]; e2e?: boolean; anywhere?: boolean; verified?: boolean; funded?: boolean; mode?: string; billing?: (rows: KeyedRows) => WorkspaceBilling; isFunded?: () => boolean; capsFor?: (userId: string) => Promise<{ accountCSatsPerDay: number; maxPerAccount: number } | null> } = {}) {
   let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
   const now = () => clock;
   const log: string[] = [];
@@ -158,6 +174,7 @@ function setup(opts: { seen?: unknown[]; github?: boolean; turns?: ChatPiece[][]
     inference: inference([...(opts.turns ?? [])], opts.seen),
     caps: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
     ...(opts.capsFor ? { capsFor: opts.capsFor } : {}),
+    ...(opts.anywhere ? { e2eAnywhere: true } : {}),
     now,
   });
   let mac = machine({ updatedAtMs: clock - MIN }, opts.mode);
@@ -215,6 +232,12 @@ describe("Code sessions in the cloud: the lease", () => {
     expect(msgs[4]).toMatchObject({ role: "assistant", content: "Made the header blue in src/header.css." });
     expect(msgs[4].extra).toMatchObject({ ranIn: "cloud", usage: { cSats: 2 } });
     expect(t.log).toEqual(expect.arrayContaining(["fly:create", "exec:/v1/clone", "exec:/v1/write", "exec:/v1/git/commit", "exec:/v1/git/push"]));
+    const commitMsgs = t.log.filter((l) => l.startsWith("commit:"));
+    expect(commitMsgs.length).toBeGreaterThan(0);
+    for (const c of commitMsgs) {
+      expect(c).toContain("Made in the cloud while its computer was away.");
+      expect(c).not.toContain("MAW-MB-02");
+    }
     expect((await t.failover.statuses("u1", [t.mac()])).get(SESSION)!.state).toBe("cloud");
   });
 
@@ -510,9 +533,11 @@ describe("Code sessions never wait for their Mac (owner, 2026-12-02)", () => {
     expect(await t.send("And the header")).toMatchObject({ status: 202 });
     expect(t.messages().slice(-3).map((m) => [m.role, m.content])).toEqual([
       ["user", "Fix the footer"],
-      ["system", "This needs MAW-MB-02; it will run once that machine is back online."],
+      ["system", "This needs its computer; it will run once that computer is back online."],
       ["user", "And the header"],
     ]);
+    // No machine names in the conversation (sessions are account items).
+    expect(t.messages().some((m) => m.content.includes("MAW-MB-02"))).toBe(false);
     expect((await t.state()).codeQueue?.[CHAT]?.forMac).toEqual(["Fix the footer", "And the header"]);
     t.tick(10 * MIN);
     await t.failover.sweep();
@@ -699,5 +724,209 @@ describe("Code sessions in the cloud: end-to-end encrypted (docs/chat-e2e.md \"C
     expect((await t.state()).code?.[CHAT]).toMatchObject({ pendingAtMs: null, turns: 0 });
     expect(t.messages().at(-1)).toMatchObject({ role: "system", extra: { cloudNotice: "e2e_lost" } });
     expect(t.log).not.toContain("fly:create");
+  });
+});
+
+/** An approved device of the account (the desktop's own crypto): it opens web turns with its device key. */
+async function approvedDevice(chat: ChatKey, deviceId = "d_desktop0001"): Promise<{ deviceId: string; pair: DeviceKeyPair; open: (conv: string, m: { messageId: string; role: string; e2e?: Record<string, unknown> }) => Promise<{ content: string; extra: Record<string, unknown> | null }> }> {
+  const pair = await generateDeviceKeyPair();
+  const keys = (kid: string) => (kid === chat.kid ? chat : undefined);
+  return {
+    deviceId,
+    pair,
+    open: async (conv, m) => {
+      const env = m.e2e as unknown as Envelope;
+      return decryptMessage(await keysFor(keys, conv, env, undefined, m.role, { deviceId, device: pair }), conv, m, env);
+    },
+  };
+}
+
+/** What the web page makes for a web turn: a `w_` id and 32 random bytes (pages/code-session.ts webTurnNew). */
+function webTurnKey(): { turnKid: string; turnKey: string } {
+  const raw = new Uint8Array(32);
+  const id = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(raw);
+  globalThis.crypto.getRandomValues(id);
+  return { turnKid: `w_${b64u(id)}`, turnKey: b64u(raw) };
+}
+
+/** The web page reading back a turn it sent, with only the turn key it kept (pages/code-session.ts webTurnOpen). */
+async function webOpen(conv: string, turn: { turnKid: string; turnKey: string }, m: { messageId: string; role: string; e2e?: Record<string, unknown> }) {
+  const k = await chatKeyFromRaw(turn.turnKid, Buffer.from(turn.turnKey, "base64url"));
+  return decryptMessage((kid) => (kid === turn.turnKid ? k : undefined), conv, m, m.e2e as unknown as Envelope);
+}
+
+describe("Code sessions in the cloud: web turns for encrypted sessions (docs/chat-e2e.md \"Web turns\")", () => {
+  it("the web sends to an encrypted session whose Mac is away: sealed under the web's key, wrapped to every device, never kept for the Mac", async () => {
+    const seen: unknown[] = [];
+    const t = setup({ e2e: true, anywhere: true, turns: writeTurn, seen });
+    const d = await device();
+    const a = await approvedDevice(d.key);
+    const b = await approvedDevice(d.key, "d_iphone000001");
+    t.conversations.devices = [{ deviceId: a.deviceId, publicKey: a.pair.publicKey }, { deviceId: b.deviceId, publicKey: b.pair.publicKey }];
+    // The snapshot tells the web it can send.
+    const read = await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0], {});
+    expect((read.body as { session: Record<string, unknown> }).session).toMatchObject({ e2e: true, e2eCloud: true, e2eWeb: true });
+    const text = "Make the footer teal-giraffe";
+    const turn = webTurnKey();
+    const sent = await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text, webTurn: { ...turn, history: [{ role: "user", content: text }] }, via: "web" });
+    expect(sent).toMatchObject({ status: 202 });
+    // Another web turn while this one waits: refused (its history couldn't include this one).
+    const second = webTurnKey();
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "And the header", webTurn: { ...second, history: [{ role: "user", content: "And the header" }] } })).toMatchObject({ status: 409, body: { error: "e2e_waiting" } });
+    t.tick(2 * MIN);
+    await t.failover.sweep();
+    await t.failover.idle();
+
+    // The model saw the web's message; nothing is kept for the Mac.
+    const req = seen[0] as { messages: Array<{ role: string; content: string }> };
+    expect(req.messages.filter((m) => m.role === "user").at(-1)!.content).toContain(text);
+    expect((await t.state()).codeE2E?.[CHAT]?.messages ?? []).toHaveLength(0);
+    // Everything stored is sealed: the web's message and the cloud's replies, under the web's key, with wraps for both devices.
+    const added = t.messages().slice(2);
+    expect(added.length).toBeGreaterThanOrEqual(3);
+    for (const m of added) {
+      expect(m.content).toBe("");
+      expect((m.e2e as { kid: string }).kid).toBe(turn.turnKid);
+      expect(Object.keys((m.e2e as { pw: Record<string, unknown> }).pw).sort()).toEqual([a.deviceId, b.deviceId].sort());
+      expect((m.e2e as { w?: unknown }).w).toBeUndefined();
+    }
+    const mine = added.find((m) => m.role === "user")!;
+    expect(await a.open(CHAT, mine)).toMatchObject({ content: text, extra: { via: "web" } });
+    expect((await b.open(CHAT, added.filter((m) => m.role === "assistant").at(-1)!)).content).toContain("Made the header blue in src/header.css.");
+    // The web reads its turn back with the key it kept.
+    expect((await webOpen(CHAT, turn, mine)).content).toBe(text);
+    // Another device's wrap doesn't open for this one; another conversation doesn't open at all.
+    const c = await approvedDevice(d.key, a.deviceId);
+    await expect(c.open(CHAT, mine)).rejects.toThrow();
+    await expect(a.open("chat-other123", mine)).rejects.toThrow();
+    // Nothing in the clear in the account row or the log.
+    const row = JSON.stringify([...t.rows.rows.values()]);
+    expect(row).not.toContain("teal-giraffe");
+    expect(row).not.toContain(turn.turnKey);
+    expect(t.log.join("\n")).not.toContain("teal-giraffe");
+  });
+
+  it("refused while a device's sealed message waits for the Mac: the web turn would run ahead of it without it", async () => {
+    const t = setup({ e2e: true, anywhere: true, turns: writeTurn });
+    const d = await device();
+    const a = await approvedDevice(d.key);
+    t.conversations.devices = [{ deviceId: a.deviceId, publicKey: a.pair.publicKey }];
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: await d.seal("For the Mac", t.now()) });
+    expect((await t.state()).codeE2E?.[CHAT]?.messages).toHaveLength(1);
+    const turn = webTurnKey();
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "Go", webTurn: { ...turn, history: [{ role: "user", content: "Go" }] } })).toMatchObject({ status: 409, body: { error: "e2e_waiting" } });
+    // Nothing of it stored; the kept message stays kept, in order.
+    expect(t.messages().some((m) => (m.e2e as { kid?: string } | undefined)?.kid === turn.turnKid)).toBe(false);
+    expect((await t.state()).codeE2E?.[CHAT]?.messages).toHaveLength(1);
+  });
+
+  it("refused: with the switch off, with no approved device, a mismatched history, a session that isn't encrypted, or the Mac back", async () => {
+    const turn = webTurnKey();
+    const args = (text: string, history?: unknown[]) => ({ sessionId: SESSION, text, webTurn: { ...turn, history: history ?? [{ role: "user", content: text }] } });
+    const off = setup({ e2e: true, turns: writeTurn });
+    off.conversations.devices = [{ deviceId: "d_desktop0001", publicKey: (await generateDeviceKeyPair()).publicKey }];
+    expect(await off.failover.command("u1", off.mac(), "message", args("Go"))).toMatchObject({ status: 409, body: { error: "e2e" } });
+    const t = setup({ e2e: true, anywhere: true, turns: writeTurn });
+    expect(await t.failover.command("u1", t.mac(), "message", args("Go"))).toMatchObject({ status: 409, body: { error: "no_devices" } });
+    expect((await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0], {})).body.session).not.toHaveProperty("e2eWeb");
+    t.conversations.devices = [{ deviceId: "d_desktop0001", publicKey: (await generateDeviceKeyPair()).publicKey }];
+    expect(await t.failover.command("u1", t.mac(), "message", args("Go", [{ role: "user", content: "Something else" }]))).toMatchObject({ status: 400 });
+    expect(await t.failover.command("u1", t.mac(), "message", { ...args("Go"), webTurn: { ...turn, turnKid: "t_aaaaaaaaaaaaaaaa" } })).toMatchObject({ status: 400 });
+    t.setMac({ online: true });
+    expect(await t.failover.command("u1", t.mac(), "message", args("Go"))).toMatchObject({ status: 409, body: { error: "agent_connected" } });
+    const plain = setup({ anywhere: true, turns: writeTurn });
+    plain.conversations.devices = t.conversations.devices;
+    expect(await plain.failover.command("u1", plain.mac(), "message", args("Go"))).toMatchObject({ status: 409, body: { error: "e2e_off" } });
+    // Nothing stored by any of them.
+    expect(t.messages().some((m) => m.e2e)).toBe(false);
+    expect(t.log).not.toContain("fly:create");
+  });
+});
+
+describe("Code sessions in the cloud: started encrypted (docs/chat-e2e.md \"Sessions started in the cloud\")", () => {
+  it("an encrypted account starts a cloud session; the device's sealed first message runs with its turn key; plaintext is refused", async () => {
+    const seen: unknown[] = [];
+    const t = setup({ anywhere: true, turns: writeTurn, seen });
+    t.conversations.accountE2EOn = true;
+    // A plaintext first message (an older app) is refused; the session starts empty, with no title in the clear.
+    expect(await t.failover.createCloudSession("u1", { repo: "acme/site", text: "Add a footer" })).toMatchObject({ status: 409, body: { error: "e2e_first_message" } });
+    const r = await t.failover.createCloudSession("u1", { repo: "acme/site", title: "Secret plan", mode: "auto-edits" });
+    expect(r.status).toBe(201);
+    // The client is told the title wasn't kept (the web says so in one line).
+    expect(r.body).toMatchObject({ e2e: true, titleKept: false });
+    const id = r.body.sessionId as string;
+    const st = await t.state();
+    expect(st.cloudSessions?.[id]).toMatchObject({ e2e: true, title: "" });
+    expect(JSON.stringify([...t.rows.rows.values()])).not.toContain("Secret plan");
+    const view = (await t.failover.cloudView("u1"))!;
+    const s = view.machine.sessions.find((x) => x.sessionId === id)!;
+    // Listed by its repository's name until a device opens its sealed title.
+    expect(s.title).toBe("site");
+    const read = await t.failover.accountRead("u1", view.machine, s, {});
+    expect((read.body as { session: Record<string, unknown> }).session).toMatchObject({ e2e: true, e2eCloud: true });
+
+    // A device with the key: the first message sealed for the session's own conversation, with a turn key.
+    const chat = await chatKeyFromRaw("k_testkey0001", new Uint8Array(32).fill(7));
+    const text = "Add a footer, mauve-otter";
+    const messageId = "cq-first-message-1";
+    const e2e = await encryptMessage(chat, id, { messageId, role: "user", updatedAtMs: t.now(), content: text });
+    const cloud = { ...(await newTurnKey(chat, id)), history: [{ role: "user", content: text }] };
+    // No turn key: nothing could run it (there's no Mac to keep it for).
+    expect(await t.failover.command("u1", view.machine, "message", { sessionId: id, e2e: { messageId, createdAtMs: t.now(), e2e } })).toMatchObject({ status: 409, body: { error: "update_app" } });
+    expect(await t.failover.command("u1", view.machine, "message", { sessionId: id, e2e: { messageId, createdAtMs: t.now(), e2e }, cloud })).toMatchObject({ status: 202 });
+    await t.failover.idle();
+    const req = seen[0] as { messages: Array<{ role: string; content: string }> };
+    expect(req.messages.filter((m) => m.role === "user").at(-1)!.content).toContain(text);
+    const msgs = t.conversations.convs.get(id)!.messages;
+    expect(msgs.every((m) => m.content === "" && !!m.e2e)).toBe(true);
+    const reply = msgs.filter((m) => m.role === "assistant").at(-1)!;
+    const keys = (kid: string) => (kid === chat.kid ? chat : undefined);
+    const env = reply.e2e as unknown as Envelope;
+    expect((await decryptMessage(await keysFor(keys, id, env, undefined, "assistant"), id, reply, env)).content).toContain("Made the header blue");
+    // Not kept for any Mac; nothing in the clear.
+    expect((await t.state()).codeE2E).toBeUndefined();
+    expect(JSON.stringify([...t.rows.rows.values()])).not.toContain("mauve-otter");
+    // A plain message to it is refused.
+    const v2 = (await t.failover.cloudView("u1"))!;
+    expect(await t.failover.command("u1", v2.machine, "message", { sessionId: id, text: "in the clear" })).toMatchObject({ status: 409, body: { error: "e2e" } });
+    // A sealed title is kept for devices to open.
+    const e2eTitle = await encryptField(chat, id, "title", "Footer work");
+    expect(await t.failover.setCloudE2ETitle("u1", id, e2eTitle as unknown as Record<string, unknown>)).toMatchObject({ status: 202 });
+    expect(t.conversations.titles.get(id)).toEqual(e2eTitle);
+  });
+
+  it("the web sends a cloud session's first message as a web turn", async () => {
+    const seen: unknown[] = [];
+    const t = setup({ anywhere: true, turns: writeTurn, seen });
+    t.conversations.accountE2EOn = true;
+    const chat = await chatKeyFromRaw("k_testkey0001", new Uint8Array(32).fill(7));
+    const a = await approvedDevice(chat);
+    t.conversations.devices = [{ deviceId: a.deviceId, publicKey: a.pair.publicKey }];
+    const id = (await t.failover.createCloudSession("u1", { mode: "auto-edits" })).body.sessionId as string;
+    const view = (await t.failover.cloudView("u1"))!;
+    const s = view.machine.sessions.find((x) => x.sessionId === id)!;
+    expect(((await t.failover.accountRead("u1", view.machine, s, {})).body as { session: Record<string, unknown> }).session).toMatchObject({ e2e: true, e2eWeb: true });
+    const turn = webTurnKey();
+    expect(await t.failover.command("u1", view.machine, "message", { sessionId: id, text: "Start a README", webTurn: turn })).toMatchObject({ status: 202 });
+    await t.failover.idle();
+    expect((seen[0] as { messages: Array<{ role: string; content: string }> }).messages.filter((m) => m.role === "user").at(-1)!.content).toContain("Start a README");
+    const msgs = t.conversations.convs.get(id)!.messages;
+    expect(msgs.every((m) => m.content === "" && (m.e2e as { kid: string }).kid === turn.turnKid)).toBe(true);
+    expect((await a.open(id, msgs.find((m) => m.role === "user")!)).content).toBe("Start a README");
+  });
+
+  it("with the switch off nothing changes: an encrypted account can't start one; older cloud sessions stay plaintext", async () => {
+    const t = setup({ turns: writeTurn });
+    t.conversations.accountE2EOn = true;
+    expect((await t.failover.createCloudSession("u1", { repo: "acme/site" })).body.error).toBe("e2e");
+    // A cloud session from before the account turned E2E on: not marked encrypted, even with the switch on.
+    const on = setup({ anywhere: true, turns: writeTurn });
+    const id = (await on.failover.createCloudSession("u1", { repo: "acme/site" })).body.sessionId as string;
+    on.conversations.accountE2EOn = true;
+    const view = (await on.failover.cloudView("u1"))!;
+    const s = view.machine.sessions.find((x) => x.sessionId === id)!;
+    expect(((await on.failover.accountRead("u1", view.machine, s, {})).body as { session: Record<string, unknown> }).session).not.toHaveProperty("e2e");
+    expect((await on.failover.setCloudE2ETitle("u1", id, {})).status).toBe(409);
   });
 });

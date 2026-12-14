@@ -4,7 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
-import { request } from "undici";
+import { postControlPlaneAdmin } from "./control-plane-admin.js";
 import { AccountDeletion, createDeletionExecutor } from "./account-deletion.js";
 import type { AccountBalances } from "./account-admin.js";
 import type { PortalStore } from "./store.js";
@@ -23,7 +23,8 @@ export function setupAccountDeletion(
     balances: (userId: string) => Promise<AccountBalances>;
     destroyWorkspaces: ((userId: string) => Promise<number>) | null;
     deleteDnsRecord: (nodeId: string) => Promise<unknown>;
-    controlPlane: { url: string; adminToken: string; timeoutMs: number };
+    /** CONTROL_PLANE_URL, else the seeds' CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts). */
+    controlPlane: { urls: string[]; adminToken: string; timeoutMs: number };
     mail: {
       configured: boolean;
       sendCode: AccountDeletionRouteDeps["sendCode"];
@@ -52,17 +53,18 @@ export function setupAccountDeletion(
     },
     // The credit account keeps its ledger (accounting); only the name it was given at sign-up (the email) goes.
     detachLedger: async (userId) => {
-      if (!d.controlPlane.url || !d.controlPlane.adminToken) return;
-      const res = await request(`${d.controlPlane.url.replace(/\/$/, "")}/credits/accounts`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${d.controlPlane.adminToken}` },
-        body: JSON.stringify({ accountId: `acct-${userId}`, displayName: "Deleted account", ownerUserId: userId }),
-        headersTimeout: d.controlPlane.timeoutMs,
-        bodyTimeout: d.controlPlane.timeoutMs
+      if (!d.controlPlane.urls.length || !d.controlPlane.adminToken) return;
+      // CONTROL_PLANE_URL, else the seeds' CONTROL_PLANE_ADMIN_URLS; an upsert, so trying the next seed is safe.
+      const res = await postControlPlaneAdmin({
+        urls: d.controlPlane.urls,
+        token: d.controlPlane.adminToken,
+        path: "/credits/accounts",
+        body: { accountId: `acct-${userId}`, displayName: "Deleted account", ownerUserId: userId },
+        timeoutMs: d.controlPlane.timeoutMs
       });
-      await res.body.text().catch(() => "");
-      if (res.statusCode === 503) return; // no Postgres on the control plane: it keeps no account names
-      if (res.statusCode < 200 || res.statusCode >= 300) throw new Error(`detach_ledger_${res.statusCode}`);
+      if (res.reason === "network_error") throw new Error("detach_ledger_unreachable");
+      if (res.status === 503) return; // no Postgres on the control plane: it keeps no account names
+      if (res.reason) throw new Error(`detach_ledger_${res.status}`);
     },
     deleteRows: async ({ userId, email, accountKind, job, balances }) => {
       if (!store) return { deleted: false, error: "no_database" };

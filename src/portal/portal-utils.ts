@@ -1,7 +1,7 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createHash, randomBytes, timingSafeEqual, scryptSync } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual, scrypt } from "node:crypto";
 
 export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -68,16 +68,27 @@ export function readCookie(cookies: Record<string, string>, name: string): strin
   return cookies[cookieName(name)];
 }
 
-export function hashPassword(password: string): string {
+/**
+ * scrypt off the event loop (libuv threadpool): a sign-in no longer stalls every other request for
+ * ~30 ms. Same parameters as before (Node defaults N=16384, r=8, p=1; 64-byte key; salt is the hex
+ * string itself), so every stored `scrypt$<salt>$<hash>` still verifies.
+ */
+function scryptHex(password: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key.toString("hex"))));
+  });
+}
+
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
-  const derived = scryptSync(password, salt, 64).toString("hex");
+  const derived = await scryptHex(password, salt);
   return `scrypt$${salt}$${derived}`;
 }
 
-export function verifyPassword(password: string, encoded: string): boolean {
+export async function verifyPassword(password: string, encoded: string): Promise<boolean> {
   const [algo, salt, hashHex] = encoded.split("$");
   if (algo !== "scrypt" || !salt || !hashHex) return false;
-  const derived = scryptSync(password, salt, 64).toString("hex");
+  const derived = await scryptHex(password, salt);
   return secureCompare(derived, hashHex);
 }
 

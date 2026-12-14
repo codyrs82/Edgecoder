@@ -3,10 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { runRemoteBotCommand } from "../../src/apps/ide/bot-remote.js";
 import { BotManager, registerBotRoutes } from "../../src/apps/ide/bots.js";
 import { checkoutState, cloudBranchWebUrl, dirtyMessage, githubRepoForBit, pendingFromRelease, pullCloudBranch, uncommittedPaths, type CloudPullResult } from "../../src/apps/ide/cloud-branch.js";
+
+// Windows runners spawn git and shells several times slower; these ran past 15 s (tests) / 10 s (hooks) there.
+if (process.platform === "win32") vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /*
  * Cloud failover hand-back on the Mac (docs/cloud-workspaces.md): a release that names the cloud's
@@ -23,7 +26,7 @@ const dir = (p = "cloud-branch-") => {
 const managers: BotManager[] = [];
 afterEach(async () => {
   for (const m of managers.splice(0)) await m.shutdown();
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); // Windows: git may still hold a file (EPERM)
 });
 
 // Windows runners convert line endings (core.autocrlf), which made a checked-out file look modified.
