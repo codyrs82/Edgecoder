@@ -219,13 +219,21 @@ export function buildDockerArgs(
   return args;
 }
 
-/** Convert a SandboxPolicy into DockerSandboxOptions. */
+const positive = (n: number | undefined): number | undefined => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined);
+
+/**
+ * Convert a SandboxPolicy into DockerSandboxOptions. A missing or invalid (non-positive, NaN) limit
+ * is left out so buildDockerArgs keeps its default for it. The filesystem is always read-only.
+ * runCode turns network access off again for remote-origin code whatever the policy says.
+ */
 export function policyToDockerOptions(policy?: SandboxPolicy): DockerSandboxOptions {
   if (!policy) return {};
+  const memoryMB = positive(policy.maxMemoryMB);
+  const cpuPercent = positive(policy.maxCpuPercent);
   return {
-    memoryMB: policy.maxMemoryMB,
-    cpuPercent: policy.maxCpuPercent,
-    networkAccess: policy.networkAccess,
+    ...(memoryMB !== undefined ? { memoryMB: Math.floor(memoryMB) } : {}),
+    ...(cpuPercent !== undefined ? { cpuPercent } : {}),
+    ...(policy.networkAccess !== undefined ? { networkAccess: policy.networkAccess } : {}),
     readOnly: true
   };
 }

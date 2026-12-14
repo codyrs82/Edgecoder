@@ -77,6 +77,10 @@ export const sandboxEnv = {
   SANDBOX_MODE: str(),
   SANDBOX_SECCOMP_PROFILE: str(),
   SANDBOX_MAX_OUTPUT_BYTES: amount(),
+  /** Memory limit per sandbox container in MB (default 256). */
+  SANDBOX_MEMORY_MB: amount(),
+  /** CPU limit per sandbox container, 100 = one core (default 50). */
+  SANDBOX_CPU_PERCENT: amount(),
   DOCKER_PROBE_TIMEOUT_MS: amount(),
   EDGECODER_PYTHON: str(),
   EDGECODER_PYTHON_AST_TIMEOUT_MS: amount(),

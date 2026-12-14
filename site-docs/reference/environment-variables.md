@@ -461,6 +461,8 @@ Validated by `workerConfigSchema` (`src/config/worker.ts`). Intervals are in ms.
 | `AGENT_INFERENCE_ONLY` | unset | `1` or `true` with `SANDBOX_MODE=none`: the agent pulls from the coordinator and gets inference subtasks only (a model on text, never task code). For GPU container hosts that cannot run Docker. Ignored when a sandbox is configured. |
 | `AGENT_ALLOW_RESTRICTED_MODELS` | unset | `1` or `true`: this machine may take restricted-model calls (security research tier). The coordinator also needs the owner's admin-approved host entitlement; without both it never gets them. See `docs/security-research-tier.md` in the repository. |
 | `SANDBOX_MAX_OUTPUT_BYTES` | `1048576` | Cap on captured output per stream. |
+| `SANDBOX_MEMORY_MB` | `256` | Memory limit for each sandbox container, in MB. |
+| `SANDBOX_CPU_PERCENT` | `50` | CPU limit for each sandbox container (100 = one core). |
 | `SANDBOX_SECCOMP_PROFILE` | unset | Path of a seccomp profile passed to `docker run`. |
 | `EDGECODER_UNSAFE_HOST_EXECUTION` | unset | `1` allows running code on the host without a sandbox (local use only). |
 | `SNAPSHOT_ENFORCEMENT` | `warn` | `strict`, `warn` or `off`: what happens to a task whose snapshot reference can't be verified. |
