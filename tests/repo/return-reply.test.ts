@@ -1,6 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readFiles, tsFilesUnder } from "../helpers/repo-files.js";
 
 // An async route handler that lets a guard send (401/403/503) and then returns nothing races
 // Fastify: with async onSend hooks the first answer is still in flight when the handler's promise
@@ -10,18 +9,13 @@ import { describe, expect, it } from "vitest";
 const GUARD_CALL = /^\s*if \(!\(?(?:await )?[\w.]+\(.*\breply\b.*\)\)?\) return;/;
 const GUARD_RESULT = /^\s*const (\w+) = (?:await )?[\w.]+\(.*\breply\b.*\);\s*$/;
 
-function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    return statSync(p).isDirectory() ? walk(p) : p.endsWith(".ts") ? [p] : [];
-  });
-}
-
 describe("route guards that send", () => {
-  it("are followed by return reply, never a bare return", () => {
+  it("are followed by return reply, never a bare return", async () => {
+    const files = await tsFilesUnder("src");
+    const texts = await readFiles(files);
     const offenders: string[] = [];
-    for (const file of walk("src")) {
-      const lines = readFileSync(file, "utf8").split(/\r?\n/);
+    for (const file of files) {
+      const lines = (texts.get(file) ?? "").split(/\r?\n/);
       lines.forEach((line, i) => {
         if (!line.includes("reply")) return;
         const end = line.trimEnd();
@@ -31,5 +25,5 @@ describe("route guards that send", () => {
       });
     }
     expect(offenders).toEqual([]);
-  }, 60_000); // reads every file in src/: slow on a busy disk, not a hang
+  }, 60_000);
 });

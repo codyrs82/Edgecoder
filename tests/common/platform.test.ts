@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { win32 } from "node:path";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, win32 } from "node:path";
 import {
   detectPlatform,
   detectOS,
@@ -12,6 +14,7 @@ import {
   getConfigDir,
   getLogDir,
   getDataDir,
+  findOnPath,
   type PlatformOverrides,
   type PlatformInfo,
 } from "../../src/common/platform.js";
@@ -93,8 +96,8 @@ describe("detectPlatform", () => {
     expect(info.shell).toBe("powershell");
   });
 
-  // Real-host detection shells out (package manager, shell, systemd probes); slow on Windows CI runners.
-  it("returns valid PlatformInfo without overrides (real host)", { timeout: 30_000 }, () => {
+  // Real-host detection reads PATH in process (no `which`/`where` spawns), so it is quick everywhere.
+  it("returns valid PlatformInfo without overrides (real host)", () => {
     const info = detectPlatform();
     expect(["macos", "linux", "windows", "ios", "android"]).toContain(info.os);
     expect(["x64", "arm64", "arm"]).toContain(info.arch);
@@ -383,5 +386,35 @@ describe("getDataDir", () => {
   it("returns LOCALAPPDATA path on Windows", () => {
     const dir = getDataDir(windowsOverrides);
     expect(dir).toBe(win32.join("C:\\Users\\test\\AppData\\Local", "EdgeCoder", "data"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// findOnPath — in-process PATH lookup (was a `which`/`where` spawn per probe)
+// ---------------------------------------------------------------------------
+
+describe("findOnPath", () => {
+  it("finds the running node on the real PATH and nothing for a made-up name", () => {
+    const started = Date.now();
+    expect(findOnPath("node")).not.toBeNull();
+    expect(findOnPath("edgecoder-no-such-command-xyz")).toBeNull();
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("tries PATHEXT on Windows and needs the execute bit elsewhere", () => {
+    const dir = mkdtempSync(join(tmpdir(), "findonpath-"));
+    try {
+      writeFileSync(join(dir, "tool.EXE"), "");
+      expect(findOnPath("tool", { PATH: dir, PATHEXT: ".BAT;.EXE" }, "win32")).toBe(join(dir, "tool.EXE"));
+      expect(findOnPath("tool", { PATH: "", PATHEXT: ".EXE" }, "win32")).toBeNull();
+      if (process.platform !== "win32") {
+        writeFileSync(join(dir, "script"), "#!/bin/sh\n");
+        expect(findOnPath("script", { PATH: dir }, "linux")).toBeNull();
+        chmodSync(join(dir, "script"), 0o755);
+        expect(findOnPath("script", { PATH: dir }, "linux")).toBe(join(dir, "script"));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
