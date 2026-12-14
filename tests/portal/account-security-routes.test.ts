@@ -9,7 +9,7 @@ import { hashPassword, verifyPassword } from "../../src/portal/portal-utils.js";
 
 /** Every test account's password: adding the first second factor asks for it (A4). */
 const PW = "test-password-1";
-const PW_HASH = hashPassword(PW);
+const PW_HASH = await hashPassword(PW);
 
 type User = { userId: string; email: string; role?: "user" | "admin"; emailVerified?: boolean; passwordHash?: string };
 const USERS: Record<string, User> = {

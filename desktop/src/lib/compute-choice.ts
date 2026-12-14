@@ -142,9 +142,6 @@ export function usageText(u: { cSats: number; where?: string; usd?: number }): s
   return `${place} · ${cost}`;
 }
 
-/** Whether replies on this choice cost cSats. */
-export const isBilled = (id: string | undefined) => ["network", "anywhere"].includes(parseChoice(id).where);
-
 /**
  * Ollama's own cloud models ("gpt-oss:120b-cloud", "deepseek-v3.1:671b-cloud", "kimi:cloud") show
  * up in this computer's model list but run on Ollama's servers: they are not "This computer · free".

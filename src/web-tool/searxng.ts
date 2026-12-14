@@ -16,7 +16,6 @@ import { WEB_TOOL_USER_AGENT } from "./fetch-page.js";
 
 /** The port the installer gives SearXNG (127.0.0.1 only). */
 export const SEARXNG_DEFAULT_PORT = 18888;
-export const SEARXNG_DEFAULT_URL = `http://127.0.0.1:${SEARXNG_DEFAULT_PORT}`;
 /** SearXNG asks several engines at once; its own per-engine timeouts are 3 to 6 s (settings.yml). */
 export const SEARXNG_TIMEOUT_MS = 8_000;
 /** A SearXNG answer larger than this is not read (a normal page of results is ~20-60 KB). */

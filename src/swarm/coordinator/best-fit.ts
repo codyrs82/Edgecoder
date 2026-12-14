@@ -287,12 +287,6 @@ export interface BestFitConfig {
   maxCompletionMs: number;
 }
 
-/**
- * The budget a bare number in AUTO_REASONING_MIN_TOKENS used to default to (run 3b: GLM-5.3 0/40
- * reasoning_only at 1024). Unset is now no filter: the cloud host gives reasoning models room on top
- * of max_tokens (src/cloud-host/host.ts DEFAULT_REASONING_ALLOWANCE).
- */
-export const DEFAULT_REASONING_MIN_TOKENS = 1_024;
 export const KNOWN_REASONING_MODELS: readonly string[] = ["glm-5.3", "deepseek-v4.1-flash"];
 
 /**

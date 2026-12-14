@@ -3,13 +3,14 @@
 
 import type { FastifyInstance } from "fastify";
 import { portalAuthedPageHtml } from "./layout.js";
+import { once } from "./once.js";
 import { icon } from "./design-system.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 
 // #16: moved verbatim from src/portal/server.ts.
 /* ───────────────── Reviews page — Cloud Review Diff UI ───────────────── */
 export function registerReviewsPage(app: FastifyInstance): void {
-app.get("/portal/reviews", async (_req, reply) => {
+const page = once((): string => {
   const content = `
     <style nonce="${CSP_NONCE}">
       .reviews-layout { display:flex; gap:12px; min-height:calc(100vh - 120px); min-height:calc(100dvh - 120px); }
@@ -382,13 +383,14 @@ app.get("/portal/reviews", async (_req, reply) => {
     });
   `;
 
-  return reply.type("text/html").send(portalAuthedPageHtml({
+  return portalAuthedPageHtml({
     title: "EdgeCoder Portal | Reviews",
     activeTab: "reviews",
     heading: "Code Reviews",
     subtitle: "Review escalated code from the cloud model.",
     content,
     script
-  }));
+  });
 });
+app.get("/portal/reviews", async (_req, reply) => reply.type("text/html").send(page()));
 }

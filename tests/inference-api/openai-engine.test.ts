@@ -3,7 +3,7 @@ import {
   EngineError,
   ENGINE_PRESETS,
   engineGenerate,
-  engineKvCacheTokens,
+  engineCacheInfo,
   isContextOverflowMessage,
   kvTokensFromMetrics,
   listEngineModels,
@@ -77,14 +77,14 @@ describe("/v1/models and /metrics", () => {
     fake = await startFakeEngine({ flavor: "vllm", models: [{ id: VLLM_ID, maxModelLen: 65_536 }], kvBlocks: 5_440, blockSize: 16, reply: () => ({}) });
     const e = engineAt(fake.url);
     expect(await listEngineModels(e)).toEqual([{ id: VLLM_ID, maxModelLen: 65_536 }]);
-    expect(await engineKvCacheTokens(e)).toBe(87_040);
+    expect((await engineCacheInfo(e)).kvTokens).toBe(87_040);
   });
 
   it("MLX: ids only, and no KV metric", async () => {
     fake = await startFakeEngine({ flavor: "mlx", models: [{ id: "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit" }], reply: () => ({}) });
     const e = engineAt(fake.url, "mlx");
     expect(await listEngineModels(e)).toEqual([{ id: "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit" }]);
-    expect(await engineKvCacheTokens(e)).toBeUndefined();
+    expect((await engineCacheInfo(e)).kvTokens).toBeUndefined();
   });
 
   it("parses the Prometheus line in any label order; missing labels give undefined", () => {

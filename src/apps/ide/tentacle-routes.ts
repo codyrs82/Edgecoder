@@ -18,18 +18,10 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { SessionError, type ClientRef, type SessionHub } from "./sessions.js";
 import { TentacleError, type TentacleManager } from "./tentacles.js";
+import { clientFields, clientSchema, refOf, zodPathMessage } from "./route-client.js";
 
-const client = {
-  clientId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
-  kind: z.enum(["terminal", "desktop", "api", "remote"]).default("api"),
-  label: z.string().max(80).optional(),
-};
 const params = z.object({ id: z.string().uuid() });
 const tParams = z.object({ id: z.string().uuid(), tid: z.string().regex(/^t[0-9a-f]{7}$/) });
-
-function refOf(b: { clientId: string; kind: ClientRef["kind"]; label?: string }): ClientRef {
-  return { clientId: b.clientId, kind: b.kind, ...(b.label ? { label: b.label } : {}) };
-}
 
 async function handle(reply: FastifyReply, fn: () => unknown): Promise<unknown> {
   try {
@@ -37,7 +29,7 @@ async function handle(reply: FastifyReply, fn: () => unknown): Promise<unknown> 
   } catch (err) {
     if (err instanceof SessionError) return reply.status(err.code === "not_found" ? 404 : err.code === "invalid" ? 400 : 409).send({ error: err.code, message: err.message, ...err.extra });
     if (err instanceof TentacleError) return reply.status(err.code === "not_found" ? 404 : err.code === "budget" ? 402 : err.code === "invalid" ? 400 : 409).send({ error: err.code, message: err.message });
-    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: "invalid", message: zodPathMessage(err) });
     throw err;
   }
 }
@@ -59,7 +51,7 @@ export function registerTentacleRoutes(app: FastifyInstance, hub: SessionHub, te
       const { id } = params.parse(req.params);
       const b = z
         .object({
-          ...client,
+          ...clientFields,
           enabled: z.boolean().optional(),
           maxParallel: z.number().int().min(1).max(16).optional(),
           budgetCSats: z.number().min(0).max(1e7).optional(),
@@ -76,7 +68,7 @@ export function registerTentacleRoutes(app: FastifyInstance, hub: SessionHub, te
   app.post("/v1/ide/sessions/:id/tentacles/:tid/cancel", (req, reply) =>
     handle(reply, () => {
       const { id, tid } = tParams.parse(req.params);
-      const b = z.object(client).parse(req.body ?? {});
+      const b = clientSchema.parse(req.body ?? {});
       control(id, refOf(b));
       return { cancelled: tentacles.cancel(id, tid) };
     }));
@@ -84,7 +76,7 @@ export function registerTentacleRoutes(app: FastifyInstance, hub: SessionHub, te
   app.post("/v1/ide/sessions/:id/tentacles/:tid/merge", (req, reply) =>
     handle(reply, () => {
       const { id, tid } = tParams.parse(req.params);
-      const b = z.object({ ...client, approved: z.boolean() }).parse(req.body ?? {});
+      const b = z.object({ ...clientFields, approved: z.boolean() }).parse(req.body ?? {});
       control(id, refOf(b));
       return { tentacle: tentacles.decide(id, tid, b.approved) };
     }));

@@ -31,7 +31,7 @@ import { warmOllamaModel } from "../inference-api/ollama.js";
 import { detectHardware, gpuNeedsOffloadProof, hardwareProfileFor, selectGpu, selectGpuPool, type Probe } from "../install/hardware.js";
 import { claimedProfile, decideGpuClaim, type GpuClaimDecision } from "./gpu-claim.js";
 import { encodePendingResult, flushPendingResultBuffer, isPermanentResultRefusal, ResultNotRoutableYetError } from "./pending-results.js";
-import { enforceSandboxPolicy, inferenceOnlyRejection, resolveSandboxMode, swarmExecutionEnabled } from "./sandbox-enforcement.js";
+import { enforceSandboxPolicy, inferenceOnlyRejection, resolveSandboxMode, sandboxPolicyFromConfig, swarmExecutionEnabled } from "./sandbox-enforcement.js";
 import { portalLabel, enrollmentBackoffMs, enrollmentRefusalFromError, enrollmentRefusalKey, enrollmentRefusalMessage, isAgentNotRegisteredError, isNotRegisteredWsClose, closeForRebind, QuickReregisterGate, parseRetryAfterMs, rateLimitWaitMs, registeredLogLine, registerRefreshMsFromEnv, shouldLogEnrollmentRefusal, shouldRegister, type RegisterReply } from "./registration-policy.js";
 import { createPeerKeys, signPayload } from "../mesh/peer.js";
 import { signMeshWsBind } from "../mesh/ws-auth.js";
@@ -44,6 +44,7 @@ import { ResponseVerifier, responseSigningPolicyFromEnv } from "../trust/respons
 import { checkSnapshotPolicy, envelopeResultPayload, parseSnapshotEnforcement } from "./execution-policy.js";
 import { DIRECT_WORK_MARKET_HINT, isOwnAccountCall, workerAcceptsDirectWorkOffer } from "./direct-work-policy.js";
 import { MeshConnectBackoff } from "./mesh-connect-backoff.js";
+import { normalizeUrl } from "./coordinator-utils.js";
 import { BleRequestGuard, bleRequestProof } from "../mesh/ble/ble-request-guard.js";
 import { selectCoordinatorFromEnv } from "../discovery/index.js";
 import { createCoordinatorSteering, explicitCoordinatorUrl, registryUrlsFor, type SteeringResult } from "../discovery/steering.js";
@@ -1199,19 +1200,6 @@ function computeTaskHash(task: string): string {
   return createHash("sha256").update(task).digest("hex");
 }
 
-function normalizeUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    parsed.pathname = "";
-    parsed.search = "";
-    parsed.hash = "";
-    return parsed.toString().replace(/\/$/, "");
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The embedded worker's proof to its own coordinator (src/swarm/self-agent-secret.ts): only when
  * the all-in-one entry gave it the secret and the coordinator is on this machine.
@@ -1966,7 +1954,7 @@ async function loop(): Promise<void> {
     : new ProviderRegistry();
   let currentProvider = PROVIDER;
   providers.use(currentProvider);
-  const worker = new SwarmWorkerAgent(providers.current());
+  const worker = new SwarmWorkerAgent(providers.current(), { sandboxPolicy: sandboxPolicyFromConfig(SANDBOX_MODE, W) });
   const effectiveMode = OS === "ios" ? "swarm-only" : MODE;
 
   /** Every subtask runs through the same execution policy, whatever its source. */

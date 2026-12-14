@@ -1,6 +1,7 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { rememberUpdatingTo } from "./auto-restart";
+import { safeStorage } from "./storage";
 
 export type UpdateStatus =
   | { state: "idle" }
@@ -28,13 +29,6 @@ export function autoUpdateEnabled(store: Pick<Storage, "getItem"> | null = safeS
   return store?.getItem(AUTO_UPDATE_KEY) !== "off";
 }
 
-function safeStorage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 
 let statusListeners: Array<(s: UpdateStatus) => void> = [];
 let currentStatus: UpdateStatus = { state: "idle" };

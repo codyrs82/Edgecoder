@@ -245,6 +245,12 @@ export interface CloudSession {
   mode: string;
   createdAtMs: number;
   updatedAtMs: number;
+  /**
+   * Started end-to-end encrypted (docs/chat-e2e.md "Sessions started in the cloud"): its messages
+   * come sealed with a turn key and its title is sealed; `title` stays empty. Older cloud sessions
+   * (none) keep plaintext turns even after the account turns E2E on.
+   */
+  e2e?: true;
 }
 
 /** A Code session's cloud lease (Phase 2): one runner at a time, as for bits. */

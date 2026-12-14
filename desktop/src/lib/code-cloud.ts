@@ -4,6 +4,7 @@
 // edgecoder/cloud/abc123") is offered here with Pull. Before running a turn after being away the
 // app asks the portal for the chat's lease, so the cloud and this Mac never run the chat at once.
 import type { ChatMessage } from "./types";
+import { plural } from "./format";
 
 export interface CloudHandback {
   turns: number;
@@ -31,8 +32,6 @@ export function latestHandback(messages: ChatMessage[], dismissedEpoch: number |
   }
   return null;
 }
-
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export function handbackLine(h: Pick<CloudHandback, "turns" | "commits" | "branch">): string {
   return `Continued in the cloud: ${plural(h.turns, "turn")}, ${plural(h.commits, "commit")} on ${h.branch}`;

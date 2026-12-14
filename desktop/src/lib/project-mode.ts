@@ -3,16 +3,6 @@
 
 const AUTO_APPLY = "edgecoder-autoapply:";
 
-/** Whether the agent applies file edits without asking in this project (commands always ask). */
-export function autoApplyEdits(projectRoot: string | null): boolean {
-  if (!projectRoot) return false;
-  try {
-    return localStorage.getItem(AUTO_APPLY + projectRoot) === "on";
-  } catch {
-    return false;
-  }
-}
-
 /** The older per-project switch: true / false when it was set, null when never. */
 export function autoApplySetting(projectRoot: string | null): boolean | null {
   if (!projectRoot) return null;

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { runAgentLoop, type ChatFn, type ChatResult } from "../../src/apps/ide/agent-loop.js";
 import {
-  COST_CHECK_TOOL, ReplyCostMeter, costChoiceOf, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CostChoice,
+  COST_CHECK_TOOL, ReplyCostMeter, firstCostAnswer, makeCostCheck, pickCheaperModel, replyAskCSats, replyAskUsd, type CostChoice,
 } from "../../src/apps/ide/cost-guard.js";
 import type { IdeStreamEvent } from "../../src/apps/ide/tool-types.js";
 import { referenceReplyCost } from "../../src/common/reply-cost.js";
@@ -197,12 +197,6 @@ describe("firstCostAnswer (the app, the phone through the relay, or a timeout)",
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("an approval answer without a choice maps to Keep going / Stop", () => {
-    expect(costChoiceOf(true)).toBe("continue");
-    expect(costChoiceOf(false)).toBe("stop");
-    expect(costChoiceOf(true, "switch")).toBe("switch");
   });
 });
 

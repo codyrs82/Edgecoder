@@ -1,33 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  parseOpenAiRequest,
   formatOpenAiResponse,
   formatOpenAiStreamChunk,
   formatOpenAiModelsResponse
 } from "../../src/apps/ide/openai-compat.js";
-
-describe("OpenAI compat: parseOpenAiRequest", () => {
-  it("extracts task from chat messages", () => {
-    const result = parseOpenAiRequest({
-      model: "edgecoder",
-      messages: [
-        { role: "system", content: "You are helpful." },
-        { role: "user", content: "Write a fibonacci function in python" }
-      ]
-    });
-    expect(result.task).toContain("fibonacci");
-    expect(result.model).toBe("edgecoder");
-  });
-
-  it("detects streaming preference", () => {
-    const result = parseOpenAiRequest({
-      model: "edgecoder",
-      messages: [{ role: "user", content: "hello" }],
-      stream: true
-    });
-    expect(result.stream).toBe(true);
-  });
-});
 
 describe("OpenAI compat: formatOpenAiResponse", () => {
   it("formats a non-streaming response", () => {

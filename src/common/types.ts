@@ -225,14 +225,6 @@ export interface QueueEventRecord {
   signature: string;
 }
 
-export interface OrderingProof {
-  recordId: string;
-  hash: string;
-  prevHash: string;
-  sequence: number;
-  signerPeerId: string;
-}
-
 export interface ComputeContributionReport {
   reportId: string;
   agentId: string;
@@ -485,13 +477,6 @@ export interface IssuancePayoutEvent {
   tokens: number;
   sourceIntentId?: string;
   createdAtMs: number;
-}
-
-export interface QuorumVoteRecord {
-  voterCoordinatorId: string;
-  vote: "approve" | "reject";
-  signature: string;
-  votedAtMs: number;
 }
 
 export interface QuorumLedgerRecord {

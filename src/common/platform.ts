@@ -8,10 +8,9 @@
  * exercise any platform path without actually running on that OS.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { accessSync, constants as fsConstants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { join, posix, win32 } from "node:path";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -76,15 +75,33 @@ function _fileRead(path: string, overrides?: PlatformOverrides): string {
   }
 }
 
+/**
+ * Whether `cmd` is an executable on PATH, found by reading PATH (and PATHEXT on Windows) in
+ * process. It used to spawn `which`/`where` once per probe, which took seconds on Windows runners
+ * with a long PATH and made agent start-up and the platform test slow.
+ */
+export function findOnPath(cmd: string, env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string | null {
+  const isWin = platform === "win32";
+  const dirs = (env.PATH ?? env.Path ?? "").split(isWin ? ";" : ":").filter(Boolean);
+  const exts = isWin ? ["", ...(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)] : [""];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = join(dir.replace(/^"(.*)"$/, "$1"), cmd + ext);
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (!isWin) accessSync(candidate, fsConstants.X_OK);
+        return candidate;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return null;
+}
+
 function _commandExists(cmd: string, overrides?: PlatformOverrides): boolean {
   if (overrides?.commandExists) return overrides.commandExists(cmd);
-  try {
-    const which = process.platform === "win32" ? "where" : "which";
-    execSync(`${which} ${cmd}`, { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
+  return findOnPath(cmd) !== null;
 }
 
 /**

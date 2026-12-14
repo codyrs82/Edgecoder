@@ -1,9 +1,25 @@
 ---
 title: Your Account
-description: Delete your EdgeCoder account yourself (with a 7-day wait you can cancel), and where to find the apps' open-source license notices.
+description: Create an EdgeCoder account, verify your email and get welcome cSats; delete it yourself (with a 7-day wait you can cancel); and where to find the apps' open-source license notices.
 ---
 
 # Your Account
+
+## Create an account
+
+Go to [edgecoder.io/portal#signup](https://edgecoder.io/portal#signup) (on a phone it opens straight
+to the form). Sign up with Microsoft, Google or GitHub, or with your email and a password. You can
+set a display name later under **Settings → Profile**.
+
+- **Verify your email.** We email you a link. Open it and confirm. It is sent for email sign-ups,
+  and for single sign-on when the provider doesn't confirm your address (personal Microsoft
+  accounts, for example). No email? Use **Resend verification email** (at most 4 an hour).
+- **Welcome cSats.** When EdgeCoder is offering them, a new account gets free cSats once its email
+  is verified (or confirmed by the sign-in provider), so you can try network models before you buy
+  any. They're spent before bought cSats, can't be withdrawn, and lapse if unspent (after 30 days unless EdgeCoder sets another period). The Wallet
+  lists them as **Plan bonus**.
+- **Cancelled a sign-in?** If you press Cancel on Microsoft's, Google's or GitHub's screen, you're
+  back on the sign-in page with a short note. Try again, or use your email and a password.
 
 ## Delete your account
 

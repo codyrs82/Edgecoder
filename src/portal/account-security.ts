@@ -1,7 +1,8 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createHash, hkdfSync, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { secureCompare } from "./portal-utils.js";
 import { parseQueueDataKey, QueueDataCodec } from "../db/queue-data-codec.js";
 import { generateRecoveryCodes, generateTotpSecret, hashRecoveryCode, otpauthUri, verifyTotp, base32Encode } from "./totp.js";
 
@@ -136,7 +137,6 @@ export const SIGNIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_LOCK_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
-const eq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** Link tokens carry the account so the row can be found without an index: `<base64url userId>.<random>`. */
 function newLinkToken(userId: string): string {
@@ -293,7 +293,7 @@ export class AccountSecurity {
         }
       } else {
         const h = hashRecoveryCode(trimmed);
-        const rc = (tf.recovery ?? []).find((c) => !c.usedAtMs && eq(c.hash, h));
+        const rc = (tf.recovery ?? []).find((c) => !c.usedAtMs && secureCompare(c.hash, h));
         if (rc) {
           rc.usedAtMs = now;
           via = "recovery_code";
@@ -408,7 +408,7 @@ export class AccountSecurity {
     return this.update(userId, (s) => {
       const c = s.reauth?.code;
       if (!c || c.expiresAtMs <= now || c.attempts >= MAX_REAUTH_CODE_ATTEMPTS) return { write: false, result: false };
-      if (eq(c.hash, h)) {
+      if (secureCompare(c.hash, h)) {
         delete s.reauth!.code;
         return { write: true, result: true };
       }
@@ -546,7 +546,7 @@ export class AccountSecurity {
     const cancelToken = newLinkToken(userId);
     const h = tokenHash(token);
     const pending = await this.update(userId, (s) => {
-      const r = this.confirmIn(s, (p) => Boolean(p.confirmTokenHash) && eq(p.confirmTokenHash, h), now, cancelToken);
+      const r = this.confirmIn(s, (p) => Boolean(p.confirmTokenHash) && secureCompare(p.confirmTokenHash, h), now, cancelToken);
       return { write: r !== null, result: r };
     });
     return pending ? { userId, pending, cancelToken } : null;
@@ -561,7 +561,7 @@ export class AccountSecurity {
       const p = s.payout;
       if (p && !p.confirmedAtMs && p.id === id && p.destination !== destination) return { write: false, result: null };
       // A wrong code uses the request up, like the withdrawal codes.
-      const r = this.confirmIn(s, (x) => x.id === id && Boolean(x.codeHash) && eq(x.codeHash, h), now, cancelToken);
+      const r = this.confirmIn(s, (x) => x.id === id && Boolean(x.codeHash) && secureCompare(x.codeHash, h), now, cancelToken);
       if (!r && p && p.id === id && !p.confirmedAtMs) {
         delete s.payout;
         return { write: true, result: null };
@@ -579,7 +579,7 @@ export class AccountSecurity {
     const now = this.now();
     const pending = await this.update(userId, (s) => {
       const p = s.payout;
-      if (!p || !p.cancelTokenHash || !eq(p.cancelTokenHash, h)) return { write: false, result: null };
+      if (!p || !p.cancelTokenHash || !secureCompare(p.cancelTokenHash, h)) return { write: false, result: null };
       delete s.payout;
       s.cancelled = [...(s.cancelled ?? []), { id: p.id, atMs: now }].slice(-10);
       return { write: true, result: p };
@@ -649,7 +649,7 @@ export class AccountSecurity {
     return this.update<PendingPayoutProfile | null>(userId, (s) => {
       const p = s.payoutProfile;
       if (!p || p.confirmedAtMs || p.id !== id || p.confirmExpiresAtMs <= now || p.attempts >= 5 || s.lock) return { write: false, result: null };
-      if (!eq(p.codeHash, h) || !eq(p.setHash, setHash)) {
+      if (!secureCompare(p.codeHash, h) || !secureCompare(p.setHash, setHash)) {
         p.attempts += 1;
         return { write: true, result: null };
       }
@@ -717,7 +717,7 @@ export class AccountSecurity {
     const h = tokenHash(token);
     const now = this.now();
     const ok = await this.update(userId, (s) => {
-      if (!(s.lockTokens ?? []).some((t) => t.expiresAtMs > now && eq(t.hash, h))) return { write: false, result: false };
+      if (!(s.lockTokens ?? []).some((t) => t.expiresAtMs > now && secureCompare(t.hash, h))) return { write: false, result: false };
       s.lock = s.lock ?? { lockedAtMs: now, source: "receipt_link" };
       return { write: true, result: true };
     });

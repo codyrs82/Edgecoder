@@ -27,7 +27,6 @@
  * answers. Everything the drain touches is passed in, so it is tested without a coordinator.
  */
 
-export const DEFAULT_COORDINATOR_DRAIN_MS = 25_000;
 /** What a refused caller is told to wait before trying again (Retry-After). */
 export const DRAIN_RETRY_AFTER_MS = 3_000;
 /** Agents come back after this, plus up to RECONNECT_JITTER_MS, so they do not all arrive at once. */

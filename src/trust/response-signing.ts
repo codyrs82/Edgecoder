@@ -3,6 +3,7 @@
 
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify, type KeyObject } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
+import { sha256Hex } from "../common/crypto-utils.js";
 
 /*
  * Signed coordinator responses. The identity challenge (identity-challenge.ts) proves the
@@ -60,9 +61,7 @@ export function isValidAgentNonce(value: unknown): value is string {
   return typeof value === "string" && NONCE_RE.test(value);
 }
 
-export function sha256Hex(body: string | Buffer | Uint8Array | null | undefined): string {
-  return createHash("sha256").update(body ?? "").digest("hex");
-}
+export { sha256Hex };
 
 /** The exact string the coordinator signs. */
 export function responseSigningPayload(f: ResponseSigningFields): string {

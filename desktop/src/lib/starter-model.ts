@@ -1,6 +1,7 @@
 // A fresh install gets one small model automatically, so it can chat, serve jobs and give Auto
 // something local for quick tasks. Only when Ollama has no models yet; skippable; bigger models
 // stay a choice on the Models page.
+import { safeStorage } from "./storage";
 
 export const STARTER_MODEL = "qwen2.5-coder:1.5b";
 const SKIP_KEY = "edgecoder-starter-model-skipped";
@@ -21,13 +22,6 @@ export function skipStarter(store: Pick<Storage, "setItem"> | null = safeStorage
   }
 }
 
-function safeStorage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 
 /** Chat models installed (embedding models don't count). Null when Ollama isn't answering yet. */
 export async function installedChatModels(ollamaBase: string, fetchFn: typeof fetch = fetch): Promise<string[] | null> {

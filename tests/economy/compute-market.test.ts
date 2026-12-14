@@ -18,7 +18,7 @@ import {
 } from "../../src/economy/compute-classes.js";
 import { ComputeOrderBook, clampToClassReference, meetsCapability } from "../../src/economy/order-book.js";
 import { DEFAULT_RATE_ORACLE_CONFIG, computeRateEpoch, normalizeRateEpoch, type RateEpoch, type SourceQuote } from "../../src/economy/rate-oracle.js";
-import { contributionCredits, creditRatePerSecond, estimateReserveCredits, modelSizeMultiplier, splitNetworkFee } from "../../src/credits/pricing.js";
+import { contributionCredits, creditRatePerSecond, modelSizeMultiplier, splitNetworkFee } from "../../src/credits/pricing.js";
 
 const q = (name: string, value: number): SourceQuote => ({ name, ok: true, value });
 
@@ -125,10 +125,7 @@ describe("compute classes: flat per-class price", () => {
     expect(modalityMultiplier(["vision", "thinking"])).toBeCloseTo(1.375, 4);
   });
 
-  it("reserve estimate and network fee split", () => {
-    expect(estimateReserveCredits({ resourceClass: "cpu", timeoutMs: 30_000, expectedSeconds: 10, subtaskCount: 2 })).toBe(20);
-    expect(estimateReserveCredits({ resourceClass: "gpu", modelParamSizeB: 30, timeoutMs: 5_000, expectedSeconds: 10, subtaskCount: 1 })).toBe(50);
-    expect(estimateReserveCredits({ resourceClass: "cpu", timeoutMs: 100, expectedSeconds: 10, subtaskCount: 1 })).toBe(1);
+  it("network fee split", () => {
     expect(splitNetworkFee(100, 500)).toEqual({ worker: 95, fee: 5 });
     expect(splitNetworkFee(100, 0)).toEqual({ worker: 100, fee: 0 });
   });

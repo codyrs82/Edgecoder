@@ -193,7 +193,6 @@ For offline and local scenarios, workers can communicate via Bluetooth Low Energ
 - **Router (`BLERouter`):** maintains a peer table sorted by cost. Cost factors include model size preference, current load, battery level, signal strength (RSSI), task reliability, and connection quality score.
 - **Peer selection:** `selectBestPeers()` evicts stale entries, filters by mesh token hash, skips blacklisted peers, and returns the lowest-cost candidates.
 - **Offline ledger:** BLE credit transactions are recorded locally in SQLite and synced to the coordinator when connectivity is restored via `POST /credits/ble-sync`.
-- **Reconnection:** `ReconnectionManager` handles BLE disconnect/reconnect with exponential backoff.
 
 ### Worker-to-Worker Agent Mesh
 

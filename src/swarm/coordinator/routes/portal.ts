@@ -242,7 +242,11 @@ export function registerPortalRoutes(app: CoordinatorApp): void {
       const handled = await tryMeshPeerChat(body, reply).finally(() => keepalive.stop());
       if (handled) return;
       // The head already went out: end the empty stream, which the portal reads as "try another coordinator".
-      if (reply.raw.headersSent) return reply.raw.end();
+      // Return the reply, not raw.end()'s ServerResponse: Fastify would try to send that as a second answer.
+      if (reply.raw.headersSent) {
+        reply.raw.end();
+        return reply;
+      }
       return reply.code(502).send({ error: "no_models_available", model: chatModel });
     }
 

@@ -64,11 +64,6 @@ function probe(platform: NodeJS.Platform): SandboxSupport {
   return { kind: null, why: "no sandbox on this system" };
 }
 
-/** For tests: forget the probe. */
-export function resetSandboxProbe(): void {
-  cached = null;
-}
-
 function real(p: string): string {
   // Windows has no sandbox; its realpath would turn POSIX paths into drive paths.
   if (process.platform === "win32") return resolve(p);

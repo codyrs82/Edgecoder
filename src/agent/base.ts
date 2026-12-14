@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { runCode } from "../executor/run.js";
-import { Language, RunResult, IterationRecord, AgentExecution } from "../common/types.js";
+import { Language, RunResult, IterationRecord, AgentExecution, SandboxPolicy } from "../common/types.js";
+import { policyToDockerOptions, type DockerSandboxOptions } from "../executor/docker-sandbox.js";
 import { ModelProvider } from "../model/providers.js";
 import { planPrompt, codePrompt, reflectPrompt } from "../model/prompts.js";
 import { extractCode } from "../model/extract.js";
@@ -13,14 +14,21 @@ export interface AgentOptions {
   sandbox?: "host" | "docker";
   /** #45: "local" only for the user's own code (InteractiveAgent). Defaults to "remote". */
   origin?: "local" | "remote";
+  /** Docker limits (memory, CPU, network) and run timeout for generated code; unset keeps the defaults. */
+  sandboxPolicy?: SandboxPolicy;
   bleMeshManager?: BLEMeshManager;
 }
+
+/** Default time limit for one run of generated code. */
+export const DEFAULT_RUN_TIMEOUT_MS = 4_000;
 
 export abstract class AgentBase {
   protected readonly maxIterations: number;
   protected readonly sandbox: "host" | "docker";
   protected readonly origin: "local" | "remote";
   protected readonly bleMeshManager?: BLEMeshManager;
+  protected readonly runTimeoutMs: number;
+  protected readonly dockerOptions: DockerSandboxOptions | undefined;
 
   constructor(
     protected readonly provider: ModelProvider,
@@ -30,6 +38,10 @@ export abstract class AgentBase {
     this.sandbox = options?.sandbox ?? "docker";
     this.origin = options?.origin ?? "remote";
     this.bleMeshManager = options?.bleMeshManager;
+    const policy = options?.sandboxPolicy;
+    const timeoutMs = policy?.timeoutMs;
+    this.runTimeoutMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_RUN_TIMEOUT_MS;
+    this.dockerOptions = policy ? policyToDockerOptions(policy) : undefined;
   }
 
   protected async planTask(task: string): Promise<string> {
@@ -61,7 +73,7 @@ export abstract class AgentBase {
   }
 
   protected async execute(code: string, language: Language): Promise<RunResult> {
-    return runCode(language, code, 4_000, this.sandbox, undefined, this.origin);
+    return runCode(language, code, this.runTimeoutMs, this.sandbox, this.dockerOptions, this.origin);
   }
 
   protected async runWithRetry(

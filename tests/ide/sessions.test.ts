@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { modelIdOf, parseModelId, SessionError, shellPrefix, type ClientRef, type SessionEvent } from "../../src/apps/ide/sessions.js";
+import { modelIdOf, parseModelId, SessionError, type ClientRef, type SessionEvent } from "../../src/apps/ide/sessions.js";
 import { makeHub, until } from "../helpers/sessions.js";
 
 const TERM: ClientRef = { clientId: "term-1", kind: "terminal", label: "Terminal" };
@@ -29,12 +29,6 @@ describe("model ids", () => {
     // A tier suffix names its class (and is kept as the class id).
     expect(parseModelId("network/qwen3-coder:30b@gpu.c8")).toEqual({ model: "qwen3-coder:30b", compute: { target: "network", computeClass: "gpu" } });
     expect(modelIdOf(parseModelId("network/qwen3-coder:30b@gpu.c8"))).toBe("network/qwen3-coder:30b@gpu");
-  });
-  it("only plain commands can be approved always, by program name", () => {
-    expect(shellPrefix("npm test")).toBe("npm");
-    expect(shellPrefix("npm test && rm -rf /")).toBeNull();
-    expect(shellPrefix("echo $(id)")).toBeNull();
-    expect(shellPrefix(42)).toBeNull();
   });
 });
 

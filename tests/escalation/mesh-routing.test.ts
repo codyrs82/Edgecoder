@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EscalationRequest, EscalationResult } from "../../src/escalation/types.js";
-import { sanitizeEscalation } from "../../src/escalation/client.js";
+import { sanitizeEscalation } from "../../src/escalation/sanitize.js";
 
 describe("escalation types", () => {
   it("EscalationRequest has required fields", () => {

@@ -18,7 +18,7 @@ import { createPaymentIntent, reconcileIntent, settleIfPaid, openIntentCountFor,
 export function registerPaymentRoutes(app: CoordinatorApp): void {
   app.post("/economy/payments/intents", async (req, reply) => {
     // Operator: an invoice for any named account. Owners buy through /account/buy (callerAccount).
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const body = z
       .object({
         accountId: z.string(),
@@ -68,7 +68,7 @@ export function registerPaymentRoutes(app: CoordinatorApp): void {
 
   // #42: admin-only; caller-supplied txRef is ignored and the node is always asked.
   app.post("/economy/payments/intents/:intentId/confirm", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const params = z.object({ intentId: z.string() }).parse(req.params);
     const intent = paymentIntents.get(params.intentId) ?? (await pgStore?.getPaymentIntent(params.intentId));
     if (!intent) return reply.code(404).send({ error: "intent_not_found" });
@@ -121,7 +121,7 @@ export function registerPaymentRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/economy/payments/reconcile", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator
+    if (!authorizeAdmin(req, reply)) return reply; // operator
     const pending = pgStore ? await pgStore.listPendingPaymentIntents(500) : [...paymentIntents.values()];
     let settledCount = 0;
     let expiredCount = 0;

@@ -218,3 +218,52 @@ final class ChatE2ECloudTurnTests: XCTestCase {
         XCTAssertFalse(String(data: try JSONEncoder().encode(env), encoding: .utf8)!.contains("\"w\""))
     }
 }
+
+/// Web turns (docs/chat-e2e.md "Web turns"): the web app makes a one-time key (`w_…`), the portal
+/// wraps it to each device's P-256 key (`pw`) and seals the turn under it. The fixture is
+/// tests/security/fixtures/chat-e2e-web-turn-vectors.json, made by the portal's e2e-turn.ts
+/// (webTurnKeyFrom, sealTurnMessage) and checked by tests/security/chat-e2e-web-turn-vectors.test.ts.
+final class ChatE2EWebTurnTests: XCTestCase {
+    struct Device: Decodable { let deviceId: String; let privateKey: String; let publicKey: String }
+    struct Message: Decodable { let messageId: String; let role: String; let updatedAtMs: Int64; let content: String; let envelope: ChatE2EEnvelope }
+    struct Vector: Decodable {
+        let conversationId: String
+        let device: Device
+        let turnKid: String
+        let turnRaw: String
+        let wrap: ChatE2EWebTurnWrap
+        let message: Message
+    }
+
+    static let vectorJSON = #"""
+    {"note":"Web turn vectors (docs/chat-e2e.md \"Web turns\"); made by tests/security/chat-e2e-web-turn-vectors.test.ts, checked by ChatE2EWebTurnVectorsTests.swift.","conversationId":"3f2a1c9e-1111-4222-8333-444455556666","device":{"deviceId":"d_vectordevice01","privateKey":"KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio","publicKey":"BAyQHUI8gxyoXifHPCY7oTJyG7nXqExPA4CypnVv1gEzHIhwI03sh4UEwXQUT6SxS2amUWkWBtgXPlW9N-OBVp4"},"turnKid":"w_AAECAwQFBgcICQoL","turnRaw":"ERERERERERERERERERERERERERERERERERERERERERE","wrap":{"epk":"BI93UIkEMj4xsoqMnVHOwucwkwo3zIdcbFpApHVuLXGtbR2_i0Hl6heNaJzCmdu3GDP0CSgJBpbJTJZfZHNvOH0","n":"W76l3KWi7ECAdJC3","c":"aKaN0PEz32bs4-PZKOuFqs_IJJa5EhgbKiWaQbXJelyi_2IOwwKywz3YpJnOiC2U"},"message":{"messageId":"web-6b0c1d2e-0000-4000-8000-000000000001","role":"user","updatedAtMs":1765200000123,"content":"Add a README ✓","envelope":{"v":1,"kid":"w_AAECAwQFBgcICQoL","t":1765200000123,"n":"3nYjxI8piOGJ1VcT","c":"Qi_C4pqiZwbNh2JEQnhx70XBncfJ_c5qO0wLvlA4KIBGGXsxwlur7ol1rUxDoGmaRVOz1dk7qnfsWlSXORzbB_jB8dM","pw":{"d_vectordevice01":{"epk":"BI93UIkEMj4xsoqMnVHOwucwkwo3zIdcbFpApHVuLXGtbR2_i0Hl6heNaJzCmdu3GDP0CSgJBpbJTJZfZHNvOH0","n":"W76l3KWi7ECAdJC3","c":"aKaN0PEz32bs4-PZKOuFqs_IJJa5EhgbKiWaQbXJelyi_2IOwwKywz3YpJnOiC2U"}}}}}
+    """#
+
+    private var v: Vector!
+    private var device: ChatE2EThisDevice!
+
+    override func setUpWithError() throws {
+        v = try JSONDecoder().decode(Vector.self, from: Data(Self.vectorJSON.utf8))
+        let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: ChatE2ECrypto.fromB64u(v.device.privateKey))
+        let soft = ChatE2ESoftwareDeviceKey(agreement: key)
+        XCTAssertEqual(soft.publicKey, v.device.publicKey)
+        device = ChatE2EThisDevice(deviceId: v.device.deviceId, key: soft)
+    }
+
+    func testOpensThePortalsWrapAndTheTurn() throws {
+        let turn = try ChatE2ECrypto.unwrapWebTurnKey(conversationId: v.conversationId, turnKid: v.turnKid, wrap: v.wrap, deviceId: device.deviceId, device: device.key)
+        XCTAssertEqual(ChatE2ECrypto.b64u(turn.raw), v.turnRaw)
+        // The person's own message under a web turn's key opens (with this device), unlike a device turn's.
+        let r = try ChatE2ECrypto.decryptMessage(keys: { _ in nil }, conversationId: v.conversationId, messageId: v.message.messageId, role: v.message.role, envelope: v.message.envelope, turnKeys: nil, device: device)
+        XCTAssertEqual(r.body.content, v.message.content)
+        XCTAssertNil(v.message.envelope.chatKid)
+    }
+
+    func testBoundToConversationDeviceAndKeyId() throws {
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapWebTurnKey(conversationId: "another-conversation", turnKid: v.turnKid, wrap: v.wrap, deviceId: device.deviceId, device: device.key))
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapWebTurnKey(conversationId: v.conversationId, turnKid: v.turnKid, wrap: v.wrap, deviceId: "d_anotherdevice1", device: device.key))
+        XCTAssertThrowsError(try ChatE2ECrypto.unwrapWebTurnKey(conversationId: v.conversationId, turnKid: "t_AAECAwQFBgcICQoL", wrap: v.wrap, deviceId: device.deviceId, device: device.key))
+        // No device given (E2E off here): it stays sealed.
+        XCTAssertThrowsError(try ChatE2ECrypto.decryptMessage(keys: { _ in nil }, conversationId: v.conversationId, messageId: v.message.messageId, role: v.message.role, envelope: v.message.envelope, turnKeys: nil))
+    }
+}
