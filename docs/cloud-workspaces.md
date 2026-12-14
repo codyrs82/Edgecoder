@@ -50,7 +50,6 @@ Code sessions say "Runs when its computer is back: the cloud isn't on for this s
 | The Mac shares its sessions read-only | it shares sessions read-only |
 | The project folder has no GitHub `origin` | this folder isn't on GitHub |
 | The session's conversation belongs to another account | this session belongs to another account |
-| The chat (or, for a session with no synced chat yet, the account) uses end-to-end encryption | (the whole line) End-to-end encrypted: new turns run when its computer is back. |
 | GitHub isn't connected on the account | connect GitHub to continue in the cloud |
 | `PORTAL_BOT_SECRETS_KEY` is unset | cloud GitHub isn't set up on this server |
 | The email isn't verified | verify your email to continue in the cloud |
@@ -94,8 +93,12 @@ work as above (docs/chat-e2e.md, "Code sessions").
 A message the cloud can't run (one of the reasons above) is added to the conversation with "This
 needs <Mac>; it will run once that machine is back online." and kept in the account's failover row
 (`codeQueue[...].forMac`); the sweep sends it to the Mac as one message when the Mac reconnects.
-An end-to-end encrypted session's message is sealed on the device that sends it and waits sealed
-(`codeE2E`) for the Mac's app, failover on or off; a plaintext one is refused (docs/chat-e2e.md). Any
+An end-to-end encrypted session's message is sealed on the device that sends it (`codeE2E`). When
+the cloud can run it (snapshot `session.e2eCloud`: none of the reasons above blocks it), the device
+also sends a one-time turn key and the cloud runs that turn with everything it stores sealed
+(docs/chat-e2e.md, "Cloud turns"); otherwise it waits sealed for the Mac's app, failover on or off.
+A plaintext message for such a session (the web, which has no key) is refused with 409 `e2e`
+("only the EdgeCoder app can send to it"). Any
 other command for an away Mac is refused at once ("That computer is away; this can run once it's
 back online.") instead of trying every coordinator.
 
@@ -204,7 +207,9 @@ How it runs, in short:
 
 - **Which conversation.** A session continues in the cloud through its synced conversation: the
   desktop Code chat it mirrors (`chatId` in the session summary). Sessions without one (started
-  from the phone and never opened on the Mac) wait for the Mac. End-to-end encrypted chats too.
+  from the phone and never opened on the Mac) wait for the Mac. An end-to-end encrypted session
+  runs a cloud turn only when the app that sends the message hands it a turn key (docs/chat-e2e.md,
+  "Cloud turns").
 - **A message while the Mac is away** goes into that conversation (`ranIn: "cloud"`, `via`) and
   waits in the account's failover row (`codeQueue`) for the message grace period (2 min). Then the
   sweep takes the session's lease (`code[<conversation id>]`, compare-and-set, new epoch), opens or

@@ -388,15 +388,15 @@ Public-facing. Auth routes are unauthenticated; most other routes require a vali
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
 | `GET` | `/auth/capabilities` | Auth capabilities (passkey, SSO providers) | none |
-| `POST` | `/auth/signup` | Email/password signup | none |
+| `POST` | `/auth/signup` | Email/password signup (`displayName` is optional; the portal's form no longer asks for it). The verification email goes out at once. | none |
 | `POST` | `/auth/login` | Email/password login | none |
 | `POST` | `/auth/logout` | End the session presented by cookie and/or `Authorization: Bearer` (both are revoked server-side) | session |
 | `GET` | `/auth/verify-email` | The emailed link: shows a confirmation page and changes nothing | none |
-| `POST` | `/auth/verify-email` | Confirm the address: body `{ token, password? }`. Succeeds only with the account's own session (cookie or Bearer) or its password (`401 verify_password_required`, or `verify_sign_in_required` for an account without a password). On success the account's earlier sessions, API keys and passkeys are revoked (and, on a password account, linked providers and the GitHub token), and a new session is returned as `{ ok, sessionToken }`. Someone who did not create the account uses Forgot password instead. | none |
+| `POST` | `/auth/verify-email` | Confirm the address: body `{ token, password? }`. A proven address grants welcome cSats once when `WELCOME_GRANT_CSATS` is set (`src/portal/welcome-grant.ts`). Succeeds only with the account's own session (cookie or Bearer) or its password (`401 verify_password_required`, or `verify_sign_in_required` for an account without a password). On success the account's earlier sessions, API keys and passkeys are revoked (and, on a password account, linked providers and the GitHub token), and a new session is returned as `{ ok, sessionToken }`. Someone who did not create the account uses Forgot password instead. | none |
 | `POST` | `/auth/resend-verification` | Resend the verification email: body `{ email }`. Always answers `{ ok, message }` the same way (unknown, verified or capped addresses included); at most 4 verification emails per account per hour. | none |
 | `GET` | `/auth/oauth/:provider/start` | Start OAuth flow (google, microsoft, github). `appRedirect` is at most 512 characters. Rate limited with the other sign-in routes (10 per minute per IP). | none |
-| `GET` | `/auth/oauth/:provider/callback` | OAuth callback (GET) | none |
-| `POST` | `/auth/oauth/:provider/callback` | OAuth callback (POST) | none |
+| `GET` | `/auth/oauth/:provider/callback` | OAuth callback (GET). A new account the provider didn't prove the email for (personal Microsoft accounts) gets the verification email at once. When the provider sends `error` instead of `code` (the person pressed Cancel, or it refused), the state is used up and the browser goes to `/portal?sso=cancelled` (or `failed`) `&provider=…`; the app flow's redirect gets `status=error&error=oauth_cancelled` (or `oauth_provider_error`). | none |
+| `POST` | `/auth/oauth/:provider/callback` | OAuth callback (POST), same as GET | none |
 | `POST` | `/auth/oauth/mobile/complete` | Complete native-app OAuth: `{ token, verifier? }`; a token from a start with `appChallenge` (base64url sha256 of `verifier`) needs that verifier | none |
 | `POST` | `/auth/password/forgot` | Request a password reset link by email | none |
 | `POST` | `/auth/password/reset` | Set a new password with a reset token | none |

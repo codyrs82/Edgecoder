@@ -56,8 +56,10 @@ Settings (web or Mac app).
 - At least **100 cSats** in your [wallet](/guide/buy-csats).
 - **GitHub connected** to your account, for a session with a repository: **Connect GitHub** on the
   web, or **Settings → Integrations** in the Mac app.
-- A chat that isn't end-to-end encrypted. An end-to-end encrypted session never runs in the cloud:
-  messages you send it from the iPhone or another Mac wait, encrypted, and run when your Mac is back.
+- For an end-to-end encrypted session: send from the EdgeCoder app (iPhone, iPad or another Mac,
+  desktop 1.5.10 or iOS 1.0.16 (72) and later). The app lets the cloud read the session for that
+  one turn, and the replies are stored encrypted. The web can't send to an encrypted session, and an
+  end-to-end encrypted account can't start a session in the cloud yet.
 - A Mac session also needs a project folder with a GitHub remote.
 
 If something is missing, the session says what, for example "Waiting for (your Mac): connect GitHub
