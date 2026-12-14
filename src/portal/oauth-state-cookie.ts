@@ -1,7 +1,8 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { secureCompare } from "./portal-utils.js";
 
 /*
  * #88: bind the OAuth `state` to the browser that started the flow (login CSRF / session
@@ -73,12 +74,6 @@ export function oauthStateClearCookie(provider: OauthStateProvider): string {
   return `${oauthStateCookieName(provider)}=; ${cookieAttrs(provider, 0)}`;
 }
 
-function eq(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 /** True only if the cookie was issued by this server for this provider and this state. */
 export function oauthStateCookieMatches(
   key: Buffer,
@@ -91,9 +86,9 @@ export function oauthStateCookieMatches(
   if (parts.length !== 3) return false;
   const [p, s, m] = parts;
   // evaluate every comparison so timing doesn't reveal which part differed
-  const okProvider = eq(p, provider);
-  const okState = eq(s, state);
-  const okMac = eq(m, mac(key, p, s));
+  const okProvider = secureCompare(p, provider);
+  const okState = secureCompare(s, state);
+  const okMac = secureCompare(m, mac(key, p, s));
   return okProvider && okState && okMac;
 }
 

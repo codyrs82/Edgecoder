@@ -599,11 +599,10 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
     }
     if (!access.isSystemAdmin) {
       if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-      for (const agentId of uniqueAgentIds) {
-        const enrollment = await store.getNodeEnrollment(agentId);
-        if (!enrollment || enrollment.nodeKind !== "agent" || enrollment.ownerUserId !== user.userId) {
-          return reply.code(403).send({ error: "agent_model_switch_forbidden_for_owner_scope" });
-        }
+      // One query for the caller's agents, not one per requested ID (up to 250).
+      const ownAgents = new Set((await store.listNodesByOwner(user.userId)).filter((n) => n.nodeKind === "agent").map((n) => n.nodeId));
+      if (!uniqueAgentIds.every((id) => ownAgents.has(id))) {
+        return reply.code(403).send({ error: "agent_model_switch_forbidden_for_owner_scope" });
       }
     }
     const results: Array<{ agentId: string; ok: boolean; statusCode?: number; error?: string; rolloutId?: string }> = [];

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { RegistryEntry } from "../discovery/registry.js";
-import { isPrivateHost } from "./coordinator-url-policy.js";
+import { isPrivateHost, urlHost } from "./coordinator-url-policy.js";
 
 /*
  * The portal's coordinator list from the signed registry (PORTAL_REGISTRY_COORDINATORS, off by
@@ -14,21 +14,13 @@ import { isPrivateHost } from "./coordinator-url-policy.js";
  * serviceTokenHostPolicy), whatever this flag says.
  */
 
-function hostOf(url: string): string | null {
-  try {
-    return new URL(url).hostname.toLowerCase().replace(/\.$/, "");
-  } catch {
-    return null;
-  }
-}
-
 /** Every host any outside member lists, whatever its status: these never receive the service token. */
 export function outsideMemberHosts(members: ReadonlyArray<{ operatorKind: string; urls: readonly string[] }>): Set<string> {
   const out = new Set<string>();
   for (const m of members) {
     if (m.operatorKind === "edgecoder") continue;
     for (const u of m.urls) {
-      const h = hostOf(u);
+      const h = urlHost(u);
       if (h) out.add(h);
     }
   }
