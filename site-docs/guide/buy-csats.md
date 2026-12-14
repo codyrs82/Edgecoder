@@ -170,7 +170,8 @@ The rules are in the [Terms of Service](https://edgecoder.io/terms), section 4. 
 - **Bought cSats don't expire** while your account is open. Plan cSats (from a plan) are spent
   first, and each month's allowance expires at the end of the following month (Terms, section 4A).
 - **Welcome cSats** (free cSats a new account may get once its email is verified, see
-  [Your Account](/guide/account#create-an-account)) are spent first too and lapse after 30 days.
+  [Your Account](/guide/account#create-an-account)) are spent first too and lapse after 30 days
+  unless EdgeCoder sets another period.
 - **On a self-hosted test-network coordinator** (not EdgeCoder's), balances have no real value
   and may be reset.
 

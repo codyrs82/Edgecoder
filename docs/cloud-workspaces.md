@@ -50,6 +50,7 @@ Code sessions say "Runs when its computer is back: the cloud isn't on for this s
 | The Mac shares its sessions read-only | it shares sessions read-only |
 | The project folder has no GitHub `origin` | this folder isn't on GitHub |
 | The session's conversation belongs to another account | this session belongs to another account |
+| The session is end-to-end encrypted and the cloud can't take a turn key (no `session.e2eCloud` in the snapshot) | (the whole line, shown by the apps) End-to-end encrypted: new turns run when its computer is back. |
 | GitHub isn't connected on the account | connect GitHub to continue in the cloud |
 | `PORTAL_BOT_SECRETS_KEY` is unset | cloud GitHub isn't set up on this server |
 | The email isn't verified | verify your email to continue in the cloud |

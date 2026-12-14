@@ -38,7 +38,7 @@ Cloud sessions are listed first on the web Code page and in the apps. They never
 ## When your Mac is away
 
 A session from your Mac runs on the Mac while it's online. If you send it a message from the web or
-the phone while the Mac is away, it shows **Waiting for (your Mac) — continues in the cloud in 2 min**,
+the phone while the Mac is away, it shows **Continues in the cloud in 2 min**,
 then **Running in the cloud**. It starts from the branch your Mac last reported. Commits and changes
 that are only on the Mac aren't in the cloud; the first message in the cloud says so.
 
@@ -62,8 +62,8 @@ Settings (web or Mac app).
   end-to-end encrypted account can't start a session in the cloud yet.
 - A Mac session also needs a project folder with a GitHub remote.
 
-If something is missing, the session says what, for example "Waiting for (your Mac): connect GitHub
-to continue in the cloud".
+If something is missing, the session says what, for example "Runs when its computer is back: connect
+GitHub to continue in the cloud".
 
 ## What the cloud can do
 

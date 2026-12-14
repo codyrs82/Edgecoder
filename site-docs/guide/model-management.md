@@ -125,7 +125,7 @@ The system prompt has two layers:
 - **Static reference card** (~250 tokens): EdgeCoder identity, architecture (ports, services), routing waterfall (BLE > Ollama > swarm > stub), task scheduling, and credit economy.
 - **Dynamic state** (~150 tokens, refreshed per request): active model name/size/quantization, installed models, swarm network models with agent counts, Ollama health, queue depth, connected agents, and any active model download progress.
 
-The coding agent (Code sessions, Code chats, bits) gets an agent opening instead of the chat persona, and its prompt leaves out Ollama health, queue depth and connected agents, so it stays the same between turns and a host can reuse the cached conversation ([prompt cache affinity](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)). Its rules ask it to finish the task, verify by running, keep text between steps short and end with a summary of 100 words or less; bits, which nobody watches, don't ask questions and list their assumptions instead (`src/model/system-prompt.ts`).
+The coding agent (Code sessions, Code chats, bits) gets an agent opening instead of the chat persona, and its prompt leaves out Ollama health, queue depth and connected agents, so it changes less between turns (network models and download progress can still change) and a host can reuse the cached conversation ([prompt cache affinity](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)). Its rules ask it to finish the task, verify by running, keep text between steps short and end with a summary of 100 words or less; bits, which nobody watches, don't ask questions and list their assumptions instead (`src/model/system-prompt.ts`).
 
 ### Example interactions
 
