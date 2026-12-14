@@ -368,7 +368,7 @@ export function registerNetworkAdminRoutes(app: FastifyInstance, deps: NetworkAd
   // in /admin/network's agent list), with a Lift button on Settings > Network.
   app.get("/portal/api/admin/blacklist", async (req, reply) => {
     const gate = await adminGate(req, reply);
-    if (!gate) return;
+    if (!gate) return reply;
     const results = await Promise.all(gate.urls.map((u) => fetchBlacklist(u, deps.coordinatorAdminToken, deps.EXTERNAL_HTTP_TIMEOUT_MS)));
     let owners: OwnerDirectory = { nodeOwners: new Map(), userEmails: new Map() };
     const agentIds = [...new Set(results.flatMap((r) => (r.ok ? r.records.map((x) => x.agentId) : [])))];
@@ -383,7 +383,7 @@ export function registerNetworkAdminRoutes(app: FastifyInstance, deps: NetworkAd
 
   app.post("/portal/api/admin/blacklist/:agentId/lift", async (req, reply) => {
     const gate = await adminGate(req, reply);
-    if (!gate) return;
+    if (!gate) return reply;
     const agentId = String((req.params as { agentId?: string }).agentId ?? "");
     if (!/^[A-Za-z0-9._:@-]{1,200}$/.test(agentId)) return reply.code(400).send({ error: "invalid_agent_id" });
     const reason = `lifted by ${gate.email} from the portal`;

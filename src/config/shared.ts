@@ -77,6 +77,12 @@ export const sandboxEnv = {
   SANDBOX_MODE: str(),
   SANDBOX_SECCOMP_PROFILE: str(),
   SANDBOX_MAX_OUTPUT_BYTES: amount(),
+  /** Memory limit per sandbox container in whole MB; 0 or unset = default 256, else Docker's minimum of 6 or more. */
+  SANDBOX_MEMORY_MB: envInt(undefined, { min: 0, max: 1_048_576 }).refine((v) => v === undefined || v === 0 || v >= 6, {
+    message: "must be 0 (default) or at least 6 (Docker's minimum)"
+  }),
+  /** CPU limit per sandbox container in whole percent, 100 = one core (0 or unset = default 50; capped at the host's cores). */
+  SANDBOX_CPU_PERCENT: count(),
   DOCKER_PROBE_TIMEOUT_MS: amount(),
   EDGECODER_PYTHON: str(),
   EDGECODER_PYTHON_AST_TIMEOUT_MS: amount(),

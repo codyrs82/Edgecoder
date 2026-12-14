@@ -16,7 +16,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { SimAgent, newSharedState, type AgentSharedState } from "./agent.js";
 import { call, sleep, type CallResult } from "./http.js";
-import type { LndClient } from "./lnd.js";
+import { payOutcomeUnconfirmed, type LndClient } from "./lnd.js";
 import type { Recorder } from "./metrics.js";
 import type { AccountCred, CoordinatorTarget } from "./target.js";
 
@@ -124,14 +124,20 @@ export class SimBuyer {
     const pay = await payer.payInvoice(r.json.invoice);
     entry.paid = pay.ok;
     entry.paymentHashHex = pay.paymentHashHex;
-    if (!pay.ok) {
+    const unconfirmed = !pay.ok && payOutcomeUnconfirmed(pay.error);
+    if (!pay.ok && !unconfirmed) {
       this.rec.addEvidence({ endpoint: "lnd pay (topup)", outcome: "failed", note: `payee could not pay top-up invoice for ${amountSats} sats: ${pay.error}` });
       return false;
+    }
+    if (unconfirmed) {
+      // The HTLC may already be out: poll the intent instead of counting it as unpaid.
+      this.rec.addEvidence({ endpoint: "lnd pay (topup)", outcome: "unconfirmed", note: `top-up payment for ${amountSats} sats unconfirmed (${pay.error}); polling the intent` });
     }
     const deadline = Date.now() + (opts.timeoutMs ?? 60_000);
     while (Date.now() < deadline) {
       const s = await call(this.rec, "GET /v1/account/topup/:id [portal]", this.portal(`/v1/account/topup/${encodeURIComponent(entry.intentId!)}`), { headers: this.auth() });
       if (s.json?.status === "settled") {
+        entry.paid = true;
         entry.settled = true;
         entry.settleMs = Date.now() - started;
         this.rec.record("topup settle (paid -> settled)", entry.settleMs, "200");

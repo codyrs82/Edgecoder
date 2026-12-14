@@ -67,7 +67,7 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
 
   /** Current rate-oracle epoch (market sats per CPU/GPU hour, sources, hashprice signal) and the live credit quote. */
   app.get("/economy/rates/current", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req, reply)) return;
+    if (!requireMeshOrPortalToken(req, reply)) return reply;
     return {
       enabled: RATE_ORACLE_ENABLED,
       recalibrationMs: RATE_RECALIBRATION_MS,
@@ -97,7 +97,7 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
   /** Order book per compute class: asks (agents), bids (open tasks), spread, clearing price, oracle reference. */
   // ── Payouts, infrastructure hosts and the fee pool ──
   app.get("/economy/payouts/:accountId", async (req, reply) => {
-    if (!requirePortalServiceToken(req as any, reply)) return;
+    if (!requirePortalServiceToken(req as any, reply)) return reply;
     const { accountId } = z.object({ accountId: z.string().min(1) }).parse(req.params);
     const [balance, payouts, pins, onchainDestination] = await Promise.all([
       payoutService.balance(accountId),
@@ -118,7 +118,7 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
   // per account (the portal's admin 1099 export), or one account's payouts (its earnings statement).
   // Registered before /economy/payouts/:accountId's siblings; "annual" is never an account id (acct-*).
   app.get("/economy/payouts/annual", async (req, reply) => {
-    if (!requirePortalServiceToken(req as any, reply)) return;
+    if (!requirePortalServiceToken(req as any, reply)) return reply;
     const q = z.object({ year: z.coerce.number().int().min(2020).max(2100), accountId: z.string().min(1).max(140).optional() }).safeParse(req.query ?? {});
     if (!q.success) return reply.code(400).send({ error: "invalid_request" });
     const { fromMs, toMs } = yearRangeMs(q.data.year);
@@ -135,21 +135,21 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
     return { year: q.data.year, accounts: annualTotals(rows) };
   });
   app.post("/economy/payouts/withdraw", async (req, reply) => {
-    if (!requirePortalServiceToken(req as any, reply)) return;
+    if (!requirePortalServiceToken(req as any, reply)) return reply;
     const parsed = z.object({ accountId: z.string().min(1), bolt11: z.string().min(20).max(4096) }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ ok: false, code: "invalid_request", detail: parsed.error.issues.map((i) => i.message).join("; ") });
     const body = parsed.data;
-    if (!(await requirePortalMoneyAction(req, reply, { accountId: body.accountId, action: "payout.withdraw", body }))) return;
+    if (!(await requirePortalMoneyAction(req, reply, { accountId: body.accountId, action: "payout.withdraw", body }))) return reply;
     const result = await payoutService.withdraw(body.accountId, body.bolt11.trim());
     if (!result.ok) return reply.code(result.code === "payout_unconfirmed" ? 202 : result.code === "payouts_paused" ? 503 : 400).send(result);
     return result;
   });
   app.post("/economy/payouts/address", async (req, reply) => {
-    if (!requirePortalServiceToken(req as any, reply)) return;
+    if (!requirePortalServiceToken(req as any, reply)) return reply;
     const parsedAddr = z.object({ accountId: z.string().min(1), lightningAddress: z.string().max(256).nullable() }).safeParse(req.body ?? {});
     if (!parsedAddr.success) return reply.code(400).send({ error: "invalid_request" });
     const body = parsedAddr.data;
-    if (!(await requirePortalMoneyAction(req, reply, { accountId: body.accountId, action: "payout.lightning_address", body }))) return;
+    if (!(await requirePortalMoneyAction(req, reply, { accountId: body.accountId, action: "payout.lightning_address", body }))) return reply;
     const address = body.lightningAddress?.trim() || null;
     if (address && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) && !/^https:\/\//i.test(address) && !/^lnurl1/i.test(address)) {
       return reply.code(400).send({ error: "invalid_lightning_address" });
@@ -174,11 +174,11 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
   // The owner confirmed (portal, emailed code) that the destination's new payment server is theirs:
   // re-pin to it and resume payouts. Only the change on record can be confirmed.
   app.post("/economy/payouts/callback/confirm", async (req, reply) => {
-    if (!requirePortalServiceToken(req as any, reply)) return;
+    if (!requirePortalServiceToken(req as any, reply)) return reply;
     const parsed = z.object({ accountId: z.string().min(1).max(128), destination: z.string().min(3).max(512), newOrigin: z.string().min(8).max(300) }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ ok: false, error: "invalid_request" });
     const { accountId, destination, newOrigin } = parsed.data;
-    if (!(await requirePortalMoneyAction(req, reply, { accountId, action: "payout.callback_confirm", body: parsed.data }))) return;
+    if (!(await requirePortalMoneyAction(req, reply, { accountId, action: "payout.callback_confirm", body: parsed.data }))) return reply;
     const ok = await callbackPins.confirmCallbackChange(accountId, destination, newOrigin, Date.now());
     if (!ok) return reply.code(409).send({ ok: false, error: "callback_change_not_pending" });
     app.log.info({ accountId, destination, newOrigin }, "payout_callback_change_confirmed");
@@ -245,13 +245,13 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
     return { ok: true, counted, host, attestation: attestation.results, heartbeatMs: CC.HOST_HEARTBEAT_MS };
   });
   app.get("/economy/hosts", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req as any, reply)) return;
+    if (!requireMeshOrPortalToken(req as any, reply)) return reply;
     const hosts = await payoutStore.listInfrastructureHosts();
     const expectedHeartbeats = Math.max(1, Math.floor(CC.FEE_POOL_DISTRIBUTION_MS / CC.HOST_HEARTBEAT_MS));
     return { hosts, expectedHeartbeats, distributionMs: CC.FEE_POOL_DISTRIBUTION_MS };
   });
   app.get("/economy/fee-pool", async (req, reply) => {
-    if (!requireMeshOrPortalToken(req as any, reply)) return;
+    if (!requireMeshOrPortalToken(req as any, reply)) return reply;
     const [earnedMsat, distributedMsat, credits] = await Promise.all([
       payoutStore.earnedMsat(NETWORK_FEE_POOL_ACCOUNT),
       payoutStore.distributedMsat(NETWORK_FEE_POOL_ACCOUNT),
@@ -267,7 +267,7 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
   app.get("/ledger/verify", async (req, reply) => {
     const chain = verifyOrderingChain(ordering.snapshot(), coordinatorKeys.publicKeyPem);
     if (readHeaderValue((req as any).headers ?? {}, "x-admin-token") === undefined) return { ok: chain.ok, reason: chain.reason };
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const query = z.object({ max: z.coerce.number().int().min(1).max(500).default(20) }).safeParse(req.query ?? {});
     if (!query.success) return reply.code(400).send({ error: "invalid_query" });
     if (!pgStore) return reply.code(503).send({ error: "ledger_verify_requires_postgres" });
@@ -277,7 +277,7 @@ export function registerEconomyRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/economy/fee-pool/distribute", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // manual override; the daily timer runs it automatically (audit econ#3)
+    if (!authorizeAdmin(req, reply)) return reply; // manual override; the daily timer runs it automatically (audit econ#3)
     return runFeePoolDistribution({ manual: true });
   });
 }

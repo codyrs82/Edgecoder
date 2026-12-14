@@ -9,8 +9,10 @@
   import { LoaderCircle, Search } from "@lucide/svelte";
   import Dialog from "./ui/Dialog.svelte";
   import Select from "./ui/Select.svelte";
-  import { listCloudBranches, listCloudRepos, startCloudSession } from "../lib/api";
-  import { cloudErrorText, cloudStartBody, normalizeRepo, type CloudRepo } from "../lib/cloud-sessions";
+  import { listCloudBranches, listCloudRepos, machineCommandResult, machineSessionCommand, startCloudSession } from "../lib/api";
+  import { CLOUD_SESSIONS_AGENT_ID, cloudErrorText, cloudStartBody, normalizeRepo, type CloudRepo } from "../lib/cloud-sessions";
+  import { chatE2E, chatE2EAvailable } from "../lib/chat-e2e-app";
+  import { sealedFirstMessage } from "../lib/session-e2e-sync";
 
   interface Props {
     onClose: () => void;
@@ -84,6 +86,20 @@
     }
   }
 
+  /** An encrypted session started empty whose sealed first message didn't go yet (tried again, not started again). */
+  let emptyStarted: { key: string; sessionId: string } | null = null;
+  const startKey = (b: { repo?: string | null; branch?: string | null; mode?: string }) => JSON.stringify([b.repo ?? "", b.branch ?? "", b.mode ?? ""]);
+
+  /** The sealed first message (and title) of an encrypted cloud session started empty. */
+  async function sendSealedFirst(sessionId: string, first: string, title: string): Promise<{ sessionId: string }> {
+    const sealed = await sealedFirstMessage(chatE2E, sessionId, first, title);
+    if (!sealed) throw Object.assign(new Error("e2e_locked"), { code: "e2e_locked", message: "Approve this device for end-to-end encryption in Settings first." });
+    await machineCommandResult(CLOUD_SESSIONS_AGENT_ID, "message", sealed.message);
+    // Its name, sealed (the portal keeps none in the clear); the session still opens without it.
+    if (sealed.title) await machineSessionCommand(CLOUD_SESSIONS_AGENT_ID, "settings", sealed.title).catch(() => undefined);
+    return { sessionId };
+  }
+
   async function start(e: SubmitEvent) {
     e.preventDefault();
     if (!canStart) return;
@@ -91,8 +107,18 @@
     error = null;
     try {
       const body = cloudStartBody({ repo, branch, defaultBranch, text, mode });
-      const r = await startCloudSession(body);
-      onStarted({ sessionId: r.sessionId, repo: body.repo ?? null, branch: body.branch ?? null, title: text.trim().replace(/\s+/g, " ").slice(0, 80) || body.repo || "New session" });
+      const title = text.trim().replace(/\s+/g, " ").slice(0, 80) || body.repo || "New session";
+      const r = emptyStarted && emptyStarted.key === startKey(body) ? await sendSealedFirst(emptyStarted.sessionId, body.text ?? "", title) : await startCloudSession(body).catch(async (err) => {
+        // End-to-end encrypted account: start it empty, then send the first message sealed (docs/chat-e2e.md).
+        if ((err as { code?: string })?.code !== "e2e_first_message" || !body.text || !chatE2EAvailable()) throw err;
+        const { text: first, ...empty } = body;
+        const started = await startCloudSession(empty);
+        // Kept so that trying again sends to this session instead of starting another.
+        emptyStarted = { key: startKey(body), sessionId: started.sessionId };
+        return sendSealedFirst(started.sessionId, first!, title);
+      });
+      emptyStarted = null;
+      onStarted({ sessionId: r.sessionId, repo: body.repo ?? null, branch: body.branch ?? null, title });
     } catch (err) {
       error = { text: cloudErrorText(err), code: (err as { code?: string }).code };
     } finally {

@@ -98,7 +98,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-mesh/connect", async (req, reply) => {
     const body = z.object({ fromAgentId: z.string(), toAgentId: z.string() }).parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return reply;
     if (activeBlacklistRecord(body.fromAgentId) || activeBlacklistRecord(body.toAgentId)) {
       return reply.code(403).send({ error: "agent_blacklisted" });
     }
@@ -141,7 +141,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-mesh/accept", async (req, reply) => {
     const body = z.object({ agentId: z.string(), token: z.string() }).parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.agentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.agentId))) return reply;
     if (activeBlacklistRecord(body.agentId)) return reply.code(403).send({ error: "agent_blacklisted" });
     const tunnel = activeTunnels.get(body.token);
     if (!tunnel) return reply.code(404).send({ error: "tunnel_not_found" });
@@ -153,7 +153,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-mesh/relay", async (req, reply) => {
     const body = z.object({ token: z.string(), fromAgentId: z.string(), payload: z.string() }).parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return reply;
     if (activeBlacklistRecord(body.fromAgentId)) return reply.code(403).send({ error: "agent_blacklisted" });
     const tunnel = activeTunnels.get(body.token);
     if (!tunnel) return reply.code(404).send({ error: "tunnel_not_found" });
@@ -191,7 +191,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-mesh/close", async (req, reply) => {
     const body = z.object({ fromAgentId: z.string(), token: z.string(), reason: z.string() }).parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return reply;
     const tunnel = activeTunnels.get(body.token);
     if (!tunnel) return reply.code(404).send({ error: "tunnel_not_found" });
     if (tunnel.fromAgentId !== body.fromAgentId && tunnel.toAgentId !== body.fromAgentId) {
@@ -210,7 +210,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-mesh/close-ack", async (req, reply) => {
     const body = z.object({ agentId: z.string(), token: z.string() }).parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.agentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.agentId))) return reply;
     const notices = (pendingTunnelCloseNotices.get(body.agentId) ?? []).filter((n) => n.token !== body.token);
     pendingTunnelCloseNotices.set(body.agentId, notices);
     return { ok: true };
@@ -228,7 +228,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
       .safeParse(req.body);
     if (!parsedOffer.success) return reply.code(400).send({ error: "invalid_offer", issues: parsedOffer.error.issues.slice(0, 5) });
     const body = parsedOffer.data;
-    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return reply;
     if (activeBlacklistRecord(body.fromAgentId) || activeBlacklistRecord(body.toAgentId)) {
       return reply.code(403).send({ error: "agent_blacklisted" });
     }
@@ -280,7 +280,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
         prompt: z.string().min(1).max(16_384)
       })
       .parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.fromAgentId))) return reply;
     if (activeBlacklistRecord(body.fromAgentId) || activeBlacklistRecord(body.toAgentId)) {
       return reply.code(403).send({ error: "agent_blacklisted" });
     }
@@ -348,7 +348,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-mesh/direct-work/accept", async (req, reply) => {
     const body = z.object({ offerId: z.string(), byAgentId: z.string() }).parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.byAgentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.byAgentId))) return reply;
     if (activeBlacklistRecord(body.byAgentId)) return reply.code(403).send({ error: "agent_blacklisted" });
     const offer = directWorkById.get(body.offerId);
     if (!offer) return reply.code(404).send({ error: "offer_not_found" });
@@ -381,7 +381,7 @@ export function registerAgentMeshRoutes(app: CoordinatorApp): void {
         durationMs: z.number()
       })
       .parse(req.body);
-    if (!(await requireAgentSelf(req, reply, body.byAgentId))) return;
+    if (!(await requireAgentSelf(req, reply, body.byAgentId))) return reply;
     if (activeBlacklistRecord(body.byAgentId)) return reply.code(403).send({ error: "agent_blacklisted" });
     const offer = directWorkById.get(body.offerId);
     if (!offer) return reply.code(404).send({ error: "offer_not_found" });

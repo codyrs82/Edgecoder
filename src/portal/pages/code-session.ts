@@ -15,7 +15,87 @@
  * turn runs or waits, every 6 s otherwise, and slowly while the tab is hidden.
  */
 export const CODE_SESSION_JS = String.raw`
-    var cs = { tasks: null, follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], acct: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {} };
+    var cs = { tasks: null, follow: null, followRun: null, agentId: "", sessionId: "", machine: null, summary: null, snap: null, older: [], acct: [], more: null, sig: "", busy: false, timer: null, kick: 0, open: {}, changes: {}, error: "", first: true, mSig: "", imgs: null, sent: [], shown: {}, opened: {}, openSig: "" };
+
+    /*
+     * Web turns (docs/chat-e2e.md "Web turns"): an end-to-end encrypted session no Mac is running.
+     * This page holds no chat key. It makes a one-time turn key (32 random bytes, id w_...), sends it
+     * with the message, and keeps it in this tab (sessionStorage) to read that turn back; the portal
+     * seals the turn under it and wraps it to the account's devices. Other sealed messages stay
+     * placeholders here.
+     */
+    var WEB_TURN_LABEL = "edgecoder-chat-e2e/v1";
+    function webB64u(bytes) {
+      var str = "";
+      for (var i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+      return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    function webFromB64u(str) {
+      var bin = atob(str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4));
+      var out = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    function webTurnStoreKey() { return "edgecoder-web-turns:" + cs.sessionId; }
+    function webTurnKeys() {
+      try { return JSON.parse(sessionStorage.getItem(webTurnStoreKey()) || "{}") || {}; } catch (e) { return {}; }
+    }
+    function webTurnNew() {
+      var raw = new Uint8Array(32), id = new Uint8Array(12);
+      crypto.getRandomValues(raw);
+      crypto.getRandomValues(id);
+      var turn = { kid: "w_" + webB64u(id), raw: webB64u(raw) };
+      var keys = webTurnKeys();
+      keys[turn.kid] = turn.raw;
+      var kids = Object.keys(keys);
+      if (kids.length > 50) delete keys[kids[0]];
+      try { sessionStorage.setItem(webTurnStoreKey(), JSON.stringify(keys)); } catch (e) { /* this tab only reads what it can */ }
+      return turn;
+    }
+    function webCanSeal() { return !!(window.crypto && crypto.subtle && crypto.getRandomValues); }
+    /* The session is sealed and no Mac runs it now: a message goes as a web turn (when the portal says it can). */
+    function sealedAway() { return !!(cs.snap && cs.snap.session && cs.snap.session.e2e && cs.machine && (isCloudSessions(cs.machine) || !cs.machine.online)); }
+    async function webTurnOpen(conv, m, raw) {
+      var enc = new TextEncoder(), env = m.e2e;
+      var base = await crypto.subtle.importKey("raw", webFromB64u(raw), "HKDF", false, ["deriveKey"]);
+      var key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: enc.encode(WEB_TURN_LABEL + ":message-key:" + env.kid) }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      var aad = WEB_TURN_LABEL + ":message:" + conv + ":" + m.id + ":" + env.t + ":" + (m.e2eRole || m.role) + ":" + env.kid;
+      var plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: webFromB64u(env.n), additionalData: enc.encode(aad), tagLength: 128 }, key, webFromB64u(env.c));
+      var body = JSON.parse(new TextDecoder().decode(plain));
+      if (!body || typeof body.content !== "string") throw new Error("bad_envelope");
+      var x = body.extra && typeof body.extra === "object" ? body.extra : {};
+      var out = { content: body.content };
+      if (Array.isArray(x.steps)) out.steps = x.steps;
+      if (typeof x.turnId === "string") out.turnId = x.turnId;
+      if (out.content && (m.e2eRole || m.role) === "user") out.by = "remote";
+      return out;
+    }
+    /* Opens the sealed messages of turns this tab sent. True: something new opened. */
+    async function openWebTurns() {
+      var conv = cs.snap && cs.snap.conversationId, keys = webTurnKeys(), list = cs.older.concat(cs.acct, cs.snap ? cs.snap.tail : []), changed = false;
+      if (!conv || !webCanSeal()) return false;
+      for (var i = 0; i < list.length; i++) {
+        var m = list[i];
+        if (!m || !m.e2e || m.id in cs.opened || !keys[m.e2e.kid]) continue;
+        /* false: it didn't open (not tried again each poll). */
+        try { cs.opened[m.id] = await webTurnOpen(conv, m, keys[m.e2e.kid]); changed = true; } catch (e) { cs.opened[m.id] = false; }
+      }
+      return changed;
+    }
+    function openWebTurnsSoon() { openWebTurns().then(function(changed) { if (changed) { cs.sig = ""; paint(); } }).catch(function() {}); }
+    /* What the cloud reads for a web turn: the turns this tab can read (user and assistant), newest last, ending with the new message. */
+    function webTurnHistory(text) {
+      var out = [], total = 0;
+      allMessages().forEach(function(m) {
+        if ((m.role === "user" || m.role === "assistant") && m.content && (!m.e2e || cs.opened[m.id]) && m.content.indexOf("[End-to-end encrypted") !== 0) out.push({ role: m.role, content: m.content.slice(0, 32000) });
+      });
+      out.push({ role: "user", content: text });
+      out = out.slice(-40);
+      out.forEach(function(h) { total += h.content.length; });
+      while (out.length > 1 && total > 400000) total -= out.shift().content.length;
+      while (out.length > 1 && out[0].role !== "user") out.shift();
+      return out;
+    }
 
     /* The Mac takes it, or the cloud does while it's away (the session's runner says it can take a message). */
     function canDrive() { return !!(cs.machine && cs.machine.controls === "on" && (cs.machine.online || (cs.summary && cs.summary.runner && cs.summary.runner.canMessage))); }
@@ -40,6 +120,8 @@ export const CODE_SESSION_JS = String.raw`
       var byId = {}, order = [];
       cs.older.concat(cs.acct, cs.snap ? cs.snap.tail : []).forEach(function(m) {
         if (!m) return;
+        // A web turn this tab sent: shown opened (openWebTurns).
+        if (m.e2e && cs.opened[m.id]) m = Object.assign({}, m, cs.opened[m.id], { e2e: null });
         if (byId[m.id] === undefined) order.push(m.id);
         byId[m.id] = m;
       });
@@ -352,6 +434,7 @@ export const CODE_SESSION_JS = String.raw`
         // Until the Mac answers (or while it's away), the account's copy is the session.
         if (!cs.snap || !(cs.machine && cs.machine.online)) cs.snap = Object.assign({}, a, { tail: [] });
         cs.error = "";
+        openWebTurnsSoon();
       } catch (err) {
         if (!cs.snap) cs.error = codeErrorText(err);
       }
@@ -360,6 +443,7 @@ export const CODE_SESSION_JS = String.raw`
       try {
         cs.snap = await codeCommand(cs.agentId, "snapshot", { sessionId: cs.sessionId });
         cs.error = "";
+        openWebTurnsSoon();
       } catch (err) {
         cs.error = codeErrorText(err);
         if (err.code === "no_such_session") cs.snap = null;
@@ -415,6 +499,13 @@ export const CODE_SESSION_JS = String.raw`
       text = text.slice(0, 32000);
       var args = { text: text };
       if (images.length) args.attachments = cs.imgs.payload();
+      // An encrypted session no Mac runs: a web turn, when the portal says the web can send one.
+      if (sealedAway() && cs.snap.session.e2eWeb === true) {
+        if (images.length) { showToast("Images can't go to an encrypted session from the web.", true); return; }
+        if (!webCanSeal()) { showToast("This browser can't send to an encrypted session.", true); return; }
+        var history = webTurnHistory(text), turn = webTurnNew();
+        args.webTurn = { turnKid: turn.kid, turnKey: turn.raw, history: history };
+      }
       if (await act(isActive() ? "Queued" : "", "message", args)) {
         if (images.length) { cs.sent.push({ text: text, images: images }); cs.imgs.clear(); }
         input.value = "";
@@ -431,6 +522,7 @@ export const CODE_SESSION_JS = String.raw`
       try {
         var page = await codeAccount(cs.agentId, cs.sessionId, list[0].id);
         cs.older = (page.items || []).concat(cs.older);
+        openWebTurnsSoon();
         cs.more = !!page.more;
         cs.keepOffset = true;
         paint();

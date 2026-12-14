@@ -2020,6 +2020,8 @@ export class PortalStore {
    * one the caller proved: same owner and the machine's current registration token (by hash). The
    * new token replaces the old one (the old owner's token stops working), and an audit row is written
    * in the same transaction. Null when the row changed underneath (nothing is written then).
+   * A transfer never approves a node: it stays approved only if it was approved and the new account
+   * is verified (an unapproved node stays unapproved), and it is active only when approved.
    */
   async transferNodeEnrollment(input: {
     nodeId: string;
@@ -2041,7 +2043,7 @@ export class PortalStore {
       const result = await client.query(
         `UPDATE portal_node_enrollments
          SET owner_user_id = $4, owner_email = $5, registration_token_hash = $6, email_verified = $7,
-             node_approved = $7, active = $7, updated_at_ms = $8
+             node_approved = (node_approved AND $7), active = (node_approved AND $7), updated_at_ms = $8
          WHERE node_id = $1 AND owner_user_id = $2 AND machine_key_pem = $3 AND node_kind = 'agent'
          RETURNING
           node_id, device_id, node_kind, owner_user_id, owner_email, registration_token_hash,
