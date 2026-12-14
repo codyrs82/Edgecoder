@@ -92,7 +92,7 @@ the title is accepted only sealed (`e2eTitle`) and is applied by the Mac's app; 
 work as above (docs/chat-e2e.md, "Code sessions").
 
 A message the cloud can't run (one of the reasons above) is added to the conversation with "This
-needs <Mac>; it will run once that machine is back online." and kept in the account's failover row
+needs its computer; it will run once that computer is back online." and kept in the account's failover row
 (`codeQueue[...].forMac`); the sweep sends it to the Mac as one message when the Mac reconnects.
 An end-to-end encrypted session's message is sealed on the device that sends it and waits sealed
 (`codeE2E`) for the Mac's app, failover on or off; a plaintext one is refused (docs/chat-e2e.md).

@@ -114,7 +114,10 @@ function fakeFly(log: string[]) {
       mach.files[body.path] = body.content;
       return reply(200, { path: body.path, bytes: body.content.length, created: true });
     }
-    if (route === "/v1/git/commit") return reply(200, { committed: true, sha: "def" });
+    if (route === "/v1/git/commit") {
+      log.push(`commit:${body.message}`);
+      return reply(200, { committed: true, sha: "def" });
+    }
     if (route === "/v1/git/push") return reply(200, { pushed: true, branch: "edgecoder/cloud/x", commits: 1 });
     return reply(404, { error: "not_found" });
   };
@@ -229,6 +232,12 @@ describe("Code sessions in the cloud: the lease", () => {
     expect(msgs[4]).toMatchObject({ role: "assistant", content: "Made the header blue in src/header.css." });
     expect(msgs[4].extra).toMatchObject({ ranIn: "cloud", usage: { cSats: 2 } });
     expect(t.log).toEqual(expect.arrayContaining(["fly:create", "exec:/v1/clone", "exec:/v1/write", "exec:/v1/git/commit", "exec:/v1/git/push"]));
+    const commitMsgs = t.log.filter((l) => l.startsWith("commit:"));
+    expect(commitMsgs.length).toBeGreaterThan(0);
+    for (const c of commitMsgs) {
+      expect(c).toContain("Made in the cloud while its computer was away.");
+      expect(c).not.toContain("MAW-MB-02");
+    }
     expect((await t.failover.statuses("u1", [t.mac()])).get(SESSION)!.state).toBe("cloud");
   });
 
@@ -524,9 +533,11 @@ describe("Code sessions never wait for their Mac (owner, 2026-12-02)", () => {
     expect(await t.send("And the header")).toMatchObject({ status: 202 });
     expect(t.messages().slice(-3).map((m) => [m.role, m.content])).toEqual([
       ["user", "Fix the footer"],
-      ["system", "This needs MAW-MB-02; it will run once that machine is back online."],
+      ["system", "This needs its computer; it will run once that computer is back online."],
       ["user", "And the header"],
     ]);
+    // No machine names in the conversation (sessions are account items).
+    expect(t.messages().some((m) => m.content.includes("MAW-MB-02"))).toBe(false);
     expect((await t.state()).codeQueue?.[CHAT]?.forMac).toEqual(["Fix the footer", "And the header"]);
     t.tick(10 * MIN);
     await t.failover.sweep();
