@@ -96,7 +96,7 @@ async function served(url: string, register: (app: ReturnType<typeof Fastify>) =
 describe("Download for Mac", () => {
   it("the homepage links /download, which redirects to the newest release's .dmg", async () => {
     const home = await served("/", (a) => registerPublicPages(a));
-    expect(home.body).toContain('<a class="btn" href="/download">Download for Mac</a>');
+    expect(home.body).toContain('<a class="btn" href="/download" title="Apple silicon">Download for Mac</a>');
     const dl = await served("/download", (a) => registerPublicPages(a));
     expect(dl.statusCode).toBe(302);
     expect(dl.headers.location).toBe(MAC_DMG_LATEST_URL);
@@ -169,12 +169,13 @@ describe("chat: out of cSats before the email is verified", () => {
     show(bubble, "Not enough cSats", { httpStatus: 402, code: "out_of_csats", retryText: "hi" });
     const box = bubble.childNodes[0];
     const actions = box.childNodes.find((n) => n.className === "msg-failure-actions")!;
-    return { line: box.childNodes[0].textContent, actions: actions.childNodes, calls };
+    return { line: box.childNodes[0].textContent, detail: box.childNodes[1]?.textContent, actions: actions.childNodes, calls };
   }
 
   it("offers verification with Resend instead of Buy cSats", async () => {
-    const { line, actions, calls } = await failureUi({ WELCOME_GRANT_CSATS: "500" }, "new@example.test");
-    expect(line).toBe("Verify your email to get 500 free cSats");
+    const { line, detail, actions, calls } = await failureUi({ WELCOME_GRANT_CSATS: "500" }, "new@example.test");
+    expect(line).toBe("Couldn't run: out of cSats");
+    expect(detail).toBe("Verify your email to get 500 free cSats");
     expect(actions.map((a) => a.textContent)).toEqual(["Resend", "Retry"]);
     await actions[0].listeners.click();
     expect(calls).toEqual([{ path: "/auth/resend-verification", body: JSON.stringify({ email: "new@example.test" }) }]);
@@ -192,5 +193,16 @@ describe("chat: out of cSats before the email is verified", () => {
     vi.stubEnv("WELCOME_GRANT_CSATS", "500");
     expect((await served("/portal/chat")).body).toContain("<strong>Verify your email to get 500 free cSats:</strong> we sent a link to");
     expect((await served("/portal")).body).toContain("Verify your email to get 500 free cSats.");
+  });
+});
+
+describe("safePortalNextPath (single sign-on ?next=)", () => {
+  it("accepts /portal paths only, after normalizing", async () => {
+    const { safePortalNextPath } = await import("../../src/portal/safe-next-path.js");
+    expect(safePortalNextPath("/portal/cli")).toBe("/portal/cli");
+    expect(safePortalNextPath("/portal/chat?c=1#x")).toBe("/portal/chat?c=1#x");
+    for (const bad of ["/.//evil.com", "/..//evil.com", "/a/..//evil.com", "/portal/..//evil.com", "//evil.com", "/\\evil.com", "https://evil.com", "/auth/logout", "/portalx", " /portal", "", undefined, 5]) {
+      expect(safePortalNextPath(bad), String(bad)).toBeNull();
+    }
   });
 });

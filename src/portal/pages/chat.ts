@@ -9,7 +9,8 @@ import { escapeHtml } from "./escape.js";
 import { NOTICES } from "../../common/legal-notices.js";
 import { SERVED_BROWSER_LIB } from "./served.js";
 import { QUOTE_SELECTION_BROWSER_LIB, QUOTE_SELECTION_CSS, quoteSelectionScript } from "./quote-selection.js";
-import { CHAT_FAILURES_BROWSER_LIB } from "../../common/chat-failures.js"; import { verifyForWelcomeBrowserLib } from "./chat-verify.js";
+import { CHAT_FAILURES_BROWSER_LIB } from "../../common/chat-failures.js";
+import { verifyForWelcomeBrowserLib } from "./chat-verify.js";
 import { capacityFallbackBrowserLib } from "../../common/capacity-fallback.js";
 import { WEB_TOGGLE_CSS, WEB_TOGGLE_SCRIPT } from "./web-toggle.js";
 import { IMAGE_ATTACH_CSS, IMAGE_ATTACH_JS } from "./image-attach.js";
@@ -196,7 +197,9 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
     var chatFollow = streamScroller(document.getElementById("chatScroll"), document.querySelector(".chat-input-wrap"));
 
     // failureKind, FAILURE_LINE, BUY_CSATS_URL: the desktop app's wording (src/common/chat-failures.ts).
-    ${CHAT_FAILURES_BROWSER_LIB} ${verifyForWelcomeBrowserLib() /* out of cSats while unverified: verify + Resend (chat-verify.ts) */}
+    ${CHAT_FAILURES_BROWSER_LIB}
+    // Out of cSats while unverified: verify + Resend instead of Buy cSats (chat-verify.ts).
+    ${verifyForWelcomeBrowserLib()}
     // No capacity for the chosen network model: "Try with <the default cloud model>" for that reply (src/common/capacity-fallback.ts).
     ${capacityFallbackBrowserLib()}
 
@@ -268,13 +271,14 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
     /** One compact failure under a reply: the shared line, the detail, and Buy cSats or Retry. */
     function showChatFailure(bubble, message, opts) {
       opts = opts || {};
-      var kind = opts.code === "out_of_csats" || opts.httpStatus === 402 ? "csats" : failureKind(message); var verifyEmail = kind === "csats" && VERIFY_FOR_WELCOME ? unverifiedEmail() : "";
+      var kind = opts.code === "out_of_csats" || opts.httpStatus === 402 ? "csats" : failureKind(message);
+      var verifyEmail = verifyEmailFor(kind);
       var box = document.createElement("div");
       box.className = "msg-failure";
       var line = document.createElement("div");
       line.className = "msg-failure-line";
-      var detailText = verifyEmail ? "" : kind === "csats" ? csatsDetail(message) : chatErrorText(message);
-      line.textContent = verifyEmail ? VERIFY_FOR_WELCOME : kind === "other" ? detailText : FAILURE_LINE[kind];
+      var detailText = verifyEmail ? VERIFY_FOR_WELCOME : kind === "csats" ? csatsDetail(message) : chatErrorText(message);
+      line.textContent = kind === "other" ? detailText : FAILURE_LINE[kind];
       box.appendChild(line);
       if (kind !== "other" && detailText) {
         var detail = document.createElement("div");
@@ -294,13 +298,7 @@ ${WEB_TOGGLE_CSS}${QUOTE_SELECTION_CSS}${IMAGE_ATTACH_CSS}${BG_TASKS_CSS}${COMMU
       }
       var actions = document.createElement("div");
       actions.className = "msg-failure-actions";
-      if (verifyEmail) actions.appendChild(verifyResendButton(verifyEmail)); else if (kind === "csats" || kind === "budget") {
-        var buy = document.createElement("a");
-        buy.className = "primary";
-        buy.href = BUY_CSATS_URL;
-        buy.textContent = "Buy cSats";
-        actions.appendChild(buy);
-      }
+      if (kind === "csats" || kind === "budget") actions.appendChild(buyOrVerifyAction(verifyEmail));
       var fbFrom = opts.compute || selectedCompute;
       if (opts.retryText && CAPACITY_FALLBACK_MODEL && (opts.code === "no_capacity" || isNoCapacity(message) || isHostGlitch(message)) && fbFrom && fbFrom.target === "network" && fbFrom.model && fbFrom.model !== CAPACITY_FALLBACK_MODEL) {
         var tryFb = document.createElement("button");

@@ -242,6 +242,18 @@ describe("portal sign-up and sign-in errors and ?next=", () => {
     }
     expect(nextPath("")).toBeNull();
   });
+
+  it("dot segments can't turn next into another host, and only /portal paths count", async () => {
+    const html = await homePage();
+    const src = /function nextPath\(\) \{[\s\S]*?\n        \}/.exec(html)![0];
+    const nextPath = (search: string) => new Function("location", `${src}; return nextPath();`)({ search }) as string | null;
+    for (const bad of ["/.//evil.com", "/..//evil.com", "/a/..//evil.com", "/portal/..//evil.com", "/%2e//evil.com", "/", "/auth/logout", "/portalx", "/portal/../auth/logout"]) {
+      expect(nextPath("?next=" + encodeURIComponent(bad)), bad).toBeNull();
+    }
+    expect(nextPath("?next=" + encodeURIComponent("/portal"))).toBe("/portal");
+    expect(nextPath("?next=" + encodeURIComponent("/portal/./cli"))).toBe("/portal/cli");
+  });
+
 });
 
 describe("Verify your email banner (every signed-in page)", () => {

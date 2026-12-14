@@ -174,7 +174,7 @@ export function marketingHomeHtml(pricing: PublicPricing = referencePricing(), o
             </p>
             <div class="hero-cta">
               <a class="btn primary" href="/portal#signup">Create a free account</a>
-              <a class="btn" href="/download">Download for Mac</a>
+              <a class="btn" href="/download" title="Apple silicon">Download for Mac</a>
               <a class="btn" href="${IOS_APP_STORE_URL}" rel="noopener">Get the iPhone app</a>
               <a class="btn ghost" href="#how">How it works ${icon("arrowRight", 14)}</a>
             </div>

@@ -14,6 +14,18 @@ export function verifyForWelcomeBrowserLib(): string {
     function unverifiedEmail() {
       return typeof window !== "undefined" && window.edgecoderUnverifiedEmail ? String(window.edgecoderUnverifiedEmail) : "";
     }
+    function verifyEmailFor(kind) {
+      return kind === "csats" && VERIFY_FOR_WELCOME ? unverifiedEmail() : "";
+    }
+    /** Resend for an unverified address (verifyEmailFor), else Buy cSats. */
+    function buyOrVerifyAction(verifyEmail) {
+      if (verifyEmail) return verifyResendButton(verifyEmail);
+      var buy = document.createElement("a");
+      buy.className = "primary";
+      buy.href = BUY_CSATS_URL;
+      buy.textContent = "Buy cSats";
+      return buy;
+    }
     function verifyResendButton(email) {
       var resend = document.createElement("button");
       resend.type = "button";

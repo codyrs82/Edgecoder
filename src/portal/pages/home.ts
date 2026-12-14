@@ -192,7 +192,8 @@ app.get("/portal", async (_req, reply) => {
           history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
         })();
         // ?next=/portal/... (e.g. the terminal sign-in page, routes/cli-login.ts): where to go after
-        // signing in or up. Only a path on this site; anything else is ignored.
+        // signing in or up. Only a path under /portal on this site; anything else is ignored.
+        // Same rules as safePortalNextPath (src/portal/safe-next-path.ts).
         function nextPath() {
           let next = null;
           try { next = new URLSearchParams(location.search).get("next"); } catch {}
@@ -202,7 +203,11 @@ app.get("/portal", async (_req, reply) => {
             const base = "https://edgecoder.invalid";
             const u = new URL(next, base);
             if (u.origin !== base) return null;
-            return u.pathname + u.search + u.hash;
+            // Checked again after normalizing: "/.//evil.com" becomes "//evil.com", another host.
+            const out = u.pathname + u.search + u.hash;
+            if (out.charAt(1) === "/" || out.indexOf(String.fromCharCode(92)) !== -1) return null;
+            if (u.pathname !== "/portal" && u.pathname.indexOf("/portal/") !== 0) return null;
+            return out;
           } catch { return null; }
         }
         const afterSignIn = () => nextPath() || "/portal/dashboard";
@@ -242,7 +247,7 @@ app.get("/portal", async (_req, reply) => {
           }
         }
         // Single sign-on carries the Terms version the checkbox accepted (?terms=), recorded if
-        // the callback creates a new account (routes/auth.ts).
+        // the callback creates a new account (routes/auth.ts), and ?next= (checked again there).
         const acceptTerms = document.getElementById("signupAcceptTerms");
         const TERMS_VERSION = ${JSON.stringify(TERMS_VERSION)};
         const ssoLinks = [...document.querySelectorAll(".sso a")];
@@ -250,6 +255,8 @@ app.get("/portal", async (_req, reply) => {
         const syncSso = () => {
           const q = new URLSearchParams();
           if (acceptTerms.checked) q.set("terms", TERMS_VERSION);
+          const next = nextPath();
+          if (next) q.set("next", next);
           const qs = q.toString();
           ssoLinks.forEach((a, i) => a.setAttribute("href", qs ? ssoBases[i] + "?" + qs : ssoBases[i]));
         };
