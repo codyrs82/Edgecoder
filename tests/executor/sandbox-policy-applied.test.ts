@@ -18,7 +18,8 @@ vi.mock("../../src/executor/docker-sandbox.js", async (importOriginal) => {
   };
 });
 
-const { buildDockerArgs, policyToDockerOptions } = await import("../../src/executor/docker-sandbox.js");
+const { buildDockerArgs, policyToDockerOptions, sandboxCpuPercent, sandboxMemoryMB } = await import("../../src/executor/docker-sandbox.js");
+const { sandboxEnv } = await import("../../src/config/shared.js");
 const { runCode } = await import("../../src/executor/run.js");
 const { SwarmWorkerAgent } = await import("../../src/agent/worker.js");
 const { InteractiveAgent } = await import("../../src/agent/interactive.js");
@@ -48,6 +49,43 @@ describe("policyToDockerOptions -> docker run args", () => {
       expect(args).toContain("--cpus=0.50");
       expect(args).toContain("--network=none");
     }
+  });
+
+  it("never turns a fractional or too-small limit into Docker's 0 = unlimited", () => {
+    for (const p of [policy({ maxMemoryMB: 0.5, maxCpuPercent: 0.3 }), policy({ maxMemoryMB: 2, maxCpuPercent: 0.49 })]) {
+      const args = buildDockerArgs("img", "c", policyToDockerOptions(p));
+      expect(args).toContain("--memory=256m");
+      expect(args).toContain("--memory-swap=256m");
+      expect(args).toContain("--cpus=0.50");
+      expect(args.some((a) => a === "--memory=0m" || a === "--cpus=0.00")).toBe(false);
+    }
+  });
+
+  it("buildDockerArgs applies the same floors to options passed directly", () => {
+    const args = buildDockerArgs("img", "c", { memoryMB: 0.9, cpuPercent: 0.2 });
+    expect(args).toContain("--memory=256m");
+    expect(args).toContain("--cpus=0.50");
+  });
+
+  it("caps the CPU limit at the host's cores", () => {
+    expect(sandboxCpuPercent(1000, 4)).toBe(400);
+    expect(sandboxCpuPercent(150, 4)).toBe(150);
+    expect(sandboxMemoryMB(6)).toBe(6);
+    expect(sandboxMemoryMB(5.9)).toBe(256);
+  });
+});
+
+describe("SANDBOX_MEMORY_MB / SANDBOX_CPU_PERCENT validation", () => {
+  const parse = (key: "SANDBOX_MEMORY_MB" | "SANDBOX_CPU_PERCENT", v: string | undefined) => sandboxEnv[key].safeParse(v);
+
+  it("accepts unset, 0 and whole values Docker takes", () => {
+    for (const v of [undefined, "0", "6", "1024"]) expect(parse("SANDBOX_MEMORY_MB", v).success).toBe(true);
+    for (const v of [undefined, "0", "1", "150"]) expect(parse("SANDBOX_CPU_PERCENT", v).success).toBe(true);
+  });
+
+  it("rejects fractions and memory under Docker's 6 MB minimum at startup", () => {
+    for (const v of ["0.5", "2", "5", "-1", "abc"]) expect(parse("SANDBOX_MEMORY_MB", v).success).toBe(false);
+    for (const v of ["0.3", "-5", "abc"]) expect(parse("SANDBOX_CPU_PERCENT", v).success).toBe(false);
   });
 });
 
