@@ -8,6 +8,7 @@ import Fastify, { type FastifyRequest } from "fastify";
 import { exposeRequestId, serviceLoggerOptions } from "../common/http-logging.js";
 import { registerMetrics } from "../common/metrics.js";
 import { registerErrorTracking } from "../common/error-tracking.js";
+import { controlPlaneAdminUrls, postControlPlaneAdmin } from "./control-plane-admin.js";
 import { isRequestValidationError, registerRequestValidationErrors } from "./validation-errors.js";
 import { registerPortalPages } from "./pages/index.js";
 import { appendSetCookie, assertOauthStateSecret } from "./oauth-state-cookie.js";
@@ -386,21 +387,20 @@ async function resolveIpIntelligence(sourceIp?: string): Promise<{ countryCode?:
   }
 }
 
+// The control plane's credit-account routes: CONTROL_PLANE_URL, else CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts).
+const CREDIT_ADMIN_URLS = controlPlaneAdminUrls(CONTROL_PLANE_URL, { CONTROL_PLANE_ADMIN_URLS: C.CONTROL_PLANE_ADMIN_URLS });
+let creditAdminUnsetLogged = false;
 async function ensureCreditAccountForUser(user: { userId: string; email: string }) {
-  if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) return;
-  const accountId = `acct-${user.userId}`;
-  await request(`${CONTROL_PLANE_URL}/credits/accounts`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${CONTROL_PLANE_ADMIN_TOKEN}`
-    },
-    body: JSON.stringify({
-      accountId,
-      displayName: user.email,
-      ownerUserId: user.userId
-    })
-  }).catch(() => undefined);
+  const res = await postControlPlaneAdmin({
+    urls: CREDIT_ADMIN_URLS,
+    token: CONTROL_PLANE_ADMIN_TOKEN,
+    path: "/credits/accounts",
+    body: { accountId: `acct-${user.userId}`, displayName: user.email, ownerUserId: user.userId },
+    timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS
+  });
+  if (!res.reason || (res.reason === "not_configured" && creditAdminUnsetLogged)) return;
+  if (res.reason === "not_configured") creditAdminUnsetLogged = true;
+  app.log.warn({ userId: user.userId, status: res.status, reason: res.reason }, "credit_account_ensure_failed");
 }
 
 async function createSessionForUser(userId: string, reply: any): Promise<string> {

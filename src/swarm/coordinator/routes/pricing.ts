@@ -36,7 +36,7 @@ import { isApprovedCoordinator } from "../peers.js";
 export function registerPricingRoutes(app: CoordinatorApp): void {
   /** Admin: force a recalibration now (e.g. after changing sources). Daily-move clamp still applies. */
   app.post("/economy/rates/recalibrate", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     try {
       const epoch = await recalibrateRateEpoch();
       return { ok: true, epoch };
@@ -93,7 +93,7 @@ export function registerPricingRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/economy/price/propose", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator: sets this coordinator's price epoch
+    if (!authorizeAdmin(req, reply)) return reply; // operator: sets this coordinator's price epoch
     const body = z
       .object({
         coordinatorId: z.string(),
@@ -146,7 +146,7 @@ export function registerPricingRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/economy/price/consensus", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator: sets this coordinator's price epoch
+    if (!authorizeAdmin(req, reply)) return reply; // operator: sets this coordinator's price epoch
     const body = z
       .object({
         cpuCapacity: z.number().nonnegative(),

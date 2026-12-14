@@ -42,7 +42,7 @@ const reportSchema = z
 
 export function registerModelControlRoutes(app: CoordinatorApp): void {
   app.post("/agent-control/agents/:agentId/commands", async (req, reply) => {
-    if (!requirePortalServiceToken(req as never, reply)) return;
+    if (!requirePortalServiceToken(req as never, reply)) return reply;
     const { agentId } = agentIdParam.parse(req.params);
     const body = z.object({ accountId, action: z.enum(MODEL_CONTROL_ACTIONS), args: z.record(z.string(), z.unknown()).optional() }).safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: "invalid_command" });
@@ -74,7 +74,7 @@ export function registerModelControlRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/agent-control/machines", async (req, reply) => {
-    if (!requirePortalServiceToken(req as never, reply)) return;
+    if (!requirePortalServiceToken(req as never, reply)) return reply;
     const body = z.object({ accountId, agentIds: z.array(z.string().min(1).max(128)).max(100).optional() }).safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: "invalid_request" });
     const candidates = new Set<string>(body.data.agentIds ?? []);
@@ -123,7 +123,7 @@ export function registerModelControlRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-control/agents/:agentId/report", async (req, reply) => {
     const { agentId } = agentIdParam.parse(req.params);
-    if (!(await requireAgentSelf(req, reply, agentId))) return;
+    if (!(await requireAgentSelf(req, reply, agentId))) return reply;
     const body = reportSchema.safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: "invalid_report" });
     const r = acceptModelControlReport(agentId, body.data);

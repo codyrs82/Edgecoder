@@ -34,6 +34,9 @@ kill_timeout = 100
   # FLY_WORKSPACES_TOKEN (fly secrets set; a deploy token for that app only).
   CLOUD_FAILOVER_ENABLED = "on"
   CLOUD_WORKSPACES_APP = "edgecoder-workspaces"
+  # The seeds' internal control-plane listeners (CONTROL_PLANE_ADMIN_LISTEN_PORT): opening credit
+  # accounts and welcome cSats. Both seeds share one database; the second is the fallback.
+  CONTROL_PLANE_ADMIN_URLS = "http://edgecoder-seed.internal:4313,http://edgecoder-seed-eu.internal:4313"
   # Portal admins (coordinator ops + admin APIs) are not set here. Set the comma-separated
   # allowlist as a secret so it stays out of the repo:
   #   fly secrets set SYSTEM_ADMIN_EMAILS=admin@example.com,ops@example.com -a <portal app>

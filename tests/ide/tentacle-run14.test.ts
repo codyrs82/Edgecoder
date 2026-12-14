@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckpointStore } from "../../src/apps/ide/checkpoints.js";
 import { budgetCoverage, describeTentacle, tentacleExecutor } from "../../src/apps/ide/delegate.js";
 import { hostedErrorInfo } from "../../src/apps/ide/hosted-backend.js";
@@ -15,6 +15,9 @@ import { SessionHub, type ClientRef } from "../../src/apps/ide/sessions.js";
 import { balanceRefusal } from "../../src/apps/ide/tentacle-reserve.js";
 import { TentacleManager, type TentacleConfig, type TentacleDeps } from "../../src/apps/ide/tentacles.js";
 import { ChatBackendError, type ChatBackend, type ChatPiece, type ChatRequest } from "../../src/inference-api/types.js";
+
+// Windows runners spawn git and shells several times slower; these ran past 15 s (tests) / 10 s (hooks) there.
+if (process.platform === "win32") vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const TERM: ClientRef = { clientId: "term-1", kind: "terminal", label: "Terminal" };
 const RUN14_402 = "Not enough cSats for this request (it sets aside up to 25.978 cSats; unused cSats come back).";
