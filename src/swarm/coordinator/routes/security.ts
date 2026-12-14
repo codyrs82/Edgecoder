@@ -64,7 +64,7 @@ export function registerSecurityRoutes(app: CoordinatorApp): void {
 
   app.post("/security/blacklist", async (req, reply) => {
     // #40: admin only (previously any mesh peer)
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const body = z
       .object({
         agentId: z.string(),
@@ -152,7 +152,7 @@ export function registerSecurityRoutes(app: CoordinatorApp): void {
   /** Lift an agent's blacklist (admin). Appends an already-expired record, which supersedes the
    *  earlier one here, on reload and on peers that receive the gossip. */
   app.post("/security/blacklist/:agentId/lift", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     return liftBlacklist(req, reply);
   });
 
@@ -164,7 +164,7 @@ export function registerSecurityRoutes(app: CoordinatorApp): void {
     });
     /** Active records, newest first, with whether behavioural monitoring issued each and when it lifts by itself. */
     admin.get("/admin/security/blacklist", async (req, reply) => {
-      if (!authorizeAdmin(req, reply)) return;
+      if (!authorizeAdmin(req, reply)) return reply;
       const now = Date.now();
       const records = [...blacklistByAgent.values()]
         .filter((record) => Boolean(activeBlacklistRecord(record.agentId)))
@@ -184,7 +184,7 @@ export function registerSecurityRoutes(app: CoordinatorApp): void {
       return { coordinatorId: identity.peerId, version: mutable.blacklistVersion, records };
     });
     admin.post("/admin/security/blacklist/:agentId/lift", async (req, reply) => {
-      if (!authorizeAdmin(req, reply)) return;
+      if (!authorizeAdmin(req, reply)) return reply;
       return liftBlacklist(req, reply);
     });
     /**
@@ -194,7 +194,7 @@ export function registerSecurityRoutes(app: CoordinatorApp): void {
      * Never approves anything: an ownerless node has to enroll with a token from a signed-in account.
      */
     admin.post("/admin/nodes/:nodeId/dismiss", async (req, reply) => {
-      if (!authorizeAdmin(req, reply)) return;
+      if (!authorizeAdmin(req, reply)) return reply;
       const params = z.object({ nodeId: z.string().min(1).max(200).regex(/^[A-Za-z0-9._:@-]+$/) }).parse(req.params);
       const body = z
         .object({
@@ -227,7 +227,7 @@ export function registerSecurityRoutes(app: CoordinatorApp): void {
      * The portal revokes the enrollment token, so the agent cannot register again.
      */
     admin.post("/admin/nodes/:nodeId/remove", async (req, reply) => {
-      if (!authorizeAdmin(req, reply)) return;
+      if (!authorizeAdmin(req, reply)) return reply;
       const params = z.object({ nodeId: z.string().min(1).max(200).regex(/^[A-Za-z0-9._:@-]+$/) }).parse(req.params);
       const body = z.object({ force: z.boolean().default(false), dryRun: z.boolean().default(false) }).parse(req.body ?? {});
       const lease = reservations.activeForAgent(params.nodeId);
