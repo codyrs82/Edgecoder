@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import "../security/pq-tls-init.js"; /* hybrid PQ TLS first (docs/security/post-quantum.md) */ import { DESKTOP_APP_ORIGINS } from "../common/desktop-origins.js"; import { createCoordinatorAdminUrls } from "./coordinator-admin-urls.js";
-import { loadConfigOrExit } from "../common/config.js"; import { portalWelcomeGrant } from "./welcome-grant.js";
+import { loadConfigOrExit } from "../common/config.js"; import { portalWelcomeGrants } from "./welcome-grant.js";
 import { portalConfigSchema, portalProductionProblems } from "./config.js";
 import Fastify, { type FastifyRequest } from "fastify";
 import { exposeRequestId, serviceLoggerOptions } from "../common/http-logging.js";
 import { registerMetrics } from "../common/metrics.js";
 import { registerErrorTracking } from "../common/error-tracking.js";
+import { controlPlaneAdminUrls, postControlPlaneAdmin } from "./control-plane-admin.js";
 import { isRequestValidationError, registerRequestValidationErrors } from "./validation-errors.js";
 import { registerPortalPages } from "./pages/index.js";
 import { appendSetCookie, assertOauthStateSecret } from "./oauth-state-cookie.js";
@@ -386,21 +387,20 @@ async function resolveIpIntelligence(sourceIp?: string): Promise<{ countryCode?:
   }
 }
 
+// The control plane's credit-account routes: CONTROL_PLANE_URL, else CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts).
+const CREDIT_ADMIN_URLS = controlPlaneAdminUrls(CONTROL_PLANE_URL, { CONTROL_PLANE_ADMIN_URLS: C.CONTROL_PLANE_ADMIN_URLS });
+let creditAdminUnsetLogged = false;
 async function ensureCreditAccountForUser(user: { userId: string; email: string }) {
-  if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) return;
-  const accountId = `acct-${user.userId}`;
-  await request(`${CONTROL_PLANE_URL}/credits/accounts`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${CONTROL_PLANE_ADMIN_TOKEN}`
-    },
-    body: JSON.stringify({
-      accountId,
-      displayName: user.email,
-      ownerUserId: user.userId
-    })
-  }).catch(() => undefined);
+  const res = await postControlPlaneAdmin({
+    urls: CREDIT_ADMIN_URLS,
+    token: CONTROL_PLANE_ADMIN_TOKEN,
+    path: "/credits/accounts",
+    body: { accountId: `acct-${user.userId}`, displayName: user.email, ownerUserId: user.userId },
+    timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS
+  });
+  if (!res.reason || (res.reason === "not_configured" && creditAdminUnsetLogged)) return;
+  if (res.reason === "not_configured") creditAdminUnsetLogged = true;
+  app.log.warn({ userId: user.userId, status: res.status, reason: res.reason }, "credit_account_ensure_failed");
 }
 
 async function createSessionForUser(userId: string, reply: any): Promise<string> {
@@ -821,7 +821,7 @@ const passkeyStepUpDeps = { rpId: PASSKEY_RP_ID, allowedOrigins: PASSKEY_ALLOWED
 const { accountSecurity, secondFactor, factorEnrolGate, payoutRegistrar, codeStepUp, githubTokenStepUp } = /* 2FA, payout destination cooling-off, receipts, lock */ setupAccountSecurity(app, { store, config: C, getCurrentUser, buildAccessContext, registrar: { controlPlaneUrl: CONTROL_PLANE_URL, controlPlaneAdminToken: CONTROL_PLANE_ADMIN_TOKEN, portalServiceToken: PORTAL_SERVICE_TOKEN, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS, discoverCoordinatorUrls: discoverCoordinatorUrlsForPortal }, passkey: passkeyStepUpDeps, mail: { sendDestinationAdded: sendPayoutDestinationAddedEmail, sendAccountLocked: sendAccountLockedEmail, sendTwoFactorChanged: sendTwoFactorChangedEmail, sendSecurityCode: sendSecurityCodeEmail }, verifyPassword });
 
 const portalGrowth = setupPortalGrowth(app, { pool: store?.pool ?? null, portalUrl: PORTAL_PUBLIC_URL, getCurrentUser, buildAccessContext }); // Growth signals (src/portal/growth.ts): campaign visit counts, sign-up alerts, the daily digest
-const authRouteDeps = { onSignup: portalGrowth.onSignup, onEmailVerified: portalWelcomeGrant({ controlPlaneUrl: CONTROL_PLANE_URL, adminToken: CONTROL_PLANE_ADMIN_TOKEN, ensureAccount: ensureCreditAccountForUser, log: (msg, extra) => app.log.info(extra, msg) }) /* welcome cSats (welcome-grant.ts) */, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, encodeCookie, secureCompare, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, githubTokenStepUp, signInSecurity: accountSecurity, clientIp: (req: FastifyRequest) => clientIp(req, { ...process.env, edge: C.PORTAL_EDGE, originLockToken: C.PORTAL_ORIGIN_LOCK_TOKEN }) };
+const welcomeGrants = portalWelcomeGrants({ controlPlaneUrl: CONTROL_PLANE_URL, adminToken: CONTROL_PLANE_ADMIN_TOKEN, ensureAccount: ensureCreditAccountForUser, log: (msg, extra) => app.log.info(extra, msg) }); /* welcome cSats (welcome-grant.ts); a missed grant is retried on sign-in and /me */ const authRouteDeps = { onSignup: portalGrowth.onSignup, onEmailVerified: welcomeGrants.onEmailVerified, onSignedIn: welcomeGrants.retryIfMissing, EMAIL_VERIFY_TTL_MS, OAUTH_MICROSOFT_PROMPT, PASSKEY_ALLOWED_ORIGINS, PASSKEY_RP_ID, PORTAL_PUBLIC_URL, claimIsTrue, clearCookies, consumeMobileOauthSessionToken, createSessionForUser, encodeCookie, secureCompare, decodeJwtPayload, ensureCreditAccountForUser, getCurrentUser, hashPassword, issueMobileOauthSessionToken, normalizeEmail, normalizeNativeOauthRedirect, oauthProviders, parseCookies, readCookie, sendPasswordResetEmail, sendPasswordResetSsoNoticeEmail, sendVerificationEmail, sendOauthLinkConfirmEmail, sendOauthConnectedEmail, sendOauthLinkClaimNoticeEmail, sha256Hex, store, verifyPassword, githubTokenStepUp, signInSecurity: accountSecurity, clientIp: (req: FastifyRequest) => clientIp(req, { ...process.env, edge: C.PORTAL_EDGE, originLockToken: C.PORTAL_ORIGIN_LOCK_TOKEN }) };
 export type AuthRoutesDeps = typeof authRouteDeps;
 registerAuthRoutes(app, authRouteDeps);
 
@@ -850,7 +850,7 @@ async function lookupCallerCountry(req: FastifyRequest): Promise<string | undefi
   if (!ip || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd|fe80)/i.test(ip)) return undefined;
   return (await resolveIpIntelligence(ip)).countryCode;
 }
-let accountDeletion: AccountDeletion | null = null; /* set below (setupAccountDeletion); /me reports a scheduled deletion */ const accountRouteDeps = { deletionStatus: (userId: string) => (accountDeletion ? accountDeletion.status(userId) : Promise.resolve(null)), lookupCallerCountry, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store };
+let accountDeletion: AccountDeletion | null = null; /* set below (setupAccountDeletion); /me reports a scheduled deletion */ const accountRouteDeps = { retryWelcomeGrant: welcomeGrants.retryIfMissing, deletionStatus: (userId: string) => (accountDeletion ? accountDeletion.status(userId) : Promise.resolve(null)), lookupCallerCountry, discoverCoordinatorUrlsForPortal, everyCoordinatorUrl, fetchCoordinatorFederatedSummary, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, buildAccessContext, controlPlaneHeaders, deleteDnsRecord, deriveIosDeviceIdFromNodeId, ensureCreditAccountForUser, getCoordinatorHostname, getCurrentUser, pickPlatformCoordinator, loadIosAgentActivity, loadIosNetworkSummary, loadNetworkInsightsForUser, loadWalletSnapshotForUser, sha256Hex, store };
 export type AccountApiRoutesDeps = typeof accountRouteDeps;
 registerAccountApiRoutes(app, accountRouteDeps); registerNodeTransferRoutes(app, nodeTransferDeps({ store, getCurrentUser, maxAgents: () => maxAgentsPerAccount(), CONTROL_PLANE_URL, CONTROL_PLANE_ADMIN_TOKEN, controlPlaneHeaders, ensureCreditAccountForUser, PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal, EXTERNAL_HTTP_TIMEOUT_MS, sendMachineMovedEmail })); // a computer's agent follows the account signed in on it (POST /nodes/claim)
 function autoRequestHost(node: Parameters<typeof autoRequestHosting>[1]) { return autoRequestHostingSafe({ store, policy: HOST_APPROVAL_POLICY, log: app.log }, node); }

@@ -3,12 +3,13 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { OLLAMA_ASSETS, OLLAMA_VERSION, ollamaAssetUrl } from "../../src/install/ollama-pins.js";
 import { installPinnedOllama } from "../../src/model/ollama-installer.js";
+import { readFiles } from "../helpers/repo-files.js";
 
 const read = (p: string) => readFileSync(p, "utf8");
 
@@ -82,14 +83,18 @@ describe("nothing pipes downloaded content into a shell", () => {
     "tests/trust/response-signing.test.ts"
   ]);
 
-  it("finds no pipe-to-shell outside --from-source notes", () => {
-    const files = execFileSync("git", ["-c", "safe.directory=*", "ls-files"], { encoding: "utf8" }).split("\n").filter(Boolean);
+  it("finds no pipe-to-shell outside --from-source notes", async () => {
+    const files = execFileSync("git", ["-c", "safe.directory=*", "ls-files"], { encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean)
+      .filter((f) => f !== "tests/install/ollama-pins.test.ts" && !FIXTURES.has(f))
+      .filter((f) => /\.(sh|ps1|psm1|ts|js|mjs|cjs|md|ya?ml|rs|toml|json|html|txt|service|plist)$|(^|\/)(preinst|postinst|postinstall|preinstall|prerm|postrm|Dockerfile[^/]*)$/.test(f));
+    const texts = await readFiles(files); // ~2,500 files, read concurrently (tests/helpers/repo-files.ts)
     const offenders: string[] = [];
     for (const f of files) {
-      if (f === "tests/install/ollama-pins.test.ts" || FIXTURES.has(f)) continue;
-      if (!/\.(sh|ps1|psm1|ts|js|mjs|cjs|md|ya?ml|rs|toml|json|html|txt|service|plist)$|(^|\/)(preinst|postinst|postinstall|preinstall|prerm|postrm|Dockerfile[^/]*)$/.test(f)) continue;
-      if (!existsSync(f)) continue;
-      const lines = read(f).split("\n");
+      const text = texts.get(f);
+      if (text === undefined) continue;
+      const lines = text.split("\n");
       lines.forEach((line, i) => {
         if (line.includes("--from-source")) return;
         if (/\.not\.toMatch\(/.test(line)) return; // tests asserting the pattern is absent
@@ -97,7 +102,7 @@ describe("nothing pipes downloaded content into a shell", () => {
       });
     }
     expect(offenders).toEqual([]);
-  });
+  }, 60_000);
 
   it("the TS Ollama installer has no script path left", () => {
     const src = read("src/model/ollama-installer.ts");

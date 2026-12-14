@@ -53,13 +53,13 @@ export function buildAdminDashboardRoutes(
 
   // ── HTML Dashboard ──────────────────────────────────────────────
   app.get("/admin/dashboard", async (req, reply) => {
-    if (!authorizeAdmin(req as any, reply)) return;
+    if (!authorizeAdmin(req as any, reply)) return reply;
     return reply.type("text/html").send(adminDashboardHtml(portalServiceUrl));
   });
 
   // ── JSON Data Endpoint ──────────────────────────────────────────
   app.get("/admin/api/dashboard-data", async (req, reply) => {
-    if (!authorizeAdmin(req as any, reply)) return;
+    if (!authorizeAdmin(req as any, reply)) return reply;
 
     const now = Date.now();
     const agentList = [...agents.values()].map((a) => ({
