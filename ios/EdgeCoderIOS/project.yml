@@ -152,6 +152,9 @@ targets:
       - path: EdgeCoderIOS/Mesh/OfflineLedger.swift
       # API client parsing and the shared-wording ports (chat failures, served line, buy limits).
       - path: EdgeCoderIOS/Core/ChatFailures.swift
+      # en-US number formatting shared by the wording ports, and base64url (passkeys, chat E2E).
+      - path: EdgeCoderIOS/Core/USNumber.swift
+      - path: EdgeCoderIOS/Core/Base64URL.swift
       - path: EdgeCoderIOS/Core/ServedFormatter.swift
       - path: EdgeCoderIOS/Core/BuyLimits.swift
       - path: EdgeCoderIOS/Wallet/WalletActivity.swift

@@ -129,58 +129,6 @@ struct CodeMachineListView: View {
     }
 }
 
-struct CodeMachineRow: View {
-    let machine: CodeMachine
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            Image(systemName: "laptopcomputer")
-                .font(.body.weight(.medium))
-                .foregroundColor(machine.canRead ? Theme.accent : Theme.textMuted)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Theme.bgElevated))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(machine.name)
-                        .font(.body.weight(.medium))
-                        .foregroundColor(Theme.textPrimary)
-                    CodeStatusPill(text: CodeMachineCopy.status(machine), color: color)
-                }
-                if machine.canRead {
-                    Text(summary)
-                        .font(.caption)
-                        .foregroundColor(Theme.textMuted)
-                }
-                if let hint = CodeMachineCopy.hint(machine) {
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundColor(Theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var color: Color {
-        switch machine.availability {
-        case .ready: return Theme.green
-        case .viewOnly: return Theme.yellow
-        case .off, .offline: return Theme.textMuted
-        }
-    }
-
-    private var summary: String {
-        let p = machine.projects.count, s = machine.sessions.count
-        let waiting = machine.sessions.reduce(0) { $0 + $1.pendingApprovals }
-        var parts = ["\(p) project\(p == 1 ? "" : "s")", "\(s) session\(s == 1 ? "" : "s")"]
-        if waiting > 0 { parts.append("\(waiting) waiting for you") }
-        return parts.joined(separator: " · ")
-    }
-}
-
 struct CodeStatusPill: View {
     let text: String
     let color: Color

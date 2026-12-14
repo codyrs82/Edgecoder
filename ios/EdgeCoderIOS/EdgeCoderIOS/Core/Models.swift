@@ -11,33 +11,6 @@ struct AuthResponse: Codable {
     let user: PortalUser?
 }
 
-struct WalletOnboardingStatus: Codable {
-    let accountId: String
-    let network: String
-    let createdAtMs: Double
-    let acknowledgedAtMs: Double?
-}
-
-struct WalletGuidance: Codable {
-    let title: String
-    let steps: [String]
-}
-
-struct WalletOnboardingSignupPayload: Codable {
-    let created: Bool
-    let accountId: String
-    let network: String
-    let seedPhrase: String?
-    let guidance: WalletGuidance?
-}
-
-struct SignupResponse: Codable {
-    let ok: Bool
-    let userId: String
-    let emailVerification: String
-    let walletOnboarding: WalletOnboardingSignupPayload?
-}
-
 struct EnrollmentResponse: Codable {
     let ok: Bool
     let nodeId: String
@@ -90,24 +63,6 @@ struct DiscoveryResponse: Codable {
     let generatedAt: Double
     let count: Int
     let coordinators: [CoordinatorRecord]
-}
-
-struct AuthCapabilitiesPayload: Codable {
-    struct PasskeyPayload: Codable {
-        let enabled: Bool
-        let rpId: String
-        let allowedOrigins: [String]
-    }
-
-    struct OAuthPayload: Codable {
-        let google: Bool
-        let microsoft: Bool
-        let apple: Bool
-    }
-
-    let password: Bool
-    let passkey: PasskeyPayload
-    let oauth: OAuthPayload
 }
 
 // MARK: - Wallet (portal /portal/api/wallet/overview, /portal/api/wallet/topup, /wallet/payouts/withdraw)

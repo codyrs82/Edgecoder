@@ -7,6 +7,9 @@ import BackgroundTasks
 // compute bursts; BGAppRefreshTask wakes the app briefly to heartbeat.
 private let bgProcessingTaskId = "io.edgecoder.ios.runtime"
 private let bgRefreshTaskId    = "io.edgecoder.ios.heartbeat"
+/// Keeps the process around for BLE mesh inference while charging (CoreBluetooth's background modes
+/// keep the radio itself alive).
+private let bgBLEMeshTaskId    = "io.edgecoder.ble-mesh"
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
 
@@ -37,6 +40,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         ) { task in
             self.handleRefreshTask(task as! BGAppRefreshTask)
         }
+
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: bgBLEMeshTaskId,
+            using: nil
+        ) { task in
+            guard let processingTask = task as? BGProcessingTask else { return }
+            processingTask.expirationHandler = {
+                processingTask.setTaskCompleted(success: false)
+            }
+            Task {
+                // Schedule the next one before completing.
+                Self.scheduleBLEMeshTask()
+                processingTask.setTaskCompleted(success: true)
+            }
+        }
     }
 
     // MARK: - Background task handlers
@@ -46,13 +64,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Self.scheduleProcessingTask()
         Self.scheduleRefreshTask()
 
-        let controller = SwarmRuntimeController.shared
+        // Keep the process alive until iOS cancels the background task; the runtime loop
+        // (SwarmRuntimeController) sends the heartbeats.
         let runtimeTask = Task {
-            // Keep heartbeating until iOS cancels the background task.
             while !Task.isCancelled {
-                if controller.state == .running {
-                    // Heartbeat is sent inside the runtime loop; just keep alive.
-                }
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
         }
@@ -71,29 +86,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private func handleRefreshTask(_ task: BGAppRefreshTask) {
         Self.scheduleRefreshTask()
 
-        let controller = SwarmRuntimeController.shared
-        let heartbeatTask = Task {
-            if controller.state == .running {
-                // Heartbeat is handled by the runtime loop.
-            }
-        }
-
-        task.expirationHandler = {
-            heartbeatTask.cancel()
-        }
-
-        Task {
-            _ = await heartbeatTask.result
-            task.setTaskCompleted(success: true)
-        }
+        // Heartbeats are sent by the runtime loop; this wake only re-schedules.
+        task.setTaskCompleted(success: true)
     }
 
     // MARK: - Schedule background tasks
 
-    /// Call this when the app is about to background and compute is active.
-    static func scheduleBackgroundTasksIfNeeded() {
+    /// Called when the app goes to the background.
+    static func scheduleBackgroundTasks() {
+        scheduleBLEMeshTask()
         scheduleProcessingTask()
         scheduleRefreshTask()
+    }
+
+    static func scheduleBLEMeshTask() {
+        let request = BGProcessingTaskRequest(identifier: bgBLEMeshTaskId)
+        request.requiresNetworkConnectivity = false
+        request.requiresExternalPower = true
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 60) // 1 minute
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            print("[App] failed to schedule background BLE task: \(error)")
+        }
     }
 
     static func scheduleProcessingTask() {

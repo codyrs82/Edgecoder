@@ -138,9 +138,7 @@ enum ChatE2ECrypto {
 
     // MARK: encoding
 
-    static func b64u(_ d: Data) -> String {
-        d.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
+    static func b64u(_ d: Data) -> String { d.base64URLEncodedString() }
 
     static func fromB64u(_ s: String) throws -> Data {
         guard s.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }), s.count % 4 != 1 else { throw ChatE2EError.badEnvelope }

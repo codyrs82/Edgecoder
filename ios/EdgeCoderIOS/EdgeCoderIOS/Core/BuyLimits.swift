@@ -24,13 +24,7 @@ struct BuyLimit: Equatable {
 }
 
 enum BuyLimits {
-    private static func g(_ n: Double) -> String {
-        let f = NumberFormatter()
-        f.locale = Locale(identifier: "en_US")
-        f.numberStyle = .decimal
-        f.maximumFractionDigits = 0
-        return f.string(from: NSNumber(value: n.rounded(.down))) ?? String(Int(n))
-    }
+    private static func g(_ n: Double) -> String { USNumber.format(n.rounded(.down), maxFractionDigits: 0) }
     private static func g(_ n: Int) -> String { g(Double(n)) }
 
     static func limit(launch: LaunchCaps?, balanceCSats: Double?, feeBps: Int?, globalMin: Int = 100, globalMax: Int = 1_000_000) -> BuyLimit {

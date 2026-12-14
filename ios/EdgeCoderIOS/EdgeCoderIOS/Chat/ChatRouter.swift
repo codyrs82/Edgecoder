@@ -140,9 +140,6 @@ final class ChatRouter: ObservableObject {
 
     // MARK: - Bluetooth failover (allowed nearby devices only)
 
-    /// Said on a reply that ran over Bluetooth because the network couldn't be reached (BLUETOOTH_FAILOVER_WHY).
-    static let bluetoothFailoverWhy = "ran over Bluetooth on your nearby device while the network was unavailable"
-
     /// The allowed nearby devices to try, in order: the requested model first, then the biggest model,
     /// then the strongest signal. Never an embedding model or one under 1B (bluetoothCandidates).
     func bluetoothCandidates(requestedModel: String?) -> [(peer: BLEPeer, name: String)] {

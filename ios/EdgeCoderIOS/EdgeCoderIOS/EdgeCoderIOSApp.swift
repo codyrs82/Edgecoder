@@ -1,5 +1,4 @@
 import SwiftUI
-import BackgroundTasks
 
 @main
 struct EdgeCoderIOSApp: App {
@@ -41,23 +40,7 @@ struct EdgeCoderIOSApp: App {
         _shareInbox = StateObject(wrappedValue: ShareInbox())
         // Full access and commands to a Mac: the portal's step-up, asked for and retried in APIClient.
         StepUpCoordinator.install()
-        // Register background tasks for BLE mesh and inference
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: "io.edgecoder.ble-mesh",
-            using: nil
-        ) { task in
-            guard let processingTask = task as? BGProcessingTask else { return }
-            processingTask.expirationHandler = {
-                processingTask.setTaskCompleted(success: false)
-            }
-            // Keep BLE alive — CoreBluetooth handles this natively with background modes,
-            // but this task ensures the process stays active for inference
-            Task {
-                // Schedule the next background task before completing
-                EdgeCoderIOSApp.scheduleBackgroundBLETask()
-                processingTask.setTaskCompleted(success: true)
-            }
-        }
+        // Background tasks (BLE mesh, runtime, heartbeat) are registered in AppDelegate.
     }
 
     var body: some Scene {
@@ -76,21 +59,12 @@ struct EdgeCoderIOSApp: App {
                 .environmentObject(purchasePolicy)
                 .environmentObject(networkStatus)
                 .preferredColorScheme(AppearancePreference.from(appearance).colorScheme)
-                .onReceive(
-                    NotificationCenter.default.publisher(
-                        for: UIApplication.didEnterBackgroundNotification
-                    )
-                ) { _ in
-                    // Schedule background tasks whenever the app backgrounds
-                    AppDelegate.scheduleBackgroundTasksIfNeeded()
-                }
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background:
-                // Auto-save active conversations when backgrounding
-                EdgeCoderIOSApp.scheduleBackgroundBLETask()
-                print("[App] entered background — BLE background modes active, task scheduled")
+                AppDelegate.scheduleBackgroundTasks()
+                print("[App] entered background — BLE background modes active, tasks scheduled")
             case .active:
                 print("[App] entered foreground")
                 // Files shared to EdgeCoder while it wasn't open.
@@ -98,18 +72,6 @@ struct EdgeCoderIOSApp: App {
             default:
                 break
             }
-        }
-    }
-
-    static func scheduleBackgroundBLETask() {
-        let request = BGProcessingTaskRequest(identifier: "io.edgecoder.ble-mesh")
-        request.requiresNetworkConnectivity = false
-        request.requiresExternalPower = true
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 60) // 1 minute
-        do {
-            try BGTaskScheduler.shared.submit(request)
-        } catch {
-            print("[App] failed to schedule background BLE task: \(error)")
         }
     }
 }

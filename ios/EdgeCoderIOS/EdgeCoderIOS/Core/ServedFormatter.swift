@@ -41,13 +41,7 @@ enum ServedFormatter {
         ms >= 10_000 ? "\(Int((ms / 1000).rounded())) s" : String(format: "%.1f s", ms / 1000)
     }
 
-    static func cost(_ n: Double) -> String {
-        let f = NumberFormatter()
-        f.locale = Locale(identifier: "en_US")
-        f.numberStyle = .decimal
-        f.maximumFractionDigits = 3
-        return (f.string(from: NSNumber(value: n)) ?? String(n)) + " cSats"
-    }
+    static func cost(_ n: Double) -> String { USNumber.format(n, maxFractionDigits: 3) + " cSats" }
 
     /// "Datacenter GPU 2×A16", or the local hardware as given ("This computer (Apple M1 Max)").
     static func hardwareShort(_ s: ServedInfo) -> String {

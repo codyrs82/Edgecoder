@@ -39,39 +39,6 @@ protocol LlamaContextProtocol {
     var isLoaded: Bool { get }
 }
 
-// MARK: - Stub Llama Context
-
-final class StubLlamaContext: LlamaContextProtocol {
-    private(set) var isLoaded = false
-    private var modelPath: String?
-
-    func loadModel(path: String) throws {
-        modelPath = path
-        isLoaded = true
-    }
-
-    func unloadModel() {
-        modelPath = nil
-        isLoaded = false
-    }
-
-    func generate(prompt: String, maxTokens: Int) async throws -> String {
-        guard isLoaded else { throw LocalModelError.noModelLoaded }
-        return "[stub-llama] \(prompt.prefix(80))"
-    }
-
-    func generateStreaming(prompt: String, maxTokens: Int) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            if !isLoaded {
-                continuation.finish(throwing: LocalModelError.noModelLoaded)
-                return
-            }
-            continuation.yield("[stub-llama] \(prompt.prefix(80))")
-            continuation.finish()
-        }
-    }
-}
-
 // MARK: - Errors
 
 enum LocalModelError: Error, LocalizedError {

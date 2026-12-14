@@ -75,12 +75,7 @@ struct PortalWebUsage: Codable, Equatable {
         }
         // JS `Number(x.toFixed(2))`: at most two decimals, no trailing zeros.
         let rounded = (cSats * 100).rounded() / 100
-        let f = NumberFormatter()
-        f.locale = Locale(identifier: "en_US")
-        f.usesGroupingSeparator = false
-        f.minimumFractionDigits = 0
-        f.maximumFractionDigits = 2
-        parts.append("\(f.string(from: NSNumber(value: rounded)) ?? String(rounded)) cSats")
+        parts.append("\(USNumber.format(rounded, maxFractionDigits: 2, grouping: false)) cSats")
         return parts.joined(separator: " \u{00B7} ")
     }
 

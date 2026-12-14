@@ -60,7 +60,6 @@ final class SwarmRuntimeController: ObservableObject {
     @Published var lastRegisterAt: Date?
     @Published var lastRegisterError = ""
     @Published var runtimeEvents: [String] = []
-    @Published var isReregistering = false
     @Published var consecutiveHeartbeatFailures = 0
 
     let bleMeshManager = BLEMeshManager.shared
@@ -417,43 +416,6 @@ final class SwarmRuntimeController: ObservableObject {
         state = .stopped
         statusText = "Hosting stopped."
         appendEvent(statusText)
-    }
-
-    func reregisterAgent() async {
-        if isReregistering { return }
-        let currentAgentId = agentId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !currentAgentId.isEmpty else {
-            statusText = "Re-register failed: missing Agent ID."
-            appendEvent(statusText)
-            return
-        }
-        isReregistering = true
-        defer { isReregistering = false }
-
-        appendEvent("Manual re-register started for \(currentAgentId).")
-        meshToken = ""
-        isRegistered = false
-        registrationToken = ""
-        selectedCoordinatorURL = AppConfig.current.coordinatorBootstrapURL.absoluteString
-        persistRuntimeSettings()
-
-        await ensureEnrollment(force: true)
-        guard !registrationToken.isEmpty else {
-            statusText = "Re-register failed: could not get a registration token."
-            appendEvent(statusText)
-            return
-        }
-
-        let registered = await registerAgent()
-        if registered {
-            statusText = "Re-register complete."
-            appendEvent(statusText)
-            if state == .running {
-                await sendHeartbeat()
-            }
-        } else {
-            appendEvent("Re-register failed. See Last register attempt for details.")
-        }
     }
 
     var batteryPct: Int {

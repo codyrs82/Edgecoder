@@ -18,10 +18,6 @@ enum BLEMeshConstants {
 
     // MARK: - Transfer Parameters
 
-    static let defaultMTU = 512
-    static let chunkHeaderSize = 4
     static let evictionIntervalSeconds: TimeInterval = 60
-    static let staleThresholdSeconds: TimeInterval = 30
     static let maxConnections = 5
-    static let taskTimeoutSeconds: TimeInterval = 60
 }

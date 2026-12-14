@@ -374,12 +374,6 @@ private extension View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
     }
-
-    func botSectionHeader() -> some View {
-        font(.footnote.weight(.semibold))
-            .foregroundColor(Theme.textMuted)
-            .textCase(nil)
-    }
 }
 
 struct BotDetailView: View {
