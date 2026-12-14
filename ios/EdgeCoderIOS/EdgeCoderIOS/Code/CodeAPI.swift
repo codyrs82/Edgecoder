@@ -400,6 +400,8 @@ enum CodeSessionE2E {
         if case .string(let t)? = x["turnId"] { item["turnId"] = .string(t) }
         if case .array(let steps)? = x["steps"] { item["steps"] = .array(Array(steps.prefix(50))) }
         if case .string(let by)? = x["by"], role == "user" { item["by"] = .string(by) }
+        // A web turn (docs/chat-e2e.md "Web turns"): shown as sent from the web.
+        if env.kid.hasPrefix("w_"), role == "user" { item["by"] = .string("web") }
         if case .array(let files)? = x["changedFiles"] {
             item["changedFiles"] = .array(Array(files.filter { if case .string = $0 { return true } else { return false } }.prefix(50)))
         }

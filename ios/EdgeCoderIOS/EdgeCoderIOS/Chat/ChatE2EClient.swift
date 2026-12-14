@@ -718,7 +718,7 @@ final class ChatE2EClient: ObservableObject {
             h.meta = meta
         }
         let out = messages.map { m -> SyncMessage in
-            guard let env = m.e2e, let r = try? ChatE2ECrypto.decryptMessage(keys: ring, conversationId: conversationId, messageId: m.messageId, role: m.role, envelope: env, device: codeThisDevice()) else { return m }
+            guard let env = m.e2e, let r = try? ChatE2ECrypto.decryptMessage(keys: ring, conversationId: conversationId, messageId: m.messageId, role: m.role, envelope: env) else { return m }
             // The portal's updatedAtMs is kept for sync bookkeeping (the AAD's time may differ when it clamped).
             return SyncMessage(messageId: m.messageId, role: m.role, content: r.body.content, createdAtMs: m.createdAtMs, updatedAtMs: m.updatedAtMs, inProgress: m.inProgress, extra: r.body.extra)
         }
@@ -773,6 +773,7 @@ extension ChatE2EClient {
     }
 
     /// This iPhone's device key, to open web turns (docs/chat-e2e.md "Web turns"); nil: E2E is off here.
+    /// Only Code sessions' account copies pass it: a web turn anywhere else is refused.
     func codeThisDevice() -> ChatE2EThisDevice? {
         guard ChatE2EFeature.isAvailable, let s = state, let device else { return nil }
         return ChatE2EThisDevice(deviceId: s.deviceId, key: device)

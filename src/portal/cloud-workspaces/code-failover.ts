@@ -256,6 +256,8 @@ export class CodeFailover {
   private readonly running = new Map<string, Promise<void>>();
   /** End-to-end encrypted turns waiting on this machine (never stored), by conversation id. */
   private readonly e2eTurns = new Map<string, E2ETurn>();
+  /** Whether an account has an active E2E device (snapshots' `e2eWeb` flag), for half a minute. */
+  private readonly e2eDevicesSeen = new Map<string, { atMs: number; any: boolean }>();
   /** What an end-to-end encrypted turn asks approval for (kept here, not in the account row), by call id. */
   private readonly e2eApprovalDetail = new Map<string, string>();
   /** Per-conversation facts that rarely change (synced, e2e), for a minute. */
@@ -704,18 +706,42 @@ export class CodeFailover {
     const body = text.trim() ? text.slice(0, 32_000) : "";
     const history = turnHistory(web.history ?? [{ role: "user", content: body }], HISTORY_MESSAGES);
     if (!body || !history || history[history.length - 1].content !== body) return { status: 400, body: { error: "bad_request", message: "That message couldn't be read; try again." } };
+    // In order: the web can't read sealed messages waiting for the Mac or another turn waiting here,
+    // so its turn would run ahead of them without them (docs/chat-e2e.md "Web turns").
+    const nowMs = this.now();
+    const waiting = this.e2eTurns.get(key);
+    if ((state.codeE2E?.[key]?.messages?.length ?? 0) > 0 || (waiting && nowMs - waiting.atMs <= E2E_TURN_TTL_MS)) {
+      return { status: 409, body: { error: "e2e_waiting", message: "A message sent from the app is still waiting; send this from the app, or once it has run." } };
+    }
+    const blocked = !this.enabled ? ("server_off" as const) : state.code?.[key] ? null : await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off" as const);
+    if (blocked) return { status: 409, body: { error: blocked, message: `Can't run it in the cloud: ${CODE_BLOCK_TEXT[blocked]}.` } };
+    if (this.rateLimited(userId, nowMs)) return { status: 429, body: { error: "rate_limited", message: "Too many messages; try again in a minute." } };
+    // Wrapped to the account's devices as they are now (never a cached list: a removed device gets none).
     const devices = await this.d.conversations.e2eDevices?.(userId).catch(() => []) ?? [];
     if (!devices.length) return { status: 409, body: { error: "no_devices", message: "Approve a device for end-to-end encryption first." } };
     const turnKey = webTurnKeyFrom(web.turnKid, web.turnKey, key, devices);
     if (!turnKey) return { status: 400, body: { error: "bad_request", message: "That message couldn't be read; try again." } };
-    const blocked = !this.enabled ? ("server_off" as const) : state.code?.[key] ? null : await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off" as const);
-    if (blocked) return { status: 409, body: { error: blocked, message: `Can't run it in the cloud: ${CODE_BLOCK_TEXT[blocked]}.` } };
-    const nowMs = this.now();
     const messageId = `web-${randomUUID()}`;
     const e2e = sealTurnMessage(turnKey, key, { messageId, role: "user", updatedAtMs: nowMs, content: body, extra: { via: "web" } });
     const added = await this.appendSealedForCloud(userId, key, { messageId, createdAtMs: nowMs, e2e });
     if (added) return added;
     return this.queueSealedTurn(userId, m, s, { key: turnKey, history, atMs: nowMs, web: true }, "code_e2e_web_turn");
+  }
+
+  /** Whether this account sent 20 messages in the last minute (without counting this one). */
+  private rateLimited(userId: string, nowMs: number): boolean {
+    return (this.sent.get(userId) ?? []).filter((t) => nowMs - t < 60_000).length >= 20;
+  }
+
+  /** Whether the account has an active E2E device (the `e2eWeb` flag); cached for half a minute. */
+  private async anyE2EDevice(userId: string): Promise<boolean> {
+    const nowMs = this.now();
+    const hit = this.e2eDevicesSeen.get(userId);
+    if (hit && nowMs - hit.atMs < 30_000) return hit.any;
+    const any = ((await this.d.conversations.e2eDevices?.(userId).catch(() => null)) ?? []).length > 0;
+    this.e2eDevicesSeen.set(userId, { atMs: nowMs, any });
+    if (this.e2eDevicesSeen.size > 10_000) this.e2eDevicesSeen.delete(this.e2eDevicesSeen.keys().next().value!);
+    return any;
   }
 
   /**
@@ -819,7 +845,7 @@ export class CodeFailover {
     const can = !!state.code?.[sessionKeyOf(s)] || !(await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off"));
     if (!can) return settings;
     // The web can send too when some device could open what it sends (a web turn's key is wrapped to the account's devices).
-    const web = !!this.d.e2eAnywhere && (await this.d.conversations.e2eDevices?.(userId).catch(() => []) ?? []).length > 0;
+    const web = !!this.d.e2eAnywhere && (await this.anyE2EDevice(userId));
     return { ...settings, e2eCloud: true, ...(web ? { e2eWeb: true } : {}) };
   }
 
@@ -833,7 +859,8 @@ export class CodeFailover {
     const mode = queued?.mode ?? (typeof cs?.mode === "string" ? cs.mode : undefined);
     // A cloud session is sealed only if it started so (an older one keeps plaintext turns).
     const cloudSession = state.cloudSessions?.[key];
-    const e2e = cloudSession ? !!cloudSession.e2e : head?.e2eTitle ? true : await this.sessionE2E(userId, key).catch(() => false);
+    // (Behind CODE_E2E_ANYWHERE: with it off, a cloud session reads as before.)
+    const e2e = cloudSession && this.d.e2eAnywhere ? !!cloudSession.e2e : head?.e2eTitle ? true : await this.sessionE2E(userId, key).catch(() => false);
     const changedAway = !!queued || !!state.codeE2E?.[key]?.title;
     return {
       ...(queued?.title ? { title: queued.title } : {}), ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(changedAway ? { changedAway: true } : {}),
@@ -1377,7 +1404,7 @@ export class CodeFailover {
       updatedAtMs: 0,
       projects: [...projects.values()],
       sessions: sessions.map(([id, c]) => ({
-        sessionId: id, projectId: cloudProjectId(c), title: c.title || "New session", status: state.code?.[id]?.turn && state.code[id].turn!.untilMs > this.now() ? "running" : "idle",
+        sessionId: id, projectId: cloudProjectId(c), title: c.title || (c.e2e && c.repo ? c.repo.split("/")[1] : "New session"), status: state.code?.[id]?.turn && state.code[id].turn!.untilMs > this.now() ? "running" : "idle",
         updatedAtMs: c.updatedAtMs, pendingApprovals: state.code?.[id]?.approval && state.code[id].approval!.answer === undefined ? 1 : 0, startedFrom: "phone", mode: c.mode, chatId: id,
       })),
     };
@@ -1430,7 +1457,8 @@ export class CodeFailover {
     if (!saved) return { status: 409, body: { error: "busy", message: "Try again." } };
     this.d.log?.info({ userId, sessionId: id, e2e: sealed }, "cloud_code_session_created");
     if (input.text?.trim()) await this.message(userId, this.cloudMachine(saved), this.cloudMachine(saved).sessions.find((s) => s.sessionId === id)!, input.text, input.via ?? "web");
-    return { status: 201, body: { sessionId: id, agentId: CLOUD_SESSIONS_AGENT_ID } };
+    // e2e: started sealed; a plaintext title it was given isn't kept (a device names it, sealed).
+    return { status: 201, body: { sessionId: id, agentId: CLOUD_SESSIONS_AGENT_ID, ...(sealed ? { e2e: true, ...(input.title?.trim() ? { titleKept: false } : {}) } : {}) } };
   }
 
   /** A sealed title for an end-to-end encrypted cloud session (made by a device with the key; CODE_E2E_ANYWHERE). */
@@ -1439,6 +1467,7 @@ export class CodeFailover {
     if (!this.d.e2eAnywhere || !state.cloudSessions?.[sessionId]?.e2e) return { status: 409, body: { error: "e2e_off", message: "This session isn't end-to-end encrypted." } };
     if (!this.d.conversations.setE2ETitle) return { status: 409, body: { error: "e2e_off", message: AWAY_MESSAGE_E2E } };
     await this.d.conversations.setE2ETitle(userId, sessionId, e2eTitle);
+    this.convCache.delete(sessionId);
     return { status: 202, body: { commandId: `${CLOUD_CMD_PREFIX}done-${sessionId}` } };
   }
 

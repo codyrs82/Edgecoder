@@ -76,8 +76,9 @@ export const CODE_SESSION_JS = String.raw`
       if (!conv || !webCanSeal()) return false;
       for (var i = 0; i < list.length; i++) {
         var m = list[i];
-        if (!m || !m.e2e || cs.opened[m.id] || !keys[m.e2e.kid]) continue;
-        try { cs.opened[m.id] = await webTurnOpen(conv, m, keys[m.e2e.kid]); changed = true; } catch (e) { cs.opened[m.id] = null; }
+        if (!m || !m.e2e || m.id in cs.opened || !keys[m.e2e.kid]) continue;
+        /* false: it didn't open (not tried again each poll). */
+        try { cs.opened[m.id] = await webTurnOpen(conv, m, keys[m.e2e.kid]); changed = true; } catch (e) { cs.opened[m.id] = false; }
       }
       return changed;
     }

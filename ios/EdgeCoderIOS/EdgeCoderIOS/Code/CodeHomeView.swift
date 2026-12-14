@@ -375,6 +375,8 @@ struct NewCodeSessionSheet: View {
     @State private var text = ""
     @State private var working = false
     @State private var error: String?
+    /// An encrypted cloud session started empty whose sealed first message didn't go: tried again, not started again.
+    @State private var emptyStarted: (key: String, started: CodeCloud.Started)?
     /// Created but its first message didn't go through: Start again only resends the message.
     @State private var created: (agentId: String, sessionId: String)?
     // In the cloud: a GitHub repository and branch (CodeCloud.swift).
@@ -587,6 +589,17 @@ struct NewCodeSessionSheet: View {
         }
     }
 
+    /// The sealed first message of an encrypted cloud session started empty, then its sealed name.
+    private func sendSealedFirst(_ started: CodeCloud.Started, _ request: CodeCloud.StartRequest) async throws {
+        let first = request.text ?? ""
+        try await store.api.sendEncryptedWhileAway(agentId: CodeCloud.agentId, sessionId: started.sessionId, conversationId: started.sessionId, text: first, cloudHistory: [])
+        let name = (request.title ?? "").isEmpty ? String(first.split(whereSeparator: \.isNewline).first ?? "").trimmingCharacters(in: .whitespaces) : (request.title ?? "")
+        // Best effort: the session opens without it (the portal keeps no plaintext title for it).
+        if !name.isEmpty, await ChatE2EClient.shared.codeSealingKey() != nil {
+            try? await store.api.rename(agentId: CodeCloud.agentId, sessionId: started.sessionId, title: String(name.prefix(80)), sealFor: started.sessionId)
+        }
+    }
+
     private func startInCloud() async {
         guard let request = CodeCloud.startRequest(repo: chosenRepo ?? "", branch: branch, defaultBranch: defaultBranch, text: text, title: title, mode: mode.rawValue) else {
             error = "Use a GitHub repository as owner/repo."
@@ -597,14 +610,22 @@ struct NewCodeSessionSheet: View {
         defer { working = false }
         do {
             let started: CodeCloud.Started
-            do {
-                started = try await cloudClient.start(request)
-            } catch let e as CodeCloudError where e.code == "e2e_first_message" && request.text != nil {
-                // End-to-end encrypted account: start it empty, then send the first message sealed
-                // (its session id is in every envelope's AAD; docs/chat-e2e.md).
-                started = try await cloudClient.start(request.empty)
-                try await store.api.sendEncryptedWhileAway(agentId: CodeCloud.agentId, sessionId: started.sessionId, conversationId: started.sessionId, text: request.text ?? "", cloudHistory: [])
+            let retryKey = "\(request.repo ?? "")|\(request.branch ?? "")|\(request.mode ?? "")"
+            if let pending = emptyStarted, pending.key == retryKey {
+                started = pending.started
+                try await sendSealedFirst(started, request)
+            } else {
+                do {
+                    started = try await cloudClient.start(request)
+                } catch let e as CodeCloudError where e.code == "e2e_first_message" && request.text != nil {
+                    // End-to-end encrypted account: start it empty, then send the first message sealed
+                    // (its session id is in every envelope's AAD; docs/chat-e2e.md).
+                    started = try await cloudClient.start(request.empty)
+                    emptyStarted = (retryKey, started)
+                    try await sendSealedFirst(started, request)
+                }
             }
+            emptyStarted = nil
             store.refreshInBackground()
             dismiss()
             onCreated(started.agentId ?? CodeCloud.agentId, started.sessionId)

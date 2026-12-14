@@ -250,7 +250,18 @@ struct CodeSessionView: View {
     private func messageView(_ m: CodeMessage, seconds: Double? = nil) -> some View {
         switch m.role {
         case "user":
-            MessageBubble(message: ChatMessage(role: .user, content: m.content))
+            if m.by == "web" {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("You (web)")
+                        .font(.caption2)
+                        .foregroundColor(Theme.textMuted)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, 20)
+                    MessageBubble(message: ChatMessage(role: .user, content: m.content))
+                }
+            } else {
+                MessageBubble(message: ChatMessage(role: .user, content: m.content))
+            }
         case "assistant":
             VStack(alignment: .leading, spacing: 4) {
                 let parts = m.parts

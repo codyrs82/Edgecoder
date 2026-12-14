@@ -658,6 +658,14 @@ export function registerCodeRoutes(app: FastifyInstance, deps: CodeRoutesDeps): 
     if (p.data.agentId === CLOUD_SESSIONS_AGENT_ID) {
       if (sealed?.title) {
         if (!deps.codeFailover) return reply.code(409).send({ error: "e2e_off", message: "Cloud sessions aren't end-to-end encrypted." });
+        // A model or mode change sent with the sealed title is answered first (never dropped while the title is set).
+        const rest = Object.keys(parsed.data.args as Record<string, unknown>).filter((k) => k !== "sessionId" && k !== "via");
+        if (rest.length) {
+          const view = await deps.codeFailover.cloudView(userId);
+          const r0 = view ? await deps.codeFailover.command(userId, view.machine, "settings", { ...(parsed.data.args as Record<string, unknown>), via: codeClientOf(req.headers as Record<string, unknown>) }) : null;
+          if (!r0) return reply.code(404).send({ error: "unknown_session", message: "That session isn't one of your cloud sessions." });
+          if (r0.status >= 300) return reply.code(r0.status).send(r0.body);
+        }
         const r = await deps.codeFailover.setCloudE2ETitle(userId, sealed.sessionId, sealed.title);
         return reply.code(r.status).send(r.body);
       }

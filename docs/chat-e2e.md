@@ -398,24 +398,30 @@ setting `CODE_E2E_ANYWHERE=on` (off by default); with it off nothing below chang
   sealed (`cloudSessions[id].e2e`, in the account's failover row). No plaintext first message: a
   `text` is refused (409 `e2e_first_message`, "update the app"), because every envelope's AAD names
   the conversation, which is the session id, and the id exists only once the portal made it. No
-  plaintext title either: a `title` sent with it is dropped (the row keeps `title: ""`); a device
-  sets a sealed one later (`settings` with `e2eTitle`, `setCloudE2ETitle`). The conversation is
-  made with the repository as its name, like any cloud session (the repository and branch are in
-  the failover row in the clear anyway).
+  plaintext title either: a `title` sent with it is dropped (the row keeps `title: ""`, and the
+  answer says `titleKept: false`, which the web shows in one line); the desktop and the iPhone set a
+  sealed one right after the first message (`settings` with `e2eTitle`, `setCloudE2ETitle`), named
+  after that message. Session lists show the repository's name until a device opens the sealed
+  title. The conversation is made with the repository as its name, like any cloud session (the
+  repository and branch are in the failover row in the clear anyway). A `settings` command with
+  `e2eTitle` and a model or mode answers the model or mode first and sets the title only if that
+  was taken.
 - **Its first turn.** Two requests: start it empty, then send the first message like any other.
   A device with the chat key (desktop `NewCloudSessionDialog` + `session-e2e-sync.ts`
   `sealedFirstMessage`; iPhone `CodeHomeView.startInCloud` + `sendEncryptedWhileAway`) seals it for
   the new session id with a cloud turn (`cloud: { turnKid, turnKey, wrap, history: [the message] }`,
   "Cloud turns" above). The web sends it as a web turn (below). If the second request fails the
-  session is there, empty, and the message can be sent again.
+  session is there, empty; the desktop and iPhone start dialogs keep its id and send to it when
+  you try again, instead of starting another.
 - **Its turns.** Exactly a cloud turn of a Mac session, with no Mac to keep anything for: a sealed
   message for it without `cloud` is refused (409 `update_app`) instead of kept, and a plain message
   is refused (409 `e2e`). Replies are sealed under the turn key with `w`; the key and history stay
   in memory on the portal machine that got them. The snapshot says `e2e`, `e2eCloud` (and `e2eWeb`,
   below) as for a Mac session, so every client takes the same path.
 - **Older cloud sessions** (started before the account turned E2E on, or with the setting off)
-  stay plaintext sessions: the session's own flag decides, not the account's setting (before this,
-  the snapshot called them `e2e` and devices would have sealed for them).
+  stay plaintext sessions once the setting is on: the session's own flag decides, not the account's
+  setting. With the setting off, the snapshot reads as before (it calls a cloud session on an E2E
+  account `e2e`), so this changes only with `CODE_E2E_ANYWHERE=on`.
 
 ## Web turns
 
@@ -443,15 +449,29 @@ web read anything it didn't send.
   turn key (dropped when the turn starts; never written; lost on a restart, with the same note).
   Refused: the setting off (409 `e2e`), no active device (409 `no_devices`: nothing could ever open
   it), a history whose last entry isn't the message (400), the Mac back (409 `agent_connected`: the
-  page sends it to the Mac as usual), or the cloud blocked (409, the reason).
+  page sends it to the Mac as usual), the cloud blocked (409, the reason), or **something sealed
+  still waiting** (409 `e2e_waiting`): sealed messages kept for the Mac, or another turn's key
+  waiting here. The web can't read those, so its turn would run ahead of them without them and the
+  order would change (or it would replace a device's waiting turn). The blocked and rate checks run
+  before any wrapping. The device list for wrapping is read fresh each time; the snapshot's
+  `e2eWeb` flag uses a copy at most 30 seconds old.
 - **Never kept for a Mac.** A Mac's app runs only messages a device sealed under the chat key (its
   provider can run anything on that machine), so a web turn runs in the cloud or not at all. It also
   doesn't clear the sealed messages devices left for the Mac (the web couldn't read them, so they
-  weren't in its history). The route refuses a client envelope with `pw` or a `w_` id: only the
-  portal seals web turns.
+  weren't in its history). And the Mac checks it itself: the desktop's inbox (`session-e2e-sync.ts`
+  `applyInbox`, `sealedByDevice`) drops any waiting message whose key id is `t_` or `w_` or that
+  carries `w` or `pw`, and the provider's `/v1/ide/code/remote/e2e-inbox` refuses one too, so a
+  database writer or a hostile portal can't get a web-turn message run on a Mac.
+- **Only the portal writes them.** The shared client envelope schema (`chat-e2e.ts`
+  `messageEnvelope`, used by conversation sync and the Code commands) refuses `pw` and a `w_` id:
+  a client, or someone holding a stolen web session cookie, can't push one into any chat. The
+  portal's own appendE2E writes them (`anyMessageEnvelope` is the full shape).
 - **Reading them back.** Devices open `w_` envelopes with their own device key (desktop
   `chat-e2e-crypto.ts` `unwrapWebTurnKey` / `keysFor`, iOS `ChatE2ECrypto.unwrapWebTurnKey`), for
-  both the person's message and the replies. The page opens the turns this tab sent with the keys
+  both the person's message and the replies, **only in a Code session's account copy** (desktop
+  `openAccountItem` passes `webTurns`; iOS passes the device only from `CodeSessionE2E.open`). In
+  any other chat a `w_` message is refused and stays the placeholder. The person's message shows as
+  "You (web)" on the desktop and the iPhone. The page opens the turns this tab sent with the keys
   it kept; everything else stays the placeholder there. Shared vectors:
   `tests/security/fixtures/chat-e2e-web-turn-vectors.json` (made by the portal's code, checked by
   the desktop's, the page's and the iPhone's).
@@ -460,8 +480,10 @@ web read anything it didn't send.
   any cloud turn. One new thing: a `w_` message is **only as trusted as the portal** (anyone who
   knows a device's public key, which the portal does, can make a `pw` wrap). A hostile portal could
   therefore add messages, including "user" ones, to an encrypted session's history under a `w_`
-  key, which a device-turn `t_` key doesn't allow for user messages. Devices can tell (the key id
-  says `w_`; the message says `via: "web"`), and a Mac never runs one. Before, a hostile portal could
+  key, which a device-turn `t_` key doesn't allow for user messages. Limits: only in Code sessions,
+  shown as "You (web)", never run on a Mac (the Mac checks), and never accepted from a client (the
+  sync and command routes refuse them). Such a message can become model context for a later cloud
+  turn a device sends, as a `t_` reply already could. Before, a hostile portal could
   already make up replies under a turn key it was given; it couldn't make up a user message.
 - **Post-quantum.** The `pw` wraps are classic P-256 only: someone who records them and later
   breaks P-256 opens that one turn (never a chat key). A v2 (`kct`, ML-KEM-768) web turn wrap for

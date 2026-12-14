@@ -756,23 +756,23 @@ describe("Code sessions in the cloud: web turns for encrypted sessions (docs/cha
     // The snapshot tells the web it can send.
     const read = await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0], {});
     expect((read.body as { session: Record<string, unknown> }).session).toMatchObject({ e2e: true, e2eCloud: true, e2eWeb: true });
-    // A device's sealed message is kept for the Mac first: a web turn leaves it kept.
-    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: await d.seal("For the Mac", t.now()) });
-
     const text = "Make the footer teal-giraffe";
     const turn = webTurnKey();
     const sent = await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text, webTurn: { ...turn, history: [{ role: "user", content: text }] }, via: "web" });
     expect(sent).toMatchObject({ status: 202 });
+    // Another web turn while this one waits: refused (its history couldn't include this one).
+    const second = webTurnKey();
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "And the header", webTurn: { ...second, history: [{ role: "user", content: "And the header" }] } })).toMatchObject({ status: 409, body: { error: "e2e_waiting" } });
     t.tick(2 * MIN);
     await t.failover.sweep();
     await t.failover.idle();
 
-    // The model saw the web's message; the Mac's kept message stays kept (the web couldn't read it).
+    // The model saw the web's message; nothing is kept for the Mac.
     const req = seen[0] as { messages: Array<{ role: string; content: string }> };
     expect(req.messages.filter((m) => m.role === "user").at(-1)!.content).toContain(text);
-    expect((await t.state()).codeE2E?.[CHAT]?.messages).toHaveLength(1);
+    expect((await t.state()).codeE2E?.[CHAT]?.messages ?? []).toHaveLength(0);
     // Everything stored is sealed: the web's message and the cloud's replies, under the web's key, with wraps for both devices.
-    const added = t.messages().slice(3);
+    const added = t.messages().slice(2);
     expect(added.length).toBeGreaterThanOrEqual(3);
     for (const m of added) {
       expect(m.content).toBe("");
@@ -794,6 +794,20 @@ describe("Code sessions in the cloud: web turns for encrypted sessions (docs/cha
     expect(row).not.toContain("teal-giraffe");
     expect(row).not.toContain(turn.turnKey);
     expect(t.log.join("\n")).not.toContain("teal-giraffe");
+  });
+
+  it("refused while a device's sealed message waits for the Mac: the web turn would run ahead of it without it", async () => {
+    const t = setup({ e2e: true, anywhere: true, turns: writeTurn });
+    const d = await device();
+    const a = await approvedDevice(d.key);
+    t.conversations.devices = [{ deviceId: a.deviceId, publicKey: a.pair.publicKey }];
+    await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: await d.seal("For the Mac", t.now()) });
+    expect((await t.state()).codeE2E?.[CHAT]?.messages).toHaveLength(1);
+    const turn = webTurnKey();
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, text: "Go", webTurn: { ...turn, history: [{ role: "user", content: "Go" }] } })).toMatchObject({ status: 409, body: { error: "e2e_waiting" } });
+    // Nothing of it stored; the kept message stays kept, in order.
+    expect(t.messages().some((m) => (m.e2e as { kid?: string } | undefined)?.kid === turn.turnKid)).toBe(false);
+    expect((await t.state()).codeE2E?.[CHAT]?.messages).toHaveLength(1);
   });
 
   it("refused: with the switch off, with no approved device, a mismatched history, a session that isn't encrypted, or the Mac back", async () => {
@@ -828,12 +842,16 @@ describe("Code sessions in the cloud: started encrypted (docs/chat-e2e.md \"Sess
     expect(await t.failover.createCloudSession("u1", { repo: "acme/site", text: "Add a footer" })).toMatchObject({ status: 409, body: { error: "e2e_first_message" } });
     const r = await t.failover.createCloudSession("u1", { repo: "acme/site", title: "Secret plan", mode: "auto-edits" });
     expect(r.status).toBe(201);
+    // The client is told the title wasn't kept (the web says so in one line).
+    expect(r.body).toMatchObject({ e2e: true, titleKept: false });
     const id = r.body.sessionId as string;
     const st = await t.state();
     expect(st.cloudSessions?.[id]).toMatchObject({ e2e: true, title: "" });
     expect(JSON.stringify([...t.rows.rows.values()])).not.toContain("Secret plan");
     const view = (await t.failover.cloudView("u1"))!;
     const s = view.machine.sessions.find((x) => x.sessionId === id)!;
+    // Listed by its repository's name until a device opens its sealed title.
+    expect(s.title).toBe("site");
     const read = await t.failover.accountRead("u1", view.machine, s, {});
     expect((read.body as { session: Record<string, unknown> }).session).toMatchObject({ e2e: true, e2eCloud: true });
 

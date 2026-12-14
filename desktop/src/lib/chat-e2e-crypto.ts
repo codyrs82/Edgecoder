@@ -321,7 +321,8 @@ export interface ThisDevice {
  */
 export async function keysFor(keys: (kid: string) => ChatKey | undefined, conversationId: string, env: Envelope, cache?: Map<string, ChatKey>, role?: string, self?: ThisDevice | null): Promise<(kid: string) => ChatKey | undefined> {
   if (env.kid.startsWith("w_")) {
-    // A web turn: its user message and the cloud's replies, under the key the web made.
+    // A web turn: its user message and the cloud's replies, under the key the web made. Opened only
+    // where the caller passes this device (a Code session's account copy), never in other chats.
     const w = self ? env.pw?.[self.deviceId] : undefined;
     if (!self || !w) throw new E2EError("unknown_key");
     const id = `${conversationId}:${env.kid}`;

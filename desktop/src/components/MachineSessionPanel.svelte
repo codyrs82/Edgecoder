@@ -246,7 +246,7 @@
         <p class="ms-event">{m.content}{#if m.at} · {when(m.at)}{/if}</p>
       {:else}
         <article class="ms-msg" class:user={m.role === "user"}>
-          <div class="ms-msg-head"><span class="ms-msg-who">{m.role === "user" ? "You" : "EdgeCoder"}</span> <time>{when(m.at)}</time></div>
+          <div class="ms-msg-head"><span class="ms-msg-who">{m.role === "user" ? (m.by === "web" ? "You (web)" : "You") : "EdgeCoder"}</span> <time>{when(m.at)}</time></div>
           {#if m.steps?.length}
             <ul class="ms-steps">
               {#each m.steps as st, i (i)}<li><span class="ms-tool">{st.tool}</span> {st.detail ?? ""}</li>{/each}
