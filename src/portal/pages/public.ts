@@ -375,8 +375,17 @@ export const LEGAL_PAGES = {
 } as const;
 export type LegalPageKey = keyof typeof LEGAL_PAGES;
 
-/** A legal page: links between the four documents, then the Markdown (its first lines give the version and dates). */
+/**
+ * A legal page: links between the four documents, then the Markdown (its first lines give the version and dates).
+ * Static, so each page's Markdown is rendered on its first request only.
+ */
+const legalPages = Object.fromEntries(
+  (Object.keys(LEGAL_PAGES) as LegalPageKey[]).map((key) => [key, once(() => renderLegalPage(key))])
+) as Record<LegalPageKey, () => string>;
 export function legalPageHtml(key: LegalPageKey): string {
+  return legalPages[key]();
+}
+function renderLegalPage(key: LegalPageKey): string {
   const page = LEGAL_PAGES[key];
   const lead = `<nav class="doc-nav" aria-label="Legal documents">${(Object.keys(LEGAL_PAGES) as LegalPageKey[]).map((k) => `<a href="${LEGAL_PAGES[k].path}"${k === key ? ' aria-current="page"' : ""}>${escapeHtml(LEGAL_PAGES[k].title)}</a>`).join("")}</nav>`;
   return publicDocumentPage({ title: page.title, description: page.description, lead, body: renderMarkdown(PUBLIC_DOCUMENTS[key]) });
@@ -387,14 +396,14 @@ export const termsOfServiceHtml = (): string => legalPageHtml("terms");
 export const acceptableUseHtml = (): string => legalPageHtml("acceptable-use");
 export const hostAgreementHtml = (): string => legalPageHtml("host-agreement");
 
-/** /bluetooth: what Bluetooth mesh is for, how it works, what it shares, and what is built (docs/bluetooth-mesh.md). */
-export function bluetoothPageHtml(): string {
-  return publicDocumentPage({
+/** /bluetooth: what Bluetooth mesh is for, how it works, what it shares, and what is built (docs/bluetooth-mesh.md). Rendered once. */
+export const bluetoothPageHtml: () => string = once(() =>
+  publicDocumentPage({
     title: "Bluetooth mesh",
     description: "How EdgeCoder devices use Bluetooth to get AI work done through nearby peers when offline: what is shared, security, battery, payment and current status.",
     body: renderMarkdown(PUBLIC_DOCUMENTS.bluetooth)
-  });
-}
+  })
+);
 
 const satsText = (n: number): string => `${n.toLocaleString("en-US")} sats`;
 const UNAVAILABLE_TEXT: Record<string, string> = {
@@ -481,13 +490,10 @@ app.get("/", async (_req, reply) => {
   return reply.type("text/html").send(marketingHomeHtml(pricing));
 });
 // The legal documents (docs/legal/*.md) and the Bluetooth explainer (docs/bluetooth-mesh.md).
-// Static: the Markdown is rendered on the first request only.
 for (const key of Object.keys(LEGAL_PAGES) as LegalPageKey[]) {
-  const page = once(() => legalPageHtml(key));
-  app.get(LEGAL_PAGES[key].path, async (_req, reply) => reply.type("text/html").send(page()));
+  app.get(LEGAL_PAGES[key].path, async (_req, reply) => reply.type("text/html").send(legalPageHtml(key)));
 }
-const bluetoothPage = once(bluetoothPageHtml);
-app.get("/bluetooth", async (_req, reply) => reply.type("text/html").send(bluetoothPage()));
+app.get("/bluetooth", async (_req, reply) => reply.type("text/html").send(bluetoothPageHtml()));
 // Short links for X posts (src/portal/short-links.ts): /x/<campaign> → a public page with UTM tags.
 app.get<{ Params: { campaign: string } }>("/x/:campaign", async (req, reply) => {
   const to = shortLinkTarget(req.params.campaign);
