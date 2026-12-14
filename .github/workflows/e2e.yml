@@ -28,7 +28,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:e2e:up
+      # Playwright 1.58's browser installer hangs after the download on Node 26 (every
+      # nightly since the Node 26 move in #697 sat here until the 45-minute kill). Run
+      # only the installer on Node 22, cache the browsers, and fail fast if it stalls.
+      # Drop the Node 22 step once @playwright/test is >= 1.65 (desktop/ is, and its
+      # install works on Node 26).
+      - id: pw
+        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
       - run: npx playwright install --with-deps chromium
+        timeout-minutes: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
       - run: npm run test:e2e
       - name: Compose logs
         if: failure()
