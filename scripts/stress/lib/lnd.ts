@@ -34,19 +34,21 @@ export class LndClient {
     return r.json;
   }
 
-  /** Pay a BOLT11 synchronously. Returns the preimage (hex) on success. */
+  /**
+   * Pay a BOLT11 with routerrpc.SendPaymentV2 (`POST /v2/router/send`); LND v0.21 removed
+   * SendPaymentSync (`/v1/channels/transactions`). With `no_inflight_updates` the NDJSON stream
+   * carries only the final update. ok only on a final SUCCEEDED whose preimage hashes to the hash.
+   */
   async payInvoice(bolt11: string, opts: { feeLimitSats?: number; timeoutSeconds?: number } = {}): Promise<{ ok: boolean; preimageHex?: string; paymentHashHex?: string; error?: string; ms: number }> {
+    const timeoutSeconds = Math.max(1, Math.floor(opts.timeoutSeconds ?? 60));
     const r = await this.req(
       "pay",
-      "/v1/channels/transactions",
-      { payment_request: bolt11, fee_limit: { fixed: String(opts.feeLimitSats ?? 100) }, ...(opts.timeoutSeconds ? { timeout_seconds: opts.timeoutSeconds } : {}) },
-      120_000
+      "/v2/router/send",
+      { payment_request: bolt11, fee_limit_sat: String(opts.feeLimitSats ?? 100), timeout_seconds: timeoutSeconds, no_inflight_updates: true },
+      Math.max(120_000, timeoutSeconds * 1000 + 10_000)
     );
-    const j = r.json ?? {};
-    const preimageHex = j.payment_preimage ? Buffer.from(j.payment_preimage, "base64").toString("hex") : undefined;
-    const paymentHashHex = j.payment_hash ? Buffer.from(j.payment_hash, "base64").toString("hex") : undefined;
-    const ok = r.status === 200 && !j.payment_error && Boolean(preimageHex);
-    return { ok, preimageHex, paymentHashHex, error: ok ? undefined : j.payment_error || r.outcome, ms: r.ms };
+    if (r.status !== 200) return { ok: false, error: r.outcome, ms: r.ms };
+    return { ...interpretRouterSendStream(r.text), ms: r.ms };
   }
 
   /** A new invoice on this node. */
@@ -99,4 +101,33 @@ export class LndClient {
 export function preimageMatchesHash(preimageHex: string | null | undefined, paymentHashHex: string): boolean {
   if (!preimageHex || !/^[0-9a-f]{64}$/i.test(preimageHex)) return false;
   return createHash("sha256").update(Buffer.from(preimageHex, "hex")).digest("hex") === paymentHashHex.toLowerCase();
+}
+
+/**
+ * The outcome of a `/v2/router/send` NDJSON body: each line is `{"result": Payment}` or
+ * `{"error": {...}}`. Only a final SUCCEEDED with a preimage that hashes to the payment hash is ok;
+ * an error line, FAILED, or a stream that ends without a final status is not.
+ */
+export function interpretRouterSendStream(text: string): { ok: boolean; preimageHex?: string; paymentHashHex?: string; error?: string } {
+  let last: { status?: string; payment_hash?: string; payment_preimage?: string; failure_reason?: string } | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let parsed: any;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed?.error) return { ok: false, paymentHashHex: last?.payment_hash, error: `lnd_pay_error:${parsed.error.message ?? "unknown"}` };
+    if (parsed?.result && typeof parsed.result === "object") last = parsed.result;
+  }
+  if (!last) return { ok: false, error: "lnd_pay_no_result" };
+  const paymentHashHex = last.payment_hash;
+  if (last.status === "SUCCEEDED") {
+    const preimageHex = last.payment_preimage;
+    if (!paymentHashHex || !preimageMatchesHash(preimageHex, paymentHashHex)) return { ok: false, paymentHashHex, error: "lnd_pay_preimage_mismatch" };
+    return { ok: true, preimageHex, paymentHashHex };
+  }
+  if (last.status === "FAILED") return { ok: false, paymentHashHex, error: `lnd_pay_failed:${last.failure_reason ?? "unknown"}` };
+  return { ok: false, paymentHashHex, error: `lnd_pay_unconfirmed:${last.status ?? "no_final_status"}` };
 }
