@@ -55,7 +55,6 @@ Leftovers from the old wallet model, none of which generate or store keys:
 
 - `WALLET_SECRET_PEPPER` is still an optional key in `src/portal/config.ts` and nothing reads it; the docs list it as unused.
 - The legacy `seed_phrase_hash` column (`src/portal/store.ts:173`).
-- Unused seed-phrase fields and views in the iOS app (`ios/EdgeCoderIOS/EdgeCoderIOS/Core/Models.swift:30`, `Auth/AuthView.swift`, `Auth/AuthViewModel.swift`).
 
 ## 4. Money out
 

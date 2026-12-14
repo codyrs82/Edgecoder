@@ -61,7 +61,6 @@ struct SettingsView: View {
                 if !sessionStore.isAuthenticated {
                     await sessionStore.refreshSession()
                 }
-                await authViewModel.refreshAuthCapabilities()
             }
         }
     }

@@ -8,7 +8,6 @@ import SwiftUI
 enum DocsLink {
     static let chat = URL(string: "https://docs.edgecoder.io/guide/web-chat")!
     static let bits = URL(string: "https://docs.edgecoder.io/guide/bots")!
-    static let iosApp = URL(string: "https://docs.edgecoder.io/guide/ios-app")!
 }
 
 // MARK: - Round icon button
@@ -356,22 +355,6 @@ struct InboxRow<Avatar: View>: View {
             return date.formatted(.dateTime.weekday(.wide))
         }
         return date.formatted(.dateTime.month(.abbreviated).day())
-    }
-}
-
-/// A round avatar with an initial on a colour (used when there is no picture).
-struct InitialAvatar: View {
-    let name: String
-    var color: Color = Theme.accent
-
-    var body: some View {
-        Circle()
-            .fill(color)
-            .overlay(
-                Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
-                    .font(.title3.weight(.bold))
-                    .foregroundColor(.white)
-            )
     }
 }
 

@@ -90,13 +90,7 @@ enum ChatFailures {
 
     /// "12.5 cSats", "0.0042 cSats", "1,234 cSats" (the web chat's formatCSats, en-US grouping).
     static func formatCSats(_ n: Double) -> String {
-        let digits = n >= 100 ? 0 : n >= 1 ? 2 : 4
-        let f = NumberFormatter()
-        f.locale = Locale(identifier: "en_US")
-        f.numberStyle = .decimal
-        f.minimumFractionDigits = 0
-        f.maximumFractionDigits = digits
-        return (f.string(from: NSNumber(value: n)) ?? String(n)) + " cSats"
+        USNumber.format(n, maxFractionDigits: n >= 100 ? 0 : n >= 1 ? 2 : 4) + " cSats"
     }
 
     /// The line under a finished reply: "3.4 cSats · Network · best fit" (cSats spent, then where it ran).
