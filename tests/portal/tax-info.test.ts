@@ -138,7 +138,7 @@ describe("sealing", () => {
       bytes[0] = bytes[0]! ^ 0x01;
       return bytes.toString("base64url");
     };
-    for (const i of [3, 2]) {
+    for (const i of [3, 2, 1]) {
       const parts = blob.split(".");
       parts[i] = flipped(parts[i]!);
       expect(Buffer.from(parts[i]!, "base64url").equals(Buffer.from(blob.split(".")[i]!, "base64url"))).toBe(false);
