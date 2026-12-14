@@ -117,3 +117,37 @@ export function pkceVerifier(key: Buffer, provider: string, state: string): stri
 export function pkceChallenge(verifier: string): string {
   return createHash("sha256").update(verifier, "ascii").digest("base64url");
 }
+
+/*
+ * Where to go after single sign-on (?next= on /start, e.g. /portal/cli). Kept in its own
+ * __Host- cookie bound to the state by the same HMAC key, not in the callback URL, and checked
+ * again with safePortalNextPath at the callback.
+ */
+export const OAUTH_NEXT_COOKIE = "__Host-oauth_next";
+
+function nextMac(key: Buffer, state: string, next: string): string {
+  return createHmac("sha256", key).update(`next.${state}.${next}`).digest("base64url");
+}
+
+export function oauthNextSetCookie(key: Buffer, state: string, next: string): string {
+  const encoded = Buffer.from(next, "utf8").toString("base64url");
+  return `${OAUTH_NEXT_COOKIE}=${encoded}.${nextMac(key, state, next)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${OAUTH_STATE_TTL_SECONDS}`;
+}
+
+export function oauthNextClearCookie(): string {
+  return `${OAUTH_NEXT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
+}
+
+/** The next path this server stored for this state, or null. The caller still runs safePortalNextPath. */
+export function oauthNextFromCookie(key: Buffer, cookieValue: string | undefined, state: string): string | null {
+  if (!cookieValue) return null;
+  const parts = cookieValue.split(".");
+  if (parts.length !== 2) return null;
+  let next: string;
+  try {
+    next = Buffer.from(parts[0], "base64url").toString("utf8");
+  } catch {
+    return null;
+  }
+  return eq(parts[1], nextMac(key, state, next)) ? next : null;
+}

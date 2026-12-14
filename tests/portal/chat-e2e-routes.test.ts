@@ -94,6 +94,16 @@ describe("sync with E2E envelopes", () => {
     expect(conversationSync.sync).not.toHaveBeenCalled();
   });
 
+  it("a web turn's envelope (`pw` wraps, a `w_` key id) is never taken from a client: only the portal seals those", async () => {
+    const { a, conversationSync } = app({ e2eOn: true });
+    const put = (payload: unknown) => a.inject({ method: "PUT", url: `/portal/api/conversations/${CONV}/sync`, payload: payload as object });
+    const pw = { d_desktop0001: { epk: "B".repeat(87), n: "C".repeat(16), c: "D".repeat(64) } };
+    expect((await put({ source: "chat", messages: [{ ...encMsg("m1aaaaaa"), role: "user", e2e: env({ kid: "w_aaaaaaaaaaaaaaaa", pw }) }] })).statusCode).toBe(400);
+    expect((await put({ source: "editor", codeSession: true, messages: [{ ...encMsg("m1aaaaaa"), e2e: env({ kid: "w_aaaaaaaaaaaaaaaa" }) }] })).statusCode).toBe(400);
+    expect((await put({ source: "chat", messages: [{ ...encMsg("m1aaaaaa"), e2e: env({ pw }) }] })).statusCode).toBe(400);
+    expect(conversationSync.sync).not.toHaveBeenCalled();
+  });
+
   it("the web app can't rename an E2E chat (its real title is encrypted)", async () => {
     const { a, store } = app();
     const res = await a.inject({ method: "PATCH", url: `/portal/api/conversations/${CONV}`, payload: { title: "x" } });

@@ -80,7 +80,11 @@ export interface ChatSyncCrypto {
   pushMode(): Promise<"plain" | "locked" | { kid: string }>;
   sealMessage(conversationId: string, m: SyncMessage): Promise<SyncMessage>;
   sealField(conversationId: string, field: "title" | "meta", value: unknown): Promise<Envelope>;
-  openMessage(conversationId: string, m: SyncMessage): Promise<SyncMessage>;
+  /**
+   * `webTurns`: also open web turns (kid w_…, docs/chat-e2e.md "Web turns"). Only a Code session's
+   * account copy has them; anywhere else such a message is refused.
+   */
+  openMessage(conversationId: string, m: SyncMessage, opts?: { webTurns?: boolean }): Promise<SyncMessage>;
   openField(conversationId: string, field: "title" | "meta", env: Envelope): Promise<unknown>;
   /** A one-time key for a cloud turn (docs/chat-e2e.md "Cloud turns"), wrapped under the current key. */
   turnKey?(conversationId: string): Promise<{ turnKid: string; turnKey: string; wrap: TurnKeyWrap }>;
@@ -411,10 +415,12 @@ export class ChatE2E implements ChatSyncCrypto {
     return encryptField(cur, conversationId, field, value);
   }
 
-  async openMessage(conversationId: string, m: SyncMessage): Promise<SyncMessage> {
+  async openMessage(conversationId: string, m: SyncMessage, opts?: { webTurns?: boolean }): Promise<SyncMessage> {
     if (!m.e2e) return m;
     // A cloud turn's reply: sealed under its turn key, wrapped under a chat key (keysFor).
-    const keys = await keysFor((kid) => this.keys.get(kid), conversationId, m.e2e, this.turnKeys, m.role);
+    // A web turn: its key wrapped to this device's key (docs/chat-e2e.md "Web turns"); Code sessions only.
+    const self = opts?.webTurns && this.state ? { deviceId: this.state.deviceId, device: this.state.device } : null;
+    const keys = await keysFor((kid) => this.keys.get(kid), conversationId, m.e2e, this.turnKeys, m.role, self);
     const r = await decryptMessage(keys, conversationId, m, m.e2e);
     const out: SyncMessage = { messageId: m.messageId, role: m.role, content: r.content, createdAtMs: m.createdAtMs, updatedAtMs: r.updatedAtMs };
     if (m.inProgress) out.inProgress = true;

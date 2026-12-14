@@ -91,7 +91,7 @@ export function registerStatsRoutes(app: CoordinatorApp): void {
     return { ok: true, ingested, skipped };
   });
   app.post("/stats/anchors/anchor-latest", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // #100
+    if (!authorizeAdmin(req, reply)) return reply; // #100
 
     const anchor = await maybeAnchorLatestStatsCheckpoint();
     const finality = await latestStatsFinality();

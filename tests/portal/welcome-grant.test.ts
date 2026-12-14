@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { makeWelcomeGrant, welcomeGrantConfig } from "../../src/portal/welcome-grant.js";
+import { WELCOME_GRANT_LAUNCH_MS, makeWelcomeGrant, makeWelcomeGrantRetry, welcomeGrantConfig } from "../../src/portal/welcome-grant.js";
+import { verifyForWelcomeLine } from "../../src/portal/welcome-grant-config.js";
 
 const user = (n: number) => ({ userId: `u${n}`, email: `p${n}@example.com` });
 
@@ -73,3 +74,68 @@ describe("welcome cSats", () => {
     expect(log.mock.calls.every((c) => c[0] === "welcome_grant_failed")).toBe(true);
   });
 });
+
+// A grant lost to the daily cap or a control-plane error is retried on the next sign-in or page load.
+describe("welcome cSats retry for verified accounts", () => {
+  const DAY = 86_400_000;
+  const launch = WELCOME_GRANT_LAUNCH_MS;
+  const verified = (n: number, verifiedAtMs = launch + DAY) => ({ ...user(n), emailVerified: true, createdAtMs: verifiedAtMs - 1000, verifiedAtMs });
+
+  function retrySetup(dailyCap = 1, answer: () => { status: number; body: unknown } = () => ({ status: 200, body: { status: "granted" } })) {
+    let t = launch + 2 * DAY;
+    const config = { credits: 500, expiresInDays: 30, dailyCap };
+    const post = vi.fn(async () => answer());
+    const grant = makeWelcomeGrant({ config, post, ensureAccount: async () => {}, isPlaceholderEmail: () => false, now: () => t });
+    const retry = makeWelcomeGrantRetry({ grant, config, now: () => t, retryIntervalMs: 60_000 });
+    return { grant, retry, post, advance: (ms: number) => { t += ms; } };
+  }
+
+  it("a capped account gets its grant on a later visit, once the cap allows (the cap still applies)", async () => {
+    const { grant, retry, advance } = retrySetup(1);
+    expect(await grant(user(1))).toBe("granted");
+    expect(await grant(user(2))).toBe("capped");
+    // Same day: still capped (and then throttled for the retry interval).
+    expect(await retry(verified(2))).toBe("capped");
+    expect(await retry(verified(2))).toBe("waiting");
+    advance(DAY);
+    expect(await retry(verified(2))).toBe("granted");
+    // Settled: no more calls for this account in this process.
+    expect(await retry(verified(2))).toBe("waiting");
+  });
+
+  it("a control-plane failure is retried after the interval; an account that already has it is 'already'", async () => {
+    let status = 503;
+    const { retry, post, advance } = retrySetup(5, () => (status === 503 ? { status: 503, body: null } : { status: 200, body: { status: "duplicate" } }));
+    expect(await retry(verified(3))).toBe("failed");
+    expect(await retry(verified(3))).toBe("waiting");
+    status = 200;
+    advance(61_000);
+    expect(await retry(verified(3))).toBe("already");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith("/credits/acct-u3/plan-grant", { credits: 500, expiresInDays: 30, key: "welcome" });
+  });
+
+  it("never for unverified accounts, accounts verified before welcome cSats existed, or past the grant's lifetime", async () => {
+    const { retry, post, advance } = retrySetup(5);
+    expect(await retry({ ...verified(4), emailVerified: false })).toBe("ineligible");
+    expect(await retry(verified(5, launch - DAY))).toBe("ineligible");
+    expect(await retry({ ...user(6), emailVerified: true, createdAtMs: launch - 10 * DAY })).toBe("ineligible");
+    advance(40 * DAY);
+    expect(await retry(verified(7))).toBe("ineligible");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("is off when welcome cSats are off", async () => {
+    const post = vi.fn();
+    const config = { credits: 0, expiresInDays: 30, dailyCap: 25 };
+    const grant = makeWelcomeGrant({ config, post: post as any, ensureAccount: async () => {}, isPlaceholderEmail: () => false });
+    expect(await makeWelcomeGrantRetry({ grant, config })(verified(8))).toBe("off");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("the verify-for-cSats line follows WELCOME_GRANT_CSATS", () => {
+    expect(verifyForWelcomeLine({ WELCOME_GRANT_CSATS: "500" })).toBe("Verify your email to get 500 free cSats");
+    expect(verifyForWelcomeLine({})).toBe("");
+  });
+});
+

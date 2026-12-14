@@ -58,7 +58,7 @@ function resolveRecentOrchestrationAgentId(
 
 export function registerOrchestrationRoutes(app: CoordinatorApp): void {
   app.post("/orchestration/coordinator/ollama-install", async (req, reply) => {
-    if (!authorizeAdmin(req, reply)) return; // operator: pulls a model onto this coordinator's volume
+    if (!authorizeAdmin(req, reply)) return reply; // operator: pulls a model onto this coordinator's volume
     const body = z
       .object({
         provider: z.enum(["edgecoder-local", "ollama-local"]).default("ollama-local"),
@@ -131,7 +131,7 @@ export function registerOrchestrationRoutes(app: CoordinatorApp): void {
 
   app.post("/orchestration/agents/:agentId/ollama-install", async (req, reply) => {
     // Operator: a forced model rollout makes the target agent pull (and maybe install Ollama).
-    if (!authorizeAdmin(req, reply)) return;
+    if (!authorizeAdmin(req, reply)) return reply;
     const params = z.object({ agentId: z.string() }).parse(req.params);
     const body = z
       .object({
@@ -188,7 +188,7 @@ export function registerOrchestrationRoutes(app: CoordinatorApp): void {
 
   app.post("/orchestration/agents/:agentId/status", async (req, reply) => {
     const params = z.object({ agentId: z.string() }).parse(req.params);
-    if (!(await requireAgentSelf(req, reply, params.agentId))) return;
+    if (!(await requireAgentSelf(req, reply, params.agentId))) return reply;
     const body = z
       .object({
         phase: z.string().max(64),
@@ -227,7 +227,7 @@ export function registerOrchestrationRoutes(app: CoordinatorApp): void {
 
   app.post("/orchestration/agents/:agentId/ack", async (req, reply) => {
     const params = z.object({ agentId: z.string() }).parse(req.params);
-    if (!(await requireAgentSelf(req, reply, params.agentId))) return;
+    if (!(await requireAgentSelf(req, reply, params.agentId))) return reply;
     const body = z.object({ ok: z.boolean(), error: z.string().optional() }).parse(req.body);
     const current = agentOrchestration.get(params.agentId);
     if (!current) return reply.code(404).send({ error: "orchestration_not_found" });
