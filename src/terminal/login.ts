@@ -165,6 +165,8 @@ export interface LoginDeps {
   now?: () => number;
   /** Opens a URL or an edgecoder:// link; false when nothing could. Defaults to the system opener. */
   open?: (url: string) => Promise<boolean>;
+  /** The OS to decide for (whether anyone would see the app or browser open). Defaults to this one. */
+  platform?: NodeJS.Platform;
 }
 
 export async function runLogin(argv: string[], deps: LoginDeps = {}): Promise<number> {
@@ -199,7 +201,7 @@ export async function runLogin(argv: string[], deps: LoginDeps = {}): Promise<nu
   const until = now() + Math.min(15 * 60, Math.max(30, Number(start.expiresIn) || 600)) * 1000;
   const every = Math.min(10, Math.max(1, Number(start.interval) || 3)) * 1000;
   const opener = deps.open ?? systemOpen;
-  const mayOpen = !argv.includes("--no-open") && env.EDGECODER_LOGIN_NO_OPEN !== "1" && canOpenHere(env);
+  const mayOpen = !argv.includes("--no-open") && env.EDGECODER_LOGIN_NO_OPEN !== "1" && canOpenHere(env, deps.platform);
   const pendingPath = cliLoginPendingPath(env);
   // The app first; the browser page when it isn't installed or doesn't answer in time.
   let appWaitUntil = 0;

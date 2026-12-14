@@ -48,6 +48,7 @@ describe("edgecoder login with the desktop app", () => {
     let polls = 0;
     const code = await runLogin([], {
       env: s.env,
+      platform: "darwin",
       fetch: s.f,
       out: (l) => s.lines.push(l),
       now: s.now,
@@ -80,7 +81,7 @@ describe("edgecoder login with the desktop app", () => {
 
   it("a denial in the app ends the login", async () => {
     const s = await setup();
-    const code = await runLogin([], { env: s.env, fetch: s.f, out: (l) => s.lines.push(l), now: s.now, open: async () => true, sleep: async (ms) => { s.advance(ms); if (existsSync(s.pending) && !existsSync(`${s.pending}.ack`)) await s.app.answer(true); } });
+    const code = await runLogin([], { env: s.env, platform: "darwin", fetch: s.f, out: (l) => s.lines.push(l), now: s.now, open: async () => true, sleep: async (ms) => { s.advance(ms); if (existsSync(s.pending) && !existsSync(`${s.pending}.ack`)) await s.app.answer(true); } });
     expect(code).toBe(1);
     expect(s.lines.join("\n")).toContain("denied");
     expect(loadCliAuth(s.env.EDGECODER_CLI_AUTH_FILE)).toBeNull();
@@ -91,6 +92,7 @@ describe("edgecoder login with the desktop app", () => {
     let polls = 0;
     const code = await runLogin([], {
       env: s.env,
+      platform: "darwin",
       fetch: s.f,
       out: (l) => s.lines.push(l),
       now: s.now,
@@ -119,6 +121,7 @@ describe("edgecoder login with the desktop app", () => {
     let approved = false;
     const code = await runLogin([], {
       env: s.env,
+      platform: "darwin",
       fetch: s.f,
       out: (l) => s.lines.push(l),
       now: s.now,
@@ -154,6 +157,7 @@ describe("edgecoder login with the desktop app", () => {
       let polls = 0;
       const code = await runLogin([...argv], {
         env: { ...s.env, ...extraEnv },
+        platform: "darwin",
         fetch: s.f,
         out: (l) => s.lines.push(l),
         now: s.now,
