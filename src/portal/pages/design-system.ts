@@ -286,8 +286,6 @@ const ICON_PATHS: Record<string, string> = {
   trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'
 };
 
-export type IconName = keyof typeof ICON_PATHS;
-
 export function icon(name: string, size = 16, className = ""): string {
   const paths = ICON_PATHS[name] ?? ICON_PATHS.info;
   return `<svg class="icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;

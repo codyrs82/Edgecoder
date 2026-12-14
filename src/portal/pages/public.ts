@@ -18,6 +18,7 @@ import { renderMarkdown } from "../legal/markdown.js";
 import type { ProofOfReservesReport } from "../../economy/proof-of-reserves.js";
 import { portalNetworkName, unavailableReservesReport } from "../reserves.js";
 import { shortLinkTarget } from "../short-links.js";
+import { once } from "./once.js";
 
 /** Sats-per-hour cell with the USD conversion underneath (reference mode: USD only). */
 function priceCell(c: { satsPerHour?: number; usdPerHour: number }): string {
@@ -375,8 +376,17 @@ export const LEGAL_PAGES = {
 } as const;
 export type LegalPageKey = keyof typeof LEGAL_PAGES;
 
-/** A legal page: links between the four documents, then the Markdown (its first lines give the version and dates). */
+/**
+ * A legal page: links between the four documents, then the Markdown (its first lines give the version and dates).
+ * Static, so each page's Markdown is rendered on its first request only.
+ */
+const legalPages = Object.fromEntries(
+  (Object.keys(LEGAL_PAGES) as LegalPageKey[]).map((key) => [key, once(() => renderLegalPage(key))])
+) as Record<LegalPageKey, () => string>;
 export function legalPageHtml(key: LegalPageKey): string {
+  return legalPages[key]();
+}
+function renderLegalPage(key: LegalPageKey): string {
   const page = LEGAL_PAGES[key];
   const lead = `<nav class="doc-nav" aria-label="Legal documents">${(Object.keys(LEGAL_PAGES) as LegalPageKey[]).map((k) => `<a href="${LEGAL_PAGES[k].path}"${k === key ? ' aria-current="page"' : ""}>${escapeHtml(LEGAL_PAGES[k].title)}</a>`).join("")}</nav>`;
   return publicDocumentPage({ title: page.title, description: page.description, lead, body: renderMarkdown(PUBLIC_DOCUMENTS[key]) });
@@ -387,14 +397,14 @@ export const termsOfServiceHtml = (): string => legalPageHtml("terms");
 export const acceptableUseHtml = (): string => legalPageHtml("acceptable-use");
 export const hostAgreementHtml = (): string => legalPageHtml("host-agreement");
 
-/** /bluetooth: what Bluetooth mesh is for, how it works, what it shares, and what is built (docs/bluetooth-mesh.md). */
-export function bluetoothPageHtml(): string {
-  return publicDocumentPage({
+/** /bluetooth: what Bluetooth mesh is for, how it works, what it shares, and what is built (docs/bluetooth-mesh.md). Rendered once. */
+export const bluetoothPageHtml: () => string = once(() =>
+  publicDocumentPage({
     title: "Bluetooth mesh",
     description: "How EdgeCoder devices use Bluetooth to get AI work done through nearby peers when offline: what is shared, security, battery, payment and current status.",
     body: renderMarkdown(PUBLIC_DOCUMENTS.bluetooth)
-  });
-}
+  })
+);
 
 const satsText = (n: number): string => `${n.toLocaleString("en-US")} sats`;
 const UNAVAILABLE_TEXT: Record<string, string> = {
@@ -502,16 +512,25 @@ const reserves = async (): Promise<ProofOfReservesReport> =>
 app.get("/reserves", async (_req, reply) => reply.type("text/html").header("cache-control", "public, max-age=60").send(reservesPageHtml(await reserves())));
 app.get("/reserves.json", async (_req, reply) => reply.header("cache-control", "public, max-age=60").header("access-control-allow-origin", "*").send(await reserves()));
 // One-line installers (docs/install.md): served from the image's deploy/ copy, else from GitHub.
+// The copy is read once (no file read on each request); a missing copy is looked for again next time.
 for (const name of ["install.sh", "install.ps1"] as const) {
+  let script: string | null = null;
   app.get(`/${name}`, async (_req, reply) => {
-    for (const dir of [resolve(process.cwd(), "deploy"), resolve(process.cwd(), "..", "deploy")]) {
-      try {
-        return reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=300").send(readFileSync(resolve(dir, name), "utf8"));
-      } catch {
-        // try the next location
-      }
-    }
+    script ??= readInstaller(name);
+    if (script !== null) return reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=300").send(script);
     return reply.redirect(`${GITHUB_REPO_URL.replace("github.com", "raw.githubusercontent.com")}/main/deploy/${name}`, 302);
   });
 }
+}
+
+/** An installer from the image's deploy/ folder (or the repo's, one level up), null when neither has it. */
+function readInstaller(name: string): string | null {
+  for (const dir of [resolve(process.cwd(), "deploy"), resolve(process.cwd(), "..", "deploy")]) {
+    try {
+      return readFileSync(resolve(dir, name), "utf8");
+    } catch {
+      // try the next location
+    }
+  }
+  return null;
 }
