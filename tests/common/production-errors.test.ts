@@ -86,4 +86,44 @@ describe("shared production error answer (Low hardening)", () => {
     expect(lines.some((l) => l.msg === "error_after_reply_sent")).toBe(true);
     expect(lines.some((l) => (l.err as { code?: string } | undefined)?.code === "FST_ERR_REP_ALREADY_SENT")).toBe(false);
   });
+
+  it("a different error after the answer went out (a stream that broke) stays an error", () => {
+    const logged: Array<[string, string]> = [];
+    const log = { warn: (_o: unknown, m: string) => logged.push(["warn", m]), error: (_o: unknown, m: string) => logged.push(["error", m]) };
+    const reply = { sent: true, raw: { headersSent: true } } as never;
+    const req = { id: "r1", log } as never;
+    sendSafeError(new Error("socket hang up"), req, reply);
+    const twice = Object.assign(new Error("Reply was already sent"), { code: "FST_ERR_REP_ALREADY_SENT" });
+    sendSafeError(twice, req, reply);
+    expect(logged).toEqual([["error", "request_failed_after_reply_sent"], ["warn", "error_after_reply_sent"]]);
+  });
+
+  // The same race in a hook: Fastify's hook runner only checks reply.sent, which stays false while
+  // the async onSend hooks run. A preValidation refusal followed by a bare return let the route
+  // handler run after a refused peer or portal signature (coordinator.ts preValidation); the client
+  // still saw the 401. `return reply` stops the chain.
+  function buildHook(ret: "bare" | "reply") {
+    const ran: string[] = [];
+    const app = Fastify();
+    app.setErrorHandler((error, req, reply) => {
+      if (!(error instanceof Error)) throw error;
+      return sendSafeError(error, req, reply, { production: true });
+    });
+    app.addHook("onSend", async (req, reply) => { reply.header("x-request-id", req.id); });
+    app.addHook("onSend", async (_req, reply, payload) => { reply.headers(API_SECURITY_HEADERS); return payload; });
+    const refuse = (reply: { code: (n: number) => { send: (b: unknown) => unknown } }) => { reply.code(401).send({ error: "peer_signature_invalid" }); return false; };
+    app.addHook("preValidation", async (_req, reply) => {
+      if (!refuse(reply)) return ret === "reply" ? reply : undefined;
+    });
+    app.post("/side-effect", async () => { ran.push("handler"); return { ok: true }; });
+    return { app, ran };
+  }
+
+  it("a preValidation refusal that returns reply never reaches the route handler", async () => {
+    const { app, ran } = buildHook("reply");
+    const res = await app.inject({ method: "POST", url: "/side-effect", payload: {} });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(res.statusCode).toBe(401);
+    expect(ran).toEqual([]);
+  });
 });
