@@ -3,12 +3,20 @@
 
 import type { FastifyInstance } from "fastify";
 import { request } from "undici";
+import { controlPlaneAdminUrls, getControlPlaneAdmin, requestControlPlaneAdmin } from "../control-plane-admin.js";
 import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import type { CoordinatorOpsRoutesDeps } from "../server.js";
 
 /** #16: Coordinator operations API (/coordinator/ops/*). Moved unchanged from server.ts; server.ts passes in what it needs. */
-export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequestHost, coordinatorAdminUrls, COORDINATOR_ADMIN_TOKEN, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, controlPlaneHeaders, discoverCoordinatorUrlsForPortal, fetchCoordinatorFederatedSummary, requireCoordinatorOperationsUser, store }: CoordinatorOpsRoutesDeps): void {
+export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequestHost, coordinatorAdminUrls, COORDINATOR_ADMIN_TOKEN, CONTROL_PLANE_ADMIN_TOKEN, CONTROL_PLANE_URL, CONTROL_PLANE_URLS, EXTERNAL_HTTP_TIMEOUT_MS, PORTAL_SERVICE_TOKEN, controlPlaneHeaders, discoverCoordinatorUrlsForPortal, fetchCoordinatorFederatedSummary, requireCoordinatorOperationsUser, store }: CoordinatorOpsRoutesDeps): void {
+  // CONTROL_PLANE_URL, else the seeds' CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts).
+  const cpUrls = CONTROL_PLANE_URLS ?? controlPlaneAdminUrls(CONTROL_PLANE_URL, {});
+  const cpConfigured = cpUrls.length > 0 && Boolean(CONTROL_PLANE_ADMIN_TOKEN);
+  const cpGet = (path: string) => getControlPlaneAdmin({ urls: cpUrls, token: CONTROL_PLANE_ADMIN_TOKEN, path, headers: controlPlaneHeaders(), timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS });
+  // idempotent: false for triggers (install, reconfigure): only an unreachable seed or a 404 moves on to the next.
+  const cpPost = (path: string, body: unknown, idempotent = true) =>
+    requestControlPlaneAdmin("POST", { urls: cpUrls, token: CONTROL_PLANE_ADMIN_TOKEN, path, body, headers: controlPlaneHeaders(), timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS, idempotent });
   app.get("/coordinator/ops/summary", async (req, reply) => {
     const principal = await requireCoordinatorOperationsUser(req as any, reply);
     if (!principal) return reply;
@@ -19,15 +27,10 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
         queued: 0,
         results: 0
       };
-      if (access.isSystemAdmin && CONTROL_PLANE_URL && CONTROL_PLANE_ADMIN_TOKEN) {
-        const res = await request(`${CONTROL_PLANE_URL}/ops/summary`, {
-          method: "GET",
-          headers: controlPlaneHeaders(),
-          headersTimeout: EXTERNAL_HTTP_TIMEOUT_MS,
-          bodyTimeout: EXTERNAL_HTTP_TIMEOUT_MS
-        });
-        const payload = (await res.body.json()) as { status?: Record<string, unknown> };
-        if (res.statusCode >= 200 && res.statusCode < 300 && payload.status) {
+      if (access.isSystemAdmin && cpConfigured) {
+        const res = await cpGet("/ops/summary");
+        const payload = (res.body ?? {}) as { status?: Record<string, unknown> };
+        if (!res.reason && payload.status) {
           status = payload.status;
         }
       } else {
@@ -114,16 +117,11 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
         string,
         { rolloutId?: string; status: string; error?: string; updatedAtMs: number }
       > = {};
-      if (access.isSystemAdmin && CONTROL_PLANE_URL && CONTROL_PLANE_ADMIN_TOKEN) {
+      if (access.isSystemAdmin && cpConfigured) {
         try {
-          const catalogRes = await request(`${CONTROL_PLANE_URL}/agents/catalog`, {
-            method: "GET",
-            headers: controlPlaneHeaders(),
-            headersTimeout: EXTERNAL_HTTP_TIMEOUT_MS,
-            bodyTimeout: EXTERNAL_HTTP_TIMEOUT_MS
-          });
-          if (catalogRes.statusCode >= 200 && catalogRes.statusCode < 300) {
-            const catalog = (await catalogRes.body.json()) as {
+          const catalogRes = await cpGet("/agents/catalog");
+          if (!catalogRes.reason && catalogRes.body) {
+            const catalog = catalogRes.body as {
               agents?: Array<{
                 agentId?: string;
                 localModelProvider?: string;
@@ -140,14 +138,9 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
           // best-effort; leave maps empty
         }
         try {
-          const rolloutsRes = await request(`${CONTROL_PLANE_URL}/orchestration/rollouts`, {
-            method: "GET",
-            headers: controlPlaneHeaders(),
-            headersTimeout: EXTERNAL_HTTP_TIMEOUT_MS,
-            bodyTimeout: EXTERNAL_HTTP_TIMEOUT_MS
-          });
-          if (rolloutsRes.statusCode >= 200 && rolloutsRes.statusCode < 300) {
-            const payload = (await rolloutsRes.body.json()) as {
+          const rolloutsRes = await cpGet("/orchestration/rollouts");
+          if (!rolloutsRes.reason && rolloutsRes.body) {
+            const payload = rolloutsRes.body as {
               rollouts?: Array<{
                 rolloutId?: string;
                 targetType?: string;
@@ -406,19 +399,10 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
     // Mirror to a separately run control plane when one is configured; its failure does not undo
     // the portal decision.
     let controlPlane: "skipped" | "ok" | "failed" = "skipped";
-    if (CONTROL_PLANE_URL && CONTROL_PLANE_ADMIN_TOKEN) {
+    if (cpConfigured) {
       const pathSegment = body.nodeKind === "agent" ? "agents" : "coordinators";
-      try {
-        const res = await request(`${CONTROL_PLANE_URL}/${pathSegment}/${encodeURIComponent(body.nodeId)}/approval`, {
-          method: "POST",
-          headers: controlPlaneHeaders(true),
-          body: JSON.stringify({ approved: body.approved })
-        });
-        await res.body.dump();
-        controlPlane = res.statusCode >= 200 && res.statusCode < 300 ? "ok" : "failed";
-      } catch {
-        controlPlane = "failed";
-      }
+      const res = await cpPost(`/${pathSegment}/${encodeURIComponent(body.nodeId)}/approval`, { approved: body.approved });
+      controlPlane = res.reason ? "failed" : "ok";
     }
     return reply.send({ ok: true, nodeId: body.nodeId, approved: body.approved, controlPlane });
   });
@@ -553,7 +537,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
     if (!access.canManageCoordinatorOps) {
       return reply.code(403).send({ error: "coordinator_operations_forbidden" });
     }
-    if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) {
+    if (!cpConfigured) {
       return reply.code(503).send({ error: "control_plane_not_configured" });
     }
     const body = z
@@ -563,16 +547,9 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
         autoInstall: z.boolean().default(true)
       })
       .parse(req.body);
-    try {
-      const res = await request(`${CONTROL_PLANE_URL}/ops/coordinator-ollama`, {
-        method: "POST",
-        headers: controlPlaneHeaders(true),
-        body: JSON.stringify(body)
-      });
-      return reply.code(res.statusCode).send(await res.body.json());
-    } catch {
-      return reply.code(502).send({ error: "control_plane_unreachable" });
-    }
+    const res = await cpPost("/ops/coordinator-ollama", body, false);
+    if (res.reason === "network_error") return reply.code(502).send({ error: "control_plane_unreachable" });
+    return reply.code(res.status).send(res.body);
   });
 
   app.post("/coordinator/ops/agents-model", async (req, reply) => {
@@ -582,7 +559,7 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
     if (!access.canManageCoordinatorOps) {
       return reply.code(403).send({ error: "coordinator_operations_forbidden" });
     }
-    if (!CONTROL_PLANE_URL || !CONTROL_PLANE_ADMIN_TOKEN) {
+    if (!cpConfigured) {
       return reply.code(503).send({ error: "control_plane_not_configured" });
     }
     const body = z
@@ -608,30 +585,23 @@ export function registerCoordinatorOpsRoutes(app: FastifyInstance, { autoRequest
     }
     const results: Array<{ agentId: string; ok: boolean; statusCode?: number; error?: string; rolloutId?: string }> = [];
     for (const agentId of uniqueAgentIds) {
-      try {
-        const res = await request(`${CONTROL_PLANE_URL}/orchestration/install-model`, {
-          method: "POST",
-          headers: controlPlaneHeaders(true),
-          body: JSON.stringify({
-            target: "agent",
-            agentId,
-            provider: body.provider,
-            model: body.model,
-            autoInstall: body.autoInstall,
-            requestedBy: user.email
-          })
-        });
-        const payload = (await res.body.json()) as { error?: string; rolloutId?: string };
-        results.push({
-          agentId,
-          ok: res.statusCode >= 200 && res.statusCode < 300,
-          statusCode: res.statusCode,
-          error: payload?.error,
-          rolloutId: payload?.rolloutId
-        });
-      } catch (error) {
-        results.push({ agentId, ok: false, error: String(error) });
+      const res = await cpPost(
+        "/orchestration/install-model",
+        { target: "agent", agentId, provider: body.provider, model: body.model, autoInstall: body.autoInstall, requestedBy: user.email },
+        false
+      );
+      if (res.reason === "network_error") {
+        results.push({ agentId, ok: false, error: "control_plane_unreachable" });
+        continue;
       }
+      const payload = (res.body ?? {}) as { error?: string; rolloutId?: string };
+      results.push({
+        agentId,
+        ok: !res.reason,
+        statusCode: res.status,
+        error: payload?.error,
+        rolloutId: payload?.rolloutId
+      });
     }
     const success = results.filter((r) => r.ok).length;
     return reply.send({
