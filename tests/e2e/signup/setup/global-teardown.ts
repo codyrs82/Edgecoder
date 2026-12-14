@@ -31,14 +31,15 @@ export default async function globalTeardown(): Promise<void> {
     try {
       execFileSync("docker", ["rm", "-f", "-v", name], { stdio: "ignore" });
     } catch {
-      // already gone
+      // Gone already, or Docker refused (a full disk, say): say so, so it isn't left unnoticed.
+      if (execFileSync("docker", ["ps", "-aq", "--filter", `name=^${name}$`], { encoding: "utf8" }).trim()) console.warn(`[signup-e2e] Could not remove ${name}; remove it with: docker rm -f -v ${name}`);
     }
   }
   if (names.network) {
     try {
       execFileSync("docker", ["network", "rm", names.network], { stdio: "ignore" });
     } catch {
-      // already gone
+      console.warn(`[signup-e2e] Could not remove network ${names.network} (already gone, or containers left on it).`);
     }
   }
   unlinkSync(CONTEXT_FILE);
