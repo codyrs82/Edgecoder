@@ -31,7 +31,7 @@ import { warmOllamaModel } from "../inference-api/ollama.js";
 import { detectHardware, gpuNeedsOffloadProof, hardwareProfileFor, selectGpu, selectGpuPool, type Probe } from "../install/hardware.js";
 import { claimedProfile, decideGpuClaim, type GpuClaimDecision } from "./gpu-claim.js";
 import { encodePendingResult, flushPendingResultBuffer, isPermanentResultRefusal, ResultNotRoutableYetError } from "./pending-results.js";
-import { enforceSandboxPolicy, inferenceOnlyRejection, resolveSandboxMode, swarmExecutionEnabled } from "./sandbox-enforcement.js";
+import { enforceSandboxPolicy, inferenceOnlyRejection, resolveSandboxMode, sandboxPolicyFromConfig, swarmExecutionEnabled } from "./sandbox-enforcement.js";
 import { portalLabel, enrollmentBackoffMs, enrollmentRefusalFromError, enrollmentRefusalKey, enrollmentRefusalMessage, isAgentNotRegisteredError, isNotRegisteredWsClose, closeForRebind, QuickReregisterGate, parseRetryAfterMs, rateLimitWaitMs, registeredLogLine, registerRefreshMsFromEnv, shouldLogEnrollmentRefusal, shouldRegister, type RegisterReply } from "./registration-policy.js";
 import { createPeerKeys, signPayload } from "../mesh/peer.js";
 import { signMeshWsBind } from "../mesh/ws-auth.js";
@@ -1966,7 +1966,7 @@ async function loop(): Promise<void> {
     : new ProviderRegistry();
   let currentProvider = PROVIDER;
   providers.use(currentProvider);
-  const worker = new SwarmWorkerAgent(providers.current());
+  const worker = new SwarmWorkerAgent(providers.current(), { sandboxPolicy: sandboxPolicyFromConfig(SANDBOX_MODE, W) });
   const effectiveMode = OS === "ios" ? "swarm-only" : MODE;
 
   /** Every subtask runs through the same execution policy, whatever its source. */

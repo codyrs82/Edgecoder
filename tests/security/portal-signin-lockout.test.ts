@@ -55,7 +55,7 @@ const login = (email: string, password: string, extra: Record<string, unknown> =
 
 async function addUser(userId: string, email: string, password: string) {
   const { hashPassword } = await import("../../src/portal/portal-utils.js");
-  users.set(userId, { userId, email, emailVerified: true, passwordHash: hashPassword(password), role: "user", uiTheme: "warm", createdAtMs: Date.now() });
+  users.set(userId, { userId, email, emailVerified: true, passwordHash: await hashPassword(password), role: "user", uiTheme: "warm", createdAtMs: Date.now() });
 }
 
 beforeAll(async () => {

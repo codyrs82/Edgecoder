@@ -334,7 +334,7 @@ Workers use Docker sandbox images for code execution:
 - `edgecoder/sandbox-python:latest` -- Python execution sandbox
 - `edgecoder/sandbox-node:latest` -- Node.js execution sandbox
 
-Sandbox containers run with: `--network=none`, `--read-only`, `--memory=256m`, `--cpus=0.50`, `--pids-limit=50`.
+Sandbox containers run with: `--network=none`, `--read-only`, `--memory=256m`, `--cpus=0.50`, `--pids-limit=50`. `SANDBOX_MEMORY_MB` and `SANDBOX_CPU_PERCENT` change the memory and CPU limits; swarm code never gets the network.
 
 ---
 

@@ -88,7 +88,7 @@ async function buildApp(store: MockStore) {
       email,
       emailVerified: false,
       uiTheme: "warm" as const,
-      passwordHash: hashPassword(body.password),
+      passwordHash: await hashPassword(body.password),
       displayName: body.displayName,
       createdAtMs: Date.now(),
     };
@@ -97,7 +97,7 @@ async function buildApp(store: MockStore) {
       userId,
       email,
       displayName: body.displayName,
-      passwordHash: hashPassword(body.password),
+      passwordHash: await hashPassword(body.password),
       emailVerified: false,
     });
 
@@ -122,7 +122,7 @@ async function buildApp(store: MockStore) {
       return reply.code(400).send({ error: "validation_failed" });
     }
     const user = await store.getUserByEmail(normalizeEmail(body.email));
-    if (!user || !user.passwordHash || !verifyPassword(body.password, user.passwordHash)) {
+    if (!user || !user.passwordHash || !(await verifyPassword(body.password, user.passwordHash))) {
       return reply.code(401).send({ error: "invalid_credentials" });
     }
     await createSessionForUser(user.userId, reply);
@@ -216,6 +216,7 @@ async function buildApp(store: MockStore) {
 // Fixtures
 // ---------------------------------------------------------------------------
 const VALID_PASSWORD = "securePassword123!";
+const VALID_PASSWORD_HASH = await hashPassword(VALID_PASSWORD);
 const VALID_EMAIL = "alice@example.com";
 
 function makeUser(overrides: Record<string, unknown> = {}) {
@@ -224,7 +225,7 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     email: VALID_EMAIL,
     emailVerified: true,
     uiTheme: "warm" as const,
-    passwordHash: hashPassword(VALID_PASSWORD),
+    passwordHash: VALID_PASSWORD_HASH,
     createdAtMs: Date.now(),
     ...overrides,
   };

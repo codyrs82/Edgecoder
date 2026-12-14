@@ -91,7 +91,7 @@ File and line references are to `main` at the time of writing.
 
 ### Secrets, tokens and hashes (all class C)
 
-Password hashing: scrypt (`src/portal/portal-utils.ts:73`). TOTP: HMAC-SHA1 per RFC 6238
+Password hashing: scrypt (`hashPassword` in `src/portal/portal-utils.ts`). TOTP: HMAC-SHA1 per RFC 6238
 (`src/portal/totp.ts:58`); the secret is not exposed by a CRQC. Session, CLI and API tokens: random
 bytes, stored as SHA-256 (`src/portal/routes/hosted.ts:45`, `src/portal/cli-login.ts:58`). OAuth
 state cookies: HMAC-SHA256 (`src/portal/oauth-state-cookie.ts:57`). 2FA key derivation: HKDF

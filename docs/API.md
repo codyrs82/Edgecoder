@@ -260,7 +260,7 @@ Protected by optional `INFERENCE_AUTH_TOKEN` (via `x-inference-token` header) an
 
 ## Control Plane (port 4303)
 
-Protected by `ADMIN_API_TOKEN` (via `x-admin-token` header or `Authorization: Bearer <token>`). Portal internal requests are authenticated via `x-portal-service-token`. Optional IP allowlist via `ALLOWED_ADMIN_IPS`.
+Protected by `ADMIN_API_TOKEN` (via `x-admin-token` header or `Authorization: Bearer <token>`; `ADMIN_API_TOKEN_PREVIOUS` is also accepted until `TOKEN_PREVIOUS_UNTIL`). Portal internal requests are authenticated via `x-portal-service-token` (reads only). Like the coordinator's admin routes, requests must come from loopback or the private network (Fly 6PN on Fly, plus `ADMIN_ALLOWED_CIDRS`) without proxy headers. Optional IP allowlist via `ALLOWED_ADMIN_IPS` (applies to portal reads too).
 
 ### Agent Management
 

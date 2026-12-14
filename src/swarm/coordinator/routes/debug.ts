@@ -22,7 +22,7 @@ export function registerDebugRoutes(app: CoordinatorApp): void {
   // #40: debug routes are registered only outside production with ENABLE_DEBUG_ROUTES=1.
   if (debugRoutesEnabled()) {
     app.post("/debug/enqueue", async (req, reply) => {
-      if (!authorizeAdmin(req, reply)) return;
+      if (!authorizeAdmin(req, reply)) return reply;
       const parsed = debugEnqueueSchema.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: "invalid_input", detail: parsed.error.message });
       const body = parsed.data;
