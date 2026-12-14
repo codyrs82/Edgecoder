@@ -52,7 +52,7 @@ Everything below needs the owner's Apple account; nothing in the repo signs or u
    `ITSAppUsesNonExemptEncryption = false`: HTTPS and system crypto only), add internal testers (no review),
    then an external group (Beta App Review applies the guidelines below).
 7. **Decide the payments question** (section 8) before the first external TestFlight / App Store submission.
-8. **Account deletion** is in the app (section 9), so sign-up can come back to the app.
+8. **Account deletion** is in the app (section 9), so the app offers Create account in the login sheet.
 
 ## 1) Prerequisites
 
@@ -147,7 +147,8 @@ or run the `EdgeCoderIOSTests` scheme as above (the generated project contains t
 
 Core smoke checklist (signed in to a mainnet account with a desktop machine online):
 
-- Sign in: email + password, passkey (physical device), sign out. No "Create Account" in the app (section 9).
+- Sign in: email + password, passkey (physical device), sign out. Create account (login sheet): email, password
+  (8+), the terms checkbox; success says "Check your email to get 500 free cSats." Delete account is in Settings (section 9).
 - Chat (web chat API): Auto answers on your own machine first (footer "My machines · <model>", free), then the
   network (footer "N cSats · Network · best fit"); an account with 0 cSats shows "Couldn't run: out of cSats",
   the set-aside detail and "Signed in as ...", with Retry; no Buy button in a Release build.
@@ -241,4 +242,4 @@ in the app: the user confirms with a passkey, a code emailed to the account addr
 they understand, and the portal schedules the deletion 7 days out (other sessions and API keys are cut at once; an
 email carries a cancel link; Cancel deletion shows in the app and on the web until then). After 7 days the portal
 deletes the account and its data (src/portal/account-deletion.ts; docs/account-deletion.md). For review notes:
-the deletion starts in the app and needs no email to support. Sign-up in the app can come back.
+the deletion starts in the app and needs no email to support. The app also offers Create account.

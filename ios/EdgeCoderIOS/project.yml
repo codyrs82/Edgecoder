@@ -162,6 +162,8 @@ targets:
       - path: EdgeCoderIOS/Core/AppConfig.swift
       # Passkey sign-in: request bodies, portal answers, the flow against a mocked portal.
       - path: EdgeCoderIOS/Auth/PasskeyProtocol.swift
+      # Create account in the login sheet: form checks, the request, the portal's answers worded.
+      - path: EdgeCoderIOS/Auth/Signup.swift
       - path: EdgeCoderIOS/Core/Models.swift
       - path: EdgeCoderIOS/Core/PurchasePolicy.swift
       - path: EdgeCoderIOS/Core/Theme.swift
