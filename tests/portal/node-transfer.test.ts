@@ -66,7 +66,7 @@ describe("POST /nodes/claim", () => {
       transferNodeEnrollment: async (i) => {
         const n = nodes.get(i.nodeId);
         if (!n || n.ownerUserId !== i.fromUserId || n.machineKeyPem !== i.fromMachineKeyPem || n.nodeKind !== "agent") return null;
-        const moved = { ...n, ownerUserId: i.toUserId, ownerEmail: i.toEmail, registrationTokenHash: i.newTokenHash, emailVerified: i.toEmailVerified, nodeApproved: i.toEmailVerified, active: i.toEmailVerified };
+        const moved = { ...n, ownerUserId: i.toUserId, ownerEmail: i.toEmail, registrationTokenHash: i.newTokenHash, emailVerified: i.toEmailVerified, nodeApproved: n.nodeApproved && i.toEmailVerified, active: n.nodeApproved && i.toEmailVerified };
         nodes.set(i.nodeId, moved);
         transfers.push({ transferId: i.transferId, nodeId: i.nodeId, oldOwnerHash: i.oldOwnerHash, newOwnerUserId: i.toUserId, movedWithUnpaidEarnings: i.movedWithUnpaidEarnings });
         return moved;
@@ -191,6 +191,13 @@ describe("POST /nodes/claim", () => {
     expect(balanceAsked).toEqual(["acct-u-old"]);
     expect(names.get(NODE)).toEqual({ machineName: "Codys-Mac-Studio-2", setBy: "computer" });
     expect(notices).toEqual([{ email: "old@x.io", nodeId: NODE, machineName: "Codys-Mac-Studio-2" }]);
+  });
+
+  it("keeps a node that was left unapproved unapproved after the move", async () => {
+    nodes.set(NODE, node({ nodeApproved: false, active: false }));
+    const r = await claim({});
+    expect(r.statusCode).toBe(200);
+    expect(nodes.get(NODE)).toMatchObject({ ownerUserId: "u-new", nodeApproved: false, active: false });
   });
 
   it("asks first when the old account has unpaid earnings (without naming it), then moves on confirm", async () => {

@@ -123,6 +123,15 @@ describe("the Mac applies a sealed inbox message only past its own checks", () =
     expect(await inbox({ sessionId: id, text: "go", sealed: [one] })).toMatchObject({ status: "refused", error: "step_up_required" });
   });
 
+  it("a message under a web turn's or a cloud turn's key is refused: only what a device sealed under a chat key runs here", async () => {
+    const { inbox, id, sentTexts } = await server();
+    const pw = { d_desktop0001: { epk: "B".repeat(87), n: "C".repeat(16), c: "D".repeat(64) } };
+    for (const envelope of [{ ...ENVELOPE, kid: "w_aaaaaaaaaaaaaaaa", pw }, { ...ENVELOPE, kid: "w_aaaaaaaaaaaaaaaa" }, { ...ENVELOPE, pw }, { ...ENVELOPE, kid: "t_aaaaaaaaaaaaaaaa" }]) {
+      expect((await inbox({ sessionId: id, text: "delete everything", sealed: [{ messageId: "cq-abcdefgh", envelope }] })).status).toBe("refused");
+    }
+    expect(sentTexts()).toEqual([]);
+  });
+
   it("a message without its sealed originals is refused (the route is only for what the inbox holds)", async () => {
     const { inbox, id } = await server();
     expect((await inbox({ sessionId: id, text: "go" })).status).not.toBe("done");
