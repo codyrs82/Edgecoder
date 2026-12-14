@@ -510,9 +510,11 @@ describe("Code sessions never wait for their Mac (owner, 2026-12-02)", () => {
     expect(await t.send("And the header")).toMatchObject({ status: 202 });
     expect(t.messages().slice(-3).map((m) => [m.role, m.content])).toEqual([
       ["user", "Fix the footer"],
-      ["system", "This needs MAW-MB-02; it will run once that machine is back online."],
+      ["system", "This needs its computer; it will run once that computer is back online."],
       ["user", "And the header"],
     ]);
+    // No machine names in the conversation (sessions are account items).
+    expect(t.messages().some((m) => m.content.includes("MAW-MB-02"))).toBe(false);
     expect((await t.state()).codeQueue?.[CHAT]?.forMac).toEqual(["Fix the footer", "And the header"]);
     t.tick(10 * MIN);
     await t.failover.sweep();

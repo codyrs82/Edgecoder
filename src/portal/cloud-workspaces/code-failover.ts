@@ -61,10 +61,8 @@ export const ACCOUNT_PAGE = 50;
 const ACCOUNT_PAGE_MAX = 200;
 /** Messages kept for a Mac at most (oldest dropped). */
 const MAX_FOR_MAC = 20;
-/** A message the cloud can't run: it waits for the session's Mac. */
-export function forMacText(machineName: string): string {
-  return `This needs ${machineName || "its Mac"}; it will run once that machine is back online.`;
-}
+/** A message the cloud can't run: it waits for the session's Mac (no machine names: sessions are account items). */
+export const FOR_MAC_TEXT = "This needs its computer; it will run once that computer is back online.";
 
 /** The cloud turn as a background task: "Cloud", stopped with the turn's Stop. */
 export function cloudTurnTask(turn: { id: string; startedAtMs: number; activity?: string }, stopping: boolean): BackgroundTask {
@@ -576,7 +574,7 @@ export class CodeFailover {
     if (!(await this.sessionE2E(userId, key))) return { status: 409, body: { error: "e2e_off", message: "This session isn't end-to-end encrypted." } };
     if (!this.d.conversations.appendE2E) return { status: 409, body: { error: "agent_not_connected", message: AWAY_MESSAGE_E2E } };
     const { state } = await this.load(userId);
-    if ((state.codeE2E?.[key]?.messages.length ?? 0) >= MAX_E2E_FOR_MAC) return { status: 429, body: { error: "queue_full", message: `${MAX_E2E_FOR_MAC} messages are waiting for ${m.name || "its computer"}; send more once it's back.` } };
+    if ((state.codeE2E?.[key]?.messages.length ?? 0) >= MAX_E2E_FOR_MAC) return { status: 429, body: { error: "queue_full", message: `${MAX_E2E_FOR_MAC} messages are waiting for its computer; send more once it's back.` } };
     await this.d.conversations.appendE2E(userId, key, msg);
     this.convCache.delete(key);
     await this.mutate(userId, (st) => {
@@ -819,7 +817,7 @@ export class CodeFailover {
     const forMac = blocked ? (before.codeQueue?.[key]?.forMac ?? []) : [];
     await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "user", content: text.slice(0, 32_000), createdAtMs: nowMs, extra: { ...(blocked ? {} : { ranIn: "cloud" }), via: via === "iphone" ? "iphone" : "web" } }]);
     if (blocked && !forMac.length) {
-      await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content: forMacText(m.name), createdAtMs: nowMs + 1, extra: { cloudNotice: "for_mac" } }]).catch(() => undefined);
+      await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content: FOR_MAC_TEXT, createdAtMs: nowMs + 1, extra: { cloudNotice: "for_mac" } }]).catch(() => undefined);
     }
     if (blocked) {
       await this.mutate(userId, (st) => ({
@@ -1045,7 +1043,7 @@ export class CodeFailover {
       if (outcome.changed && !ac.signal.aborted) {
         // (Not an encrypted session's words: the commit goes to GitHub.)
         const firstLine = (!tk && history.filter((h) => h.role === "user").pop()?.content.split("\n")[0].slice(0, 72)) || "Changes from EdgeCoder in the cloud";
-        const c = await mgr.call<{ committed: boolean }>(ws, "/v1/git/commit", { message: `${firstLine}\n\nMade in the cloud while ${lease.machineName} was away.` }).catch((err) => ({ committed: false, error: (err as Error).message }));
+        const c = await mgr.call<{ committed: boolean }>(ws, "/v1/git/commit", { message: `${firstLine}\n\nMade in the cloud while its computer was away.` }).catch((err) => ({ committed: false, error: (err as Error).message }));
         // The repository may have been chosen during the turn (attachRepo).
         const repoNow = lease.repo || (await this.lease(userId, key))?.repo || "";
         const pushToken = repoNow ? token ?? (await this.d.githubToken(userId).catch(() => null)) : null;
