@@ -87,9 +87,9 @@ function scriptsOf(html: string): string[] {
 }
 
 type Route = (body: Record<string, unknown>) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
-function run(script: string, document: unknown, routes: Record<string, Route>, extra: Record<string, unknown> = {}) {
+function run(script: string, document: unknown, routes: Record<string, Route>, extra: Record<string, unknown> = {}, search = "") {
   const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
-  const location = { href: "/portal", hash: "", search: "", pathname: "/portal" };
+  const location = { href: "/portal" + search, hash: "", search, pathname: "/portal" };
   const store = new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
   const fetch = async (path: string, init: { body?: string } = {}) => {
@@ -117,10 +117,10 @@ async function homePage() {
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-async function signupPage(routes: Record<string, Route>) {
+async function signupPage(routes: Record<string, Route>, search = "") {
   const html = await homePage();
   const { els, document } = domFrom(html);
-  const env = run(scriptsOf(html).at(-1)!, document, { "/me": () => ({ status: 401, body: { error: "not_authenticated" } }), ...routes });
+  const env = run(scriptsOf(html).at(-1)!, document, { "/me": () => ({ status: 401, body: { error: "not_authenticated" } }), ...routes }, {}, search);
   const el = (id: string) => els.get(id)!;
   el("signupEmail").value = "cody@proton.me";
   el("signupPassword").value = "correct-horse-1";
@@ -199,6 +199,48 @@ describe("portal Create account", () => {
     await el("signupBtn").click();
     expect(el("signupErrorText").textContent).toContain("agree to the Terms");
     expect(el("signupExistsActions").classList.contains("hidden")).toBe(true);
+  });
+});
+
+describe("portal sign-up and sign-in errors and ?next=", () => {
+  it.each([
+    ["rate_limited", 429, "Too many attempts. Wait a minute and try again."],
+    ["email_not_allowed", 400, "That email address can\u2019t be used for an account."],
+    ["internal_error", 500, "Something went wrong on our side. Try again in a minute."]
+  ])("%s reads as words, not a code", async (code, status, text) => {
+    const { el } = await signupPage({ "/auth/signup": () => ({ status, body: { error: code } }) });
+    await el("signupBtn").click();
+    expect(el("signupErrorText").textContent).toBe(text);
+  });
+
+  it("after sign-up, a same-site ?next= wins over Getting started", async () => {
+    const { el, location, calls } = await signupPage({
+      "/auth/signup": () => ({ status: 200, body: { ok: true, userId: "u1" } }),
+      "/portal/api/onboarding": () => ({ status: 200, body: { show: true, state: null } })
+    }, "?next=%2Fportal%2Fcli");
+    await el("signupBtn").click();
+    expect(location.href).toBe("/portal/cli");
+    expect(calls.map((c) => c.path)).not.toContain("/portal/api/onboarding");
+  });
+
+  it("after sign-in, ?next= is honoured", async () => {
+    const { el, location } = await signupPage({ "/auth/login": () => ({ status: 200, body: { ok: true } }) }, "?next=%2Fportal%2Fcli");
+    el("loginEmail").value = "cody@proton.me";
+    el("loginPassword").value = "correct-horse-1";
+    await el("loginBtn").click();
+    expect(location.href).toBe("/portal/cli");
+  });
+
+  it("only paths on this site are accepted", async () => {
+    const html = await homePage();
+    const src = /function nextPath\(\) \{[\s\S]*?\n        \}/.exec(html)![0];
+    const nextPath = (search: string) => new Function("location", `${src}; return nextPath();`)({ search }) as string | null;
+    expect(nextPath("?next=%2Fportal%2Fcli")).toBe("/portal/cli");
+    expect(nextPath("?next=%2Fportal%2Fchat%3Fc%3D1")).toBe("/portal/chat?c=1");
+    for (const bad of ["https://evil.example/", "//evil.example/x", "/\\evil.example", "javascript:alert(1)", "/\t/evil.example", " /portal", "portal/cli", ""]) {
+      expect(nextPath("?next=" + encodeURIComponent(bad)), bad).toBeNull();
+    }
+    expect(nextPath("")).toBeNull();
   });
 });
 

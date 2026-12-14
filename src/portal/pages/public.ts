@@ -174,6 +174,7 @@ export function marketingHomeHtml(pricing: PublicPricing = referencePricing(), o
             </p>
             <div class="hero-cta">
               <a class="btn primary" href="/portal#signup">Create a free account</a>
+              <a class="btn" href="/download">Download for Mac</a>
               <a class="btn" href="${IOS_APP_STORE_URL}" rel="noopener">Get the iPhone app</a>
               <a class="btn ghost" href="#how">How it works ${icon("arrowRight", 14)}</a>
             </div>
@@ -474,6 +475,9 @@ export interface PublicPagesDeps {
   getReserves?: () => Promise<ProofOfReservesReport>;
 }
 
+/** The desktop app's .dmg on the newest GitHub release (also linked from pages/account.ts). */
+export const MAC_DMG_LATEST_URL = "https://github.com/codyrs82/Edgecoder/releases/latest/download/EdgeCoder_aarch64.dmg";
+
 export function registerPublicPages(app: FastifyInstance, deps: PublicPagesDeps = {}): void {
 app.get("/", async (_req, reply) => {
   const pricing = deps.getPricing ? await deps.getPricing().catch(() => referencePricing()) : referencePricing();
@@ -484,6 +488,8 @@ for (const key of Object.keys(LEGAL_PAGES) as LegalPageKey[]) {
   app.get(LEGAL_PAGES[key].path, async (_req, reply) => reply.type("text/html").send(legalPageHtml(key)));
 }
 app.get("/bluetooth", async (_req, reply) => reply.type("text/html").send(bluetoothPageHtml()));
+// "Download for Mac" on the homepage: the newest release's .dmg (the same file as Settings > Account).
+app.get("/download", async (_req, reply) => reply.header("cache-control", "public, max-age=300").redirect(MAC_DMG_LATEST_URL, 302));
 // Short links for X posts (src/portal/short-links.ts): /x/<campaign> → a public page with UTM tags.
 app.get<{ Params: { campaign: string } }>("/x/:campaign", async (req, reply) => {
   const to = shortLinkTarget(req.params.campaign);

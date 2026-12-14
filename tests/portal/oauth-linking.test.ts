@@ -330,7 +330,9 @@ describe("OAuth sign-in links only by a provider-verified email", () => {
       idp.userInfo = { sub: "s" };
       const { res } = await signIn(ctx, "microsoft");
       expect(res.statusCode).toBe(400);
-      expect(res.json().error).toBe("oauth_subject_missing");
+      // The sign-in error page, not raw JSON.
+      expect(res.headers["content-type"]).toContain("text/html");
+      expect(res.body).toContain("Microsoft sign-in didn\u2019t finish");
     });
 
     it("carries a link keyed on the old per-app sub over to tid + oid", async () => {
