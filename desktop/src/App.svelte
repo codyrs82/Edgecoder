@@ -6,6 +6,8 @@
   import { botsMachine, ideSetAppIdentity, listLocalSessionIds } from "./lib/api";
   import MachineSessionPanel from "./components/MachineSessionPanel.svelte";
   import MoveMachineDialog from "./components/MoveMachineDialog.svelte";
+  import CliApproveDialog from "./components/CliApproveDialog.svelte";
+  import { answerCliLogin, cliAnswerText, nextCliApprove, type CliApprove } from "./lib/cli-approve";
   import { openWalletRequest } from "./lib/buy-csats";
   import { openSettingsRequest } from "./lib/model-unavailable";
   import { isProjectMissing, markFound, markMissing, relocateProject, removeProjectFromList } from "./lib/missing-projects";
@@ -334,6 +336,26 @@
     startLocalComputeSetup().then((s) => { if (s) applyComputeStatus(s); });
     return () => clearTimeout(t);
   });
+
+  // `edgecoder login` on this computer asks the signed-in app to approve it (lib/cli-approve.ts):
+  // the shell calls __edgecoderCliApprove on an edgecoder://cli-approve link, and a link that
+  // launched the app is picked up once signed in.
+  let cliAsk = $state<CliApprove | null>(null);
+  $effect(() => {
+    if (!user) return;
+    const check = async () => {
+      const a = await nextCliApprove();
+      if (a) cliAsk = a;
+    };
+    (window as any).__edgecoderCliApprove = () => void check();
+    void check();
+    return () => { delete (window as any).__edgecoderCliApprove; };
+  });
+  function cliAnswered(r: Parameters<typeof cliAnswerText>[0], denied: boolean) {
+    cliAsk = null;
+    const m = cliAnswerText(r, denied);
+    notify(m.text, m.kind);
+  }
 
   // Handle deep-link callback when user is already logged in (e.g. GitHub OAuth)
   $effect(() => {
@@ -1062,6 +1084,11 @@
         </div>
       </div>
     </main>
+
+    {#if cliAsk && user}
+      {@const ask = cliAsk}
+      <CliApproveDialog userCode={ask.userCode} answer={(deny) => answerCliLogin(ask.userCode, deny)} onDone={cliAnswered} />
+    {/if}
 
     {#if moveAsk && user}
       <MoveMachineDialog accountEmail={user.email} busy={moveBusy} onMove={() => void moveMachineNow()} onLater={moveMachineLater} />
