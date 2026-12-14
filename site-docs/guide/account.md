@@ -16,7 +16,7 @@ set a display name later under **Settings → Profile**.
   accounts, for example). No email? Use **Resend verification email** (at most 4 an hour).
 - **Welcome cSats.** When EdgeCoder is offering them, a new account gets free cSats once its email
   is verified (or confirmed by the sign-in provider), so you can try network models before you buy
-  any. They're spent before bought cSats, can't be withdrawn, and lapse after 30 days. The Wallet
+  any. They're spent before bought cSats, can't be withdrawn, and lapse if unspent (after 30 days unless EdgeCoder sets another period). The Wallet
   lists them as **Plan bonus**.
 - **Cancelled a sign-in?** If you press Cancel on Microsoft's, Google's or GitHub's screen, you're
   back on the sign-in page with a short note. Try again, or use your email and a password.
