@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDispatchers } from "../../scripts/stress/lib/http.js";
-import { LndClient, interpretRouterSendStream } from "../../scripts/stress/lib/lnd.js";
+import { LndClient, interpretRouterSendStream, payOutcomeUnconfirmed } from "../../scripts/stress/lib/lnd.js";
 
 const preimage = "11".repeat(32);
 const hash = createHash("sha256").update(Buffer.from(preimage, "hex")).digest("hex");
@@ -30,6 +30,20 @@ describe("interpretRouterSendStream", () => {
 
   it("reports an error line", () => {
     expect(interpretRouterSendStream(line({ error: { code: 2, message: "invoice is already paid" } }))).toMatchObject({ ok: false, error: "lnd_pay_error:invoice is already paid" });
+  });
+
+  it("reports an error after an update as an unconfirmed stream error", () => {
+    const r = interpretRouterSendStream(line({ result: { status: "IN_FLIGHT", payment_hash: hash } }) + line({ error: { code: 14, message: "transport is closing" } }));
+    expect(r).toEqual({ ok: false, paymentHashHex: hash, error: "lnd_pay_stream_error:transport is closing" });
+    expect(payOutcomeUnconfirmed(r.error)).toBe(true);
+    expect(payOutcomeUnconfirmed("lnd_pay_error:invoice is already paid")).toBe(false);
+    expect(payOutcomeUnconfirmed("lnd_pay_failed:FAILURE_REASON_NO_ROUTE")).toBe(false);
+  });
+
+  it("accepts base64 and upper-case hex hashes like LndRestProvider", () => {
+    const b64 = (hex: string) => Buffer.from(hex, "hex").toString("base64");
+    expect(interpretRouterSendStream(line({ result: { status: "SUCCEEDED", payment_hash: b64(hash), payment_preimage: b64(preimage) } }))).toEqual({ ok: true, preimageHex: preimage, paymentHashHex: hash });
+    expect(interpretRouterSendStream(line({ result: { status: "SUCCEEDED", payment_hash: hash.toUpperCase(), payment_preimage: preimage.toUpperCase() } }))).toEqual({ ok: true, preimageHex: preimage, paymentHashHex: hash });
   });
 
   it("never treats a truncated stream as paid", () => {

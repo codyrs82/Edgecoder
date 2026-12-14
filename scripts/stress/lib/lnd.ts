@@ -8,6 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import type { Recorder } from "./metrics.js";
+import { lndBytesToHex } from "../../../src/economy/lightning.js";
 import { call } from "./http.js";
 import type { LndCred } from "./target.js";
 
@@ -106,7 +107,10 @@ export function preimageMatchesHash(preimageHex: string | null | undefined, paym
 /**
  * The outcome of a `/v2/router/send` NDJSON body: each line is `{"result": Payment}` or
  * `{"error": {...}}`. Only a final SUCCEEDED with a preimage that hashes to the payment hash is ok;
- * an error line, FAILED, or a stream that ends without a final status is not.
+ * an error line, FAILED, or a stream that ends without a final status is not. Hashes and preimages
+ * go through the same normaliser as LndRestProvider (hex or base64, lowercased). An error line
+ * after a payment update is `lnd_pay_stream_error` (unconfirmed: the HTLC may already be out),
+ * not `lnd_pay_error` (refused before dispatch), matching production.
  */
 export function interpretRouterSendStream(text: string): { ok: boolean; preimageHex?: string; paymentHashHex?: string; error?: string } {
   let last: { status?: string; payment_hash?: string; payment_preimage?: string; failure_reason?: string } | undefined;
@@ -118,16 +122,24 @@ export function interpretRouterSendStream(text: string): { ok: boolean; preimage
     } catch {
       continue;
     }
-    if (parsed?.error) return { ok: false, paymentHashHex: last?.payment_hash, error: `lnd_pay_error:${parsed.error.message ?? "unknown"}` };
+    if (parsed?.error) {
+      const message = parsed.error.message ?? "unknown";
+      return { ok: false, paymentHashHex: lndBytesToHex(last?.payment_hash, 32), error: last ? `lnd_pay_stream_error:${message}` : `lnd_pay_error:${message}` };
+    }
     if (parsed?.result && typeof parsed.result === "object") last = parsed.result;
   }
   if (!last) return { ok: false, error: "lnd_pay_no_result" };
-  const paymentHashHex = last.payment_hash;
+  const paymentHashHex = lndBytesToHex(last.payment_hash, 32);
   if (last.status === "SUCCEEDED") {
-    const preimageHex = last.payment_preimage;
+    const preimageHex = lndBytesToHex(last.payment_preimage, 32);
     if (!paymentHashHex || !preimageMatchesHash(preimageHex, paymentHashHex)) return { ok: false, paymentHashHex, error: "lnd_pay_preimage_mismatch" };
     return { ok: true, preimageHex, paymentHashHex };
   }
   if (last.status === "FAILED") return { ok: false, paymentHashHex, error: `lnd_pay_failed:${last.failure_reason ?? "unknown"}` };
   return { ok: false, paymentHashHex, error: `lnd_pay_unconfirmed:${last.status ?? "no_final_status"}` };
+}
+
+/** A payInvoice error where the payment may still settle (not a refusal or a final failure). */
+export function payOutcomeUnconfirmed(error: string | undefined): boolean {
+  return !!error && /^lnd_pay_(unconfirmed|stream_error):/.test(error);
 }
