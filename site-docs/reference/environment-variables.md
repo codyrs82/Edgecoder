@@ -747,6 +747,7 @@ Amounts must be numbers of 0 or more. A value the reader's own limit rejects (no
 | `EDGECODER_SESSION_CHECKPOINTS_DIR` | `~/.edgecoder/session-checkpoints` | A bundle of each Code session's latest git checkpoint (only what the remotes don't have, up to 50 MB), so its work can be restored after the folder is cloned again (docs/checkout-freshness.md). |
 | `EDGECODER_FRONTIER_FILE` | `~/.edgecoder/frontier.json` | Frontier keys ("bring your own key", docs/frontier-keys.md): which providers have a key, the account each belongs to, the default lead, worker, caps and prices. Never the keys themselves. Spend goes to `frontier-usage.json` next to it. |
 | `EDGECODER_FRONTIER_KEYCHAIN` | `auto` | `off` keeps frontier keys in `frontier-keys.json` (0600) next to `frontier.json` instead of the macOS keychain, the Linux Secret Service or the Windows Credential Locker. Used automatically when no credential store is found. |
+| `EDGECODER_FRONTIER_PROMPT` | `full` | `minimal` gives Code turns led by a frontier model (your own key) a short agent prompt with no behaviour rules; network models always get the full prompt. Experimental, off until benchmarked. |
 | `EDGECODER_SECURITY_BIN` | `/usr/bin/security` | macOS: the `security` tool that stores frontier keys in the keychain. |
 | `EDGECODER_SECRET_TOOL_BIN` | `secret-tool` on `PATH` | Linux: the Secret Service tool that stores frontier keys. |
 | `EDGECODER_POWERSHELL_BIN` | `powershell.exe` | Windows: PowerShell, which stores frontier keys in the Credential Locker. |
