@@ -3,6 +3,7 @@
 // has cSats, the chat offers web_search and read_page and the model decides when to search. The
 // server side is src/web-tool/: they run on EdgeCoder's servers and are billed per call.
 import { writable } from "svelte/store";
+import { safeStorage } from "./storage";
 
 export interface WebSource {
   n: number;
@@ -92,13 +93,6 @@ export function webOffered(status: WebStatus | null | undefined, mode: WebMode):
 export const WEB_AUTO_KEY = "edgecoder.web.auto";
 
 type Store = Pick<Storage, "getItem">;
-function safeStorage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 
 export function webAutoDefault(store: Store | null = safeStorage()): boolean {
   try {

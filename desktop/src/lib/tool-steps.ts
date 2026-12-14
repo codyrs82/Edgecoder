@@ -3,6 +3,7 @@
 // lines an edit changes.
 
 import { diffLines } from "./line-diff";
+import { plural } from "./format";
 import type { ToolEvent } from "./types";
 
 const VERBS: Record<string, [doing: string, done: string, noun?: string]> = {
@@ -66,10 +67,6 @@ export function stepLabel(tool: string, args: Record<string, unknown>, done = tr
   if (tool === "git_diff") target = target || "git diff";
   if (tool === "git_log") target = target || "git log";
   return { verb, target };
-}
-
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
 }
 
 /** "Read 2 files, edited 1 file, ran 1 command" for a turn's tool calls. */

@@ -14,6 +14,7 @@
 //    has focus. The reply was just written; whoever is reading it shouldn't be yanked away.
 //
 // The decision itself is restartDecision(), a pure function; AutoRestart wires it to timers.
+import { safeStorage } from "./storage";
 
 export const AUTO_RESTART_KEY = "edgecoder_autoRestart";
 export const UPDATED_TO_KEY = "edgecoder_updatedTo";
@@ -40,9 +41,6 @@ export function autoRestartEnabled(store: Store | null = safeStorage()): boolean
 }
 export function setAutoRestartEnabled(on: boolean, store: Pick<Storage, "setItem"> | null = safeStorage()): void {
   try { store?.setItem(AUTO_RESTART_KEY, on ? "on" : "off"); } catch { /* storage unavailable */ }
-}
-function safeStorage(): Storage | null {
-  try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }
 }
 
 // ---- In-window busy registry -------------------------------------------------------------

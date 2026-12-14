@@ -37,3 +37,8 @@ export function inboxTime(ms: number, now = Date.now()): string {
   if (days < 7) return d.toLocaleDateString("en-US", { weekday: "long" });
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
+
+/** "1 turn", "3 turns"; pass `many` for irregular plurals. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

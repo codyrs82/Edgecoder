@@ -12,8 +12,6 @@ import { coordinatorUrl, defaultEndpoints, fetchEndpoint, portalUrl, type Endpoi
 import type {
   HealthRuntime,
   CoordinatorStatus,
-  MeshPeer,
-  PeerReputation,
   NodeIdentity,
   DashboardOverview,
   ModelInfo,
@@ -253,17 +251,6 @@ async function inferenceHeaders(): Promise<Record<string, string>> {
   return token ? { "x-inference-token": token } : {};
 }
 
-export async function checkOllamaAvailable(): Promise<boolean> {
-  try {
-    const res = await fetch(`${OLLAMA_BASE}/api/tags`, {
-      signal: AbortSignal.timeout(2000),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // HTTP helpers
 // ---------------------------------------------------------------------------
@@ -310,25 +297,8 @@ export const getHealth = () =>
 export const getStatus = () =>
   get<CoordinatorStatus>(agentBase(), "/status");
 
-export const getMeshPeers = () =>
-  get<{ peers: MeshPeer[] }>(agentBase(), "/mesh/peers");
-
-export const getMeshReputation = () =>
-  get<{ peers: PeerReputation[] }>(agentBase(), "/mesh/reputation");
-
 export const getIdentity = () =>
   get<NodeIdentity>(agentBase(), "/identity");
-
-export async function testMeshToken(token: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${agentBase()}/security/blacklist`, {
-      headers: { "x-mesh-token": token },
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Inference service — only available locally (:4302), not exposed on Fly
@@ -337,9 +307,6 @@ export async function testMeshToken(token: string): Promise<boolean> {
 const INFERENCE_BASE = import.meta.env.DEV
   ? "/inference"
   : "http://127.0.0.1:4302";
-
-export const getInferenceHealth = async () =>
-  get<{ ok: boolean }>(INFERENCE_BASE, "/health", await inferenceHeaders());
 
 export const getDashboardOverview = async () =>
   get<DashboardOverview>(INFERENCE_BASE, "/dashboard/api/overview", await inferenceHeaders());
@@ -532,34 +499,6 @@ export async function getMe(): Promise<AuthUser> {
 // Portal conversation API (:4305 /portal/api/*)
 // ---------------------------------------------------------------------------
 
-export interface PortalConversation {
-  conversationId: string;
-  userId: string;
-  title: string;
-  createdAtMs: number;
-  updatedAtMs: number;
-}
-
-export interface PortalMessage {
-  messageId: string;
-  conversationId: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  tokensUsed: number;
-  creditsSpent: number;
-  createdAtMs: number;
-}
-
-export async function portalListConversations(): Promise<PortalConversation[]> {
-  const res = await fetch(`${portalBase()}/portal/api/conversations`, {
-    headers: { ...authHeaders() },
-    credentials: "include",
-  });
-  if (!res.ok) throw new Error(`List conversations failed: ${res.status}`);
-  const body = await res.json();
-  return body.conversations ?? body ?? [];
-}
-
 export async function portalCreateConversation(
   title?: string,
 ): Promise<string> {
@@ -572,18 +511,6 @@ export async function portalCreateConversation(
   if (!res.ok) throw new Error(`Create conversation failed: ${res.status}`);
   const body = await res.json();
   return body.conversationId;
-}
-
-export async function portalGetMessages(
-  conversationId: string,
-): Promise<PortalMessage[]> {
-  const res = await fetch(
-    `${portalBase()}/portal/api/conversations/${conversationId}/messages`,
-    { headers: { ...authHeaders() }, credentials: "include" },
-  );
-  if (!res.ok) throw new Error(`Get messages failed: ${res.status}`);
-  const body = await res.json();
-  return body.messages ?? body ?? [];
 }
 
 export async function portalRenameConversation(
@@ -2134,8 +2061,6 @@ export interface NetworkTask {
   error?: string;
   creditsSpent?: number;
 }
-export const networkSubmit = (prompt: string, language: "python" | "javascript" = "python") =>
-  fsCall<NetworkTask>("POST", "/v1/ide/network/tasks", { prompt, language });
 export const networkTasks = () => fsCall<{ tasks: NetworkTask[] }>("GET", "/v1/ide/network/tasks").then((r) => r.tasks);
 
 // Problems from the project's own checkers (:4304 /v1/ide/diagnostics)
@@ -2676,7 +2601,6 @@ export const sessionCancel = (id: string) => sessionPost(id, "cancel");
 export const sessionRename = (id: string, title: string) => sessionPost(id, "settings", { title });
 /** Delete a session: stops a running turn and removes its transcript from the IDE server. */
 export const sessionDelete = (id: string) => sessionPost<{ ok: boolean }>(id, "delete");
-export const sessionUndo = (id: string) => sessionPost<{ reverted: string[] }>(id, "undo");
 /** Summarize the session's older messages now (`/compact` in the terminal). */
 export const sessionCompact = (id: string) => sessionPost<{ compacted: boolean; savedTokens?: number }>(id, "compact");
 // Tentacles (helper agents; docs/tentacles.md): the session's tree, cancel, merge or drop a waiting patch.

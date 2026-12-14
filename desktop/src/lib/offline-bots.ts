@@ -6,6 +6,7 @@
 // ids the app paused are kept in localStorage so only those resume, even after a restart while
 // offline. Bots the user paused stay paused.
 import { botCompute, statusChip, type Bot } from "./bots";
+import { safeStorage } from "./storage";
 
 export const OFFLINE_PAUSED_KEY = "edgecoder_offlinePausedBots";
 
@@ -31,13 +32,6 @@ export function botStatusChip(
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-function safeStorage(): Store | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 
 export function offlinePausedIds(store: Store | null = safeStorage()): string[] {
   try {
