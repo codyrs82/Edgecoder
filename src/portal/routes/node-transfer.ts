@@ -29,7 +29,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import { randomBytes, randomUUID } from "node:crypto";
-import { request } from "undici";
+import { controlPlaneAdminUrls, postControlPlaneAdmin } from "../control-plane-admin.js";
 import { z } from "zod";
 import { NODE_ID_PATTERN } from "../pages/escape.js";
 import { isPlaceholderMachineName } from "../../common/machine-name.js";
@@ -105,6 +105,8 @@ export function nodeTransferDeps(c: {
   getCurrentUser(req: any): Promise<ClaimUser | null>;
   maxAgents(): number;
   CONTROL_PLANE_URL: string;
+  /** CONTROL_PLANE_URL, else the seeds' CONTROL_PLANE_ADMIN_URLS (control-plane-admin.ts); derived from CONTROL_PLANE_URL when omitted. */
+  CONTROL_PLANE_URLS?: string[];
   CONTROL_PLANE_ADMIN_TOKEN: string;
   controlPlaneHeaders(contentType?: boolean): Record<string, string>;
   ensureCreditAccountForUser(user: { userId: string; email: string }): Promise<unknown>;
@@ -129,17 +131,18 @@ export function nodeTransferDeps(c: {
       return r && r.status === 200 ? ((r.json as { balance?: UnpaidBalance }).balance ?? null) : null;
     },
     linkOwnership: async (agentId, user) => {
-      if (!c.CONTROL_PLANE_URL || !c.CONTROL_PLANE_ADMIN_TOKEN) return false;
+      const urls = c.CONTROL_PLANE_URLS ?? controlPlaneAdminUrls(c.CONTROL_PLANE_URL, {});
+      if (!urls.length || !c.CONTROL_PLANE_ADMIN_TOKEN) return false;
       await c.ensureCreditAccountForUser(user);
-      const res = await request(`${c.CONTROL_PLANE_URL}/credits/accounts/${encodeURIComponent(`acct-${user.userId}`)}/agents/link`, {
-        method: "POST",
-        headers: c.controlPlaneHeaders(true),
-        headersTimeout: c.EXTERNAL_HTTP_TIMEOUT_MS,
-        bodyTimeout: c.EXTERNAL_HTTP_TIMEOUT_MS,
-        body: JSON.stringify({ agentId, ownerUserId: user.userId })
+      const res = await postControlPlaneAdmin({
+        urls,
+        token: c.CONTROL_PLANE_ADMIN_TOKEN,
+        path: `/credits/accounts/${encodeURIComponent(`acct-${user.userId}`)}/agents/link`,
+        body: { agentId, ownerUserId: user.userId },
+        headers: c.controlPlaneHeaders(),
+        timeoutMs: c.EXTERNAL_HTTP_TIMEOUT_MS
       });
-      await res.body.text().catch(() => "");
-      return res.statusCode >= 200 && res.statusCode < 300;
+      return !res.reason;
     }
   };
 }
