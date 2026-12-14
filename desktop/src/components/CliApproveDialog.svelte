@@ -21,7 +21,7 @@
     failed = false;
     const r = await answer(deny).catch((): CliAnswer => "error");
     busy = false;
-    // A network hiccup keeps the question open; anything else is final.
+    // A network hiccup or a refused request (rate limit, outage) keeps the question open; anything else is final.
     if (r === "error") failed = true;
     else onDone(r, deny);
   }
@@ -35,7 +35,7 @@
     </div>
     <div class="code" data-testid="cli-approve-code">{userCode}</div>
     {#if failed}
-      <span class="sp-desc err" role="alert">Couldn't reach EdgeCoder. Try again.</span>
+      <span class="sp-desc err" role="alert">Couldn't approve right now. Try again.</span>
     {/if}
     <div class="actions">
       <button class="primary" disabled={busy} onclick={() => void reply(false)}>Approve</button>

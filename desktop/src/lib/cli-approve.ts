@@ -106,6 +106,6 @@ export function cliAnswerText(r: CliAnswer, denied: boolean): { text: string; ki
     case "signed_out":
       return { text: "Sign in to the app again, then run edgecoder login.", kind: "error" };
     default:
-      return { text: "Couldn't reach EdgeCoder. Try again.", kind: "error" };
+      return { text: "Couldn't approve right now. Try again.", kind: "error" };
   }
 }
