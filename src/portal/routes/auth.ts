@@ -131,7 +131,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
       userId,
       email,
       displayName: body.displayName,
-      passwordHash: hashPassword(body.password),
+      passwordHash: await hashPassword(body.password),
       emailVerified: false,
       termsVersion: TERMS_VERSION,
       termsAcceptedAtMs: Date.now()
@@ -180,11 +180,11 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
   const signInRequires2fa = process.env.PORTAL_SIGNIN_REQUIRE_2FA === "1";
   app.post("/auth/login", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    const body = z.object({ email: z.string().email(), password: z.string().min(1), twoFactorCode: z.string().max(64).optional() }).parse(req.body);
+    const body = z.object({ email: z.string().email(), password: z.string().min(1).max(PASSWORD_MAX_LENGTH), twoFactorCode: z.string().max(64).optional() }).parse(req.body);
     const user = await store.getUserByEmail(normalizeEmail(body.email));
     if (!user || !user.passwordHash) {
-      dummyPasswordHash ??= hashPassword(randomUUID());
-      verifyPassword(body.password, dummyPasswordHash);
+      dummyPasswordHash ??= await hashPassword(randomUUID());
+      await verifyPassword(body.password, dummyPasswordHash);
       return reply.code(401).send({ error: "invalid_credentials" });
     }
     // Per-account backoff (C1), on top of the per-IP route limit: 5 wrong passwords in 15 minutes,
@@ -195,7 +195,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
       const after = Math.ceil(allowed.retryAfterMs / 1000);
       return reply.code(429).header("retry-after", String(after)).send({ statusCode: 429, error: "rate_limited", retryAfter: `${Math.ceil(after / 60)} minutes` });
     }
-    if (!verifyPassword(body.password, user.passwordHash)) {
+    if (!(await verifyPassword(body.password, user.passwordHash))) {
       await signInSecurity?.recordSignIn(user.userId, false).catch(() => undefined);
       return reply.code(401).send({ error: "invalid_credentials" });
     }
@@ -255,7 +255,7 @@ export function registerAuthRoutes(app: FastifyInstance, { onSignup, onEmailVeri
     const password = parsed.data.password;
     const proven =
       current?.userId === user.userId ||
-      Boolean(password && user.passwordHash && verifyPassword(password, user.passwordHash));
+      Boolean(password && user.passwordHash && (await verifyPassword(password, user.passwordHash)));
     if (!proven) {
       return reply.code(401).send({ error: user.passwordHash ? "verify_password_required" : "verify_sign_in_required" });
     }
