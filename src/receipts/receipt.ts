@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from "node:crypto";
+import { sha256Hex } from "../common/crypto-utils.js";
 import { signPayload, verifyPayload } from "../mesh/peer.js";
 
 /*
@@ -94,9 +95,7 @@ const COORDINATOR_BODY_KEYS: CoordinatorBodyKey[] = [
   "agentSignature"
 ];
 
-export function sha256Hex(data: string | Buffer): string {
-  return createHash("sha256").update(data).digest("hex");
-}
+export { sha256Hex };
 
 /** JSON with sorted keys at every level, no whitespace; `undefined` values are dropped. */
 export function canonicalJson(value: unknown): string {

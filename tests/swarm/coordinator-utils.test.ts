@@ -32,6 +32,12 @@ describe("safeTokenEqual", () => {
   test("empty strings return true", () => {
     expect(safeTokenEqual("", "")).toBe(true);
   });
+
+  test("same character count but different byte length returns false without throwing", () => {
+    expect(() => safeTokenEqual("\u00e9", "e")).not.toThrow();
+    expect(safeTokenEqual("\u00e9", "e")).toBe(false);
+    expect(safeTokenEqual("ab\u00e9", "abc")).toBe(false);
+  });
 });
 
 describe("normalizeIpCandidate", () => {

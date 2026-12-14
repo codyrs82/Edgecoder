@@ -113,8 +113,6 @@ export const PURCHASE_LOCK_NAMESPACE = 0x45430010;
 export const LEDGER_SERVICE_LOCK_NAMESPACE = 0x45430011;
 /** Read-side dedupe bucket for issuance epochs when the caller does not pass its recalc interval. */
 export const DEFAULT_ISSUANCE_BUCKET_MS = 3_600_000;
-/** Event types that sign the stats ledger rather than record work; never a checkpoint target. */
-export const STATS_CHECKPOINT_EVENT_TYPES = ["stats_checkpoint_signature", "stats_checkpoint_commit"] as const;
 /** What a payout row has or may still move: pending rows count at their fee cap. */
 const OUTFLOW_SQL = `amount_msat + CASE WHEN status = 'pending' THEN GREATEST(fee_msat, max_fee_msat) ELSE fee_msat END`;
 /**

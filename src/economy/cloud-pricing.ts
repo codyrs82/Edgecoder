@@ -51,10 +51,6 @@ export function configureCloudPricing(c: { marginPct: number; feeBps: number }):
   config = { marginPct: c.marginPct, feeBps: c.feeBps };
 }
 
-export function cloudPricingConfig(): { marginPct: number; feeBps: number; margin: number } {
-  return { ...config, margin: effectiveCloudMargin(config.marginPct, config.feeBps) };
-}
-
 /**
  * The model's own token price when it is a cloud model (cost plus margin), else undefined: the
  * caller then prices it by size (job-pricing.ts tokenPriceUsdPerM).
