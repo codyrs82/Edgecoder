@@ -4,7 +4,7 @@
 import "../security/pq-tls-init.js"; // hybrid post-quantum TLS before any connection (docs/security/post-quantum.md)
 import { randomUUID } from "node:crypto";
 import { tokenSet, matchesTokenSet } from "../common/token-rotation.js";
-import { socketAddressOf } from "../common/admin-origin.js";
+import { adminOriginDecision, adminOriginPolicyFromEnv, socketAddressOf } from "../common/admin-origin.js";
 import { faucetAllowed } from "../economy/faucet-policy.js";
 import { normalizeIpCandidate } from "../swarm/coordinator-utils.js";
 import { DESKTOP_APP_ORIGINS } from "../common/desktop-origins.js";
@@ -56,6 +56,8 @@ const PORTAL_SERVICE_TOKEN = CP.PORTAL_SERVICE_TOKEN ?? "";
 // Rotation (docs/security/rotation.md): the previous values are accepted until TOKEN_PREVIOUS_UNTIL.
 const ADMIN_API_TOKENS = tokenSet(ADMIN_API_TOKEN, CP.ADMIN_API_TOKEN_PREVIOUS, CP.TOKEN_PREVIOUS_UNTIL);
 const PORTAL_SERVICE_TOKENS = tokenSet(PORTAL_SERVICE_TOKEN, CP.PORTAL_SERVICE_TOKEN_PREVIOUS, CP.TOKEN_PREVIOUS_UNTIL);
+/** Where admin requests may come from (src/common/admin-origin.ts); the same policy as the coordinator's. */
+const ADMIN_ORIGIN_POLICY = adminOriginPolicyFromEnv(process.env);
 const UI_RETIRE_REDIRECT_URL =
   CP.UI_RETIRE_REDIRECT_URL ??
   (PORTAL_SERVICE_URL ? `${PORTAL_SERVICE_URL.replace(/\/$/, "")}/portal/coordinator-ops` : "/");
@@ -94,14 +96,20 @@ function isPortalInternalRequest(headers: Record<string, unknown>): boolean {
   return matchesTokenSet(headers["x-portal-service-token"], PORTAL_SERVICE_TOKENS);
 }
 
+/**
+ * Operator routes. Same rules as the coordinator's authorizeAdmin (src/swarm/coordinator/auth.ts):
+ * - the request must come from inside (loopback, Fly's private network, ADMIN_ALLOWED_CIDRS; decided
+ *   from the socket, and refused when it carries Fly's public-ingress or any proxy header);
+ * - the token is compared in constant time against ADMIN_API_TOKEN and, during a rotation,
+ *   ADMIN_API_TOKEN_PREVIOUS (matchesTokenSet); an unset ADMIN_API_TOKEN answers 503.
+ * Intended differences from the coordinator: ALLOWED_ADMIN_IPS narrows further when set; the token
+ * may also come as "Authorization: Bearer"; and the portal service token stands in for the admin
+ * token on reads only (it is shared more widely: coordinators and the portal hold it). Every write
+ * here (node approval, rollouts, treasury, prices) needs the admin token itself. The origin and IP
+ * checks apply to portal reads too.
+ */
 function authorizeAdmin(req: { headers: Record<string, unknown>; ip: string; method?: string }, reply: any): boolean {
-  // The portal service token is shared more widely than the admin token (coordinators and the
-  // portal hold it), so it only stands in for the admin token on reads. Every write here (node
-  // approval, rollouts, treasury, prices) needs the admin token itself.
-  const method = String(req.method ?? "GET").toUpperCase();
-  if ((method === "GET" || method === "HEAD") && isPortalInternalRequest(req.headers)) {
-    return true;
-  }
+  const headers = (req.headers ?? {}) as Record<string, unknown>;
   const allowedIps = parseAllowedIps(process.env.ALLOWED_ADMIN_IPS);
   if (allowedIps.size > 0) {
     const ip = socketClientIp(req);
@@ -110,7 +118,20 @@ function authorizeAdmin(req: { headers: Record<string, unknown>; ip: string; met
       return false;
     }
   }
-  const token = extractAdminToken(req.headers);
+  const origin = adminOriginDecision(socketAddressOf(req), headers, ADMIN_ORIGIN_POLICY);
+  if (!origin.ok) {
+    reply.code(403).send({ error: "admin_internal_only", reason: origin.reason });
+    return false;
+  }
+  const method = String(req.method ?? "GET").toUpperCase();
+  if ((method === "GET" || method === "HEAD") && isPortalInternalRequest(headers)) {
+    return true;
+  }
+  if (!ADMIN_API_TOKENS.current) {
+    reply.code(503).send({ error: "admin_dashboard_not_configured" });
+    return false;
+  }
+  const token = extractAdminToken(headers);
   if (!token || !matchesTokenSet(token, ADMIN_API_TOKENS)) {
     reply.code(401).send({ error: "admin_token_required" });
     return false;
