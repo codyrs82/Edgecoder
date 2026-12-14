@@ -1,7 +1,7 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { SandboxMode } from "../common/types.js";
+import type { SandboxMode, SandboxPolicy } from "../common/types.js";
 import { isDockerAvailable } from "../executor/docker-sandbox.js";
 
 export const SANDBOX_MODES: readonly SandboxMode[] = ["none", "docker", "vm"];
@@ -23,6 +23,23 @@ export function resolveSandboxMode(env: NodeJS.ProcessEnv = process.env, warn: (
       `running as SANDBOX_MODE=none — this node will not pull swarm tasks. Install Docker and set SANDBOX_MODE=docker to contribute compute.`
   );
   return "none";
+}
+
+/**
+ * The worker's SandboxPolicy from SANDBOX_MEMORY_MB and SANDBOX_CPU_PERCENT (zero or unset keeps
+ * the Docker defaults, 256 MB and half a core). Swarm code never gets network access.
+ */
+export function sandboxPolicyFromConfig(
+  sandboxMode: SandboxMode,
+  config: { SANDBOX_REQUIRED?: boolean; SANDBOX_MEMORY_MB?: number; SANDBOX_CPU_PERCENT?: number }
+): SandboxPolicy {
+  return {
+    required: config.SANDBOX_REQUIRED === true,
+    allowedModes: [sandboxMode],
+    ...(config.SANDBOX_MEMORY_MB ? { maxMemoryMB: config.SANDBOX_MEMORY_MB } : {}),
+    ...(config.SANDBOX_CPU_PERCENT ? { maxCpuPercent: config.SANDBOX_CPU_PERCENT } : {}),
+    networkAccess: false
+  };
 }
 
 /**

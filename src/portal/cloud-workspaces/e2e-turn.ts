@@ -9,7 +9,13 @@
 //
 // The derivations are the desktop's (chat-e2e-crypto.ts chatKeyFromRaw, encryptMessage): the turn
 // key is used exactly like a chat key, so its envelopes are ordinary message envelopes.
-import { createCipheriv, hkdfSync, randomBytes } from "node:crypto";
+//
+// Web turns (docs/chat-e2e.md "Web turns"; CODE_E2E_ANYWHERE): the web app holds no chat key, so
+// it can't make `w`. It sends its message in the clear with a turn key it made (`w_…`), keeps that
+// key in the tab to read the turn back, and this machine wraps the key to each of the account's
+// active devices' P-256 keys (`pw`), so the devices open the turn with their device keys. The key
+// and history stay in memory only, exactly as for a device's turn.
+import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
 
 const LABEL = "edgecoder-chat-e2e/v1";
 const NO_SALT = Buffer.alloc(32);
@@ -25,12 +31,30 @@ export interface TurnKeyWrap {
   c: string;
 }
 
+/** A web turn's key wrapped for one device (ECIES to its P-256 key; see wrapWebTurnKey). */
+export interface WebTurnDeviceWrap {
+  epk: string;
+  n: string;
+  c: string;
+}
+
 /** A turn key ready to seal with (its message key; the raw bytes aren't kept). */
 export interface TurnKey {
   kid: string;
   enc: Buffer;
-  wrap: TurnKeyWrap;
+  /** A device's turn (`t_`): the key wrapped under the chat key by that device. */
+  wrap?: TurnKeyWrap;
+  /** A web turn (`w_`): the key wrapped by this portal to each active device of the account, by device id. */
+  deviceWraps?: Record<string, WebTurnDeviceWrap>;
 }
+
+/**
+ * A web turn's key id (docs/chat-e2e.md "Web turns"): `w_` and 16 base64url characters. Never a
+ * chat key's (`k_`, `kq_`) or a device turn's (`t_`), so devices know which way to open it.
+ */
+export const WEB_TURN_KID = /^w_[A-Za-z0-9_-]{16}$/;
+/** Devices a web turn's key is wrapped for, at most (the account's active devices, oldest first). */
+export const WEB_TURN_MAX_DEVICES = 20;
 
 const b64u = (b: Buffer) => b.toString("base64url");
 
@@ -57,18 +81,77 @@ export function turnKeyFrom(kid: unknown, raw: unknown, wrap: unknown): TurnKey 
   return { kid, enc, wrap: { v: 1, kid: w.kid, n: w.n, c: w.c } };
 }
 
-/** A message sealed under the turn key: an ordinary message envelope plus the wrapped key (`w`). */
+/** The HKDF info and AAD of a web turn key wrapped for one device: bound to the session, the device and the turn key. */
+export function webTurnWrapInfo(conversationId: string, deviceId: string, turnKid: string): string {
+  return `${LABEL}:web-turn-wrap:${conversationId}:${deviceId}:${turnKid}`;
+}
+
+const P256_PUBLIC = /^[A-Za-z0-9_-]{87}$/;
+const DEVICE_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+/**
+ * A web turn's key wrapped for one device: a fresh ephemeral P-256 key, ECDH with the device's
+ * public key, HKDF-SHA256 (salt = ephemeral ‖ device public key, info = webTurnWrapInfo), AES-256-GCM
+ * with the same info as AAD. The device's chat-key wrap shape (desktop wrapForDevice) under its own
+ * label, so a web turn's wrap can never be taken for a chat key's.
+ */
+export function wrapWebTurnKey(raw: Buffer, conversationId: string, turnKid: string, deviceId: string, devicePublicKey: string): WebTurnDeviceWrap {
+  const pub = Buffer.from(devicePublicKey, "base64url");
+  if (pub.length !== 65 || pub[0] !== 4) throw new Error("bad_device_key");
+  const eph = createECDH("prime256v1");
+  const epk = eph.generateKeys();
+  const shared = eph.computeSecret(pub);
+  const info = webTurnWrapInfo(conversationId, deviceId, turnKid);
+  const kek = Buffer.from(hkdfSync("sha256", shared, Buffer.concat([epk, pub]), info, 32));
+  shared.fill(0);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", kek, iv, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(info));
+  const ct = Buffer.concat([cipher.update(raw), cipher.final(), cipher.getAuthTag()]);
+  kek.fill(0);
+  return { epk: b64u(epk), n: b64u(iv), c: b64u(ct) };
+}
+
+/**
+ * A web turn's key (docs/chat-e2e.md "Web turns"): made in the browser (`w_…`, 32 random bytes),
+ * wrapped here for every active device so they can open the turn. null: malformed, or no device
+ * (nothing could ever open it). Devices with a malformed public key are skipped.
+ */
+export function webTurnKeyFrom(kid: unknown, raw: unknown, conversationId: string, devices: Array<{ deviceId: string; publicKey: string }>): TurnKey | null {
+  if (typeof kid !== "string" || !WEB_TURN_KID.test(kid) || typeof raw !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(raw)) return null;
+  const bytes = Buffer.from(raw, "base64url");
+  if (bytes.length !== 32) return null;
+  const deviceWraps: Record<string, WebTurnDeviceWrap> = {};
+  for (const d of devices) {
+    if (Object.keys(deviceWraps).length >= WEB_TURN_MAX_DEVICES) break;
+    if (!DEVICE_ID.test(d.deviceId) || !P256_PUBLIC.test(d.publicKey)) continue;
+    try {
+      deviceWraps[d.deviceId] = wrapWebTurnKey(bytes, conversationId, kid, d.deviceId, d.publicKey);
+    } catch {
+      // Not a P-256 point: skipped (that device can't open this turn).
+    }
+  }
+  const enc = Buffer.from(hkdfSync("sha256", bytes, NO_SALT, `${LABEL}:message-key:${kid}`, 32));
+  bytes.fill(0);
+  if (!Object.keys(deviceWraps).length) return null;
+  return { kid, enc, deviceWraps };
+}
+
+/**
+ * A message sealed under the turn key: an ordinary message envelope plus the wrapped key (`w`, a
+ * device's turn) or the device wraps (`pw`, a web turn).
+ */
 export function sealTurnMessage(
   key: TurnKey,
   conversationId: string,
   m: { messageId: string; role: string; updatedAtMs: number; content: string; extra?: Record<string, unknown> | null },
-): { v: 1; kid: string; t: number; n: string; c: string; w: TurnKeyWrap } {
+): { v: 1; kid: string; t: number; n: string; c: string; w?: TurnKeyWrap; pw?: Record<string, WebTurnDeviceWrap> } {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key.enc, iv, { authTagLength: 16 });
   cipher.setAAD(Buffer.from(messageAad(conversationId, m.messageId, m.updatedAtMs, m.role, key.kid)));
   const body = Buffer.from(JSON.stringify({ content: m.content, extra: m.extra ?? null }));
   const ct = Buffer.concat([cipher.update(body), cipher.final(), cipher.getAuthTag()]);
-  return { v: 1, kid: key.kid, t: m.updatedAtMs, n: b64u(iv), c: b64u(ct), w: key.wrap };
+  return { v: 1, kid: key.kid, t: m.updatedAtMs, n: b64u(iv), c: b64u(ct), ...(key.wrap ? { w: key.wrap } : {}), ...(key.deviceWraps ? { pw: key.deviceWraps } : {}) };
 }
 
 /** The history the device sent (oldest first), checked: user and assistant turns only, bounded. */

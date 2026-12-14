@@ -1,0 +1,36 @@
+{
+  "note": "Web turn vectors (docs/chat-e2e.md \"Web turns\"); made by tests/security/chat-e2e-web-turn-vectors.test.ts, checked by ChatE2EWebTurnVectorsTests.swift.",
+  "conversationId": "3f2a1c9e-1111-4222-8333-444455556666",
+  "device": {
+    "deviceId": "d_vectordevice01",
+    "privateKey": "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio",
+    "publicKey": "BAyQHUI8gxyoXifHPCY7oTJyG7nXqExPA4CypnVv1gEzHIhwI03sh4UEwXQUT6SxS2amUWkWBtgXPlW9N-OBVp4"
+  },
+  "turnKid": "w_AAECAwQFBgcICQoL",
+  "turnRaw": "ERERERERERERERERERERERERERERERERERERERERERE",
+  "wrap": {
+    "epk": "BI93UIkEMj4xsoqMnVHOwucwkwo3zIdcbFpApHVuLXGtbR2_i0Hl6heNaJzCmdu3GDP0CSgJBpbJTJZfZHNvOH0",
+    "n": "W76l3KWi7ECAdJC3",
+    "c": "aKaN0PEz32bs4-PZKOuFqs_IJJa5EhgbKiWaQbXJelyi_2IOwwKywz3YpJnOiC2U"
+  },
+  "message": {
+    "messageId": "web-6b0c1d2e-0000-4000-8000-000000000001",
+    "role": "user",
+    "updatedAtMs": 1765200000123,
+    "content": "Add a README ✓",
+    "envelope": {
+      "v": 1,
+      "kid": "w_AAECAwQFBgcICQoL",
+      "t": 1765200000123,
+      "n": "3nYjxI8piOGJ1VcT",
+      "c": "Qi_C4pqiZwbNh2JEQnhx70XBncfJ_c5qO0wLvlA4KIBGGXsxwlur7ol1rUxDoGmaRVOz1dk7qnfsWlSXORzbB_jB8dM",
+      "pw": {
+        "d_vectordevice01": {
+          "epk": "BI93UIkEMj4xsoqMnVHOwucwkwo3zIdcbFpApHVuLXGtbR2_i0Hl6heNaJzCmdu3GDP0CSgJBpbJTJZfZHNvOH0",
+          "n": "W76l3KWi7ECAdJC3",
+          "c": "aKaN0PEz32bs4-PZKOuFqs_IJJa5EhgbKiWaQbXJelyi_2IOwwKywz3YpJnOiC2U"
+        }
+      }
+    }
+  }
+}

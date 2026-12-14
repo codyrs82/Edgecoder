@@ -3,6 +3,7 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { Language, RunResult, SandboxPolicy } from "../common/types.js";
 
 const DOCKER_IMAGES: Record<Language, string> = {
@@ -180,8 +181,8 @@ export function buildDockerArgs(
   code: string,
   options?: DockerSandboxOptions
 ): string[] {
-  const memoryMB = options?.memoryMB ?? 256;
-  const cpuPercent = options?.cpuPercent ?? 50;
+  const memoryMB = sandboxMemoryMB(options?.memoryMB);
+  const cpuPercent = sandboxCpuPercent(options?.cpuPercent);
   const networkAccess = options?.networkAccess ?? false;
   const readOnly = options?.readOnly ?? true;
 
@@ -219,13 +220,47 @@ export function buildDockerArgs(
   return args;
 }
 
-/** Convert a SandboxPolicy into DockerSandboxOptions. */
+export const DEFAULT_SANDBOX_MEMORY_MB = 256;
+export const DEFAULT_SANDBOX_CPU_PERCENT = 50;
+/** Docker refuses a memory limit under 6 MB. */
+export const MIN_SANDBOX_MEMORY_MB = 6;
+
+/**
+ * The memory limit `docker run` gets, in whole MB. Docker reads 0 as "no limit", so a value that
+ * rounds below Docker's 6 MB minimum (or is missing, NaN or negative) falls back to the default
+ * rather than removing the cap or making every run fail.
+ */
+export function sandboxMemoryMB(n: number | undefined): number {
+  const mb = typeof n === "number" && Number.isFinite(n) ? Math.floor(n) : 0;
+  return mb >= MIN_SANDBOX_MEMORY_MB ? mb : DEFAULT_SANDBOX_MEMORY_MB;
+}
+
+/**
+ * The CPU limit in whole percent (100 = one core). `--cpus=0.00` would mean "no limit", so a value
+ * under 1% (or missing, NaN or negative) falls back to the default. Docker rejects more CPUs than
+ * the host has, so the limit is capped at this host's core count.
+ */
+export function sandboxCpuPercent(n: number | undefined, cores = availableParallelism()): number {
+  const pct = typeof n === "number" && Number.isFinite(n) ? Math.round(n) : 0;
+  if (pct < 1) return DEFAULT_SANDBOX_CPU_PERCENT;
+  return Math.min(pct, Math.max(1, cores) * 100);
+}
+
+const positive = (n: number | undefined): number | undefined => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined);
+
+/**
+ * Convert a SandboxPolicy into DockerSandboxOptions. A missing or invalid limit (non-positive, NaN,
+ * or one that rounds below Docker's minimum) gets the default; see sandboxMemoryMB/sandboxCpuPercent. The filesystem is always read-only.
+ * runCode turns network access off again for remote-origin code whatever the policy says.
+ */
 export function policyToDockerOptions(policy?: SandboxPolicy): DockerSandboxOptions {
   if (!policy) return {};
+  const memoryMB = positive(policy.maxMemoryMB);
+  const cpuPercent = positive(policy.maxCpuPercent);
   return {
-    memoryMB: policy.maxMemoryMB,
-    cpuPercent: policy.maxCpuPercent,
-    networkAccess: policy.networkAccess,
+    ...(memoryMB !== undefined ? { memoryMB: sandboxMemoryMB(memoryMB) } : {}),
+    ...(cpuPercent !== undefined ? { cpuPercent: sandboxCpuPercent(cpuPercent) } : {}),
+    ...(policy.networkAccess !== undefined ? { networkAccess: policy.networkAccess } : {}),
     readOnly: true
   };
 }

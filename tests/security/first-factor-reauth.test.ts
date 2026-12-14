@@ -15,8 +15,9 @@ import { HOUR, testSecurity } from "../portal/fixtures/account-security-memory.j
 
 type User = { userId: string; email: string; emailVerified: boolean; passwordHash?: string };
 const PASSWORD = "correct-horse-battery-staple";
+const PASSWORD_HASH = await hashPassword(PASSWORD);
 const USERS: Record<string, User> = {
-  "s-pw": { userId: "u-pw", email: "pw@mail.example", emailVerified: true, passwordHash: hashPassword(PASSWORD) },
+  "s-pw": { userId: "u-pw", email: "pw@mail.example", emailVerified: true, passwordHash: PASSWORD_HASH },
   "s-sso": { userId: "u-sso", email: "sso@mail.example", emailVerified: true }
 };
 const cookie = (s: string) => ({ cookie: `edgecoder_portal_session=${s}` });

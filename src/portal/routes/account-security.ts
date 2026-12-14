@@ -78,7 +78,7 @@ export interface AccountSecurityRouteDeps {
   /** A change whose cooling-off is over: save and register it. */
   activateDueDestination?: (userId: string) => Promise<unknown>;
   /** Re-authentication before the first second factor (createFactorEnrolGate). Unset: adding a first factor is refused. */
-  verifyPassword?: (password: string, encoded: string) => boolean;
+  verifyPassword?: (password: string, encoded: string) => Promise<boolean>;
   sendSecurityCode?: (input: { email: string; code: string; ttlMinutes: number }) => Promise<unknown>;
 }
 
@@ -123,7 +123,7 @@ export type FactorEnrolCheck = { ok: true } | { ok: false; status: 401 | 403 | 4
 export function createFactorEnrolGate(d: {
   security: AccountSecurity | null;
   store: Pick<AccountSecurityStoreDeps, "listPasskeysByUserId" | "getUserById"> | null | undefined;
-  verifyPassword?: (password: string, encoded: string) => boolean;
+  verifyPassword?: (password: string, encoded: string) => Promise<boolean>;
 }): (req: FastifyRequest, user: { userId: string }) => Promise<FactorEnrolCheck> {
   const gate = createSecondFactorGate(d.security, d.store);
   return async (req, user) => {
@@ -141,7 +141,7 @@ export function createFactorEnrolGate(d: {
     if (password !== null) {
       if (!hasPassword || !d.verifyPassword) return failed("This account has no password. Use the code we email you.");
       if (!(await d.security.reauthPasswordAllowed(user.userId))) return { ok: false, status: 429, body: { error: "reauth_rate_limited", detail: "Too many wrong passwords. Wait 15 minutes and try again.", methods } };
-      const ok = d.verifyPassword(password, full!.passwordHash!);
+      const ok = await d.verifyPassword(password, full!.passwordHash!);
       await d.security.recordReauthPassword(user.userId, ok);
       return ok ? { ok: true } : failed("Wrong password.");
     }

@@ -21,9 +21,26 @@ struct ChatE2EEnvelope: Codable, Equatable {
     /// A cloud turn's reply (docs/chat-e2e.md "Cloud turns"): `kid` is the one-time turn key's
     /// (`t_…`), and this is that key wrapped under a chat key. Never on what a device seals.
     var w: ChatE2ETurnKeyWrap? = nil
+    /// A web turn (docs/chat-e2e.md "Web turns"): `kid` is the key the web app made (`w_…`), and this
+    /// is that key wrapped by the portal for each of the account's devices, by device id.
+    var pw: [String: ChatE2EWebTurnWrap]? = nil
 
     /// The chat key it takes to open this (a cloud reply's: the one its turn key is wrapped under).
-    var chatKid: String { w?.kid ?? kid }
+    /// A web turn needs none (it opens with this iPhone's device key): nil.
+    var chatKid: String? { kid.hasPrefix("w_") ? nil : (w?.kid ?? kid) }
+}
+
+/// A web turn's key wrapped for one device (ECIES to its P-256 key; the portal's e2e-turn.ts wrapWebTurnKey).
+struct ChatE2EWebTurnWrap: Codable, Equatable {
+    let epk: String
+    let n: String
+    let c: String
+}
+
+/// This iPhone's device key, for opening web turns (their keys are wrapped to device keys).
+struct ChatE2EThisDevice {
+    let deviceId: String
+    let key: ChatE2EDeviceKey
 }
 
 /// A turn key wrapped under a chat key (docs/chat-e2e.md "Cloud turns"): its 32 bytes under AES-GCM.
@@ -297,10 +314,11 @@ enum ChatE2ECrypto {
     /// A printed recovery code: 160 random bits, Crockford base32 in groups of four (desktop generateRecoveryCode).
     static func generateRecoveryCode() -> String { group(base32(randomBytes(20))) }
 
-    /// A message: sealed under a chat key, or (a cloud reply) under the turn key its `w` holds.
-    static func decryptMessage(keys: (String) -> ChatE2EKey?, conversationId: String, messageId: String, role: String, envelope env: ChatE2EEnvelope, turnKeys: ChatE2ETurnKeyCache? = .shared) throws -> (body: ChatE2EMessageBody, updatedAtMs: Int64) {
+    /// A message: sealed under a chat key, or (a cloud reply) under the turn key its `w` holds, or
+    /// (a web turn) under the key its `pw` holds for this device.
+    static func decryptMessage(keys: (String) -> ChatE2EKey?, conversationId: String, messageId: String, role: String, envelope env: ChatE2EEnvelope, turnKeys: ChatE2ETurnKeyCache? = .shared, device: ChatE2EThisDevice? = nil) throws -> (body: ChatE2EMessageBody, updatedAtMs: Int64) {
         guard env.v == 1, let t = env.t else { throw ChatE2EError.badEnvelope }
-        let key = try messageKey(keys: keys, conversationId: conversationId, role: role, envelope: env, cache: turnKeys)
+        let key = try messageKey(keys: keys, conversationId: conversationId, role: role, envelope: env, cache: turnKeys, device: device)
         let plain = try open(key.enc, n: env.n, c: env.c, aad: messageAad(conversationId: conversationId, messageId: messageId, updatedAtMs: t, role: role, kid: env.kid))
         guard let body = try? JSONDecoder().decode(ChatE2EMessageBody.self, from: plain) else { throw ChatE2EError.badEnvelope }
         return (body, t)
@@ -333,7 +351,16 @@ enum ChatE2ECrypto {
     /// opened from its `w` (cached per conversation and turn key). Only the cloud's replies are sealed
     /// under a turn key, never a person's message: a turn-key "user" message is refused (the portal
     /// holds the turn key while the turn runs).
-    static func messageKey(keys: (String) -> ChatE2EKey?, conversationId: String, role: String, envelope env: ChatE2EEnvelope, cache: ChatE2ETurnKeyCache? = .shared) throws -> ChatE2EKey {
+    static func messageKey(keys: (String) -> ChatE2EKey?, conversationId: String, role: String, envelope env: ChatE2EEnvelope, cache: ChatE2ETurnKeyCache? = .shared, device: ChatE2EThisDevice? = nil) throws -> ChatE2EKey {
+        if env.kid.hasPrefix("w_") {
+            // A web turn: the person's message and the cloud's replies, under the key the web made.
+            guard let device, let w = env.pw?[device.deviceId] else { throw ChatE2EError.unknownKey }
+            let id = "\(conversationId):\(env.kid)"
+            if let hit = cache?.get(id) { return hit }
+            let turn = try unwrapWebTurnKey(conversationId: conversationId, turnKid: env.kid, wrap: w, deviceId: device.deviceId, device: device.key)
+            cache?.set(id, turn)
+            return turn
+        }
         guard env.kid.hasPrefix("t_") else {
             guard let key = keys(env.kid) else { throw ChatE2EError.unknownKey }
             return key
@@ -345,6 +372,31 @@ enum ChatE2ECrypto {
         let turn = try unwrapTurnKey(keys: keys, conversationId: conversationId, turnKid: env.kid, wrap: w)
         cache?.set(id, turn)
         return turn
+    }
+
+    // MARK: web turns (docs/chat-e2e.md "Web turns")
+
+    /// A web turn's key id: `w_` and 16 base64url characters.
+    static func isWebTurnKid(_ kid: String) -> Bool {
+        kid.count == 18 && kid.hasPrefix("w_") && kid.dropFirst(2).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    /// HKDF info and AAD of a web turn key wrapped for one device (the portal's webTurnWrapInfo).
+    static func webTurnWrapInfo(conversationId: String, deviceId: String, turnKid: String) -> String {
+        "\(label):web-turn-wrap:\(conversationId):\(deviceId):\(turnKid)"
+    }
+
+    /// A web turn's key, opened with this iPhone's device key (desktop unwrapWebTurnKey). Anyone who
+    /// knows the device's public key can make such a wrap (the portal does): what it opens is only as
+    /// trusted as the portal, which served the web page that sent it.
+    static func unwrapWebTurnKey(conversationId: String, turnKid: String, wrap w: ChatE2EWebTurnWrap, deviceId: String, device: ChatE2EDeviceKey) throws -> ChatE2EKey {
+        guard isWebTurnKid(turnKid) else { throw ChatE2EError.badEnvelope }
+        let shared = try device.sharedSecret(with: publicKeyFrom(w.epk))
+        let info = webTurnWrapInfo(conversationId: conversationId, deviceId: deviceId, turnKid: turnKid)
+        let k = SymmetricKey(data: hkdf(shared, salt: (try fromB64u(w.epk)) + (try fromB64u(device.publicKey)), info: info))
+        let raw = try open(k, n: w.n, c: w.c, aad: info)
+        guard raw.count == 32 else { throw ChatE2EError.badEnvelope }
+        return try ChatE2EKey(kid: turnKid, raw: raw)
     }
 
     /// A title or meta: the decrypted JSON value's bytes (decode with the type expected).
