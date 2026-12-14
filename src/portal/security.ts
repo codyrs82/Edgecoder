@@ -1,7 +1,6 @@
 // #10: portal security headers (helmet), CSRF origin checks and per-route rate limits.
 // Kept separate from server.ts so it can be tested with a small Fastify app.
 import { matchesTokenSet, tokenSet } from "../common/token-rotation.js";
-import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
@@ -12,6 +11,7 @@ import { chartLibStyleHashes } from "./chart-lib.js";
 import { applyCspNonce, newCspNonce } from "./csp-nonce.js";
 import { edgeClient, edgeTrustFromEnv, type EdgeTrust } from "../common/client-ip.js";
 import { createPgRateLimitStore, type PgRateLimitStoreOptions, type RateLimitPool } from "./rate-limit-store.js";
+import { secureCompare } from "./portal-utils.js";
 
 /**
  * Edge in front of the portal. With "cloudflare" the client IP for rate limiting is taken from
@@ -38,9 +38,7 @@ const ORIGIN_LOCK_EXEMPT_PATHS = new Set(["/health", "/metrics"]);
 
 function headerEquals(value: unknown, expected: string): boolean {
   if (typeof value !== "string" || !expected) return false;
-  const a = Buffer.from(value);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secureCompare(value, expected);
 }
 
 /** True when the request carries the origin-lock header (so it was forwarded by the edge). */

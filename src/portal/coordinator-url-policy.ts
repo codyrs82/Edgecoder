@@ -22,14 +22,19 @@ export interface CoordinatorUrlPolicy {
   allowedHosts: Set<string>;
 }
 
-function hostOf(entry: string): string | null {
-  const raw = entry.trim();
-  if (!raw) return null;
+/** A URL's hostname, lower-cased and without a trailing dot; null when it does not parse. */
+export function urlHost(url: string): string | null {
   try {
-    return new URL(raw.includes("://") ? raw : `https://${raw}`).hostname.toLowerCase().replace(/\.$/, "");
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, "");
   } catch {
     return null;
   }
+}
+
+/** A PORTAL_COORDINATOR_HOSTS entry (a bare host or a URL) as a hostname. */
+function hostOf(entry: string): string | null {
+  const raw = entry.trim();
+  return raw ? urlHost(raw.includes("://") ? raw : `https://${raw}`) : null;
 }
 
 export function coordinatorUrlPolicyFromEnv(env: NodeJS.ProcessEnv, discoveryUrls: string[]): CoordinatorUrlPolicy {

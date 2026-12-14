@@ -18,7 +18,7 @@ on the web. Close the guide whenever you like.
 | 3. Set up this computer | `/portal/welcome/this-machine` | `#/welcome/this-machine` | a model is installed here (app), a machine is on your account |
 | 4. Add your other machines | `/portal/welcome/machines` | `#/welcome/machines` | a second machine is on your account |
 | 5. Choose models and where they run | `/portal/welcome/models` | `#/welcome/models` | you chose where things run |
-| 6. Fund your account | `/portal/welcome/fund` | `#/welcome/fund` | your balance is above zero |
+| 6. Fund your account | `/portal/welcome/fund` | `#/welcome/fund` | your balance is above zero (welcome cSats count, so it is done once a new account's email is verified while `WELCOME_GRANT_CSATS` is on) |
 | 7. Connect your tools | `/portal/welcome/tools` | `#/welcome/tools` | you moved past it (GitHub, an API key and the CLI are optional) |
 | 8. Try it | `/portal/welcome/try` | `#/welcome/try` | your first task finished |
 | 9. Host for the network | `/portal/welcome/host` | `#/welcome/host` | you're approved to host |

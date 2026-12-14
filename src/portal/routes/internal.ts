@@ -67,7 +67,7 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
 
   internal.post("/internal/nodes/validate", QUIET_ROUTE, async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!requireInternalToken(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
     const body = z
       .object({
         nodeId: z.string().min(3),
@@ -159,9 +159,9 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
 
   internal.post("/internal/nodes/:nodeId/approval", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!requireInternalToken(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
     // A mutation: the service or coordinator token is not enough (coordinators hold one of them).
-    if (!requireControlPlaneAdmin(req as any, reply)) return;
+    if (!requireControlPlaneAdmin(req as any, reply)) return reply;
     const params = z.object({ nodeId: z.string() }).parse(req.params);
     const body = z.object({ approved: z.boolean() }).parse(req.body);
     const updated = await store.setNodeApproval(params.nodeId, body.approved);
@@ -193,7 +193,7 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
 
   internal.post("/internal/nodes/lookup", QUIET_ROUTE, async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!requireInternalToken(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
     const body = z.object({ nodeIds: z.array(z.string()).max(200) }).parse(req.body);
     // The shared coordinator token answers only about nodes the caller's own coordinator validated,
     // and without owner email, IP or country. The platform service token keeps the full answer.
@@ -220,7 +220,7 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
 
   internal.get("/internal/nodes/pending", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!requireInternalToken(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
     const query = z
       .object({
         nodeKind: z.enum(["agent", "coordinator"]).optional(),
@@ -251,15 +251,15 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
   // Per-coordinator credentials (coordinator-credentials.ts): list, enrol a key, revoke. Admin only.
   const credentialStore = deps.credentialStore ?? null;
   internal.get("/internal/coordinator-credentials", async (req, reply) => {
-    if (!requireInternalToken(req as any, reply)) return;
-    if (!requireControlPlaneAdmin(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
+    if (!requireControlPlaneAdmin(req as any, reply)) return reply;
     if (!credentialStore) return reply.code(503).send({ error: "coordinator_credentials_not_configured" });
     const q = z.object({ coordinatorNodeId: z.string().min(3).optional() }).parse(req.query ?? {});
     return reply.send({ credentials: q.coordinatorNodeId ? await credentialStore.listForCoordinator(q.coordinatorNodeId) : await credentialStore.list() });
   });
   internal.post("/internal/coordinator-credentials", async (req, reply) => {
-    if (!requireInternalToken(req as any, reply)) return;
-    if (!requireControlPlaneAdmin(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
+    if (!requireControlPlaneAdmin(req as any, reply)) return reply;
     if (!credentialStore) return reply.code(503).send({ error: "coordinator_credentials_not_configured" });
     const body = z
       .object({
@@ -276,8 +276,8 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
     return reply.send({ ok: true, credential: result.credential });
   });
   internal.post("/internal/coordinator-credentials/revoke", async (req, reply) => {
-    if (!requireInternalToken(req as any, reply)) return;
-    if (!requireControlPlaneAdmin(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
+    if (!requireControlPlaneAdmin(req as any, reply)) return reply;
     if (!credentialStore) return reply.code(503).send({ error: "coordinator_credentials_not_configured" });
     const body = z
       .object({ coordinatorNodeId: z.string().min(3).max(200).optional(), credentialId: z.string().min(3).max(200).optional(), reason: z.string().max(500).optional() })
@@ -307,7 +307,7 @@ export function registerInternalRoutes(internal: FastifyInstance, deps: Internal
 
   internal.get("/internal/stats/counts", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!requireInternalToken(req as any, reply)) return;
+    if (!requireInternalToken(req as any, reply)) return reply;
     const counts = await store.getStatsCounts();
     return reply.send(counts);
   });

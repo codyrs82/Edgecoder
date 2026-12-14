@@ -30,6 +30,10 @@ kill_timeout = 35
   PAYOUT_MAX_ACCOUNT_DAILY_SATS = "500000"
   PAYOUT_MAX_GLOBAL_DAILY_SATS = "2000000"
   EDGE_RUNTIME_MODE = "all-in-one"
+  # The control plane (credit accounts, plan grants) on Fly's private network for the portal's
+  # CONTROL_PLANE_ADMIN_URLS. Its public port (CONTROL_PLANE_PORT) is IPv4 only, which 6PN cannot
+  # reach. Not in any [http_service]/[[services]] below, so only the private network reaches it.
+  CONTROL_PLANE_ADMIN_LISTEN_PORT = "4313"
   NETWORK_MODE = "public_mesh"
   COORDINATOR_PUBLIC_URL = "https://coordinator-eu.edgecoder.io"
   LOCAL_MODEL_PROVIDER = "ollama-local"

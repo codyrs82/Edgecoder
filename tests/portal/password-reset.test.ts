@@ -87,7 +87,7 @@ describe("password reset (/auth/password/*)", () => {
     sent.length = 0;
     ssoNotices.length = 0;
     db = fakeStore();
-    db.users.set("u1", { userId: "u1", email: "user@example.test", passwordHash: hashPassword("old-password"), emailVerified: false });
+    db.users.set("u1", { userId: "u1", email: "user@example.test", passwordHash: await hashPassword("old-password"), emailVerified: false });
     db.users.set("u2", { userId: "u2", email: "sso@example.test", emailVerified: true });
     db.sessions.set("s1", "u1");
     db.sessions.set("s2", "u1");
@@ -158,15 +158,15 @@ describe("password reset (/auth/password/*)", () => {
     const ok = await reset(token);
     expect(ok.statusCode).toBe(200);
     const user = db.users.get("u1")!;
-    expect(verifyPassword("brand-new-password", user.passwordHash!)).toBe(true);
-    expect(verifyPassword("old-password", user.passwordHash!)).toBe(false);
+    expect(await verifyPassword("brand-new-password", user.passwordHash!)).toBe(true);
+    expect(await verifyPassword("old-password", user.passwordHash!)).toBe(false);
     expect([...db.sessions.values()]).toEqual(["u2"]);
     expect(user.emailVerified).toBe(true);
 
     const again = await reset(token, "another-password");
     expect(again.statusCode).toBe(400);
     expect(again.json().error).toBe("reset_link_invalid");
-    expect(verifyPassword("brand-new-password", db.users.get("u1")!.passwordHash!)).toBe(true);
+    expect(await verifyPassword("brand-new-password", db.users.get("u1")!.passwordHash!)).toBe(true);
   });
 
   it("rejects a wrong token with the generic error", async () => {
@@ -174,7 +174,7 @@ describe("password reset (/auth/password/*)", () => {
     const r = await reset("this-token-was-never-issued-by-the-portal");
     expect(r.statusCode).toBe(400);
     expect(r.json()).toMatchObject({ error: "reset_link_invalid", message: "This reset link has expired or was already used." });
-    expect(verifyPassword("old-password", db.users.get("u1")!.passwordHash!)).toBe(true);
+    expect(await verifyPassword("old-password", db.users.get("u1")!.passwordHash!)).toBe(true);
   });
 
   it("rejects an expired token", async () => {

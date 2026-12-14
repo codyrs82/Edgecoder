@@ -174,7 +174,7 @@ export interface NodePaymentList {
 }
 
 /** Normalise LND's base64 hashes / preimages (also accepts hex). */
-function lndBytesToHex(value: string | undefined, bytes: number): string | undefined {
+export function lndBytesToHex(value: string | undefined, bytes: number): string | undefined {
   if (!value) return undefined;
   if (new RegExp(`^[0-9a-fA-F]{${bytes * 2}}$`).test(value)) return value.toLowerCase();
   const buf = Buffer.from(value.replace(/-/g, "+").replace(/_/g, "/"), "base64");
