@@ -4,6 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { SETTINGS_HELPERS_SCRIPT, settingsPage } from "./settings-shell.js";
+import { once } from "./once.js";
 
 /**
  * Settings > Revenue (/portal/settings/revenue), system admins only: EdgeCoder's fee revenue (the
@@ -12,7 +13,7 @@ import { SETTINGS_HELPERS_SCRIPT, settingsPage } from "./settings-shell.js";
  * coordinator server-side (src/portal/routes/revenue.ts).
  */
 export function registerSettingsRevenuePage(app: FastifyInstance): void {
-  app.get("/portal/settings/revenue", async (_req, reply) => {
+  const page = once((): string => {
     const content = `
     <style nonce="${CSP_NONCE}">
       .rev-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin:12px 0; }
@@ -131,6 +132,7 @@ export function registerSettingsRevenuePage(app: FastifyInstance): void {
       await load();
     })().catch((err) => showError("Could not load revenue: " + String(err.message || err)));
     `;
-    return reply.type("text/html").send(settingsPage("revenue", "EdgeCoder's fee revenue and withdrawals.", content, script));
+    return settingsPage("revenue", "EdgeCoder's fee revenue and withdrawals.", content, script);
   });
+  app.get("/portal/settings/revenue", async (_req, reply) => reply.type("text/html").send(page()));
 }

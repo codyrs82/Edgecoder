@@ -3,6 +3,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { settingRow, settingsPage } from "./settings-shell.js";
+import { once } from "./once.js";
 import { HOST_ADMIN_JS } from "./host-admin.js";
 import { machinesPageScript, machinesSectionHtml } from "./settings-machines.js";
 import { securityResearchScript, securityResearchSectionHtml } from "./settings-security-research.js";
@@ -54,7 +55,7 @@ export function renderRejectedAttempts(attempts: Array<{ nodeId: string; lastAtt
 declare function escapeHtml(value: unknown): string;
 
 export function registerSettingsOpsPages(app: FastifyInstance): void {
-app.get("/portal/settings/nodes", async (_req, reply) => {
+const nodesPage = once((): string => {
   const content = `
     <div id="emailVerifyNote" class="callout warn hidden">
       <h3>Email verification required</h3>
@@ -244,10 +245,11 @@ app.get("/portal/settings/nodes", async (_req, reply) => {
       showToast("Could not load nodes: " + String(err.message || err), true);
     });
   `;
-  return reply.type("text/html").send(settingsPage("nodes", "Enroll nodes, track their activation and manage their models.", content, script));
+  return settingsPage("nodes", "Enroll nodes, track their activation and manage their models.", content, script);
 });
+app.get("/portal/settings/nodes", async (_req, reply) => reply.type("text/html").send(nodesPage()));
 
-app.get("/portal/settings/admin", async (_req, reply) => {
+const adminPage = once((): string => {
   const content = `
     <h2 class="set-title">Admin</h2>
     <p class="set-lead">Host requests, user management and node enrollment approvals.</p>
@@ -844,6 +846,7 @@ app.get("/portal/settings/admin", async (_req, reply) => {
       showToast("Could not load admin settings: " + String(err.message || err), true);
     });
   `;
-  return reply.type("text/html").send(settingsPage("admin", "Host requests, user management and node enrollment approvals.", content, script, { wide: true }));
+  return settingsPage("admin", "Host requests, user management and node enrollment approvals.", content, script, { wide: true });
 });
+app.get("/portal/settings/admin", async (_req, reply) => reply.type("text/html").send(adminPage()));
 }

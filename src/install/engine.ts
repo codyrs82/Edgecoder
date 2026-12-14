@@ -49,9 +49,6 @@ export const VLLM_PROFILES: Record<string, { model: string; slots: number }> = {
 /** --vllm-profile auto: pick the profile from each instance's GPUs (autoVllmProfile). */
 export const VLLM_PROFILE_AUTO = "auto";
 
-/** Agent env lines that belong to the engine: written for vLLM / MLX, removed for Ollama. */
-export const ENGINE_ENV_KEYS = ["EDGECODER_ENGINE", "VLLM_URL", "VLLM_MODEL", "VLLM_MAX_SLOTS", "VLLM_API_KEY", "MLX_URL", "MLX_MODEL", "MLX_MAX_SLOTS", "ENGINE_MODEL_ALIASES"] as const;
-
 export interface EngineFlags {
   engine?: EngineKind;
   vllmModel?: string;

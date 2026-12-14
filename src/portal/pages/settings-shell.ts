@@ -210,6 +210,12 @@ export function settingsSection(key: string, title: string, lead: string, body: 
   return `<section class="set-section" id="sec-${key}" data-section="${key}"><h2 class="set-title">${title}</h2><p class="set-lead">${lead}</p>${body}</section>`;
 }
 
+/** A card of setting rows inside a section. */
+export const settingsCard = (rows: string): string => `<div class="set-card">${rows}</div>`;
+
+/** A small group label above a card. */
+export const settingsGroup = (label: string): string => `<div class="set-group">${label}</div>`;
+
 export function settingsPage(section: SettingsSection, subtitle: string, content: string, script: string, opts: { wide?: boolean } = {}): string {
   return portalAuthedPageHtml({
     title: "EdgeCoder Portal | Settings",

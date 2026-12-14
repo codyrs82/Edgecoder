@@ -166,19 +166,6 @@ export function pairKey(a: string, b: string): string {
   return [a, b].sort().join("::");
 }
 
-export function weightedMedian(entries: Array<{ value: number; weight: number }>): number {
-  if (entries.length === 0) return 0;
-  const sorted = [...entries].sort((a, b) => a.value - b.value);
-  const totalWeight = sorted.reduce((sum, item) => sum + Math.max(0, item.weight), 0);
-  if (totalWeight <= 0) return sorted[Math.floor(sorted.length / 2)]?.value ?? 0;
-  let cumulative = 0;
-  for (const item of sorted) {
-    cumulative += Math.max(0, item.weight);
-    if (cumulative >= totalWeight / 2) return item.value;
-  }
-  return sorted[sorted.length - 1]?.value ?? 0;
-}
-
 export function parseRecordPayload(record: { payloadJson?: string }): Record<string, unknown> {
   if (!record.payloadJson) return {};
   try {

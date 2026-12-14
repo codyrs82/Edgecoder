@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { request } from "undici";
 import { EscalationRequest, EscalationResult, HumanEscalation } from "./types.js";
 import { extractCode } from "../model/extract.js";
-import { sanitizeEscalation } from "./client.js";
+import { sanitizeEscalation } from "./sanitize.js";
 import { createHumanEscalation } from "./human-store.js";
 import { upstreamPathSegment } from "../control-plane/path-segment.js";
 import { moduleLogger } from "../common/logger.js";

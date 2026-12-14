@@ -176,7 +176,7 @@ export function registerPortalAlertRoutes(app: FastifyInstance, d: PortalAlertDe
   const urls = async () => [...new Set((await d.coordinatorUrls()).map((u) => u.replace(/\/+$/, "")))];
 
   app.get("/portal/api/admin/alerts", async (req, reply) => {
-    if (!(await gate(req, reply))) return;
+    if (!(await gate(req, reply))) return reply;
     const own = { ...(await d.manager.list()), enabled: d.config.enabled };
     const coordinators: Origin[] = d.coordinatorAdminToken
       ? await Promise.all(
@@ -193,7 +193,7 @@ export function registerPortalAlertRoutes(app: FastifyInstance, d: PortalAlertDe
 
   app.post("/portal/api/admin/alerts/ack", async (req, reply) => {
     const who = await gate(req, reply);
-    if (!who) return;
+    if (!who) return reply;
     const parsed = ackSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request" });
     const { origin, source, key } = parsed.data;
@@ -211,7 +211,7 @@ export function registerPortalAlertRoutes(app: FastifyInstance, d: PortalAlertDe
 
   app.post("/portal/api/admin/alerts/test", async (req, reply) => {
     const who = await gate(req, reply);
-    if (!who) return;
+    if (!who) return reply;
     const results: Array<{ origin: string; ok: boolean; channels: Array<{ channel: string; ok: boolean; error?: string }>; error?: string }> = [];
     const own = await d.manager.sendTest(who.email);
     results.push({ origin: "portal", ok: own.length > 0 && own.every((c) => c.ok), channels: own, ...(own.length ? {} : { error: "no_channel_configured" }) });

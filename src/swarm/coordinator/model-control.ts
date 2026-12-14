@@ -242,12 +242,3 @@ export async function machineView(agentId: string, nowMs = Date.now()): Promise<
   const s = states.get(agentId);
   return { agentId, connected: agentControlConnected(agentId), state: s?.state ?? null, stateAtMs: s?.atMs ?? null, audit: entries };
 }
-
-/** Test hook. */
-export function resetModelControlForTests(): void {
-  audit.clear();
-  byCommand.clear();
-  windows.clear();
-  lastRefresh.clear();
-  states.clear();
-}

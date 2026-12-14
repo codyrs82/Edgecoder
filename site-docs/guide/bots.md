@@ -89,13 +89,13 @@ Desktop bits' settings and history stay on the machine (`~/.edgecoder/bots.json`
 `~/.edgecoder/bots/<id>/`).
 
 **When your Mac is away.** A desktop bit's status never says "offline". While its machine is
-online it shows its usual status. When the machine stops reporting, the status reads one of:
+online it shows "Desktop connected". When the machine stops reporting, the status reads one of:
 
 | Status | Meaning |
 | --- | --- |
-| Waiting for MAW-MB-02 — continues in the cloud in 6 min | The grace period: 10 minutes from the machine's last report for scheduled work, 2 minutes once you've sent the bit a message from the web or the iPhone. |
+| Continues in the cloud in 6 min | The grace period: 10 minutes from the machine's last report for scheduled work, 2 minutes once you've sent the bit a message from the web or the iPhone. |
 | Running in the cloud | The bit carries on on EdgeCoder's servers: it answers messages and does its scheduled runs. |
-| Waiting for MAW-MB-02: *reason* | It can't continue in the cloud, for example "this folder isn't on GitHub" or "connect GitHub to continue in the cloud". |
+| Runs when its computer is back: *reason* | It can't continue in the cloud, for example "this folder isn't on GitHub" or "connect GitHub to continue in the cloud". |
 
 In the cloud, a bit works like a cloud bit: GitHub through its API on the folder's GitHub repository
 (signed in with your GitHub account), web search, no shell and no files. It can't see changes on
@@ -107,7 +107,7 @@ pull its branch?": **Pull** fetches the branch and checks it out in the bit's fo
 has no uncommitted changes (otherwise it lists them and offers **Open on GitHub**); **Not now** leaves
 the branch on GitHub. It never pulls on its own. To keep bits waiting for your Mac instead, turn off
 **Continue in the cloud** in Settings (web or desktop). On a server where cloud failover is off,
-the status reads "Waiting for MAW-MB-02: open EdgeCoder on it to continue". Code sessions do the same
+the status reads "Runs when its computer is back: the cloud isn't on for this server". Code sessions do the same
 in a cloud workspace: see [Code in the Cloud](/guide/cloud-code). Details:
 [docs/cloud-workspaces.md](https://github.com/codyrs82/Edgecoder/blob/main/docs/cloud-workspaces.md).
 

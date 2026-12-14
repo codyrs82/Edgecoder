@@ -27,7 +27,7 @@ export interface AccountDeletionRouteDeps {
   deletion: AccountDeletion | null;
   getCurrentUser: (req: { headers: Record<string, unknown> }) => Promise<User | null>;
   isAdmin: (user: User) => Promise<boolean>;
-  verifyPassword: (password: string, encoded: string) => boolean;
+  verifyPassword: (password: string, encoded: string) => Promise<boolean>;
   countPasskeys: (userId: string) => Promise<number>;
   passkey: {
     options(user: { userId: string; email?: string }): Promise<{ ok: true; challengeId: string; options: unknown } | { ok: false; status: 409 | 503; error: string }>;
@@ -72,7 +72,7 @@ export function registerAccountDeletionRoutes(app: FastifyInstance, d: AccountDe
 
   app.get("/portal/api/account/deletion", async (req, reply) => {
     const a = await signedIn(req, reply);
-    if (!a) return;
+    if (!a) return reply;
     const [scheduled, passkeys, admin] = await Promise.all([a.deletion.status(a.user.userId), d.passkey ? d.countPasskeys(a.user.userId) : Promise.resolve(0), d.isAdmin(a.user)]);
     return reply.header("cache-control", "no-store").send({
       scheduled,
@@ -83,7 +83,7 @@ export function registerAccountDeletionRoutes(app: FastifyInstance, d: AccountDe
 
   app.post("/portal/api/account/deletion/passkey-options", async (req, reply) => {
     const a = await signedIn(req, reply);
-    if (!a) return;
+    if (!a) return reply;
     if (!d.passkey) return reply.code(503).send({ error: "passkeys_not_configured" });
     const r = await d.passkey.options({ userId: a.user.userId, email: a.user.email });
     if (!r.ok) return reply.code(r.status).send({ error: r.error });
@@ -92,7 +92,7 @@ export function registerAccountDeletionRoutes(app: FastifyInstance, d: AccountDe
 
   app.post("/portal/api/account/deletion/email-code", async (req, reply) => {
     const a = await signedIn(req, reply);
-    if (!a) return;
+    if (!a) return reply;
     if (!d.emailConfigured || !hasRealEmail(a.user)) return reply.code(409).send({ error: "email_code_unavailable" });
     const r = await a.deletion.issueCode(a.user.userId);
     if (!r.ok) return reply.code(429).send({ error: r.error, message: "A code was just sent. Wait a minute before asking again." });
@@ -107,7 +107,7 @@ export function registerAccountDeletionRoutes(app: FastifyInstance, d: AccountDe
 
   app.post("/portal/api/account/deletion", async (req, reply) => {
     const a = await signedIn(req, reply);
-    if (!a) return;
+    if (!a) return reply;
     const parsed = reauthBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", message: "Confirm with your password, a passkey or the emailed code." });
     if (await d.isAdmin(a.user)) return reply.code(409).send({ error: "admin_account", message: "Admin accounts can't be deleted here. Remove the admin role first." });
@@ -117,7 +117,7 @@ export function registerAccountDeletionRoutes(app: FastifyInstance, d: AccountDe
     if (body.method === "password") {
       if (!a.user.passwordHash) return reply.code(409).send({ error: "no_password", message: "This account has no password. Use a passkey or an emailed code." });
       if (!(await a.deletion.passwordAllowed(userId))) return reply.code(429).send({ error: "too_many_attempts", message: "Too many tries. Wait 15 minutes or use another way." });
-      ok = d.verifyPassword(body.password, a.user.passwordHash);
+      ok = await d.verifyPassword(body.password, a.user.passwordHash);
       if (!ok) await a.deletion.recordPasswordFailure(userId);
     } else if (body.method === "email_code") {
       ok = await a.deletion.checkCode(userId, body.code);
@@ -139,7 +139,7 @@ export function registerAccountDeletionRoutes(app: FastifyInstance, d: AccountDe
 
   app.post("/portal/api/account/deletion/cancel", async (req, reply) => {
     const a = await signedIn(req, reply);
-    if (!a) return;
+    if (!a) return reply;
     const r = await a.deletion.cancel(a.user.userId);
     if (r === "in_progress") return reply.code(409).send({ error: "in_progress", message: "The deletion has already started and can't be cancelled." });
     if (r === "cancelled") req.log.warn({ userId: a.user.userId }, "account_deletion_cancelled");

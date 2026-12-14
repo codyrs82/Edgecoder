@@ -24,7 +24,7 @@ export function registerReviewRoutes(app: FastifyInstance, { EXTERNAL_HTTP_TIMEO
 
   app.get("/portal/api/reviews", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!(await requireOperator(req, reply))) return;
+    if (!(await requireOperator(req, reply))) return reply;
 
     const coordinatorUrls = await discoverCoordinatorUrlsForPortal();
     if (coordinatorUrls.length === 0) {
@@ -69,7 +69,7 @@ export function registerReviewRoutes(app: FastifyInstance, { EXTERNAL_HTTP_TIMEO
 
   app.get("/portal/api/reviews/:taskId", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!(await requireOperator(req, reply))) return;
+    if (!(await requireOperator(req, reply))) return reply;
 
     const { taskId } = req.params as { taskId: string };
     const coordinatorUrls = await discoverCoordinatorUrlsForPortal();
@@ -128,7 +128,7 @@ export function registerReviewRoutes(app: FastifyInstance, { EXTERNAL_HTTP_TIMEO
 
   app.post("/portal/api/reviews/:taskId/decision", async (req, reply) => {
     if (!store) return reply.code(503).send({ error: "portal_database_not_configured" });
-    if (!(await requireOperator(req, reply))) return;
+    if (!(await requireOperator(req, reply))) return reply;
 
     const { taskId } = req.params as { taskId: string };
     const body = z.object({

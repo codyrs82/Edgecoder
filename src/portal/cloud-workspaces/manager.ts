@@ -156,16 +156,17 @@ export class WorkspaceManager {
     const secret = this.d.secrets.decrypt(ws.secretSealed, binding(ws.id));
     if (!secret) throw new ExecutorError(500, "secret", "The workspace's secret doesn't open.");
     const nowMs = this.now();
-    if (ws.state === "suspended") {
+    const resumed = ws.state === "suspended";
+    if (resumed) {
       // Fly's proxy would start it too; starting it here meters the time from now.
       await this.d.fly?.start(ws.machineId).catch(() => undefined);
       await this.d.fly?.waitFor(ws.machineId, "started", 60).catch(() => undefined);
       ws.state = "running";
       ws.runningSinceMs = this.now();
-      await this.d.store.update(ws.id, { state: "running", runningSinceMs: ws.runningSinceMs });
     }
     ws.lastUsedAtMs = nowMs;
-    await this.d.store.update(ws.id, { lastUsedAtMs: nowMs });
+    // One write per call: the use time, and the restart when it was suspended.
+    await this.d.store.update(ws.id, resumed ? { state: "running", runningSinceMs: ws.runningSinceMs, lastUsedAtMs: nowMs } : { lastUsedAtMs: nowMs });
     const res = await this.fetch(`${this.base}${route}`, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "fly-force-instance-id": ws.machineId },
@@ -244,7 +245,7 @@ export class WorkspaceManager {
 
   /** The account is being deleted (account-deletion.ts): every live workspace of it goes. Safe to repeat. */
   async destroyAllForUser(userId: string): Promise<number> {
-    const mine = (await this.d.store.listLive(100_000)).filter((w) => w.userId === userId);
+    const mine = await this.d.store.listLiveForUser(userId);
     for (const ws of mine) await this.destroy(ws.id);
     return mine.length;
   }

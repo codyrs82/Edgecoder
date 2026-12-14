@@ -526,8 +526,3 @@ export function toolchainFailureHint(root: string, command: string, output: stri
     return null;
   }
 }
-
-/** Test seam: forget cached reports. */
-export function clearToolchainCache(): void {
-  cache.clear();
-}

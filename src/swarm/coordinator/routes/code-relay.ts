@@ -71,7 +71,7 @@ const reportSchema = z
 
 export function registerCodeRelayRoutes(app: CoordinatorApp): void {
   app.post("/agent-control/code", async (req, reply) => {
-    if (!requirePortalServiceToken(req as never, reply)) return;
+    if (!requirePortalServiceToken(req as never, reply)) return reply;
     const body = z.object({ accountId, agentIds: z.array(z.string().min(1).max(128)).max(100).optional() }).safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: "invalid_request" });
     const candidates = new Set<string>(body.data.agentIds ?? []);
@@ -95,7 +95,7 @@ export function registerCodeRelayRoutes(app: CoordinatorApp): void {
 
   // A message may carry images from the web (codeImagesSchema checks each again).
   app.post("/agent-control/agents/:agentId/code-commands", { bodyLimit: CODE_COMMAND_BODY_LIMIT }, async (req, reply) => {
-    if (!requirePortalServiceToken(req as never, reply)) return;
+    if (!requirePortalServiceToken(req as never, reply)) return reply;
     const { agentId } = agentIdParam.parse(req.params);
     const body = z.object({ accountId, action: z.enum(CODE_CONTROL_ACTIONS), args: z.record(z.string(), z.unknown()).optional() }).strict().safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: "invalid_command" });
@@ -138,7 +138,7 @@ export function registerCodeRelayRoutes(app: CoordinatorApp): void {
   });
 
   app.post("/agent-control/code-commands/:commandId", async (req, reply) => {
-    if (!requirePortalServiceToken(req as never, reply)) return;
+    if (!requirePortalServiceToken(req as never, reply)) return reply;
     const params = z.object({ commandId: z.string().min(8).max(64).regex(/^[A-Za-z0-9-]+$/) }).safeParse(req.params);
     const body = z.object({ accountId }).safeParse(req.body ?? {});
     if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
@@ -150,7 +150,7 @@ export function registerCodeRelayRoutes(app: CoordinatorApp): void {
 
   app.post("/agent-control/agents/:agentId/code/report", { bodyLimit: MAX_CODE_SNAPSHOT_BYTES + 64 * 1024 }, async (req, reply) => {
     const { agentId } = agentIdParam.parse(req.params);
-    if (!(await requireAgentSelf(req, reply, agentId))) return;
+    if (!(await requireAgentSelf(req, reply, agentId))) return reply;
     const body = reportSchema.safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: "invalid_report" });
     if (body.data.snapshot) {

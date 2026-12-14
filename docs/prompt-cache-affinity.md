@@ -125,10 +125,20 @@ The key never reaches a host: hosts only see the same byte-identical prefix agai
 
 **Byte-stable prefixes.** Messages and tools are serialized the same way every call
 (`streamSubmitted`, `toOpenAiMessages` numbers tool call ids in order, tool lists come from fixed
-tables). The one per-turn change found was the Code view's workstream briefing ("updated 5 min
-ago") in the system prompt, ahead of the whole conversation: it is now kept per session or chat
-for 10 minutes, so consecutive turns send the same prefix. Within one turn the agent loop already
-sends the same system prompt on every step.
+tables). The system prompt sits ahead of the whole conversation, so anything in it that changes
+between turns makes the host read everything again. What changed per turn, and what it does now
+(#834):
+
+- The Code view's workstream briefing ("updated 5 min ago") is kept per session or chat while the
+  chat is in use, and written again only after 20 minutes idle (the memo's TTL, so by then no host
+  is counted on to hold the conversation).
+- The checkout note says only "up to date with origin/main" in that case: no "fetched just now" and
+  no count of local commits (the model sees its own commits in the conversation).
+- The web note uses one sentence for citations (`cite: "ask"`: cite inline only when the latest
+  message asks for sources) instead of switching with each message's wording.
+- The coding agent's prompt leaves out queue depth and connected agents.
+
+Within one turn the agent loop already sends the same system prompt on every step.
 
 ## Measuring
 

@@ -115,6 +115,13 @@ export const CODE_LIST_JS = String.raw`
       try {
         var r = cloudNew ? await codeCloudCreate(args) : await codeCommand(choice.agentId, "create", args);
         if (!r || !r.sessionId) throw codeErr("bad_request", "The session didn't say it started.");
+        if (r.titleKept === false) {
+          // End-to-end encrypted: the portal keeps no title in the clear (docs/chat-e2e.md).
+          var note = document.getElementById("cnError");
+          note.textContent = "Started. Name encrypted sessions in the app.";
+          note.hidden = false;
+          await new Promise(function(res) { setTimeout(res, 1500); });
+        }
         location.href = codeHref(choice.agentId, r.sessionId);
       } catch (err) {
         var el = document.getElementById("cnError");

@@ -9,10 +9,11 @@ import { registerSettingsTaxPage } from "./settings-tax.js";
 import { registerSettingsSocialPage } from "./settings-social.js";
 import { registerSettingsNetworkPage } from "./settings-network.js";
 import { registerSettingsWorldPage } from "./settings-world.js";
-import { LEGACY_SETTINGS_REDIRECTS, SETTINGS_HELPERS_SCRIPT, redirectKeepingQuery, settingRow, settingsPage } from "./settings-shell.js";
+import { LEGACY_SETTINGS_REDIRECTS, SETTINGS_HELPERS_SCRIPT, redirectKeepingQuery, settingRow, settingsCard, settingsGroup, settingsPage, settingsSection } from "./settings-shell.js";
 import { CSP_NONCE } from "../csp-nonce.js";
 import { DOCS_SITE_URL } from "./urls.js";
 import { WEB_AUTO_KEY } from "./web-toggle.js";
+import { once } from "./once.js";
 
 /**
  * Settings (/portal/settings): General, Profile, Usage and Connect your tools, one section at a
@@ -20,16 +21,12 @@ import { WEB_AUTO_KEY } from "./web-toggle.js";
  * agent (account.ts), Compute (settings-compute.ts), Nodes and Admin (settings-ops.ts) are their
  * own pages in the same frame (settings-shell.ts).
  */
-const section = (key: string, title: string, lead: string, body: string) =>
-  `<section class="set-section" id="sec-${key}" data-section="${key}"><h2 class="set-title">${title}</h2><p class="set-lead">${lead}</p>${body}</section>`;
-const card = (rows: string) => `<div class="set-card">${rows}</div>`;
-const group = (label: string) => `<div class="set-group">${label}</div>`;
 
-const GENERAL = section(
+const GENERAL = settingsSection(
   "general",
   "General",
   "How the portal looks and behaves in this browser.",
-  card(
+  settingsCard(
     settingRow(
       "Theme",
       "Light, dark, or follow your system setting. Saved in this browser, like the desktop app.",
@@ -44,8 +41,8 @@ const GENERAL = section(
       )
   ) +
     // "Allow community models": one account setting (routes/community-models.ts, COMMUNITY_MODELS_SCRIPT, site-docs/guide/community-models.md).
-    group("Models") +
-    card(
+    settingsGroup("Models") +
+    settingsCard(
       settingRow(
         "Allow community models",
         `<span id="communityModelsDesc">Models hosts added that EdgeCoder hasn't reviewed. <a href="${DOCS_SITE_URL}/guide/community-models" target="_blank" rel="noreferrer">More</a></span>`,
@@ -55,8 +52,8 @@ const GENERAL = section(
     ) +
     // Cloud failover (docs/cloud-workspaces.md): shown once the server has it on (CLOUD_FAILOVER_SCRIPT).
     `<div id="cloudFailoverGroup" class="hidden">` +
-    group("Bits") +
-    card(
+    settingsGroup("Bits") +
+    settingsCard(
       settingRow(
         "Continue in the cloud",
         `<span id="cloudFailoverDesc">When your Mac is away, its bits and Code sessions keep working on GitHub in the cloud.</span>`,
@@ -67,11 +64,11 @@ const GENERAL = section(
     `</div>`
 );
 
-const PROFILE = section(
+const PROFILE = settingsSection(
   "profile",
   "Profile",
   "How you appear in the portal, and how you sign in.",
-  card(
+  settingsCard(
     settingRow("Avatar", "Your initial, from your display name or email.", `<span class="set-avatar" id="profileAvatarLarge" aria-hidden="true"></span>`, { keywords: "avatar picture photo initial" }) +
       settingRow(
         "Display name",
@@ -82,8 +79,8 @@ const PROFILE = section(
       settingRow("Email", "The address you sign in with.", `<span class="set-value" id="profileEmail"></span><span id="profileEmailBadge"></span>`, { keywords: "email address verified" }) +
       settingRow("User ID", "Your account is <code id=\"profileAccountId\"></code> on the network.", `<span class="set-value" id="profileUserId"></span>`, { keywords: "user id account" })
   ) +
-    group("Two-factor authentication") +
-    card(
+    settingsGroup("Two-factor authentication") +
+    settingsCard(
       settingRow(
         "Status",
         "With two-factor authentication on, withdrawals, payout address changes, new API keys and admin changes ask for a code from your authenticator app (or your passkey). A passkey counts as a second factor.",
@@ -100,8 +97,8 @@ const PROFILE = section(
         `<div id="tfaReauthBox" class="hidden set-row wide" data-keywords="password confirm"><div class="set-text"><div class="set-label" id="tfaReauthLabel">Confirm it's you</div><div class="row"><input id="tfaReauthPw" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" /><input id="tfaReauthCode" class="hidden" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code from your email" aria-label="Code from your email" /><button class="primary" id="tfaReauthGo" type="button">Continue</button><button id="tfaReauthCancel" type="button">Cancel</button></div></div></div>` +
         `<div id="tfaCodesBox" class="hidden set-row wide" data-keywords="recovery codes"><div class="set-text"><strong>Save these recovery codes now. They won't be shown again.</strong><pre id="tfaCodes"></pre><button id="tfaCopyCodesBtn" type="button">Copy</button></div></div>`
     ) +
-    group("Privacy") +
-    card(
+    settingsGroup("Privacy") +
+    settingsCard(
       settingRow(
         "Share my chats to help improve EdgeCoder",
         `<span id="chatShareDesc">Off by default. Shared chats may be used to improve EdgeCoder, including to train AI models. Your chats stay encrypted at rest either way. Turning it off withdraws chats you shared before from future use. <a href="/privacy">Privacy Policy</a></span>`,
@@ -109,8 +106,8 @@ const PROFILE = section(
         { keywords: "privacy chat share sharing improve data consent encrypted encryption" }
       )
     ) +
-    group("Sign-in") +
-    card(
+    settingsGroup("Sign-in") +
+    settingsCard(
       settingRow("Passkey", "Enroll a passkey for passwordless sign-in on future visits.", `<button class="primary" id="passkeyEnrollBtn">Enroll passkey</button>`, { keywords: "passkey security login password webauthn" }) +
         settingRow(
           "Connected sign-ins",
@@ -127,8 +124,8 @@ const PROFILE = section(
           { keywords: "google microsoft github sso oauth connect link sign-in" }
         )
     ) +
-    group("Delete account") +
-    card(
+    settingsGroup("Delete account") +
+    settingsCard(
       settingRow(
         "Delete account",
         `<span id="delAcctDesc">Deleted 7 days after you confirm. You can cancel until then.</span>`,
@@ -145,33 +142,33 @@ const PROFILE = section(
     )
 );
 
-const USAGE = section(
+const USAGE = settingsSection(
   "usage",
   "Usage",
   "You pay for compute in cSats (1 cSat = 1 sat). Chats, tools and reservations spend them; your machines earn sats.",
-  card(
+  settingsCard(
     settingRow("cSats balance", "What you can spend on network compute.", `<span class="set-big" id="usageBalance">—</span><a class="btn primary" href="/portal/settings/plan?topup=1">Add funds</a>`, { keywords: "balance credits csats plan buy wallet" }) +
       settingRow("Earned", "Sats your machines have earned running jobs for others.", `<span class="set-value" id="usageEarned">—</span>`, { keywords: "earned earnings sats payout" }) +
       settingRow("Prices", "Per second of compute on the base tier of each class.", `<span class="set-value" id="usagePrices">—</span>`, { keywords: "price rate cost per second class" })
   ) +
-    group("Recent activity") +
-    card(
+    settingsGroup("Recent activity") +
+    settingsCard(
       `<div class="set-row wide" data-keywords="recent activity history usage spend transactions"><table><thead><tr><th>When</th><th>What</th><th class="num">cSats</th></tr></thead><tbody id="usageRecent"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody></table></div>`
     )
 );
 
-const TOOLS = section(
+const TOOLS = settingsSection(
   "tools",
   "Connect your tools",
   "Use EdgeCoder models from Cursor, Claude Code or any OpenAI client, from anywhere. Requests run on the network and are paid from your cSats.",
-  group("API keys") +
-    card(
+  settingsGroup("API keys") +
+    settingsCard(
       settingRow("Create a key", "Name it after the tool or machine that will use it.", `<input id="newKeyName" maxlength="60" placeholder="e.g. Cursor on laptop" aria-label="Key name" /><button class="primary" id="createKeyBtn">Create key</button>`, { keywords: "api key create token" }) +
         `<div id="newKeyBox" class="hidden set-row wide"><strong>Copy this key now. It won't be shown again.</strong><div class="row"><code id="newKeyValue" class="u-break-all"></code><button id="copyKeyBtn">Copy</button></div></div>` +
         `<div class="set-row wide" data-keywords="api keys revoke list"><table class="table"><thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="keysBody"><tr><td colspan="5" class="muted">Loading...</td></tr></tbody></table></div>`
     ) +
-    group("Instructions") +
-    card(
+    settingsGroup("Instructions") +
+    settingsCard(
       settingRow(
         "Base URL and models",
         `Base URL <code><span class="portal-origin"></span>/v1</code>. Models: <code>network/&lt;model&gt;</code> (any machine), <code>network/&lt;model&gt;@gpu</code> (one class: cpu, apple, gpu, gpu.dc), <code>mine/&lt;model&gt;</code> (your own machines, free), <code>reserved/&lt;reservation id&gt;/&lt;model&gt;</code> (a machine you reserved). <a href="/portal/settings/compute">Prices by class are under Compute.</a>`,
@@ -761,10 +758,11 @@ const SCRIPT = SETTINGS_HELPERS_SCRIPT + CHAT_SHARING_SCRIPT + COMMUNITY_MODELS_
 `;
 
 export function registerSettingsPages(app: FastifyInstance): void {
-  app.get("/portal/settings", async (_req, reply) => {
+  const page = once(() => {
     const content = `<style nonce="${CSP_NONCE}">.search-hidden { display: none !important; }</style>${GENERAL}${PROFILE}${USAGE}${TOOLS}<div id="settingsNoMatch" class="hidden">No settings match your search.</div>`;
-    return reply.type("text/html").send(settingsPage("general", "Your account, plan, compute and connected tools.", content, SCRIPT));
+    return settingsPage("general", "Your account, plan, compute and connected tools.", content, SCRIPT);
   });
+  app.get("/portal/settings", async (_req, reply) => reply.type("text/html").send(page()));
   registerSettingsComputePage(app);
   registerSettingsOpsPages(app);
   registerSettingsRevenuePage(app);

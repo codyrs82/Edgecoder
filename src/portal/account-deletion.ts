@@ -1,7 +1,8 @@
 // Copyright (c) 2025 EdgeCoder
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { secureCompare } from "./portal-utils.js";
 import { ACCOUNT_DELETION_KEY_PREFIX } from "./account-admin.js";
 import { moduleLogger } from "../common/logger.js";
 
@@ -85,12 +86,6 @@ export interface AccountDeletionDeps {
 
 const key = (userId: string) => `${ACCOUNT_DELETION_KEY_PREFIX}${userId}`;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-function eq(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 function normalize(raw: unknown): DeletionState {
   return raw && typeof raw === "object" ? (raw as DeletionState) : {};
 }
@@ -149,7 +144,7 @@ export class AccountDeletion {
     return this.mutate(userId, (s) => {
       const c = s.code;
       if (!c || c.expiresAtMs <= now || c.attempts >= MAX_CODE_ATTEMPTS) return { write: false, result: false };
-      if (eq(c.hash, h)) {
+      if (secureCompare(c.hash, h)) {
         delete s.code;
         return { write: true, result: true };
       }
@@ -212,7 +207,7 @@ export class AccountDeletion {
     const userId = token.slice(0, dot);
     const h = sha(`cancel:${token.slice(dot + 1)}`);
     const s = normalize((await this.d.rows.getKeyedRow(key(userId)))?.state);
-    if (!s.scheduled || !eq(s.scheduled.cancelHash, h)) return { ok: false, error: "link_invalid" };
+    if (!s.scheduled || !secureCompare(s.scheduled.cancelHash, h)) return { ok: false, error: "link_invalid" };
     const r = await this.cancel(userId);
     if (r === "in_progress") return { ok: false, error: "in_progress" };
     return r === "cancelled" ? { ok: true, userId } : { ok: false, error: "link_invalid" };

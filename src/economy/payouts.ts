@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from "node:crypto";
-import type { BitcoinNetwork, InfrastructureHost, PayoutRecord } from "../common/types.js";
+import type { BitcoinNetwork, InfrastructureHost } from "../common/types.js";
 import { bolt11IsExpired, decodeBolt11, type DecodedBolt11 } from "./bolt11.js";
 
 /**
@@ -311,8 +311,4 @@ export function distributeFeePool(
   const total = weighted.reduce((s, h) => s + h.weight, 0);
   if (total <= 0 || poolMsat <= 0) return [];
   return weighted.map((h) => ({ ...h, msat: Math.floor((poolMsat * h.weight) / total) })).filter((h) => h.msat > 0);
-}
-
-export function describePayout(p: PayoutRecord): string {
-  return `${p.kind} ${p.amountMsat} msat to ${p.accountId} (${p.status})`;
 }

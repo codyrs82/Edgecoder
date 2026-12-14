@@ -98,8 +98,3 @@ export function catalogTagForEngineModel(id: string, aliases: Map<string, string
   if (MODEL_CATALOG.some((m) => m.modelId === id)) return id;
   return upstreamTable().get(normalizeEngineModelName(id));
 }
-
-/** The served id (out of `served`) that runs catalog tag `tag`, or undefined. */
-export function engineModelForTag(tag: string, served: string[], aliases: Map<string, string> = new Map()): string | undefined {
-  return served.find((id) => catalogTagForEngineModel(id, aliases) === tag);
-}

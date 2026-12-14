@@ -21,7 +21,7 @@ memory, context length, license and Ollama capability labels (tools, thinking, v
   8 GB, `qwen3.5:9b` (the project default) on 12-24 GB, `qwen3-coder:30b` from 24 GB.
 
 Catalog as of version `2026-11-15.1` (`MODEL_CATALOG_VERSION`): Qwen3-Coder 30B MoE, Devstral
-Small 2 24B, Qwen 3.5 (0.8B, 2B, 4B, 9B, 27B, 35B MoE), Qwen2.5-Coder 7B (8 GB machines),
+Small 2 24B, Qwen 4 35B MoE (`qwen4:35b-a3b`, 48 GB machines, needs Ollama 0.40.21 or newer), Qwen 3.5 (0.8B, 2B, 4B, 9B, 27B, 35B MoE), Qwen2.5-Coder 7B (8 GB machines),
 GPT-OSS 20B, Gemma 4 (E4B, 26B), DeepSeek-R1 14B, and a **Large** category for datacenter GPUs
 (one card or several pooled): Qwen2.5-Coder 32B, Llama 3.3 70B, DeepSeek-R1 70B (distill),
 Qwen3-Coder-Next 80B MoE, gpt-oss 120B MoE, DeepSeek-Coder-V2 236B MoE, Qwen3 235B MoE and
@@ -124,6 +124,8 @@ The system prompt has two layers:
 
 - **Static reference card** (~250 tokens): EdgeCoder identity, architecture (ports, services), routing waterfall (BLE > Ollama > swarm > stub), task scheduling, and credit economy.
 - **Dynamic state** (~150 tokens, refreshed per request): active model name/size/quantization, installed models, swarm network models with agent counts, Ollama health, queue depth, connected agents, and any active model download progress.
+
+The coding agent (Code sessions, Code chats, bits) gets an agent opening instead of the chat persona, and its prompt leaves out Ollama health, queue depth and connected agents, so it changes less between turns (network models and download progress can still change) and a host can reuse the cached conversation ([prompt cache affinity](https://github.com/codyrs82/Edgecoder/blob/main/docs/prompt-cache-affinity.md)). Its rules ask it to finish the task, verify by running, keep text between steps short and end with a summary of 100 words or less; bits, which nobody watches, don't ask questions and list their assumptions instead (`src/model/system-prompt.ts`).
 
 ### Example interactions
 

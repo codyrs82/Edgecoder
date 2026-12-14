@@ -93,4 +93,3 @@ export const IDE_ROUTES = [
   { method: "POST", path: "/v1/messages/count_tokens", auth: true }
 ] as const;
 
-export type IdeRoute = (typeof IDE_ROUTES)[number];

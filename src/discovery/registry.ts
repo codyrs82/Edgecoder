@@ -42,7 +42,6 @@ export type OperatorKind = "edgecoder" | "community";
  * Registries from before statuses carry none: read that as `active`.
  */
 export type RegistryMemberStatus = "probation" | "active" | "suspended";
-export const REGISTRY_MEMBER_STATUSES: readonly RegistryMemberStatus[] = ["probation", "active", "suspended"];
 
 /** A member's status, `active` when the registry predates statuses. */
 export function memberStatus(entry: { status?: RegistryMemberStatus }): RegistryMemberStatus {

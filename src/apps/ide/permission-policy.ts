@@ -33,7 +33,7 @@ import { basename } from "node:path";
 import { scrubText } from "../../common/redaction.js";
 import { isReadOnlyCommand, splitCommand, type PermissionMode } from "./permissions.js";
 import { classifyRelativePath, isWithin, parseArgv, protectedToolPath, realPathEscape } from "./tool-executor.js";
-import { READ_TOOLS, TENTACLE_TOOLS, WEB_TOOLS, type ToolName } from "./tool-types.js";
+import { READ_TOOLS, WEB_TOOLS, type ToolName } from "./tool-types.js";
 import { stripHeredocs } from "./sandbox.js";
 import { gitReadOnly, isCommandLookup, readOnlyArgv, segmentExpansion } from "./read-only-commands.js";
 import { resolve } from "node:path";
@@ -1117,12 +1117,6 @@ function gitBranchName(args: Record<string, unknown>): string {
 }
 
 export const PLAN_REFUSAL = "Plan mode: only read-only tools until the user approves the plan. Finish your investigation and reply with the plan.";
-
-/** True for a call that only reads (plan mode allows it). */
-export function isReadOnlyCall(tool: ToolName, args: Record<string, unknown>, root: string): boolean {
-  if (READ_TOOLS.has(tool) && !TENTACLE_TOOLS.has(tool)) return true;
-  return tool === "run_shell" && isReadOnlyCommand(args.command, root);
-}
 
 function ruleCovers(ctx: DecideContext, command: unknown, cls: CommandClass, legacySafe: () => boolean): boolean {
   if (!rememberable(cls)) return false;

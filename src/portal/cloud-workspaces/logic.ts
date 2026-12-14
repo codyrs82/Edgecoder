@@ -212,7 +212,7 @@ export function workBranchFor(sessionKey: string): string {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The first cloud message: where it continues from, and what didn't follow from the Mac. */
-export function continuingText(i: { machineName: string; branch: string | null; ahead?: number; dirty?: boolean; mode?: unknown }): string {
+export function continuingText(i: { /** @deprecated Unused: no machine names in Code copy. */ machineName?: string; branch: string | null; ahead?: number; dirty?: boolean; mode?: unknown }): string {
   const from = i.branch ? `origin/${i.branch}` : "the default branch";
   const parts = [`Continuing in the cloud while its desktop app is away, from ${from}.`];
   const ahead = Math.max(0, Math.floor(i.ahead ?? 0));
