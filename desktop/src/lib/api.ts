@@ -2515,7 +2515,7 @@ export const cloudSessionCommand = (action: "snapshot" | "message" | "approve" |
  */
 export const machineSessionAccount = (agentId: string, sessionId: string) =>
   portalCode<unknown>("GET", `/portal/api/code/sessions/${encodeURIComponent(sessionId)}/account?agentId=${encodeURIComponent(agentId)}`);
-export const machineSessionCommand = (agentId: string, action: "snapshot" | "message" | "approve" | "cancel", args: Record<string, unknown>) =>
+export const machineSessionCommand = (agentId: string, action: "snapshot" | "message" | "approve" | "cancel" | "settings", args: Record<string, unknown>) =>
   portalCode<{ commandId: string }>("POST", `/portal/api/code/${encodeURIComponent(agentId)}/commands`, { action, ...args });
 /**
  * Send a command to another machine and wait for its answer (the Mac answers through its

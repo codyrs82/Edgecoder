@@ -176,6 +176,24 @@ only lets this terminal list its sessions on your account and receive messages f
 open your wallet, settings or anything else. `edgecoder logout` revokes it. `--portal <url>` (or
 `EDGECODER_PORTAL_URL`) picks another portal.
 
+With the EdgeCoder desktop app installed and signed in to the same portal, `edgecoder login`
+opens the app instead: it shows the same code with **Approve** and **Deny**. Check that the code
+matches your terminal, then approve. How it works:
+
+1. The terminal writes its code to `~/.edgecoder/cli-login-pending.json` (readable only by you)
+   and opens `edgecoder://cli-approve?code=ABCD-EFGH`.
+2. The app acts on the link only when its code matches that file and hasn't expired, so a web page
+   can't put someone else's code in front of you. It then writes `cli-login-pending.json.ack` to
+   tell the terminal it answered.
+3. **Approve** sends the code to the portal with the app's own sign-in; the terminal picks up its
+   token as with the web page.
+
+The terminal opens the web page (`/portal/cli`) instead when the link doesn't open (no app), or
+when the app hasn't answered within 15 seconds (it isn't signed in, it's signed in to another
+portal, or it's an older version). `--browser` goes straight to the web page; `--no-open` (or
+`EDGECODER_LOGIN_NO_OPEN=1`) opens nothing and only prints the code. Over SSH, or on Linux with no
+display, nothing is opened either. The pending file and its ack are removed when the login ends.
+
 While `edgecoder code` runs, signed in, its sessions show on the web, in the app and on your
 iPhone, and messages sent to them there reach the terminal, even with no desktop app running.
 One computer syncs once: when the desktop app is signed in on the same provider, the app syncs

@@ -291,6 +291,10 @@ describe("sealed commands from clients (routes/code.ts)", () => {
     expect(sealedCommand("message", { ...args, cloud: { ...cloud, history: [] } }, NOW)).toBe("bad");
     expect(sealedCommand("message", { ...args, e2e: { ...args.e2e, envelope: { ...m.envelope, w: cloud.wrap } } }, NOW)).toBe("bad");
     expect(sealedCommand("message", { ...args, e2e: { ...args.e2e, envelope: { ...m.envelope, kid: cloud.turnKid } } }, NOW)).toBe("bad");
+    // Nor under a web turn's key (docs/chat-e2e.md "Web turns"): only the portal seals those.
+    expect(sealedCommand("message", { ...args, e2e: { ...args.e2e, envelope: { ...m.envelope, kid: "w_aaaaaaaaaaaaaaaa" } } }, NOW)).toBe("bad");
+    const pw = { d_desktop0001: { epk: `B${"A".repeat(86)}`, n: "A".repeat(16), c: "A".repeat(64) } };
+    expect(sealedCommand("message", { ...args, e2e: { ...args.e2e, envelope: { ...m.envelope, pw } } }, NOW)).toBe("bad");
     // The turn key opens only under the chat key that wrapped it, for this conversation.
     expect((await unwrapTurnKey((k) => (k === key.kid ? key : undefined), SESSION, cloud.turnKid, cloud.wrap)).kid).toBe(cloud.turnKid);
     await expect(unwrapTurnKey((k) => (k === key.kid ? key : undefined), "another-chat", cloud.turnKid, cloud.wrap)).rejects.toThrow();
