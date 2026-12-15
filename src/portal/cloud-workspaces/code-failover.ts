@@ -33,6 +33,7 @@
  */
 
 import { cleanSpendOrigin } from "../../common/spend-origin.js";
+import { siteOrigin } from "../pages/seo.js";
 import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
 import { taskTitle, type BackgroundTask } from "../../common/background-tasks.js";
@@ -212,8 +213,6 @@ const TAIL_MESSAGES = 12;
 const CLOUD_CMD_PREFIX = "cloud-";
 /** A turn stopped (or not started) because a charge for workspace time found the wallet empty. */
 export const WALLET_SPENT_TEXT = "Your cSats balance is spent. Add cSats to continue in the cloud.";
-/** Where the Connect GitHub link points when PORTAL_PUBLIC_URL isn't given. */
-const DEFAULT_PORTAL_URL = "https://edgecoder.io";
 /** The project name a cloud session with no repository is listed under. */
 export const NO_REPO_NAME = "No repo yet";
 export const NO_REPO_PUSH_TEXT = "Committed in the cloud. Choose a repo to push it.";
@@ -1256,7 +1255,7 @@ export class CodeFailover {
         } else if ((c as { error?: string }).error) outcome.text += `\n\n_The changes couldn't be committed: ${(c as { error?: string }).error}._`;
       }
       const body = outcome.text || (outcome.failed ? `I couldn't finish this turn in the cloud: ${outcome.failed}` : stopped ? `_${stopped}_` : "");
-      const reply = body && withoutRepo ? `${noRepoText(this.d.portalUrl ?? DEFAULT_PORTAL_URL, !!lease.repo)}\n\n${body}` : body;
+      const reply = body && withoutRepo ? `${noRepoText(this.d.portalUrl ?? siteOrigin(), !!lease.repo)}\n\n${body}` : body;
       if (reply) await this.say(userId, key, "assistant", reply, { turnId, steps: outcome.steps, usage: { cSats: Number(spent.toFixed(3)) } }, tk);
       await mgr.addModelCost(ws.id, spent);
       const cur = await this.lease(userId, key);
