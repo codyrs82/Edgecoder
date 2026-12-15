@@ -300,7 +300,7 @@ struct CodeSessionRow: View {
     private var color: Color {
         switch session.status {
         case .running: return Theme.green
-        case .waiting: return Theme.accent
+        case .waiting, .queued: return Theme.accent
         case .idle: return Theme.textMuted
         }
     }

@@ -247,6 +247,29 @@ describe("an end-to-end encrypted Code session's account copy", () => {
     expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: { messageId: "cq-x-123456", createdAtMs: NOW, e2e: one.envelope } })).toMatchObject({ status: 409, body: { error: "agent_connected" } });
   });
 
+  it("no account copy yet (its Mac never synced one): the read still says it's end-to-end encrypted, with settings changed while it's away", async () => {
+    // Production, 2026-12-15: an e2e account's session with no synced conversation read as a plain
+    // session, so the iPhone sent its message in the clear (refused) and its model change never showed.
+    const t = setup({ failover: true });
+    expect(t.conversations.convs.has(SESSION)).toBe(false);
+    const before = (await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0])).body as any;
+    expect(before).toMatchObject({ synced: false, tail: [], conversationId: SESSION, session: { id: SESSION, e2e: true, model: "network/qwen3-coder:30b", queued: 0, running: false } });
+    expect(await t.failover.command("u1", t.mac(), "settings", { sessionId: SESSION, model: "auto" })).toMatchObject({ status: 202 });
+    const after = (await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0])).body as any;
+    expect(after.session).toMatchObject({ e2e: true, model: "auto", settingsPending: true });
+    // The snapshot command's answer while its Mac is away (cloud-snap) says the same.
+    const snap = await t.failover.result("u1", `cloud-snap-${SESSION}`, async () => ({ machine: t.mac(), session: t.mac().sessions[0] }));
+    expect((snap!.body as any).result.session).toMatchObject({ e2e: true, model: "auto", settingsPending: true });
+    // Still nothing stored for it but the settings (no conversation made by a read).
+    expect(t.conversations.convs.has(SESSION)).toBe(false);
+    // A plain account's session with no copy reads as before: not encrypted.
+    const p = setup({ failover: true });
+    p.conversations.accountE2EOn = false;
+    const plain = (await p.failover.accountRead("u1", p.mac(), p.mac().sessions[0])).body as any;
+    expect(plain.session.e2e).toBeUndefined();
+    expect(plain).toMatchObject({ synced: false, tail: [] });
+  });
+
   it("remembers which sealed messages were sent with a step-up (the inbox signs those for the Mac)", async () => {
     const c = deviceCrypto(await generateChatKey());
     const t = setup();

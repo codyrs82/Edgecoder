@@ -21,6 +21,10 @@ struct CodeSessionView: View {
     @State private var refreshing = false
     /// Polls left after a write, until the Mac reports the turn as running.
     @State private var kick = 0
+    /// The message just sent, until its turn starts (or it's stalled: `stalled`).
+    @State private var watch: CodeTurnWatch?
+    /// A sent message whose turn never started: the banner with Retry.
+    @State private var stalled: CodeTurnWatch?
     @State private var confirmUndo = false
     /// Full access was picked: the confirm alert is up.
     @State private var confirmFullAccess = false
@@ -54,7 +58,7 @@ struct CodeSessionView: View {
     /// cloud runs them, or keeps them for when it's back): the composer stays.
     private var canDrive: Bool { machine.map { $0.canDrive || $0.canMessage(sessionId) } ?? false }
     private var status: CodeSessionStatus { snapshot?.status ?? .idle }
-    private var pollKey: String { "\(scenePhase == .active)-\(status.isActive)-\(kick > 0)" }
+    private var pollKey: String { "\(scenePhase == .active)-\(status.isActive)-\(kick > 0)-\(watch != nil)" }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -76,6 +80,22 @@ struct CodeSessionView: View {
                             runningView(running)
                         }
                         ForEach(snapshot.queue) { q in queuedView(q) }
+                        if watch != nil && !status.isActive {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text(CodeTurnWatch.waitingText(queued: status == .queued))
+                                    .font(.caption)
+                                    .foregroundColor(Theme.textMuted)
+                            }
+                            .padding(.horizontal, 20)
+                            .accessibilityElement(children: .combine)
+                        }
+                        if let stalled, watch == nil, !status.isActive {
+                            CodeErrorBanner(text: CodeTurnWatch.stalledText(queued: status == .queued)) {
+                                Task { await retryStalled(stalled) }
+                            }
+                            .padding(.horizontal, 16)
+                        }
                         ForEach(snapshot.pending) { p in
                             CodeApprovalCard(
                                 approval: p, canDrive: canDrive, busy: busy, remoteModes: snapshot.session.remoteModes,
@@ -203,7 +223,7 @@ struct CodeSessionView: View {
     private func header(_ s: CodeSessionSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                CodeStatusPill(text: status.label, color: status == .running ? Theme.green : status == .waiting ? Theme.accent : Theme.textMuted)
+                CodeStatusPill(text: status.label, color: status == .running ? Theme.green : status == .waiting || status == .queued ? Theme.accent : Theme.textMuted)
                 Spacer(minLength: 0)
                 Label(s.session.modeLabel, systemImage: s.session.mode == CodeMode.full.rawValue ? "exclamationmark.shield" : "shield.lefthalf.filled")
                     .foregroundColor(s.session.mode == CodeMode.full.rawValue ? Theme.accent : Theme.textMuted)
@@ -508,7 +528,7 @@ struct CodeSessionView: View {
                         // The box empties at once; the text comes back only if the send fails.
                         guard let text = ComposerSend.take(&draft) else { return }
                         Task {
-                            if await act({ try await sendMessage(text) }) {
+                            if await send(text) {
                                 follow.replyStarted()
                                 scrollToEndTick += 1
                             } else {
@@ -589,12 +609,58 @@ struct CodeSessionView: View {
 
     /// Sealed while an encrypted session's Mac is away (with a turn key and the history opened here
     /// when the cloud runs it, else kept for the Mac); otherwise as before.
-    private func sendMessage(_ text: String) async throws {
+    private func sendMessage(_ text: String, sealedRetry: Bool = false) async throws {
         if encryptedAway, let s = snapshot, let cid = s.conversationId {
             let history = s.session.e2eCloud ? CodeTranscript.merged(older: older, account: account, live: s.tail) : nil
             try await store.api.sendEncryptedWhileAway(agentId: agentId, sessionId: sessionId, conversationId: cid, text: text, cloudHistory: history)
         } else {
-            try await store.api.send(agentId: agentId, sessionId: sessionId, text: text)
+            do {
+                try await store.api.send(agentId: agentId, sessionId: sessionId, text: text)
+            } catch where !sealedRetry && CodeSessionE2E.needsSealing(error) {
+                // Encrypted after all (the copy read as plain): read it again and send it sealed.
+                await refresh()
+                guard encryptedAway else { throw error }
+                try await sendMessage(text, sealedRetry: true)
+            }
+        }
+    }
+
+    /// Sends, then watches for its turn to start (CodeTurnWatch): never an endless wait under "Idle".
+    private func send(_ text: String) async -> Bool {
+        let before = snapshot.map { CodeTranscript.merged(older: older, account: account, live: $0.tail) } ?? []
+        stalled = nil
+        guard await act({ try await sendMessage(text) }) else { return false }
+        let w = CodeTurnWatch(text: text, sentAt: Date(), transcript: before)
+        watch = w.phase(status: status, transcript: transcript, now: Date()) == .started ? nil : w
+        return true
+    }
+
+    /// Retry on a stalled message: a queued one is only checked again (it's kept; never sent twice), otherwise it's sent again.
+    private func retryStalled(_ w: CodeTurnWatch) async {
+        stalled = nil
+        if status == .queued {
+            await refresh()
+            watch = CodeTurnWatch(text: w.text, sentAt: Date(), transcript: transcript)
+            checkWatch()
+        } else if await send(w.text) {
+            follow.replyStarted()
+            scrollToEndTick += 1
+        } else {
+            stalled = w
+        }
+    }
+
+    private var transcript: [CodeMessage] {
+        snapshot.map { CodeTranscript.merged(older: older, account: account, live: $0.tail) } ?? []
+    }
+
+    /// The sent message's turn started (the usual running view takes over) or stalled (the banner).
+    private func checkWatch() {
+        guard let w = watch else { return }
+        switch w.phase(status: status, transcript: transcript, now: Date()) {
+        case .started: watch = nil
+        case .stalled: watch = nil; stalled = w
+        case .waiting: break
         }
     }
 
@@ -642,6 +708,8 @@ struct CodeSessionView: View {
                 }
             }
             loadError = nil
+            // A stalled message whose turn ran after all (its Mac came back): the banner goes.
+            if let s = stalled, s.started(status: status, transcript: transcript) { stalled = nil }
         } catch is CancellationError {
         } catch {
             let sentence = (error as? CodeError)?.sentence ?? error.localizedDescription
@@ -651,13 +719,14 @@ struct CodeSessionView: View {
 
     /// Re-fetches every ~2.5 s while the session runs or waits (or just after a write), only in the foreground.
     private func poll() async {
-        guard scenePhase == .active, status.isActive || kick > 0 else { return }
+        guard scenePhase == .active, status.isActive || kick > 0 || watch != nil else { return }
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: Self.pollInterval)
             if Task.isCancelled || scenePhase != .active { return }
             await refresh()
             if kick > 0 { kick = status.isActive ? 0 : kick - 1 }
-            if !status.isActive && kick == 0 { return }
+            checkWatch()
+            if !status.isActive && kick == 0 && watch == nil { return }
         }
     }
 

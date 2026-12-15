@@ -800,7 +800,9 @@ export class CodeFailover {
     // No account copy yet (its Mac hasn't sent it): the session, no messages.
     const items = owner === null ? [] : await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : ACCOUNT_PAGE);
     if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { conversationId: key, items } } };
-    const settings = owner === null ? {} : await this.withE2ECloud(userId, state, found.machine, found.session, await this.settingsOf(userId, key, state));
+    // Settings and the e2e flags even with no account copy yet (as accountRead): else a device reads an
+    // encrypted session as plain and sends in the clear (refused), and misses settings changed while away.
+    const settings = await this.withE2ECloud(userId, state, found.machine, found.session, await this.settingsOf(userId, key, state));
     return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, this.queuedFor(state, key), settings) } };
   }
 
@@ -815,7 +817,16 @@ export class CodeFailover {
     const owner = (await this.conv(key)).owner;
     if (owner !== null && owner !== userId) return { status: 404, body: { error: "unknown_session" } };
     const limit = Math.max(1, Math.min(opts.limit ?? ACCOUNT_PAGE, ACCOUNT_PAGE_MAX));
-    if (owner === null) return { status: 200, body: opts.beforeId ? { conversationId: key, items: [], more: false } : { ...this.snapshot(m, s, null, [], false, {}), more: false, synced: false } };
+    if (owner === null) {
+      if (opts.beforeId) return { status: 200, body: { conversationId: key, items: [], more: false } };
+      // No account copy yet (its Mac never synced one): still the session's settings and state. Without
+      // them a device never learns the session is end-to-end encrypted (an e2e account's sessions are),
+      // so it sends in the clear and is refused, and never sees a model changed while its Mac is away.
+      const { state } = await this.load(userId);
+      const lease = state.code?.[key] ?? null;
+      const settings = await this.withE2ECloud(userId, state, m, s, await this.settingsOf(userId, key, state));
+      return { status: 200, body: { ...this.snapshot(m, s, lease, [], this.queuedFor(state, key), settings), more: false, synced: false } };
+    }
     if (opts.beforeId) {
       if (!this.d.conversations.page) return { status: 200, body: { conversationId: key, items: [], more: false } };
       const p = await this.d.conversations.page(userId, key, limit, opts.beforeId);
