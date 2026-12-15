@@ -217,7 +217,9 @@ struct CodeProject: Decodable, Identifiable, Equatable {
 }
 
 enum CodeSessionStatus: String, Decodable {
-    case idle, running, waiting
+    /// queued: a message waits to run (its Mac away: the cloud takes it after a short wait, or it's
+    /// kept for when its Mac is back). Never "Idle" while something is on its way.
+    case idle, running, waiting, queued
 
     init(from decoder: Decoder) throws {
         let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
@@ -229,11 +231,12 @@ enum CodeSessionStatus: String, Decodable {
         case .idle: return "Idle"
         case .running: return "Running"
         case .waiting: return "Waiting for you"
+        case .queued: return "Queued"
         }
     }
 
-    /// Running or waiting: the session view keeps refreshing.
-    var isActive: Bool { self != .idle }
+    /// Running or waiting: the session view keeps refreshing (a queued message is watched by CodeTurnWatch).
+    var isActive: Bool { self == .running || self == .waiting }
 }
 
 /// One session in the portal's machine list.
@@ -734,6 +737,7 @@ struct CodeSessionSnapshot: Decodable, Equatable {
     var status: CodeSessionStatus {
         if !pending.isEmpty { return .waiting }
         if running != nil || session.running { return .running }
+        if session.queued > 0 { return .queued }
         return .idle
     }
 
@@ -952,7 +956,8 @@ enum CodeError: Error, Equatable, LocalizedError {
         // Before the HTTP status: the portal answers update_mac with 409, which isn't "offline".
         // step_up_required (403): Full access and Mac commands need a recent passkey or authenticator step-up.
         // agent_connected: an end-to-end encrypted message or rename for an away Mac, but it's back (sent plainly then).
-        case "confirm_full", "not_owner", "update_mac", "step_up_required", "agent_connected": return .refused(code: code, message: message)
+        // e2e: a plain message for an end-to-end encrypted session (sent sealed then: CodeSessionE2E.needsSealing).
+        case "confirm_full", "not_owner", "update_mac", "step_up_required", "agent_connected", "e2e": return .refused(code: code, message: message)
         default: break
         }
         switch status {
@@ -1185,5 +1190,51 @@ enum CodeRoute: Hashable {
         case .session(let a, let s): return "session|\(a)|\(s)"
         case .diff(let a, let s, let t): return "diff|\(a)|\(s)|\(t)"
         }
+    }
+}
+
+/// A message just sent from the session view: whether its turn started, is still on its way, or never
+/// started (owner, 2026-12-15: a turn sent while its Mac was away sat under "Idle" with no reply and no
+/// error). The view keeps refreshing while it waits and says so; past `stallSeconds` it stops and shows
+/// why, with Retry.
+struct CodeTurnWatch: Equatable {
+    enum Phase: Equatable { case waiting, started, stalled }
+
+    /// Longer than the portal's two-minute wait before the cloud takes an away Mac's message
+    /// (cloud-failover/logic.ts DEFAULT_MESSAGE_GRACE_MS), so a cloud turn has time to start.
+    static let stallSeconds: TimeInterval = 180
+
+    let text: String
+    let sentAt: Date
+    /// The newest reply when it was sent (nil: none yet).
+    let replyBefore: String?
+
+    init(text: String, sentAt: Date, transcript: [CodeMessage]) {
+        self.text = text
+        self.sentAt = sentAt
+        self.replyBefore = Self.lastReply(transcript)
+    }
+
+    static func lastReply(_ transcript: [CodeMessage]) -> String? {
+        transcript.last { $0.role == "assistant" }?.id
+    }
+
+    /// Started: a turn runs or waits for an approval, or a new reply came. Otherwise it waits until
+    /// `stallSeconds` have passed, then it's stalled.
+    func phase(status: CodeSessionStatus, transcript: [CodeMessage], now: Date) -> Phase {
+        if status.isActive || Self.lastReply(transcript) != replyBefore { return .started }
+        return now.timeIntervalSince(sentAt) >= Self.stallSeconds ? .stalled : .waiting
+    }
+
+    /// The quiet line under the transcript while it waits.
+    static func waitingText(queued: Bool) -> String {
+        queued ? "Queued: it starts shortly\u{2026}" : "Sent: waiting for it to start\u{2026}"
+    }
+
+    /// What the banner says once it's stalled. Queued: the message is kept (Retry checks again, never sends it twice).
+    static func stalledText(queued: Bool) -> String {
+        queued
+            ? "Not started yet: it runs once its computer is back online."
+            : "No reply yet: its computer may be asleep or offline. Retry sends it again."
     }
 }

@@ -484,4 +484,11 @@ enum CodeSessionE2E {
         if case .refused(let code, _)? = (error as? CodeError)?.kind { return code == "agent_connected" }
         return false
     }
+
+    /// The portal refused a plain message: the session is end-to-end encrypted (its copy read as
+    /// plain before, e.g. one its Mac never synced). The app seals it and sends it again.
+    static func needsSealing(_ error: Error) -> Bool {
+        if case .refused(let code, _)? = (error as? CodeError)?.kind { return code == "e2e" }
+        return false
+    }
 }
