@@ -61,7 +61,7 @@ final class APIClient {
         query: [URLQueryItem] = [],
         stepUp: Bool = true
     ) async throws -> T {
-        let url = query.isEmpty ? baseURL.appending(path: path) : baseURL.appending(path: path).appending(queryItems: query)
+        let url = try Self.url(baseURL: baseURL, path: path, query: query)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 15
@@ -130,8 +130,7 @@ extension APIClient {
     /// A 403 step_up_required shows the step-up sheet and, after a step-up, sends the request once
     /// more (StepUp.perform); `stepUp: false` for the step-up's own calls.
     func requestRaw(baseURL: URL, path: String, method: String = "GET", body: Encodable? = nil, stepUp: Bool = true, query: [URLQueryItem] = []) async throws -> (status: Int, data: Data) {
-        var url = baseURL.appending(path: path)
-        if !query.isEmpty { url.append(queryItems: query) }
+        let url = try Self.url(baseURL: baseURL, path: path, query: query)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 15
@@ -150,6 +149,40 @@ extension APIClient {
     }
 
     private var stepUpHandler: StepUpConfirm? { stepUpConfirm ?? StepUp.confirm }
+}
+
+extension APIClient {
+    /// The request URL for `path` under `baseURL`. A query written into `path`
+    /// ("/portal/api/models?cloud=1") becomes real query items, ahead of `query`: URL.appending(path:)
+    /// alone percent-encodes the '?' and the server 404s on "/portal/api/models%3Fcloud=1".
+    static func url(baseURL: URL, path: String, query: [URLQueryItem] = []) throws -> URL {
+        guard let url = baseURL.appendingAPIPath(path, query: query) else { throw APIClientError.invalidURL }
+        return url
+    }
+}
+
+extension URL {
+    /// `path` appended as path segments, with any "?query" (and "#fragment") in it split off and parsed
+    /// as query items, then `query` appended after them. Nil only when the result (or the inline query) is not valid.
+    func appendingAPIPath(_ path: String, query: [URLQueryItem] = []) -> URL? {
+        var pathPart = path
+        if let hash = pathPart.firstIndex(of: "#") { pathPart = String(pathPart[..<hash]) }
+        var inline: [URLQueryItem] = []
+        if let mark = pathPart.firstIndex(of: "?") {
+            let queryString = String(pathPart[pathPart.index(after: mark)...])
+            pathPart = String(pathPart[..<mark])
+            // URLComponents(string:) rather than setting percentEncodedQuery, which traps on characters
+            // that are not valid in a query (a space, say); this returns nil, or encodes them.
+            guard let parsed = URLComponents(string: "?" + queryString) else { return nil }
+            inline = parsed.queryItems ?? []
+        }
+        let base = appending(path: pathPart)
+        let items = inline + query
+        guard !items.isEmpty else { return base }
+        guard var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        comps.queryItems = (comps.queryItems ?? []) + items
+        return comps.url
+    }
 }
 
 struct EmptyResponse: Decodable {}
