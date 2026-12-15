@@ -5,6 +5,14 @@
  * Code sessions continue in a cloud workspace while their Mac is away (docs/cloud-workspaces.md,
  * Phase 2). Off unless CLOUD_FAILOVER_ENABLED and CLOUD_WORKSPACES_ENABLED are both on.
  *
+ * The rule (owner, 2026-12-15): a session runs whether or not its computer is online. While its Mac
+ * is away every turn, from any device, runs in a cloud workspace after at most the short grace
+ * period. Only billing and abuse limits stop it (logic.ts codeBlock), said in one line with the fix;
+ * the message is kept. No GitHub connection, no remote, or a repository that can't be cloned runs
+ * without the repository (the reply's first line says so, with Connect GitHub). An end-to-end
+ * encrypted session runs with the sending device's turn key (e2e-turn.ts). A session never synced
+ * starts its account copy with the first message.
+ *
  * - A message from the web or the iPhone to a session whose Mac is away is added to the session's
  *   synced conversation (#689) and waits for the message grace period; then the cloud takes the
  *   session's lease (the bits' compare-and-set row, `cloudfailover:<userId>`, under `code`) and runs
@@ -25,18 +33,19 @@
  */
 
 import { cleanSpendOrigin } from "../../common/spend-origin.js";
+import { siteOrigin } from "../pages/seo.js";
 import { randomUUID } from "node:crypto";
 import type { RemoteToolStep } from "../../common/bot-relay.js";
 import { taskTitle, type BackgroundTask } from "../../common/background-tasks.js";
 import type { CloudInference } from "../cloud-bots/runner.js";
-import { AWAY_PREFIX, LEASE_TTL_MS, runnerStatus, type CodeLease, type CodeQueued, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
+import { LEASE_TTL_MS, runnerStatus, type CodeLease, type CodeQueued, type FailoverAccountState, type RunnerStatus } from "../cloud-failover/logic.js";
 import { FAILOVER_KEY_PREFIX, type FailoverConfig, type KeyedRows } from "../cloud-failover/service.js";
 import { parseAccountState, emptyAccountState, DEFAULT_MESSAGE_GRACE_MS, MAX_E2E_FOR_MAC } from "../cloud-failover/logic.js";
 import { runCloudTurn, type TurnOutcome } from "./agent.js";
 import { boundTurn, type TurnDecision } from "../run-routing.js";
 import { createHash } from "node:crypto";
 import {
-  CLOUD_SESSIONS_AGENT_ID, MAX_CLOUD_SESSIONS, cloudMode, cloudStartText, codeBlock, continuingText, handbackText, projectRepo, workBranchFor, type CodeBlock, CODE_BLOCK_TEXT, utcDay,
+  CLOUD_SESSIONS_AGENT_ID, MAX_CLOUD_SESSIONS, cloudMode, cloudStartText, codeBlock, codeBlockLine, continuingText, handbackText, projectRepo, workBranchFor, type CodeBlock, CODE_BLOCK_TEXT, utcDay,
 } from "./logic.js";
 import type { CloudSession } from "../cloud-failover/logic.js";
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
@@ -61,8 +70,22 @@ export const ACCOUNT_PAGE = 50;
 const ACCOUNT_PAGE_MAX = 200;
 /** Messages kept for a Mac at most (oldest dropped). */
 const MAX_FOR_MAC = 20;
-/** A message the cloud can't run: it waits for the session's Mac (no machine names: sessions are account items). */
-export const FOR_MAC_TEXT = "This needs its computer; it will run once that computer is back online.";
+/**
+ * A message the cloud can't run now (a billing or abuse limit): the limit and its fix, and that the
+ * message is kept (it runs in the cloud once the limit is lifted, or on its Mac if that's back first).
+ */
+export function keptText(block: CodeBlock): string {
+  return `${codeBlockLine(block)} Your message is kept.`;
+}
+
+/**
+ * The first line of a reply that ran without the session's repository: not cloned (no GitHub
+ * connection, no access), with the Connect GitHub link; or its Mac's folder has no GitHub remote.
+ */
+export function noRepoText(portalUrl: string, onGitHub = true): string {
+  if (!onGitHub) return "The repo isn't in the cloud yet: this folder isn't on GitHub, so this ran without its files.";
+  return `The repo isn't in the cloud yet, so this ran without its files. [Connect GitHub](${portalUrl.replace(/\/$/, "")}/portal/settings#profile) to work on it here.`;
+}
 
 /** The cloud turn as a background task: "Cloud", stopped with the turn's Stop. */
 export function cloudTurnTask(turn: { id: string; startedAtMs: number; activity?: string }, stopping: boolean): BackgroundTask {
@@ -136,15 +159,9 @@ export interface E2EQueuedMessage {
   e2e: Record<string, unknown>;
 }
 
-/**
- * The generic line older clients show for an end-to-end encrypted session while its Mac is away (no
- * machine names). Newer portals send the session's own reason instead (`e2eAway`, e2eAwayText).
- */
-export const E2E_AWAY_TEXT = "End-to-end encrypted: new turns run when its computer is back.";
-
-/** The one line for an end-to-end encrypted session the cloud can't run while its Mac is away: the reason and its fix. */
+/** The one line for an end-to-end encrypted session the cloud can't run right now: the billing or abuse limit and its fix. */
 export function e2eAwayText(block: CodeBlock): string {
-  return `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`;
+  return codeBlockLine(block);
 }
 
 export interface CodeFailoverDeps {
@@ -168,9 +185,11 @@ export interface CodeFailoverDeps {
   /**
    * CODE_E2E_ANYWHERE (docs/chat-e2e.md "Sessions started in the cloud", "Web turns"): end-to-end
    * encrypted accounts can start Code sessions in the cloud, and the web can send to encrypted
-   * sessions while no Mac runs them. Off by default.
+   * sessions while no Mac runs them. On unless CODE_E2E_ANYWHERE=off (setup.ts).
    */
   e2eAnywhere?: boolean;
+  /** Where the Connect GitHub link points (PORTAL_PUBLIC_URL). */
+  portalUrl?: string;
   now?: () => number;
   log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
 }
@@ -194,8 +213,6 @@ const TAIL_MESSAGES = 12;
 const CLOUD_CMD_PREFIX = "cloud-";
 /** A turn stopped (or not started) because a charge for workspace time found the wallet empty. */
 export const WALLET_SPENT_TEXT = "Your cSats balance is spent. Add cSats to continue in the cloud.";
-/** codeBlock's repo for a cloud session with no repository (it needs none to run). */
-const NO_REPO = "(none)";
 /** The project name a cloud session with no repository is listed under. */
 export const NO_REPO_NAME = "No repo yet";
 export const NO_REPO_PUSH_TEXT = "Committed in the cloud. Choose a repo to push it.";
@@ -226,7 +243,7 @@ interface SessionSettings {
   e2eCloud?: boolean;
   /** ...and the web can send to it too (a web turn: e2e-turn.ts webTurnKeyFrom; CODE_E2E_ANYWHERE). */
   e2eWeb?: boolean;
-  /** End-to-end encrypted, its Mac away, and the cloud can't run it: why (devices say it and how to fix it, never the generic line). */
+  /** End-to-end encrypted, its Mac away, and a billing or abuse limit stops the cloud now: which (devices say it and its fix). */
   e2eCloudBlock?: CodeBlock;
 }
 
@@ -251,7 +268,7 @@ export const E2E_PLAIN_REFUSED = "This session is end-to-end encrypted, so only 
 export const E2E_FIRST_MESSAGE_TEXT = "Your sessions are end-to-end encrypted: update the app to start one in the cloud.";
 
 /** Said when an end-to-end encrypted message can't be kept here (an older portal setup). */
-const AWAY_MESSAGE_E2E = "This session is end-to-end encrypted: send it once its computer is back online.";
+const AWAY_MESSAGE_E2E = "This server can't keep end-to-end encrypted messages; update it.";
 
 class StopTurn extends Error {}
 
@@ -393,32 +410,37 @@ export class CodeFailover {
     return plan ? { ...this.d.caps, ...plan } : this.d.caps;
   }
 
-  /** Why this session can't continue in the cloud, or null. */
-  /** e2eRun: the session's own device sends the turn key (e2e-turn.ts), so end-to-end encryption doesn't block it. */
-  async blockFor(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike, opts: { e2eRun?: boolean } = {}): Promise<CodeBlock | null> {
+  /**
+   * Why this session's turn can't run in the cloud now, or null: a billing or abuse limit (or the
+   * cloud off on this server, or another account's conversation). Nothing about the session itself
+   * stops it (logic.ts codeBlock): no GitHub, no remote, end-to-end encryption, never synced, the
+   * account's failover switch and the Mac's phone controls all run.
+   */
+  async blockFor(userId: string, state: FailoverAccountState, _m: CodeMachineLike, s: SessionLike): Promise<CodeBlock | null> {
+    if (!this.enabled) return "server_off";
     const key = sessionKeyOf(s);
-    const project = m.projects.find((p) => p.projectId === s.projectId);
-    // A cloud session with no repository yet needs no GitHub (nothing is cloned or pushed).
-    const repoless = m.agentId === CLOUD_SESSIONS_AGENT_ID && !project?.remote;
-    const repo = repoless ? NO_REPO : projectRepo(project?.remote);
-    const quick = codeBlock({
-      failoverEnabled: this.d.failover.enabled, workspacesEnabled: this.d.workspacesEnabled && !!this.d.manager?.available, accountEnabled: state.enabled,
-      machineControls: m.controls, repo, synced: true, e2e: false, hasGithubConnection: true, secretsEnabled: repoless || this.d.secretsEnabled,
-      verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
-    });
-    if (quick) return quick;
-    const [c, acct, walletSpent] = await Promise.all([this.conv(key), this.eligible(userId), this.walletSpent(userId)]);
-    const token = acct.github;
-    // No conversation yet: the cloud starts one on the first message, unless the account's chats are end-to-end encrypted.
-    const e2e = c.owner === null ? await this.d.conversations.accountE2E(userId).catch(() => true) : c.e2e;
     const mgr = this.d.manager!;
-    const [spent, counts, live] = await Promise.all([mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key)]);
+    const [c, acct, walletSpent, spent, counts, live, busy, caps] = await Promise.all([
+      this.conv(key), this.eligible(userId), this.walletSpent(userId), mgr.spentToday(userId, key), mgr.counts(userId), mgr.store.liveForSession(userId, key), this.busyWorkspaces(userId, key, state), this.caps(userId),
+    ]);
     return codeBlock({
-      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo,
-      synced: c.owner === userId || c.owner === null, e2e: e2e && !opts.e2eRun, hasGithubConnection: repoless || !!token, secretsEnabled: repoless || this.d.secretsEnabled,
+      failoverEnabled: true, workspacesEnabled: true, synced: c.owner === userId || c.owner === null,
       verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: spent.session, accountSpentToday: spent.account,
-      accountActive: counts.account, totalActive: counts.total, hasWorkspace: !!live, config: await this.caps(userId),
+      // The account's cap counts only workspaces with a turn running: idle ones make room (manager.ts open).
+      accountActive: busy, totalActive: counts.total, hasWorkspace: !!live, config: caps,
     });
+  }
+
+  /** Whether a workspace's session has a turn running now (it can't be evicted to make room). */
+  private turnRunning(state: FailoverAccountState, sessionKey: string): boolean {
+    const t = state.code?.[sessionKey]?.turn;
+    return !!t && t.untilMs > this.now();
+  }
+
+  /** The account's other live workspaces with a turn running now. */
+  private async busyWorkspaces(userId: string, key: string, state: FailoverAccountState): Promise<number> {
+    const live = await this.d.manager!.store.listLiveForUser(userId).catch(() => []);
+    return live.filter((w) => w.sessionKey !== key && (this.turnRunning(state, w.sessionKey) || this.running.has(w.sessionKey))).length;
   }
 
   /** `runner` for each session of these machines (by session id); the sessions' checks run side by side. */
@@ -435,16 +457,15 @@ export class CodeFailover {
         const running = !!lease?.turn && lease.turn.untilMs > nowMs;
         return [s.sessionId, { state: "cloud", text: running ? "Running in the cloud" : "In the cloud", lastHeardMs: null, canMessage: true }] as const;
       }
-      // End-to-end encrypted: the cloud runs it when a device with the key sends the turn (e2e-turn.ts);
-      // anything else that stops the cloud is said in one line, as for any session.
-      const e2e = m.online || lease ? false : await this.sessionE2E(userId, key).catch(() => false);
-      const block = m.online || lease ? null : await this.blockFor(userId, state, m, s, { e2eRun: e2e }).catch(() => "server_off" as const);
+      // End-to-end encrypted or not, the cloud runs it (an encrypted one with the sending device's turn
+      // key, e2e-turn.ts); only a billing or abuse limit is said, in one line with its fix.
+      const block = m.online || lease ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
       const st = runnerStatus({
         machineName: m.name, online: m.online, lastHeardMs: m.updatedAtMs || null, nowMs, graceMs: this.messageGraceMs, messageGraceMs: this.messageGraceMs,
         pendingMessage: !!state.codeQueue?.[key] || !!state.codeE2E?.[key]?.messages.length, block: block ? "code_later" : null, cloudLease: !!lease && this.enabled,
       });
-      // The session's own reason (CodeBlock). Never a wait: messages are kept and run on its computer when it's back.
-      return [s.sessionId, block ? { ...st, text: `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`, reason: block as never, canMessage: true } : st] as const;
+      // The limit and its fix (CodeBlock). Messages are still taken: kept, and run once it's lifted.
+      return [s.sessionId, block ? { ...st, text: codeBlockLine(block), reason: block as never, canMessage: true } : st] as const;
     }));
     for (const [id, st] of found) out.set(id, st as RunnerStatus);
     return out;
@@ -642,7 +663,8 @@ export class CodeFailover {
    * needs to run it (e2e-turn.ts): the device's turn key, that key wrapped under the chat key, and
    * the session's recent history. The sealed copy is stored (and kept for the Mac, which runs it if
    * it's back first); the key and history stay in memory on this machine until the turn starts.
-   * When the cloud can't run it, it's only kept for the Mac (e2eMessageAway).
+   * When a billing or abuse limit stops the cloud now, it's kept all the same (for the Mac, and its
+   * turn for the cloud once the limit is lifted while the key is still here); devices say the limit.
    */
   private async e2eMessageCloud(userId: string, m: CodeMachineLike, s: SessionLike, msg: E2EQueuedMessage, cloud: Record<string, unknown>, stepUp = false): Promise<Answer> {
     const turnKey = turnKeyFrom(cloud.turnKid, cloud.turnKey, cloud.wrap);
@@ -650,7 +672,7 @@ export class CodeFailover {
     if (!turnKey || !history) return { status: 400, body: { error: "bad_request", message: "That message couldn't be read; try again." } };
     const key = sessionKeyOf(s);
     const { state } = await this.load(userId);
-    const blocked = !this.enabled ? ("server_off" as const) : state.code?.[key] ? null : await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off" as const);
+    const blocked = !this.enabled ? ("server_off" as const) : state.code?.[key] ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
     // A cloud session has no Mac to keep it for: it runs here or not at all.
     if (m.agentId === CLOUD_SESSIONS_AGENT_ID) {
       if (blocked) return { status: 409, body: { error: blocked, message: `Can't run it in the cloud: ${CODE_BLOCK_TEXT[blocked]}.` } };
@@ -658,7 +680,7 @@ export class CodeFailover {
       if (added) return added;
     } else {
       const kept = await this.e2eMessageAway(userId, m, s, msg, stepUp);
-      if (blocked || kept.status !== 202) return kept;
+      if (kept.status !== 202 || blocked === "server_off" || blocked === "workspaces_off" || blocked === "no_sync") return kept;
     }
     return this.queueSealedTurn(userId, m, s, { key: turnKey, history, atMs: this.now() }, "code_e2e_message_cloud");
   }
@@ -721,7 +743,7 @@ export class CodeFailover {
     if ((state.codeE2E?.[key]?.messages?.length ?? 0) > 0 || (waiting && nowMs - waiting.atMs <= E2E_TURN_TTL_MS)) {
       return { status: 409, body: { error: "e2e_waiting", message: "A message sent from the app is still waiting; send this from the app, or once it has run." } };
     }
-    const blocked = !this.enabled ? ("server_off" as const) : state.code?.[key] ? null : await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off" as const);
+    const blocked = !this.enabled ? ("server_off" as const) : state.code?.[key] ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
     if (blocked) return { status: 409, body: { error: blocked, message: `Can't run it in the cloud: ${CODE_BLOCK_TEXT[blocked]}.` } };
     if (this.rateLimited(userId, nowMs)) return { status: 429, body: { error: "rate_limited", message: "Too many messages; try again in a minute." } };
     // Wrapped to the account's devices as they are now (never a cached list: a removed device gets none).
@@ -861,12 +883,12 @@ export class CodeFailover {
     if (cloudOwned && !this.d.e2eAnywhere) return settings;
     // (Only while its Mac is away: an online Mac takes the message itself.)
     if (m.online === true && !cloudOwned) return settings;
-    // Why the cloud can't run it, said by the devices (with the fix) instead of a generic line.
-    const block: CodeBlock | null = !this.enabled ? "server_off" : state.code?.[sessionKeyOf(s)] ? null : await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off" as const);
-    if (block) return { ...settings, e2eCloudBlock: block };
+    // Devices always seal with a turn key while its Mac is away (e2eCloud): the cloud runs it now, or
+    // keeps it while a billing or abuse limit stops it (e2eCloudBlock, which devices say with its fix).
+    const block: CodeBlock | null = !this.enabled ? "server_off" : state.code?.[sessionKeyOf(s)] ? null : await this.blockFor(userId, state, m, s).catch(() => "server_off" as const);
     // The web can send too when some device could open what it sends (a web turn's key is wrapped to the account's devices).
-    const web = !!this.d.e2eAnywhere && (await this.anyE2EDevice(userId));
-    return { ...settings, e2eCloud: true, ...(web ? { e2eWeb: true } : {}) };
+    const web = !block && !!this.d.e2eAnywhere && (await this.anyE2EDevice(userId));
+    return { ...settings, e2eCloud: true, ...(web ? { e2eWeb: true } : {}), ...(block ? { e2eCloudBlock: block } : {}) };
   }
 
 
@@ -956,7 +978,7 @@ export class CodeFailover {
     if (this.sent.size > 10_000) this.sent.delete(this.sent.keys().next().value!);
     const key = sessionKeyOf(s);
     const cloudOwned = m.agentId === CLOUD_SESSIONS_AGENT_ID;
-    // It can't continue in the cloud: kept for its Mac, sent there when it's back (sweepAccount).
+    // A billing or abuse limit stops the cloud now: kept (for the cloud once it's lifted, or its Mac if back first: sweepAccount).
     const { state: before } = await this.load(userId);
     // End-to-end encrypted first: whatever else blocks it, nothing of it may be stored here in the clear.
     // (Also while the cloud holds it: an encrypted session's messages come sealed, with a turn key: e2eMessageCloud.)
@@ -973,7 +995,7 @@ export class CodeFailover {
     const forMac = blocked ? (before.codeQueue?.[key]?.forMac ?? []) : [];
     await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "user", content: text.slice(0, 32_000), createdAtMs: nowMs, extra: { ...(blocked ? {} : { ranIn: "cloud" }), via: via === "iphone" ? "iphone" : "web" } }]);
     if (blocked && !forMac.length) {
-      await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content: FOR_MAC_TEXT, createdAtMs: nowMs + 1, extra: { cloudNotice: "for_mac" } }]).catch(() => undefined);
+      await this.d.conversations.append(userId, key, [{ messageId: `cloud-${randomUUID()}`, role: "system", content: keptText(blocked), createdAtMs: nowMs + 1, extra: { cloudNotice: "for_mac" } }]).catch(() => undefined);
     }
     if (blocked) {
       await this.mutate(userId, (st) => ({
@@ -1001,21 +1023,26 @@ export class CodeFailover {
   private async takeOver(userId: string, m: CodeMachineLike, s: SessionLike): Promise<void> {
     const key = sessionKeyOf(s);
     const { state } = await this.load(userId);
-    if (!state.code?.[key] && (await this.blockFor(userId, state, m, s, { e2eRun: this.e2eTurns.has(key) }))) return;
+    if (!state.code?.[key] && (await this.blockFor(userId, state, m, s))) return;
     const project = m.projects.find((p) => p.projectId === s.projectId);
-    const repo = projectRepo(project?.remote) ?? (m.agentId === CLOUD_SESSIONS_AGENT_ID && !project?.remote ? "" : null);
-    if (repo === null) return;
+    // No GitHub remote: the turn runs without a repository (an empty project).
+    const repo = projectRepo(project?.remote) ?? "";
     const nowMs = this.now();
     const saved = await this.mutate(userId, (st) => {
       const queued = st.codeQueue?.[key];
       const cur = st.code?.[key];
       const codeQueue = { ...st.codeQueue };
       delete codeQueue[key];
-      if (cur) return { ...st, codeQueue, code: { ...st.code, [key]: { ...cur, untilMs: nowMs + LEASE_TTL_MS, pendingAtMs: cur.pendingAtMs ?? queued?.atMs ?? null } } };
+      // pendingAtMs counts from now, when the turn can run (not when the message was sent): an end-to-end
+      // encrypted turn's key is in memory on the portal machine that took the message, and another
+      // machine's sweep may take over first (after the grace period, or once a billing limit is
+      // lifted). That machine leaves the turn to the one with the key, and calls it lost
+      // (e2eTurnLost) only if no machine has started it E2E_TURN_LOST_MS after this.
+      if (cur) return { ...st, codeQueue, code: { ...st.code, [key]: { ...cur, untilMs: nowMs + LEASE_TTL_MS, pendingAtMs: cur.pendingAtMs ?? (queued ? nowMs : null) } } };
       const epoch = st.epoch + 1;
       const lease: CodeLease = {
         holder: "cloud", epoch, sinceMs: nowMs, untilMs: nowMs + LEASE_TTL_MS, agentId: m.agentId, sessionId: s.sessionId, machineName: m.name,
-        repo, branch: project?.branch ?? null, workBranch: workBranchFor(s.sessionId), mode: st.codeSettings?.[key]?.settings.mode ?? s.mode ?? "ask", turns: 0, commits: 0, pendingAtMs: queued?.atMs ?? nowMs,
+        repo, branch: project?.branch ?? null, workBranch: workBranchFor(s.sessionId), mode: st.codeSettings?.[key]?.settings.mode ?? s.mode ?? "ask", turns: 0, commits: 0, pendingAtMs: nowMs,
       };
       return { ...st, epoch, codeQueue, code: { ...st.code, [key]: lease } };
     });
@@ -1052,7 +1079,7 @@ export class CodeFailover {
     // End-to-end encrypted: only the machine that has the turn key runs it (e2e-turn.ts).
     const e2e = await this.sealedSession(userId, key, m).catch(() => m.agentId !== CLOUD_SESSIONS_AGENT_ID);
     const sealed = e2e ? this.e2eTurns.get(key) : undefined;
-    if (e2e && !sealed) return this.e2eTurnLost(userId, key, startMs, m.agentId === CLOUD_SESSIONS_AGENT_ID);
+    if (e2e && !sealed) return this.e2eTurnLost(userId, key, startMs);
     // Claim the turn: only when none is running anywhere and a message waits.
     const claimed = await this.mutate(userId, (st) => {
       const cur = st.code?.[key];
@@ -1092,19 +1119,35 @@ export class CodeFailover {
       });
     };
     try {
-      // No repository yet: nothing to clone or push, so no GitHub needed.
+      // The repository is cloned with the account's GitHub connection, or without one (a public
+      // repository). When it can't be (private and no connection, no access), the turn runs anyway,
+      // without it: the reply's first line says so, with Connect GitHub.
       const token = lease.repo ? await this.d.githubToken(userId).catch(() => null) : null;
-      if (lease.repo && !token) throw new StopTurn("GitHub isn't connected on your account, so the cloud can't open the repository.");
       // Before a workspace is made or started: a charge for workspace time found the wallet empty.
       if (await this.walletSpent(userId)) throw new StopTurn(WALLET_SPENT_TEXT);
-      const opened = await mgr.open({ userId, sessionKey: key, repo: lease.repo, branch: lease.branch, workBranch: lease.workBranch, leaseEpoch: epoch, token });
+      const { state: now } = await this.load(userId);
+      const evictable = (w: WorkspaceRow) => !this.turnRunning(now, w.sessionKey) && !this.running.has(w.sessionKey);
+      const openArgs = { userId, sessionKey: key, repo: lease.repo, branch: lease.branch, workBranch: lease.workBranch, leaseEpoch: epoch, token, repoless: true, evictable };
+      let opened = await mgr.open(openArgs);
+      // A workspace that started without the repository, now that GitHub is connected: made anew with
+      // it, unless it holds commits of its own (they'd be lost).
+      if (opened.ok && !opened.created && lease.repo && token && !opened.workspace.repo) {
+        const st = await mgr.call<{ commits?: number }>(opened.workspace, "/v1/git/status", {}).catch(() => null);
+        if (st && !st.commits) {
+          await mgr.destroy(opened.workspace.id);
+          opened = await mgr.open(openArgs);
+        }
+      }
       if (!opened.ok) throw new StopTurn(opened.message);
       workspace = opened.workspace;
+      if (opened.cloneFailed) this.d.log?.info({ userId, sessionKey: key, token: !!token }, "cloud_code_repo_not_cloned");
       if (!lease.noted) {
         const projectId = m.sessions.find((x) => sessionKeyOf(x) === key)?.projectId;
         const project = m.projects.find((p) => p.projectId === projectId);
         const first = lease.agentId === CLOUD_SESSIONS_AGENT_ID
           ? cloudStartText({ repo: lease.repo || null, branch: lease.branch, mode: lease.mode })
+          : !workspace.repo
+          ? "Continuing in the cloud while its computer is away, without the repo (it isn't in the cloud yet)."
           : continuingText({ machineName: lease.machineName, branch: lease.branch, ahead: project?.ahead, dirty: project?.dirty, mode: lease.mode });
         await this.say(userId, key, "system", first, { cloudNotice: "continuing", workBranch: lease.workBranch }, tk);
         await this.patchLease(userId, key, epoch, { noted: true });
@@ -1118,6 +1161,8 @@ export class CodeFailover {
       // End-to-end encrypted: the history the device opened and sent; otherwise the account's copy (never an envelope).
       const history = sealed ? sealed.history : modelHistory((await this.d.conversations.latest(userId, key, HISTORY_MESSAGES)).filter((x) => !x.e2e));
       const ws = workspace;
+      // The session has a repository the workspace doesn't (not cloned): said first, with the fix.
+      const withoutRepo = !ws.repo && (!!lease.repo || lease.agentId !== CLOUD_SESSIONS_AGENT_ID);
       let lastBeat = 0;
       const check = async (activity?: string) => {
         if (ac.signal.aborted) throw new StopTurn(stopped || "Stopped.");
@@ -1179,7 +1224,8 @@ export class CodeFailover {
         mode: cloudMode(lease.mode),
         fullAccess: lease.mode === "full",
         machineName: lease.machineName,
-        repo: lease.repo,
+        repo: ws.repo,
+        ...(withoutRepo && lease.repo ? { repoMissing: lease.repo } : {}),
         branch: lease.workBranch,
         workspace: { call: (route, body) => mgr.call(ws, route, body) },
         backend: async function* (req, signal) {
@@ -1201,19 +1247,20 @@ export class CodeFailover {
         // (Not an encrypted session's words: the commit goes to GitHub.)
         const firstLine = (!tk && history.filter((h) => h.role === "user").pop()?.content.split("\n")[0].slice(0, 72)) || "Changes from EdgeCoder in the cloud";
         const c = await mgr.call<{ committed: boolean }>(ws, "/v1/git/commit", { message: `${firstLine}\n\nMade in the cloud while its computer was away.` }).catch((err) => ({ committed: false, error: (err as Error).message }));
-        // The repository may have been chosen during the turn (attachRepo).
-        const repoNow = lease.repo || (await this.lease(userId, key))?.repo || "";
+        // The repository may have been chosen during the turn (attachRepo); the workspace has an origin only if it was cloned or attached.
+        const repoNow = (await mgr.store.get(ws.id).catch(() => null))?.repo ?? ws.repo;
         const pushToken = repoNow ? token ?? (await this.d.githubToken(userId).catch(() => null)) : null;
         if (c.committed && !pushToken) {
           commits = 1;
-          outcome.text += `\n\n_${repoNow ? "Committed in the cloud; connect GitHub to push it." : NO_REPO_PUSH_TEXT}_`;
+          outcome.text += `\n\n_${repoNow ? "Committed in the cloud; connect GitHub to push it." : withoutRepo ? "Committed in the cloud. It's pushed once the repo is in the cloud." : NO_REPO_PUSH_TEXT}_`;
         } else if (c.committed) {
           const pushed = await mgr.call<{ commits: number }>(ws, "/v1/git/push", { token: pushToken }).catch((err) => ({ commits: -1, error: (err as Error).message }));
           if (pushed.commits >= 0) commits = 1;
           else outcome.text += `\n\n_The changes are committed in the cloud but couldn't be pushed: ${(pushed as { error?: string }).error ?? "push failed"}._`;
         } else if ((c as { error?: string }).error) outcome.text += `\n\n_The changes couldn't be committed: ${(c as { error?: string }).error}._`;
       }
-      const reply = outcome.text || (outcome.failed ? `I couldn't finish this turn in the cloud: ${outcome.failed}` : stopped ? `_${stopped}_` : "");
+      const body = outcome.text || (outcome.failed ? `I couldn't finish this turn in the cloud: ${outcome.failed}` : stopped ? `_${stopped}_` : "");
+      const reply = body && withoutRepo ? `${noRepoText(this.d.portalUrl ?? siteOrigin(), !!lease.repo)}\n\n${body}` : body;
       if (reply) await this.say(userId, key, "assistant", reply, { turnId, steps: outcome.steps, usage: { cSats: Number(spent.toFixed(3)) } }, tk);
       await mgr.addModelCost(ws.id, spent);
       const cur = await this.lease(userId, key);
@@ -1234,7 +1281,7 @@ export class CodeFailover {
    * message and will run it, unless it's been waiting too long (that machine restarted and the key
    * went with it). Then it's dropped with a note to send it again (no words of it are stored here).
    */
-  private async e2eTurnLost(userId: string, key: string, nowMs: number, noMac = false): Promise<void> {
+  private async e2eTurnLost(userId: string, key: string, nowMs: number): Promise<void> {
     const lease = await this.lease(userId, key);
     if (!lease || lease.pendingAtMs === null || (lease.turn && lease.turn.untilMs > nowMs) || nowMs - lease.pendingAtMs < E2E_TURN_LOST_MS) return;
     const saved = await this.mutate(userId, (st) => {
@@ -1244,8 +1291,7 @@ export class CodeFailover {
     });
     if (!saved) return;
     this.d.log?.warn({ userId }, "cloud_code_e2e_turn_lost");
-    const text = noMac ? "Your last message didn't run (the server restarted). Send it again." : "Your last message didn't run in the cloud (the server restarted). Send it again, or it runs when its computer is back.";
-    await this.say(userId, key, "system", text, { cloudNotice: "e2e_lost" }).catch(() => undefined);
+    await this.say(userId, key, "system", "Your last message didn't run (the server restarted). Send it again.", { cloudNotice: "e2e_lost" }).catch(() => undefined);
   }
 
   /** The Mac is back: hand-back message (with the branch), workspace destroyed, lease deleted. */
@@ -1440,8 +1486,8 @@ export class CodeFailover {
 
   /**
    * A new Code session that belongs to no Mac: a GitHub repository (and branch), run in a cloud
-   * workspace from its first message. Verified, funded accounts with GitHub connected; the
-   * workspace caps and budgets apply when it runs.
+   * workspace from its first message. Verified, funded accounts; the workspace caps and budgets
+   * apply when it runs.
    */
   async createCloudSession(userId: string, input: { repo?: string | null; branch?: string | null; title?: string; mode?: string; text?: string; via?: string }): Promise<Answer> {
     if (!this.enabled) return { status: 404, body: { error: "cloud_sessions_off", message: "Code in the cloud isn't on for this server." } };
@@ -1458,10 +1504,12 @@ export class CodeFailover {
     const sealed = e2e && !!this.d.e2eAnywhere;
     if (sealed && input.text?.trim()) return { status: 409, body: { error: "e2e_first_message", message: E2E_FIRST_MESSAGE_TEXT } };
     const { state } = await this.load(userId);
+    // With CODE_E2E_ANYWHERE off (it's on unless set "off"), an encrypted account can't start one: its turns would be in the clear.
+    if (e2e && !sealed) return { status: 409, body: { error: "e2e", message: "Can't start it in the cloud: this chat is end-to-end encrypted." } };
+    // A repository with no GitHub connection is fine: a public one is cloned, else the turn runs without it.
     const block = codeBlock({
-      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: repo || NO_REPO, synced: true, e2e: e2e && !sealed, hasGithubConnection: repoless || acct.github,
-      secretsEnabled: repoless || this.d.secretsEnabled, verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: 0, accountSpentToday: (await this.d.manager!.spentToday(userId, "")).account,
-      accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
+      failoverEnabled: true, workspacesEnabled: true, synced: true, verified: acct.verified, funded: acct.funded, walletSpent, sessionSpentToday: 0,
+      accountSpentToday: (await this.d.manager!.spentToday(userId, "")).account, accountActive: 0, totalActive: 0, hasWorkspace: true, config: this.d.caps,
     });
     if (block) return { status: 409, body: { error: block, message: `Can't start it in the cloud: ${CODE_BLOCK_TEXT[block]}.` } };
     if (Object.keys(state.cloudSessions ?? {}).length >= MAX_CLOUD_SESSIONS) return { status: 409, body: { error: "too_many", message: `You have ${MAX_CLOUD_SESSIONS} cloud sessions; delete one first.` } };

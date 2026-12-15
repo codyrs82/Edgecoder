@@ -44,7 +44,11 @@ export interface WorkspaceManagerDeps {
   log?: { info: (o: object, msg: string) => void; warn: (o: object, msg: string) => void };
 }
 
-export type OpenResult = { ok: true; workspace: WorkspaceRow; created: boolean } | { ok: false; reason: "off" | "account_full" | "service_full" | "failed"; message: string };
+/**
+ * `cloneFailed`: the repository was asked for but couldn't be cloned (no GitHub connection for a
+ * private repository, no access, gone), so the workspace runs without it (an empty project).
+ */
+export type OpenResult = { ok: true; workspace: WorkspaceRow; created: boolean; cloneFailed?: string } | { ok: false; reason: "off" | "account_full" | "service_full" | "failed"; message: string };
 
 export class ExecutorError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -93,17 +97,34 @@ export class WorkspaceManager {
    * The session's workspace, made (and its repository cloned) if it has none. The caller holds the
    * session's lease. `token` is the account's GitHub connection, used for the clone only. An empty
    * `repo` (a session started with no repository) gets an empty git repository instead (/v1/init).
+   *
+   * `repoless`: when the clone fails (a private repository and no GitHub connection, no access), the
+   * same machine gets an empty git repository instead and the turn still runs (`cloneFailed` says
+   * why; the row's repo is then empty). `evictable`: the account's own workspaces that may go to make
+   * room under its cap (no turn running in them), least recently used first.
    */
-  async open(input: { userId: string; sessionKey: string; repo: string; branch: string | null; workBranch: string; leaseEpoch: number; token: string | null }): Promise<OpenResult> {
+  async open(input: { userId: string; sessionKey: string; repo: string; branch: string | null; workBranch: string; leaseEpoch: number; token: string | null; repoless?: boolean; evictable?: (ws: WorkspaceRow) => boolean }): Promise<OpenResult> {
     if (!this.available) return { ok: false, reason: "off", message: "Cloud workspaces aren't set up on this server." };
     const existing = await this.d.store.liveForSession(input.userId, input.sessionKey);
     if (existing) {
       await this.d.store.update(existing.id, { leaseEpoch: input.leaseEpoch });
       return { ok: true, workspace: { ...existing, leaseEpoch: input.leaseEpoch }, created: false };
     }
-    const { account, total } = await this.counts(input.userId);
+    let { account, total } = await this.counts(input.userId);
     const maxPerAccount = (await this.d.maxPerAccountFor?.(input.userId).catch(() => null)) ?? this.d.config.maxPerAccount;
-    if (account >= maxPerAccount) return { ok: false, reason: "account_full", message: "Your other sessions are using the cloud." };
+    if (account >= maxPerAccount && input.evictable) {
+      // Idle workspaces of the account's other sessions make room (their branches are pushed; a later turn makes one anew).
+      const idle = (await this.d.store.listLiveForUser(input.userId)).filter((w) => w.sessionKey !== input.sessionKey && input.evictable!(w))
+        // Ones with a repository first (their work is pushed to GitHub); one without keeps commits only
+        // in the workspace, so it goes last. Then least recently used first.
+        .sort((a, b) => Number(!a.repo) - Number(!b.repo) || a.lastUsedAtMs - b.lastUsedAtMs);
+      for (const w of idle.slice(0, account - maxPerAccount + 1)) {
+        await this.destroy(w.id).catch((err) => this.d.log?.warn({ workspace: w.id, err: (err as Error).message.slice(0, 200) }, "cloud_workspace_evict_failed"));
+        this.d.log?.info({ workspace: w.id }, "cloud_workspace_evicted");
+      }
+      ({ account, total } = await this.counts(input.userId));
+    }
+    if (account >= maxPerAccount) return { ok: false, reason: "account_full", message: "Your other sessions are running in the cloud; send it again when one finishes." };
     if (total >= this.d.config.maxTotal) return { ok: false, reason: "service_full", message: "The cloud is full right now." };
 
     const id = `ws_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
@@ -139,14 +160,51 @@ export class WorkspaceManager {
       const started = this.now();
       await this.d.store.update(id, { state: "running", runningSinceMs: started, lastUsedAtMs: started });
       const ready = { ...row, machineId: m.id, state: "running" as const, runningSinceMs: started, lastUsedAtMs: started };
-      if (input.repo) await this.call(ready, "/v1/clone", { repo: input.repo, branch: input.branch, workBranch: input.workBranch, token: input.token ?? "" }, 300_000);
-      else await this.call(ready, "/v1/init", { workBranch: input.workBranch }, 60_000);
-      this.d.log?.info({ workspace: id, machine: m.id }, "cloud_workspace_created");
-      return { ok: true, workspace: ready, created: true };
+      // "started" is the VM, not the executor: Fly's proxy resets connections until it listens.
+      await this.untilReachable(ready);
+      let cloneFailed: string | undefined;
+      if (input.repo) {
+        try {
+          await this.call(ready, "/v1/clone", { repo: input.repo, branch: input.branch, workBranch: input.workBranch, token: input.token ?? "" }, 300_000);
+        } catch (err) {
+          // Not cloned: the turn runs anyway, in an empty project on the same machine.
+          if (!input.repoless || !(err instanceof ExecutorError) || err.status >= 500 && err.code !== "clone_failed") throw err;
+          cloneFailed = err.message.slice(0, 200);
+        }
+      }
+      if (!input.repo || cloneFailed !== undefined) {
+        await this.call(ready, "/v1/init", { workBranch: input.workBranch }, 60_000);
+        if (cloneFailed !== undefined) {
+          await this.d.store.update(id, { repo: "" });
+          ready.repo = "";
+        }
+      }
+      this.d.log?.info({ workspace: id, machine: m.id, repoless: !ready.repo }, "cloud_workspace_created");
+      return { ok: true, workspace: ready, created: true, ...(cloneFailed !== undefined ? { cloneFailed } : {}) };
     } catch (err) {
       this.d.log?.warn({ workspace: id, err: (err as Error).message.slice(0, 200) }, "cloud_workspace_create_failed");
       await this.destroy(id).catch(() => undefined);
       return { ok: false, reason: "failed", message: "The cloud workspace couldn't start." };
+    }
+  }
+
+  /**
+   * Wait until the executor answers through Fly's proxy (any answer, even an error, means it
+   * listens); connection errors are retried for up to `timeoutMs`.
+   */
+  private async untilReachable(ws: WorkspaceRow, timeoutMs = 45_000): Promise<void> {
+    const until = this.now() + timeoutMs;
+    for (let i = 0; ; i++) {
+      try {
+        await this.call(ws, "/v1/git/status", {}, 10_000);
+        return;
+      } catch (err) {
+        // The executor's own answer (it listens). Fly's proxy answers 502/503 with no error code of its
+        // own while the machine's executor isn't listening yet: waited on like a reset connection.
+        if (err instanceof ExecutorError && (err.status < 500 || err.code !== "failed")) return;
+        if (this.now() >= until) throw err;
+        await new Promise((r) => setTimeout(r, Math.min(500 * (i + 1), 2_000)));
+      }
     }
   }
 

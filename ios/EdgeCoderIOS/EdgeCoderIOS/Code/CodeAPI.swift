@@ -106,14 +106,14 @@ struct CodeAPI {
         _ = try await backend.run(agentId: agentId, action: "message", args: ["sessionId": .string(sessionId), "text": .string(text)])
     }
 
-    /// A message for an end-to-end encrypted session whose Mac is away: sealed, and run by the cloud
-    /// with a one-time turn key and `cloudHistory` (the session as opened here) when the portal says it
-    /// can (`e2eCloud`; docs/chat-e2e.md "Cloud turns"), else kept on the portal for the Mac (its app
-    /// opens it when it's back). With no key here, or once the Mac is back, plainly as before.
-    func sendEncryptedWhileAway(agentId: String, sessionId: String, conversationId: String, text: String, cloudHistory: [CodeMessage]? = nil) async throws {
+    /// A message for an end-to-end encrypted session whose Mac is away: sealed, always with a one-time
+    /// turn key and `cloudHistory` (the session as opened here), so the cloud runs it now
+    /// (docs/chat-e2e.md "Cloud turns"; owner, 2026-12-15: never a wait for its computer). The portal
+    /// keeps the sealed copy for the Mac too, in case it's back first. With no key here, or once the
+    /// Mac is back, plainly as before.
+    func sendEncryptedWhileAway(agentId: String, sessionId: String, conversationId: String, text: String, cloudHistory: [CodeMessage]) async throws {
         guard let key = await ChatE2EClient.shared.codeSealingKey() else { return try await send(agentId: agentId, sessionId: sessionId, text: text) }
-        let cloud = try cloudHistory.map { try CodeSessionE2E.cloudTurn(key: key, conversationId: conversationId, tail: $0, text: text) }
-        let args = try CodeSessionE2E.messageArgs(key: key, sessionId: sessionId, conversationId: conversationId, text: text, nowMs: Int64(Date().timeIntervalSince1970 * 1000), cloud: cloud)
+        let args = try CodeSessionE2E.awayArgs(key: key, sessionId: sessionId, conversationId: conversationId, text: text, nowMs: Int64(Date().timeIntervalSince1970 * 1000), transcript: cloudHistory)
         do {
             _ = try await backend.run(agentId: agentId, action: "message", args: args)
         } catch where CodeSessionE2E.macIsBack(error) {
@@ -424,6 +424,12 @@ enum CodeSessionE2E {
         return args
     }
 
+    /// The "message" command while its Mac is away: sealed, and always a cloud turn (turn key and history).
+    static func awayArgs(key: ChatE2EKey, sessionId: String, conversationId: String, text: String, nowMs: Int64, transcript: [CodeMessage]) throws -> [String: CodeJSON] {
+        let cloud = try cloudTurn(key: key, conversationId: conversationId, tail: transcript, text: text)
+        return try messageArgs(key: key, sessionId: sessionId, conversationId: conversationId, text: text, nowMs: nowMs, cloud: cloud)
+    }
+
     // MARK: cloud turns (docs/chat-e2e.md "Cloud turns")
 
     /// The portal's limits on a cloud turn's history (e2e-turn.ts turnHistory), in UTF-16 units as it counts.
@@ -475,26 +481,18 @@ enum CodeSessionE2E {
         try JSONDecoder().decode(CodeJSON.self, from: JSONEncoder().encode(env))
     }
 
-    /// The generic line older portals leave to the app (their E2E_AWAY_TEXT; no machine names). Newer
-    /// portals say the session's own reason (`e2eAway`), which `awayLine(for:)` shows instead.
-    static let awayLine = "End-to-end encrypted: new turns run when its computer is back."
-
-    /// The line while an encrypted session's Mac is away and the cloud can't run it: the portal's
-    /// reason and fix ("Runs when its computer is back: connect GitHub to continue in the cloud"),
-    /// else the generic line. nil when the cloud runs it (`e2eCloud`).
+    /// The line while an encrypted session's Mac is away: only a billing or abuse limit the portal
+    /// names (`e2eCloudBlock`, said in `e2eAway` with its fix, e.g. "Add cSats to continue in the
+    /// cloud."). Otherwise none: the cloud runs it (never a wait for its computer).
     static func awayLine(for info: CodeSessionInfo) -> String? {
-        if info.e2eCloud { return nil }
-        return info.e2eAway ?? awayLine
+        guard info.e2eCloudBlock != nil else { return nil }
+        return info.e2eAway
     }
 
     /// A fix the app can open for that reason: Connect GitHub (on the web) when the account never connected it.
     static func needsGitHub(_ info: CodeSessionInfo) -> Bool {
         !info.e2eCloud && info.e2eCloudBlock == "no_token"
     }
-
-    /// Said when its computer never sent the account a copy: its earlier messages are on that computer
-    /// (not lost, and not waiting here), and show once it's back.
-    static let notSyncedLine = "Earlier messages are on its computer and show here when it's back."
 
     /// The portal refused the sealed write because the Mac is back: send it plainly to the Mac.
     static func macIsBack(_ error: Error) -> Bool {

@@ -83,15 +83,8 @@ struct CodeSessionView: View {
                             runningView(running)
                         }
                         ForEach(snapshot.queue) { q in queuedView(q) }
-                        if encryptedAwayLine != nil && !accountSynced && all.isEmpty {
-                            // Its computer never sent the account a copy: its messages are there, not lost.
-                            Text(CodeSessionE2E.notSyncedLine)
-                                .font(.caption)
-                                .foregroundColor(Theme.textMuted)
-                                .padding(.horizontal, 20)
-                        }
                         if watch == nil && encryptedAwayLine != nil && status == .queued {
-                            // A message kept for its computer (the cloud can't run it): waiting, never "sent".
+                            // A message a billing or abuse limit keeps: said with the limit's line above, never a spinner.
                             Label(CodeTurnWatch.keptText, systemImage: "clock")
                                 .font(.caption)
                                 .foregroundColor(Theme.textMuted)
@@ -627,18 +620,18 @@ struct CodeSessionView: View {
         snapshot?.session.e2e == true && (agentId == CodeCloud.agentId || machine?.online != true)
     }
 
-    /// Said while messages wait for the Mac: the portal's reason and its fix (`e2eAway`); none when the
-    /// cloud runs them (`e2eCloud`, docs/chat-e2e.md "Cloud turns").
+    /// Said only while a billing or abuse limit stops the cloud (`e2eAway`, with its fix); otherwise the
+    /// cloud runs every message (docs/chat-e2e.md "Cloud turns").
     private var encryptedAwayLine: String? {
         guard encryptedAway, let info = snapshot?.session else { return nil }
         return CodeSessionE2E.awayLine(for: info)
     }
 
-    /// Sealed while an encrypted session's Mac is away (with a turn key and the history opened here
-    /// when the cloud runs it, else kept for the Mac); otherwise as before.
+    /// Sealed while an encrypted session's Mac is away, always with a turn key and the history opened
+    /// here, so the cloud runs it; otherwise as before.
     private func sendMessage(_ text: String, sealedRetry: Bool = false) async throws {
         if encryptedAway, let s = snapshot, let cid = s.conversationId {
-            let history = s.session.e2eCloud ? CodeTranscript.merged(older: older, account: account, live: s.tail) : nil
+            let history = CodeTranscript.merged(older: older, account: account, live: s.tail)
             try await store.api.sendEncryptedWhileAway(agentId: agentId, sessionId: sessionId, conversationId: cid, text: text, cloudHistory: history)
         } else {
             do {
@@ -658,7 +651,7 @@ struct CodeSessionView: View {
         stalled = nil
         guard await act({ try await sendMessage(text) }) else { return false }
         let w = CodeTurnWatch(text: text, sentAt: Date(), transcript: before)
-        // Kept for its computer (the cloud can't run it): the "Waiting for its computer" line says so; no stall timer.
+        // Kept by a billing or abuse limit: its line says so (with the fix); no spinner, no stall timer.
         watch = encryptedAwayLine != nil || w.phase(status: status, transcript: transcript, now: Date()) == .started ? nil : w
         return true
     }

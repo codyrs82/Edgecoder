@@ -9,7 +9,7 @@
   import { Laptop, Square } from "@lucide/svelte";
   import MarkdownRenderer from "./MarkdownRenderer.svelte";
   import { codeStepUpWithCode, machineCommandResult, machineSessionAccount } from "../lib/api";
-  import { E2E_AWAY_LINE, mergeTails, parseCloudSnapshot, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
+  import { e2eAwayLine, mergeTails, parseCloudSnapshot, type CloudSnapshot, type CloudTailItem } from "../lib/cloud-sessions";
   import { chatE2E, chatE2EAvailable } from "../lib/chat-e2e-app";
   import { cloudTurnFor, openAccountRead, sealAwayMessage } from "../lib/session-e2e-sync";
   import { machineLine, sessionLine, type RemoteCodeMachine, type RemoteCodeSession } from "../lib/account-code";
@@ -42,11 +42,11 @@
   const working = $derived(!!snap?.running || (snap?.session.queued ?? 0) > 0);
   const tail = $derived(mergeTails(accountTail, snap?.tail ?? []));
   const messages = $derived([...tail, ...local.filter((m) => !tail.some((t) => t.role === "user" && t.content === m.content))]);
-  // End-to-end encrypted with its Mac away: messages go sealed; the cloud runs them with a turn key
-  // from this device (e2eCloud), or else they wait for the Mac (said in one line: the portal's reason and fix).
+  // End-to-end encrypted with its Mac away: messages go sealed with a turn key from this device and
+  // the cloud runs them; only a billing or abuse limit is said (one line with the fix; the message is kept).
   const e2eAway = $derived(!!snap?.session.e2e && !machine.online);
   const statusLine = $derived(
-    e2eAway && !snap?.session.e2eCloud ? (snap?.session.e2eAway ?? E2E_AWAY_LINE) : snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
+    e2eAway && e2eAwayLine(snap) ? e2eAwayLine(snap)! : snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
   );
 
   function errorText(err: unknown): string {
@@ -60,7 +60,7 @@
         return "Its desktop app isn't on the account signed in here.";
       case "agent_not_connected":
       case "timeout":
-        return "Its desktop app isn't answering right now. It picks up when it's back.";
+        return "It didn't answer just now. Try again in a moment.";
       case "not_authenticated":
         return "Sign in to EdgeCoder to follow your sessions.";
     }
@@ -97,15 +97,15 @@
   }
 
   /**
-   * Its Mac away and the session end-to-end encrypted: the message sealed here, with a turn key and
-   * the history opened here when the cloud can run it (docs/chat-e2e.md "Cloud turns"), else kept
-   * for the Mac. False: send it as usual.
+   * Its Mac away and the session end-to-end encrypted: the message sealed here, always with a turn
+   * key and the history opened here, so the cloud runs it (docs/chat-e2e.md "Cloud turns"); the
+   * portal keeps it too in case its Mac is back first. False: send it as usual.
    */
   async function sendSealed(text: string): Promise<boolean> {
     if (!e2eAway || !snap?.conversationId || !chatE2EAvailable()) return false;
     const sealed = await sealAwayMessage(chatE2E, snap.conversationId, text);
     if (!sealed) return false;
-    const cloud = snap.session.e2eCloud ? await cloudTurnFor(chatE2E, snap.conversationId, tail, text) : null;
+    const cloud = await cloudTurnFor(chatE2E, snap.conversationId, tail, text);
     try {
       await machineCommandResult(session.agentId, "message", { sessionId: session.sessionId, e2e: sealed, ...(cloud ? { cloud } : {}) });
       return true;

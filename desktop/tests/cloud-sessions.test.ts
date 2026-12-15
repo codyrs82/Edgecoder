@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  cloudErrorText, cloudSessionsFrom, cloudStartBody, cloudStatusText, cloudWorkBranch, localCheckoutFor, mergeTails, normalizeRepo, parseCloudSnapshot, repoOfRemote,
+  cloudErrorText, cloudSessionsFrom, cloudStartBody, cloudStatusText, cloudWorkBranch, e2eAwayLine, localCheckoutFor, mergeTails, normalizeRepo, parseCloudSnapshot, repoOfRemote,
 } from "../src/lib/cloud-sessions";
 
 /* Code sessions that run in the cloud, started from the Mac app (docs/cloud-workspaces.md). */
@@ -100,5 +100,12 @@ describe("a session's thread from the account's copy and the Mac's newest (owner
     expect(out[2].content).toBe("new");
     // The account's copy alone (the Mac away or slow) is the thread.
     expect(mergeTails([m("a", 1), m("b", 2)], []).map((x) => x.id)).toEqual(["a", "b"]);
+  });
+
+  it("an encrypted session whose Mac is away says only a billing or abuse limit (never a wait for its computer)", () => {
+    const snap = (session: Record<string, unknown>) => parseCloudSnapshot({ session: { id: "s", title: "t", e2e: true, ...session }, tail: [] });
+    expect(e2eAwayLine(snap({ e2eCloud: true }))).toBeNull();
+    expect(e2eAwayLine(snap({}))).toBeNull();
+    expect(e2eAwayLine(snap({ e2eCloud: true, e2eCloudBlock: "unfunded", e2eAway: "Add cSats to continue in the cloud." }))).toBe("Add cSats to continue in the cloud.");
   });
 });

@@ -53,7 +53,24 @@ export function cloudToolSchemas(mode: Exclude<SessionMode, "full">, opts: { she
   return editPolicy(mode) === "refuse" ? read : [...read, ...write, ...shell];
 }
 
-export function cloudSystemPrompt(i: { /** @deprecated Unused: no machine names in Code copy (the model would repeat it). */ machineName?: string; repo: string; branch: string; mode: Exclude<SessionMode, "full">; fullAccess: boolean; shell: boolean; cloudNative?: boolean }): string {
+export function cloudSystemPrompt(i: { /** @deprecated Unused: no machine names in Code copy (the model would repeat it). */ machineName?: string; repo: string; repoMissing?: string; branch: string; mode: Exclude<SessionMode, "full">; fullAccess: boolean; shell: boolean; cloudNative?: boolean }): string {
+  // No repository in the workspace (not cloned, or the Mac's folder isn't on GitHub): the conversation only.
+  if (!i.repo && (i.repoMissing || !i.cloudNative)) {
+    const why = i.repoMissing
+      ? `The session's repository (${i.repoMissing}) isn't in the cloud yet: GitHub isn't connected on the account, or the repository can't be cloned.`
+      : "Its project folder isn't on GitHub, so its files aren't in the cloud.";
+    return [
+      `You are EdgeCoder, ${i.cloudNative ? "working on" : "continuing"} a Code session in the cloud${i.cloudNative ? "" : " while its computer is away"}. ${why} You work in an empty project (a git repository with no files, on the branch ${i.branch}) on EdgeCoder's servers, with only the conversation so far.`,
+      "Answer from the conversation and what you know. When the task needs the repository's files or GitHub (its code, branches, pull requests), say plainly that they aren't here, do what you can without them, and don't invent their contents. The owner is told how to connect GitHub.",
+      i.shell
+        ? "You have the file tools, git status and diff, and run_shell (sandboxed: the project and /tmp only, no network except package installs)."
+        : "You have the file tools and git status and diff; there is no shell here.",
+      i.mode === "plan" ? "Plan mode: read and explain; don't change files. End with a plan." : i.mode === "ask" ? "Each file change asks the owner first (on the web or the phone); a refused change isn't made." : "File changes are made without asking.",
+      i.fullAccess ? `${FULL_ACCESS_NOTE}.` : "",
+      "Call tools without a \"Let me…\" sentence before each one; the owner sees every step. Write a one-line note only when your plan changes.",
+      "End with a short summary of what you did and what's left.",
+    ].filter(Boolean).join("\n\n");
+  }
   return [
     i.cloudNative && !i.repo
       ? `You are EdgeCoder, working on a Code session in the cloud. You work in a new, empty project (a git repository with no files yet, on the branch ${i.branch}) on EdgeCoder's servers. Changes you make are committed after each turn; they're pushed once the owner chooses a GitHub repository for the session.`
@@ -84,6 +101,8 @@ export interface TurnInput {
   fullAccess: boolean;
   machineName: string;
   repo: string;
+  /** The session's repository (owner/repo) that isn't in this workspace (not cloned): it works without it. */
+  repoMissing?: string;
   branch: string;
   workspace: WorkspaceCaller;
   backend: ChatBackend;
@@ -156,7 +175,7 @@ export async function runCloudTurn(t: TurnInput): Promise<TurnOutcome> {
   try {
     await runAgentLoop({
       chat: backendChat(backend, undefined, t.signal, { cacheKey: t.cacheKey, ...(t.origin ? { origin: t.origin } : {}) }),
-      systemPrompt: () => cloudSystemPrompt({ machineName: t.machineName, repo: t.repo, branch: t.branch, mode: t.mode, fullAccess: t.fullAccess, shell: !!t.shell, cloudNative: t.cloudNative }),
+      systemPrompt: () => cloudSystemPrompt({ machineName: t.machineName, repo: t.repo, repoMissing: t.repoMissing, branch: t.branch, mode: t.mode, fullAccess: t.fullAccess, shell: !!t.shell, cloudNative: t.cloudNative }),
       messages: t.history as ChatMessage[],
       sendEvent: (e) => {
         if (e.type === "text") {

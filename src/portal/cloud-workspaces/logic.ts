@@ -95,17 +95,19 @@ export function workspaceConfigFromEnv(env: Record<string, string | undefined> =
 
 // ---- Which sessions can continue in the cloud ----
 
-/** Why a Code session can't continue in the cloud, checked in this order. */
+/**
+ * Why a Code session's turn can't run in the cloud right now, checked in this order (owner,
+ * 2026-12-15: a session runs in the cloud whenever its Mac is away). Only billing and abuse limits
+ * stop it, plus a server with the cloud off and another account's conversation. Nothing about the
+ * session itself does: no GitHub connection, no remote or a repository that can't be cloned runs
+ * without the repository (code-failover.ts runTurn), an end-to-end encrypted session runs with its
+ * device's turn key (e2e-turn.ts), a session never synced starts its account copy, the account's
+ * failover switch and the Mac's phone controls don't apply to the cloud.
+ */
 export type CodeBlock =
   | "server_off"
   | "workspaces_off"
-  | "account_off"
-  | "view_only"
-  | "no_github"
   | "no_sync"
-  | "e2e"
-  | "no_token"
-  | "github_off"
   | "unverified"
   | "unfunded"
   | "wallet_spent"
@@ -113,36 +115,30 @@ export type CodeBlock =
   | "account_full"
   | "service_full";
 
+/** The reason in a few words (lower case, for "Can't run it in the cloud: …"). */
 export const CODE_BLOCK_TEXT: Record<CodeBlock, string> = {
   server_off: "the cloud isn't on for this server",
   workspaces_off: "the cloud isn't on for this server",
-  account_off: "cloud failover is off",
-  view_only: "it shares sessions read-only",
-  no_github: "this folder isn't on GitHub",
   no_sync: "this session belongs to another account",
-  e2e: "this chat is end-to-end encrypted",
-  no_token: "connect GitHub to continue in the cloud",
-  github_off: "cloud GitHub isn't set up on this server",
   unverified: "verify your email to continue in the cloud",
   unfunded: "add cSats to continue in the cloud",
   wallet_spent: "your cSats balance is spent; add cSats to continue",
-  budget: "today's cloud budget is spent",
-  account_full: "your other sessions are using the cloud",
-  service_full: "the cloud is full right now",
+  budget: "today's cloud budget is spent; it resets at 00:00 UTC",
+  account_full: "your other sessions are running in the cloud; send it again when one finishes",
+  service_full: "the cloud is full right now; try again in a few minutes",
 };
+
+/** The one line a session shows for a block: the reason and its fix, as a sentence. */
+export function codeBlockLine(block: CodeBlock): string {
+  const t = CODE_BLOCK_TEXT[block];
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}.`;
+}
 
 export interface CodeBlockInput {
   failoverEnabled: boolean;
   workspacesEnabled: boolean;
-  accountEnabled: boolean;
-  machineControls: "on" | "view" | "off";
-  /** owner/repo of the session's project (its GitHub origin), or null. */
-  repo: string | null;
-  /** The session has a synced conversation on this account (its desktop chat). */
+  /** The session's conversation is this account's, or there is none yet (it starts on the first message). */
   synced: boolean;
-  e2e: boolean;
-  hasGithubConnection: boolean;
-  secretsEnabled: boolean;
   verified: boolean;
   funded: boolean;
   /** A charge for workspace time found the wallet empty and no top-up has been seen since. */
@@ -150,7 +146,7 @@ export interface CodeBlockInput {
   /** Today's spend of this session and the account, in cSats. */
   sessionSpentToday: number;
   accountSpentToday: number;
-  /** Workspaces the account and the service have now (not counting this session's own). */
+  /** The account's other workspaces with a turn running now, and the service's live workspaces. */
   accountActive: number;
   totalActive: number;
   /** This session already has a workspace (caps on count don't apply to it). */
@@ -161,13 +157,7 @@ export interface CodeBlockInput {
 export function codeBlock(i: CodeBlockInput): CodeBlock | null {
   if (!i.failoverEnabled) return "server_off";
   if (!i.workspacesEnabled) return "workspaces_off";
-  if (!i.accountEnabled) return "account_off";
-  if (i.machineControls !== "on") return "view_only";
-  if (!i.repo) return "no_github";
   if (!i.synced) return "no_sync";
-  if (i.e2e) return "e2e";
-  if (!i.hasGithubConnection) return "no_token";
-  if (!i.secretsEnabled) return "github_off";
   if (!i.verified) return "unverified";
   if (i.walletSpent) return "wallet_spent";
   if (!i.funded) return "unfunded";

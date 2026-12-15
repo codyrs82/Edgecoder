@@ -16,7 +16,7 @@ on the same GitHub repository. Nothing says "offline". The status is always one 
 | `machine` | Desktop connected | The Mac is online and no cloud runner holds the lease. |
 | `grace` | Continues in the cloud in 4 min | The Mac is away, less than the grace period, and the work can fail over. |
 | `cloud` | Running in the cloud | A cloud runner holds the lease, or the grace period is over and the cloud is on duty. |
-| `waiting` | Runs when its computer is back: this folder isn't on GitHub | The work can't fail over; the reason is the part after the colon. |
+| `waiting` | Runs when its computer is back: this folder isn't on GitHub | A bit can't fail over; the reason is the part after the colon. A Code session never shows this: only a billing or abuse limit stops it, said as one line with the fix ("Add cSats to continue in the cloud."). |
 
 The last-heard time stays as secondary detail ("last heard 14 h ago"). The server derives the status
 (`src/portal/cloud-failover/logic.ts`, `runnerStatus`) and sends it as `runner` on every bit and Code
@@ -40,23 +40,37 @@ are kept and sent to its Mac when it reconnects.
 | `PORTAL_BOT_SECRETS_KEY` is unset on the server | cloud GitHub isn't set up on this server |
 | Today's cloud budget for this bit is spent | today's cloud budget is spent |
 
-Code sessions say "Runs when its computer is back: the cloud isn't on for this server" while
-`CLOUD_WORKSPACES_ENABLED` is off. With it on, each session gets its own `runner`, and its reasons are, in order:
+**Code sessions run in the cloud whenever their Mac is away** (owner, 2026-12-15). From the iPhone,
+the web or another desktop, every turn of a session whose Mac is away runs in a cloud workspace after
+at most the message grace period, and the reply streams back. Nothing about the session stops it:
 
-| Reason | Text after "Runs when its computer is back:" |
+- No GitHub connection, no GitHub remote, or a private repository that can't be cloned: the
+  workspace clones the repository when it can (with the account's GitHub connection, or without one
+  for a public repository) and otherwise runs **without the repository**, in an empty project, with
+  the conversation so far. The reply's first line says so: "The repo isn't in the cloud yet, so this
+  ran without its files. [Connect GitHub](…/portal/settings#profile) to work on it here." (or "this
+  folder isn't on GitHub" when the Mac's folder has no GitHub remote). Once GitHub is connected, the
+  next turn makes the workspace anew with the clone (unless it holds commits of its own).
+- End-to-end encrypted: the sending device always seals the message with a one-time turn key
+  (docs/chat-e2e.md, "Cloud turns"); the web sends a web turn. `CODE_E2E_ANYWHERE` is on unless set
+  to `off`.
+- Never synced: the first message starts the account's copy (sealed for an encrypted account).
+- The account's failover switch (`state.enabled`) and the Mac's "Code from your phone" setting are
+  about the Mac and bits; they don't stop a Code session's cloud turn.
+
+Only these stop a cloud turn, each said as one line with its fix (the snapshot's `runner.text`, and
+for encrypted sessions `session.e2eCloudBlock` / `session.e2eAway`); the message is kept and never spins:
+
+| Reason | Line |
 | --- | --- |
-| Failover or workspaces off on the server | the cloud isn't on for this server |
-| The account turned it off | cloud failover is off |
-| The Mac shares its sessions read-only | it shares sessions read-only |
-| The project folder has no GitHub `origin` | this folder isn't on GitHub |
-| The session's conversation belongs to another account | this session belongs to another account |
-| GitHub isn't connected on the account | connect GitHub to continue in the cloud |
-| `PORTAL_BOT_SECRETS_KEY` is unset | cloud GitHub isn't set up on this server |
-| The email isn't verified | verify your email to continue in the cloud |
-| The balance is under `CLOUD_WORKSPACES_MIN_BALANCE_CSATS` | add cSats to continue in the cloud |
-| Today's session or account budget is spent | today's cloud budget is spent |
-| The account has 2 workspaces already | your other sessions are using the cloud |
-| `CLOUD_WORKSPACES_MAX_TOTAL` reached | the cloud is full right now |
+| Failover or workspaces off on the server | The cloud isn't on for this server. |
+| The session's conversation belongs to another account | This session belongs to another account. |
+| The email isn't verified | Verify your email to continue in the cloud. |
+| A workspace charge found the wallet empty | Your cSats balance is spent; add cSats to continue. |
+| The balance is under `CLOUD_WORKSPACES_MIN_BALANCE_CSATS` | Add cSats to continue in the cloud. |
+| Today's session or account budget is spent | Today's cloud budget is spent; it resets at 00:00 UTC. |
+| The account's other workspaces all have a turn running (idle ones are destroyed to make room, least recently used first) | Your other sessions are running in the cloud; send it again when one finishes. |
+| `CLOUD_WORKSPACES_MAX_TOTAL` reached | The cloud is full right now; try again in a few minutes. |
 
 Every Code session's transcript lives in the account, whatever started it (owner, 2026-12-02:
 "These should be in the cloud and not on the machine alone"):
@@ -90,22 +104,17 @@ with failover off too). Cloud turns use the new mode meanwhile. For an end-to-en
 the title is accepted only sealed (`e2eTitle`) and is applied by the Mac's app; the model and mode
 work as above (docs/chat-e2e.md, "Code sessions").
 
-A message the cloud can't run (one of the reasons above) is added to the conversation with "This
-needs its computer; it will run once that computer is back online." and kept in the account's failover row
-(`codeQueue[...].forMac`); the sweep sends it to the Mac as one message when the Mac reconnects.
-An end-to-end encrypted session's message is sealed on the device that sends it (`codeE2E`). When
-the cloud can run it (snapshot `session.e2eCloud`: none of the reasons above blocks it), the device
-also sends a one-time turn key and the cloud runs that turn with everything it stores sealed
-(docs/chat-e2e.md, "Cloud turns"); otherwise it waits sealed for the Mac's app, failover on or off. Then the snapshot says why instead:
-`session.e2eCloudBlock` (one of the reasons above, `server_off` when the cloud is off on the server)
-and `session.e2eAway`, the line the apps show (for example "Runs when its computer is back: connect
-GitHub to continue in the cloud"; the iPhone adds a Connect GitHub button for `no_token`). The kept
-message shows in the session as "Waiting for its computer: it runs when it's back." When its Mac never
-synced an account copy, the apps say its earlier messages are on that computer. Older portals send
-neither field, and the apps show the generic "End-to-end encrypted: new turns run when its computer is back."
-A plaintext message for such a session is refused with 409 `e2e`; with `CODE_E2E_ANYWHERE` on, the
-web's message is instead sealed in the cloud as a web turn, run in the cloud only, and accounts with end-to-end encryption can
-start sessions in the cloud (docs/chat-e2e.md, "Web turns" and "Sessions started in the cloud"). Any
+A plain message a limit stops is added to the conversation with the limit's line and "Your message
+is kept." and kept in the account's failover row (`codeQueue[...].forMac`): the sweep runs it in the
+cloud once the limit is lifted, or sends it to the Mac as one message if the Mac reconnects first.
+An end-to-end encrypted session's message is sealed on the device that sends it, always with a
+one-time turn key and the history opened there (snapshot `session.e2eCloud`, set for every away
+session), and the cloud runs that turn with everything it stores sealed (docs/chat-e2e.md, "Cloud
+turns"). The sealed copy is also kept for the Mac (`codeE2E`) in case it's back first; a turn the
+cloud runs clears it, so it never runs twice. While a limit stops it, the turn waits with its key
+in memory on that portal machine (10 minutes) and runs on the sweep once the limit is lifted; past
+that the device sends it again. A plaintext message for such a session is refused with 409 `e2e`
+(only a device with the key, or the web as a web turn, can send one). Any
 other command for an away Mac is refused at once ("That computer is away; this can run once it's
 back online.") instead of trying every coordinator.
 
@@ -342,8 +351,8 @@ small and the portal is pinned to one build.
   first cloud message of the session says: "Continuing from origin/feature-x. Your Mac had 2 commits
   and uncommitted changes that aren't on GitHub, so they aren't here." The session page shows the
   same line above the composer.
-- A project folder without a GitHub remote can't fail over: "Runs when its computer is back: this folder isn't
-  on GitHub".
+- A project folder without a GitHub remote, or a repository that can't be cloned, still runs: the
+  workspace is an empty project and the reply's first line says the repo isn't in the cloud yet.
 
 ### Results and handing back
 
@@ -396,12 +405,13 @@ billed as below).
 - An empty wallet: the ledger charges what is left, down to 0 (the time was already used, as a
   job's overflow is taken up to what the buyer holds), and never more. The rest is recorded as short
   and not charged later. The portal then suspends the workspace, the running turn stops with "Your
-  cSats balance is spent. Add cSats to continue in the cloud.", and the session says "Runs when its
-  computer is back: your cSats balance is spent; add cSats to continue" until the balance is back above
+  cSats balance is spent. Add cSats to continue in the cloud.", and the session says "Your cSats
+  balance is spent; add cSats to continue." until the balance is back above
   `CLOUD_WORKSPACES_MIN_BALANCE_CSATS`.
 - Caps: per session (default 100 cSats a day), per account (default 500 cSats a day and 2 workspaces
-  at once), and `CLOUD_WORKSPACES_MAX_TOTAL` across the service. At a cap the status says "Runs when
-  its computer is back: today's cloud budget is spent".
+  at once), and `CLOUD_WORKSPACES_MAX_TOTAL` across the service. At a cap the status says "Today's
+  cloud budget is spent; it resets at 00:00 UTC." An account at its workspace cap gets room from its
+  own idle workspaces (no turn running), least recently used first.
 - Phase 1 bits are capped by the shadow's own limits (100 cSats a day, 25 a run, 48 runs a day).
 
 ### Abuse and security

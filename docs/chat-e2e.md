@@ -334,11 +334,12 @@ synced chat, so iOS and other desktops open them with the code they already have
   { messageId, createdAtMs, envelope } }`, no `text`; the envelope's time must be the message's and
   within 10 minutes of the portal's clock); the portal adds it to the session's conversation sealed
   and keeps only its id in the account's failover row (`codeE2E`, at most 20 per session). A plain
-  message for such a session is refused. When the cloud can run it (the snapshot's
-  `session.e2eCloud`), the client adds a cloud turn and the cloud runs it (below, "Cloud turns");
-  otherwise it waits for the Mac and clients say why in one line (the snapshot's `session.e2eAway`
-  and `session.e2eCloudBlock`; docs/cloud-workspaces.md). If the Mac is back by then, the
-  portal answers 409 `agent_connected` and the client sends it as usual.
+  message for such a session is refused. The client always adds a cloud turn and the cloud runs
+  it (below, "Cloud turns"; owner, 2026-12-15: never a wait for its computer), whatever an older
+  portal's snapshot says. Only a billing or abuse limit holds it, said in one line with the fix (the
+  snapshot's `session.e2eAway` and `session.e2eCloudBlock`; docs/cloud-workspaces.md); it's kept and
+  runs once the limit is lifted. If the Mac is back by then, the portal answers 409
+  `agent_connected` and the client sends it as usual.
 - **Applying them.** The Mac's app reads `GET /portal/api/code/e2e-inbox` on each pass (envelopes
   from the conversation, the sealed title), opens them, runs the messages as one turn and renames
   the session through the provider's local command route, then clears them
@@ -376,24 +377,25 @@ for that one turn; storage stays end-to-end encrypted.
   message as usual with the turn key (`keysFor`). The portal can't make a `w`: only a device with the
   chat key can, so it can't pass off a key of its own as one the device made. A device never seals
   its own messages under a turn key (the route refuses a client envelope with `w` or a `t_` id).
-- **Another portal machine** that sweeps the session doesn't have the key, so it never takes the
-  session or runs the turn. If a lease waits for a turn whose key went with a restarted machine for
-  more than 2 minutes, the wait is dropped with a note ("send it again, or it runs when its computer
-  is back"); the sealed message is still kept for the Mac.
+- **Another portal machine** that sweeps the session doesn't have the key, so it never runs the
+  turn or makes a workspace for it (it may take the lease; the machine with the key runs the turn
+  on its next sweep). If a lease waits for a turn whose key went with a restarted machine for more
+  than 2 minutes, the wait is dropped with a note ("Your last message didn't run (the server
+  restarted). Send it again."); the sealed message is still kept for the Mac.
 - **What this changes in the threat model.** As with any inference ("Does not protect against"),
   whoever runs a turn sees it: for a cloud turn that's the portal and the workspace, and only for
   that turn and the history the device chose to send. A compromised portal could keep the key and
   history it was given; it still can't read any message it wasn't handed for a turn, add a device,
   or forge a wrap. Every message stays sealed at rest.
 - **Sessions with no Mac, and the web:** below ("Sessions started in the cloud", "Web turns"),
-  behind `CODE_E2E_ANYWHERE` (off by default). With it off, sessions started in the cloud on an E2E
-  account are refused (`createCloudSession` 409 `e2e`) and the web can't send to an E2E session.
+  behind `CODE_E2E_ANYWHERE` (on unless set to `off`). With it off, sessions started in the cloud on
+  an E2E account are refused (`createCloudSession` 409 `e2e`) and the web can't send to an E2E session.
 
 ## Sessions started in the cloud
 
 Owner rule (2026-12-13): a Code session works from any device with no Mac, the same on the web,
 every Mac and the iPhone, also when the account's chats are end-to-end encrypted. Behind the portal
-setting `CODE_E2E_ANYWHERE=on` (off by default); with it off nothing below changes.
+setting `CODE_E2E_ANYWHERE` (on unless set to `off`, since 2026-12-15); with it off nothing below changes.
 
 - **Starting one.** `POST /portal/api/code/cloud/sessions` on an E2E account makes the session
   sealed (`cloudSessions[id].e2e`, in the account's failover row). No plaintext first message: a
@@ -422,7 +424,7 @@ setting `CODE_E2E_ANYWHERE=on` (off by default); with it off nothing below chang
 - **Older cloud sessions** (started before the account turned E2E on, or with the setting off)
   stay plaintext sessions once the setting is on: the session's own flag decides, not the account's
   setting. With the setting off, the snapshot reads as before (it calls a cloud session on an E2E
-  account `e2e`), so this changes only with `CODE_E2E_ANYWHERE=on`.
+  account `e2e`), so this changes only with `CODE_E2E_ANYWHERE` on.
 
 ## Web turns
 

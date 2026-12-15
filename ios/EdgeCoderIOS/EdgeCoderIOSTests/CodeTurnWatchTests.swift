@@ -52,7 +52,7 @@ final class CodeTurnWatchTests: XCTestCase {
         // Longer than the portal's two-minute wait before the cloud takes an away Mac's message.
         XCTAssertGreaterThan(CodeTurnWatch.stallSeconds, 120)
         XCTAssertTrue(CodeTurnWatch.stalledText(queued: false).contains("Retry"))
-        XCTAssertTrue(CodeTurnWatch.stalledText(queued: true).contains("back online"))
+        XCTAssertTrue(CodeTurnWatch.stalledText(queued: true).contains("Retry"))
         XCTAssertNotEqual(CodeTurnWatch.waitingText(queued: true), CodeTurnWatch.waitingText(queued: false))
     }
 

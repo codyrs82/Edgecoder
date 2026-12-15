@@ -1240,19 +1240,19 @@ struct CodeTurnWatch: Equatable {
         status.isActive || Self.lastReply(transcript) != replyBefore
     }
 
-    /// The quiet line under the transcript while it waits. `forComputer`: kept until its computer is back (the cloud can't run it).
+    /// The quiet line under the transcript while it waits. `forComputer`: kept while a billing or abuse limit stops the cloud.
     static func waitingText(queued: Bool, forComputer: Bool = false) -> String {
         if forComputer { return keptText }
         return queued ? "Queued: it starts shortly\u{2026}" : "Sent: waiting for it to start\u{2026}"
     }
 
-    /// A message kept for its computer (an encrypted session the cloud can't run): shown while it waits, never "sent".
-    static let keptText = "Waiting for its computer: it runs when it's back."
+    /// A message a billing or abuse limit keeps (its line above says the fix): shown, never "sent", never a spinner.
+    static let keptText = "Kept: it runs in the cloud once that's fixed."
 
     /// What the banner says once it's stalled. Queued: the message is kept (Retry checks again, never sends it twice).
     static func stalledText(queued: Bool) -> String {
         queued
-            ? "Not started yet: it runs once its computer is back online."
-            : "No reply yet: its computer may be asleep or offline. Retry sends it again."
+            ? "Not started yet. Retry checks again."
+            : "No reply yet. Retry sends it again."
     }
 }

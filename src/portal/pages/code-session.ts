@@ -98,14 +98,15 @@ export const CODE_SESSION_JS = String.raw`
     }
 
     /* The Mac takes it, or the cloud does while it's away (the session's runner says it can take a message). */
-    function canDrive() { return !!(cs.machine && cs.machine.controls === "on" && (cs.machine.online || (cs.summary && cs.summary.runner && cs.summary.runner.canMessage))); }
+    /* (While its Mac is away the cloud runs it whatever the Mac's phone setting is: that setting is about the Mac.) */
+    function canDrive() { return !!(cs.machine && (cs.machine.online ? cs.machine.controls === "on" : (cs.machine.controls === "on" || cs.machine.controls === "view") && cs.summary && cs.summary.runner && cs.summary.runner.canMessage)); }
     /* A small neutral word when a desktop app is attached; nothing while it runs in the cloud. Never a machine's name. */
     function whereText() {
       if (isCloudSessions(cs.machine)) return "";
       if (cs.machine.online) return "Desktop connected";
       var r = (cs.summary && cs.summary.runner) || cs.machine.runner;
       if (r && r.state === "cloud") return "";
-      return (r && r.text) || "Runs when its computer is back";
+      return (r && r.text) || "Continues in the cloud";
     }
     function sessionStatus() {
       if (cs.snap) return cs.snap.pending.length ? "waiting" : (cs.snap.running || cs.snap.session.running) ? "running" : "idle";

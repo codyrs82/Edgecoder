@@ -181,9 +181,9 @@ export interface CloudTailItem {
 /** A cloud session as the snapshot command answers it (code-failover.ts snapshot()). */
 export interface CloudSnapshot {
   /**
-   * e2e: the session's account copy is end-to-end encrypted (docs/chat-e2e.md). e2eCloud: its Mac
-   * is away and the cloud runs a message sent with a turn key ("Cloud turns"). e2eAway: it can't,
-   * and the portal's line says why and how to fix it.
+   * e2e: the session's account copy is end-to-end encrypted (docs/chat-e2e.md). While its Mac is
+   * away a message always goes sealed with a turn key and the cloud runs it ("Cloud turns").
+   * e2eAway: a billing or abuse limit stops the cloud right now; the portal's line says which and the fix.
    */
   session: { id: string; title: string; mode: string; running: boolean; pending: number; queued: number; e2e?: boolean; e2eCloud?: boolean; e2eAway?: string };
   /** The account conversation its messages are sealed for (account-copy reads only). */
@@ -222,10 +222,15 @@ export function mergeTails(account: CloudTailItem[], live: CloudTailItem[]): Clo
   return [...byId.values()].map((m, i) => ({ m, i })).sort((a, b) => a.m.at - b.m.at || a.i - b.i).map((x) => x.m);
 }
 
-/** The generic line for an end-to-end encrypted session while its Mac is away (older portals' E2E_AWAY_TEXT; no machine names). */
-export const E2E_AWAY_LINE = "End-to-end encrypted: new turns run when its computer is back.";
+/**
+ * The line for an end-to-end encrypted session while its Mac is away: the portal's billing or abuse
+ * line (`e2eAway`, e.g. "Add cSats to continue in the cloud."), else none: the cloud runs it.
+ */
+export function e2eAwayLine(snap: Pick<CloudSnapshot, "session"> | null | undefined): string | null {
+  return snap?.session.e2eAway ?? null;
+}
 
-/** The portal's own reason line for it (`e2eAway`: "Runs when its computer is back: connect GitHub…"), checked. */
+/** The portal's line for it (`e2eAway`), checked. */
 function e2eAwayOf(session: unknown): { e2eAway?: string } {
   const t = (session as { e2eAway?: unknown }).e2eAway;
   return typeof t === "string" && t.trim() ? { e2eAway: t.trim().slice(0, 200) } : {};
