@@ -800,7 +800,9 @@ export class CodeFailover {
     // No account copy yet (its Mac hasn't sent it): the session, no messages.
     const items = owner === null ? [] : await this.tail(userId, key, m[1] === "snap" ? TAIL_MESSAGES : ACCOUNT_PAGE);
     if (m[1] === "msgs") return { status: 200, body: { status: "done", result: { conversationId: key, items } } };
-    const settings = owner === null ? {} : await this.withE2ECloud(userId, state, found.machine, found.session, await this.settingsOf(userId, key, state));
+    // Settings and the e2e flags even with no account copy yet (as accountRead): else a device reads an
+    // encrypted session as plain and sends in the clear (refused), and misses settings changed while away.
+    const settings = await this.withE2ECloud(userId, state, found.machine, found.session, await this.settingsOf(userId, key, state));
     return { status: 200, body: { status: "done", result: this.snapshot(found.machine, found.session, lease, items, this.queuedFor(state, key), settings) } };
   }
 

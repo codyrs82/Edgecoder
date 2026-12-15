@@ -1222,8 +1222,14 @@ struct CodeTurnWatch: Equatable {
     /// Started: a turn runs or waits for an approval, or a new reply came. Otherwise it waits until
     /// `stallSeconds` have passed, then it's stalled.
     func phase(status: CodeSessionStatus, transcript: [CodeMessage], now: Date) -> Phase {
-        if status.isActive || Self.lastReply(transcript) != replyBefore { return .started }
+        if started(status: status, transcript: transcript) { return .started }
         return now.timeIntervalSince(sentAt) >= Self.stallSeconds ? .stalled : .waiting
+    }
+
+    /// A turn runs or waits for an approval, or a new reply came (also what clears a stalled banner
+    /// once its turn ran after all, e.g. its Mac came back).
+    func started(status: CodeSessionStatus, transcript: [CodeMessage]) -> Bool {
+        status.isActive || Self.lastReply(transcript) != replyBefore
     }
 
     /// The quiet line under the transcript while it waits.

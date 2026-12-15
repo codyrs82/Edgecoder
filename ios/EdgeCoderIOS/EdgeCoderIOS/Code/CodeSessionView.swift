@@ -708,6 +708,8 @@ struct CodeSessionView: View {
                 }
             }
             loadError = nil
+            // A stalled message whose turn ran after all (its Mac came back): the banner goes.
+            if let s = stalled, s.started(status: status, transcript: transcript) { stalled = nil }
         } catch is CancellationError {
         } catch {
             let sentence = (error as? CodeError)?.sentence ?? error.localizedDescription

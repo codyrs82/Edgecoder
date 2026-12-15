@@ -257,6 +257,9 @@ describe("an end-to-end encrypted Code session's account copy", () => {
     expect(await t.failover.command("u1", t.mac(), "settings", { sessionId: SESSION, model: "auto" })).toMatchObject({ status: 202 });
     const after = (await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0])).body as any;
     expect(after.session).toMatchObject({ e2e: true, model: "auto", settingsPending: true });
+    // The snapshot command's answer while its Mac is away (cloud-snap) says the same.
+    const snap = await t.failover.result("u1", `cloud-snap-${SESSION}`, async () => ({ machine: t.mac(), session: t.mac().sessions[0] }));
+    expect((snap!.body as any).result.session).toMatchObject({ e2e: true, model: "auto", settingsPending: true });
     // Still nothing stored for it but the settings (no conversation made by a read).
     expect(t.conversations.convs.has(SESSION)).toBe(false);
     // A plain account's session with no copy reads as before: not encrypted.

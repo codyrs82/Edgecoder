@@ -45,6 +45,10 @@ final class CodeTurnWatchTests: XCTestCase {
         let idle = try snapshot(tail: answered)
         XCTAssertEqual(w.phase(status: idle.status, transcript: idle.tail, now: t0.addingTimeInterval(CodeTurnWatch.stallSeconds - 1)), .waiting)
         XCTAssertEqual(w.phase(status: idle.status, transcript: idle.tail, now: t0.addingTimeInterval(CodeTurnWatch.stallSeconds)), .stalled)
+        // Its turn ran after all (e.g. its Mac came back and answered): the stalled banner goes.
+        XCTAssertFalse(w.started(status: idle.status, transcript: idle.tail))
+        let later = try snapshot(tail: #"[{"id":"u1","role":"user","content":"q","at":1},{"id":"a1","role":"assistant","content":"x","at":2},{"id":"u2","role":"user","content":"and the drafts?","at":3},{"id":"a2","role":"assistant","content":"One.","at":4}]"#)
+        XCTAssertTrue(w.started(status: later.status, transcript: later.tail))
         // Longer than the portal's two-minute wait before the cloud takes an away Mac's message.
         XCTAssertGreaterThan(CodeTurnWatch.stallSeconds, 120)
         XCTAssertTrue(CodeTurnWatch.stalledText(queued: false).contains("Retry"))
