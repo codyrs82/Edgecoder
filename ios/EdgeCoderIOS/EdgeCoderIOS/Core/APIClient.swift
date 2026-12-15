@@ -163,7 +163,7 @@ extension APIClient {
 
 extension URL {
     /// `path` appended as path segments, with any "?query" (and "#fragment") in it split off and parsed
-    /// as query items, then `query` appended after them. Nil only when the result is not a valid URL.
+    /// as query items, then `query` appended after them. Nil only when the result (or the inline query) is not valid.
     func appendingAPIPath(_ path: String, query: [URLQueryItem] = []) -> URL? {
         var pathPart = path
         if let hash = pathPart.firstIndex(of: "#") { pathPart = String(pathPart[..<hash]) }
@@ -171,8 +171,9 @@ extension URL {
         if let mark = pathPart.firstIndex(of: "?") {
             let queryString = String(pathPart[pathPart.index(after: mark)...])
             pathPart = String(pathPart[..<mark])
-            var parsed = URLComponents()
-            parsed.percentEncodedQuery = queryString
+            // URLComponents(string:) rather than setting percentEncodedQuery, which traps on characters
+            // that are not valid in a query (a space, say); this returns nil, or encodes them.
+            guard let parsed = URLComponents(string: "?" + queryString) else { return nil }
             inline = parsed.queryItems ?? []
         }
         let base = appending(path: pathPart)

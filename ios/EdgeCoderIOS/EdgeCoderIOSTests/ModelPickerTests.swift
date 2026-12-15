@@ -190,4 +190,14 @@ final class APIClientURLTests: XCTestCase {
         XCTAssertEqual(try APIClient.url(baseURL: portal, path: "/portal/api/models?").absoluteString,
                        "https://edgecoder.io/portal/api/models")
     }
+
+    func testInvalidCharactersInPathQueryDoNotTrap() {
+        // Setting percentEncodedQuery with a raw space traps; the helper must not.
+        let url = try? APIClient.url(baseURL: portal, path: "/portal/api/x?q=two words")
+        if let url {
+            XCTAssertEqual(url.path, "/portal/api/x")
+            XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                           [URLQueryItem(name: "q", value: "two words")])
+        }
+    }
 }
