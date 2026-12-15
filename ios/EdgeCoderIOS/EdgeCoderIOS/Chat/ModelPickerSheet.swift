@@ -301,7 +301,7 @@ struct ModelPickerSheet: View {
         let api = APIClient.shared
         let portal = api.config.portalBaseURL
         async let machines: MachinesListResponse = api.request(baseURL: portal, path: "/portal/api/machines")
-        async let models: PortalModelsResponse = api.request(baseURL: portal, path: "/portal/api/models?cloud=1")
+        async let models: PortalModelsResponse = api.request(baseURL: portal, path: "/portal/api/models", query: [URLQueryItem(name: "cloud", value: "1")])
         // Machine names only; the rows still show without them.
         async let bots: BotsListResponse? = try? api.request(baseURL: portal, path: "/portal/api/bots") as BotsListResponse
         async let community: Bool? = CommunityModels.load()
