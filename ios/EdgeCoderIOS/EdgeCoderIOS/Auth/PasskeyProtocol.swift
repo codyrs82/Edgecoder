@@ -268,7 +268,7 @@ struct PasskeyPortalClient {
     }
 
     private func post<B: Encodable>(_ path: String, body: B) async throws -> Data {
-        let url = baseURL.appending(path: path)
+        let url = try APIClient.url(baseURL: baseURL, path: path)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15

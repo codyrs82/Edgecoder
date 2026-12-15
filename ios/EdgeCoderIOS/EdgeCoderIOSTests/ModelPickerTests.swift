@@ -150,3 +150,44 @@ final class ModelPickerTests: XCTestCase {
         XCTAssertEqual(body["compute"] as? [String: String], ["target": "mine", "model": "qwen3.5:9b"])
     }
 }
+
+/// APIClient's URL building: a "?query" written into the path must reach the server as a query, not
+/// as "%3F" in the path (the model picker's "/portal/api/models?cloud=1" 404'd that way).
+final class APIClientURLTests: XCTestCase {
+    private let portal = URL(string: "https://edgecoder.io")!
+
+    func testPlainPath() throws {
+        XCTAssertEqual(try APIClient.url(baseURL: portal, path: "/portal/api/models").absoluteString,
+                       "https://edgecoder.io/portal/api/models")
+    }
+
+    func testQueryItems() throws {
+        let url = try APIClient.url(baseURL: portal, path: "/portal/api/models", query: [URLQueryItem(name: "cloud", value: "1")])
+        XCTAssertEqual(url.absoluteString, "https://edgecoder.io/portal/api/models?cloud=1")
+    }
+
+    func testQueryInPathIsNotPercentEncoded() throws {
+        let url = try APIClient.url(baseURL: portal, path: "/portal/api/models?cloud=1")
+        XCTAssertEqual(url.absoluteString, "https://edgecoder.io/portal/api/models?cloud=1")
+        XCTAssertEqual(url.path, "/portal/api/models")
+        XCTAssertFalse(url.absoluteString.contains("%3F"))
+    }
+
+    func testQueryInPathMergesWithExplicitQuery() throws {
+        let url = try APIClient.url(baseURL: portal, path: "/portal/api/x?a=1&b=two%20words", query: [URLQueryItem(name: "c", value: "3")])
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(url.path, "/portal/api/x")
+        XCTAssertEqual(items, [URLQueryItem(name: "a", value: "1"), URLQueryItem(name: "b", value: "two words"), URLQueryItem(name: "c", value: "3")])
+    }
+
+    func testBaseURLWithPathPrefix() throws {
+        let base = URL(string: "https://example.test/api")!
+        XCTAssertEqual(try APIClient.url(baseURL: base, path: "/me/chat-e2e?deviceId=d1").absoluteString,
+                       "https://example.test/api/me/chat-e2e?deviceId=d1")
+    }
+
+    func testEmptyQueryInPath() throws {
+        XCTAssertEqual(try APIClient.url(baseURL: portal, path: "/portal/api/models?").absoluteString,
+                       "https://edgecoder.io/portal/api/models")
+    }
+}

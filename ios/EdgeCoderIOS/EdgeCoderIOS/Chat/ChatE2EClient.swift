@@ -796,9 +796,7 @@ struct PortalChatE2EAPI: ChatE2EAPI {
     private struct RecoveryItem: Decodable { let keyId: String; let wrapped: ChatE2EEnvelope }
 
     private func call(_ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Encodable? = nil) async throws -> Data {
-        var comps = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)
-        if !query.isEmpty { comps?.queryItems = query }
-        guard let url = comps?.url else { throw APIClientError.invalidURL }
+        let url = try APIClient.url(baseURL: baseURL, path: path, query: query)
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 30
