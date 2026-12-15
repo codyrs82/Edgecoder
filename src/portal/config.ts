@@ -166,7 +166,7 @@ export const portalConfigSchema = z.object({
   // Cloud workspaces (src/portal/cloud-workspaces/, docs/cloud-workspaces.md Phase 2): Code sessions continue on a Fly Machine.
   CLOUD_WORKSPACES_ENABLED: envEnum(["on", "off"]).default("off"),
   /** End-to-end encrypted Code sessions started in the cloud, and web turns for them (docs/chat-e2e.md). */
-  CODE_E2E_ANYWHERE: envEnum(["on", "off"]).default("off"),
+  CODE_E2E_ANYWHERE: envEnum(["on", "off"]).default("on"),
   CLOUD_WORKSPACES_APP: z.string().regex(/^[a-z0-9-]{1,63}$/, { message: "must be a Fly app name" }).default("edgecoder-workspaces"),
   /** A Fly deploy token for the workspaces app only (fly tokens create deploy -a edgecoder-workspaces). */
   FLY_WORKSPACES_TOKEN: optStr,

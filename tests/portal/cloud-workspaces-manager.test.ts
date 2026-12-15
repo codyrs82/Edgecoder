@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { BotSecrets } from "../../src/portal/cloud-bots/secrets.js";
 import { FlyMachines, type FetchLike } from "../../src/portal/cloud-workspaces/fly.js";
 import {
-  CODE_BLOCK_TEXT, cloudMode, codeBlock, continuingText, editPolicy, handbackText, idleAction, workBranchFor, workspaceConfigFromEnv, workspaceCostCSats,
+  CODE_BLOCK_TEXT, cloudMode, codeBlock, codeBlockLine, continuingText, editPolicy, handbackText, idleAction, workBranchFor, workspaceConfigFromEnv, workspaceCostCSats,
   WORKSPACE_IDLE_DESTROY_MS, WORKSPACE_IDLE_SUSPEND_MS, workspaceImage, type CodeBlockInput,
 } from "../../src/portal/cloud-workspaces/logic.js";
 import { WorkspaceManager } from "../../src/portal/cloud-workspaces/manager.js";
@@ -207,16 +207,14 @@ describe("workspace manager (Fly Machines API mocked)", () => {
 
 describe("cloud workspaces: rules", () => {
   const ok: CodeBlockInput = {
-    failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: "acme/site", synced: true, e2e: false,
-    hasGithubConnection: true, secretsEnabled: true, verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0,
+    failoverEnabled: true, workspacesEnabled: true, synced: true, verified: true, funded: true, sessionSpentToday: 0, accountSpentToday: 0, accountActive: 0, totalActive: 0,
     hasWorkspace: false, config: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
   };
 
-  it("blocks in order, with the doc's words", () => {
+  it("blocks in order, with the doc's words: billing and abuse limits only (owner, 2026-12-15)", () => {
     expect(codeBlock(ok)).toBeNull();
     expect(codeBlock({ ...ok, workspacesEnabled: false })).toBe("workspaces_off");
-    expect(codeBlock({ ...ok, repo: null })).toBe("no_github");
-    expect(codeBlock({ ...ok, e2e: true })).toBe("e2e");
+    expect(codeBlock({ ...ok, synced: false })).toBe("no_sync");
     expect(codeBlock({ ...ok, verified: false })).toBe("unverified");
     expect(codeBlock({ ...ok, funded: false })).toBe("unfunded");
     expect(codeBlock({ ...ok, sessionSpentToday: 100 })).toBe("budget");
@@ -224,7 +222,8 @@ describe("cloud workspaces: rules", () => {
     expect(codeBlock({ ...ok, accountActive: 2 })).toBe("account_full");
     expect(codeBlock({ ...ok, accountActive: 2, hasWorkspace: true })).toBeNull();
     expect(codeBlock({ ...ok, totalActive: 20 })).toBe("service_full");
-    expect(CODE_BLOCK_TEXT.budget).toBe("today's cloud budget is spent");
+    expect(CODE_BLOCK_TEXT.budget).toBe("today's cloud budget is spent; it resets at 00:00 UTC");
+    expect(codeBlockLine("unfunded")).toBe("Add cSats to continue in the cloud.");
   });
 
   it("runs Full access as Auto, and Plan makes no changes", () => {

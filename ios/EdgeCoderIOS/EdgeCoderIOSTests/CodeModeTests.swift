@@ -817,42 +817,54 @@ final class CodeSessionE2ETests: XCTestCase {
         XCTAssertFalse(try JSONDecoder().decode(CodeSessionInfo.self, from: Data(#"{"id":"x","title":"t","e2e":true}"#.utf8)).e2eCloud)
     }
 
-    func testTheAwayLineSaysTheSessionsOwnReasonAndFix() throws {
+    func testTheAwayLineSaysOnlyABillingOrAbuseLimit() throws {
         let dec = { (json: String) throws -> CodeSessionInfo in try JSONDecoder().decode(CodeSessionInfo.self, from: Data(json.utf8)) }
-        // Never connected GitHub: the portal's reason and fix, never the generic line; Connect GitHub offered.
-        let noToken = try dec(#"{"id":"x","title":"t","e2e":true,"e2eCloudBlock":"no_token","e2eAway":"Runs when its computer is back: connect GitHub to continue in the cloud"}"#)
-        XCTAssertEqual(noToken.e2eCloudBlock, "no_token")
-        XCTAssertEqual(CodeSessionE2E.awayLine(for: noToken), "Runs when its computer is back: connect GitHub to continue in the cloud")
-        XCTAssertNotEqual(CodeSessionE2E.awayLine(for: noToken), CodeSessionE2E.awayLine)
-        XCTAssertTrue(CodeSessionE2E.needsGitHub(noToken))
-        // Another reason: said, with no GitHub button.
-        let noRemote = try dec(#"{"id":"x","title":"t","e2e":true,"e2eCloudBlock":"no_github","e2eAway":"Runs when its computer is back: this folder isn't on GitHub"}"#)
-        XCTAssertEqual(CodeSessionE2E.awayLine(for: noRemote), "Runs when its computer is back: this folder isn't on GitHub")
-        XCTAssertFalse(CodeSessionE2E.needsGitHub(noRemote))
-        // The cloud runs it: no line at all.
-        let cloud = try dec(#"{"id":"x","title":"t","e2e":true,"e2eCloud":true}"#)
-        XCTAssertNil(CodeSessionE2E.awayLine(for: cloud))
-        XCTAssertFalse(CodeSessionE2E.needsGitHub(cloud))
-        // An older portal sends no reason: the generic line, as before.
+        // The cloud runs it (owner, 2026-12-15): no line at all, whatever an older portal said.
+        XCTAssertNil(CodeSessionE2E.awayLine(for: try dec(#"{"id":"x","title":"t","e2e":true,"e2eCloud":true}"#)))
+        XCTAssertNil(CodeSessionE2E.awayLine(for: try dec(#"{"id":"x","title":"t","e2e":true}"#)))
+        XCTAssertNil(CodeSessionE2E.awayLine(for: try dec(#"{"id":"x","title":"t","e2e":true,"e2eAway":"End-to-end encrypted: new turns run when its computer is back."}"#)))
+        // A billing limit: the portal's line with its fix, while devices still seal with a turn key.
+        let unfunded = try dec(#"{"id":"x","title":"t","e2e":true,"e2eCloud":true,"e2eCloudBlock":"unfunded","e2eAway":"Add cSats to continue in the cloud."}"#)
+        XCTAssertEqual(CodeSessionE2E.awayLine(for: unfunded), "Add cSats to continue in the cloud.")
+        XCTAssertFalse(CodeSessionE2E.needsGitHub(unfunded))
         let old = try dec(#"{"id":"x","title":"t","e2e":true,"e2eAway":"  "}"#)
         XCTAssertNil(old.e2eAway)
-        XCTAssertEqual(CodeSessionE2E.awayLine(for: old), CodeSessionE2E.awayLine)
     }
 
-    func testAMessageKeptForItsComputerReadsAsWaitingNeverSent() throws {
-        XCTAssertEqual(CodeTurnWatch.waitingText(queued: true, forComputer: true), "Waiting for its computer: it runs when it's back.")
-        XCTAssertEqual(CodeTurnWatch.waitingText(queued: false, forComputer: true), CodeTurnWatch.keptText)
+    func testAMessageKeptByALimitReadsAsKeptNeverWaitingForItsComputer() throws {
+        XCTAssertEqual(CodeTurnWatch.waitingText(queued: true, forComputer: true), CodeTurnWatch.keptText)
+        XCTAssertEqual(CodeTurnWatch.keptText, "Kept: it runs in the cloud once that's fixed.")
         XCTAssertEqual(CodeTurnWatch.waitingText(queued: true), "Queued: it starts shortly\u{2026}")
-        // A session its computer never synced: the read says so (the app says its messages are on that computer).
-        let read = try JSONDecoder().decode(CodeAccountRead.self, from: Data(#"{"conversationId":"c","session":{"id":"x","title":"what open PRs do we have?","e2e":true,"queued":1,"e2eCloudBlock":"no_token","e2eAway":"Runs when its computer is back: connect GitHub to continue in the cloud"},"tail":[],"pending":[],"running":null,"synced":false,"more":false}"#.utf8))
+        for t in [CodeTurnWatch.keptText, CodeTurnWatch.stalledText(queued: true), CodeTurnWatch.stalledText(queued: false)] {
+            XCTAssertFalse(t.contains("its computer"), t)
+            XCTAssertFalse(t.lowercased().contains("offline"), t)
+        }
+        // A session its computer never synced reads with no waiting line (the cloud runs it).
+        let read = try JSONDecoder().decode(CodeAccountRead.self, from: Data(#"{"conversationId":"c","session":{"id":"x","title":"what open PRs do we have?","e2e":true,"e2eCloud":true,"queued":0},"tail":[],"pending":[],"running":null,"synced":false,"more":false}"#.utf8))
         XCTAssertFalse(read.synced)
-        XCTAssertEqual(read.snapshot.status, .queued)
-        XCTAssertEqual(CodeSessionE2E.awayLine(for: read.snapshot.session), "Runs when its computer is back: connect GitHub to continue in the cloud")
-        XCTAssertEqual(CodeSessionE2E.notSyncedLine, "Earlier messages are on its computer and show here when it's back.")
+        XCTAssertNil(CodeSessionE2E.awayLine(for: read.snapshot.session))
     }
 
-    func testTheAwayLineAndTheMacIsBackRefusal() {
-        XCTAssertEqual(CodeSessionE2E.awayLine, "End-to-end encrypted: new turns run when its computer is back.")
+    func testWhileItsMacIsAwayAMessageIsAlwaysSealedAndSentAsACloudTurn() throws {
+        // TestFlight 75: the session read "e2eCloudBlock":"no_token" (no e2eCloud), and the app kept the
+        // message for the Mac. Now it always seals and sends a cloud turn, whatever the read said.
+        let key = try ChatE2EKey.generate()
+        let tail = [try msg("u-1", "user", "Earlier question"), try msg("a-1", "assistant", "Earlier answer.")]
+        let args = try CodeSessionE2E.awayArgs(key: key, sessionId: sid, conversationId: sid, text: "what open PRs do we have?", nowMs: 1_733_000_000_123, transcript: tail)
+        XCTAssertNil(args["text"], "no plaintext message to keep")
+        guard case .object(let e2e)? = args["e2e"], case .string(let messageId)? = e2e["messageId"], case .object(let envJSON)? = e2e["envelope"] else { return XCTFail("not sealed") }
+        let env = try JSONDecoder().decode(ChatE2EEnvelope.self, from: JSONEncoder().encode(CodeJSON.object(envJSON)))
+        XCTAssertEqual(try ChatE2ECrypto.decryptMessage(keys: { _ in key }, conversationId: sid, messageId: messageId, role: "user", envelope: env).body.content, "what open PRs do we have?")
+        guard case .object(let c)? = args["cloud"], case .string(let turnKid)? = c["turnKid"], case .array(let history)? = c["history"] else { return XCTFail("no cloud turn") }
+        XCTAssertTrue(ChatE2ECrypto.isTurnKid(turnKid))
+        XCTAssertEqual(history.last, .object(["role": .string("user"), "content": .string("what open PRs do we have?")]))
+        XCTAssertEqual(history.count, 3)
+        // A session never synced (nothing opened here yet): still a cloud turn, with the message alone.
+        guard case .object(let c0)? = try CodeSessionE2E.awayArgs(key: key, sessionId: sid, conversationId: sid, text: "hi", nowMs: 1, transcript: [])["cloud"], case .array(let h0)? = c0["history"] else { return XCTFail("no cloud turn") }
+        XCTAssertEqual(h0, [.object(["role": .string("user"), "content": .string("hi")])])
+    }
+
+    func testTheMacIsBackRefusal() {
         XCTAssertTrue(CodeSessionE2E.macIsBack(PortalCodeBackend.error(status: 409, data: Data(#"{"error":"agent_connected","message":"It's back."}"#.utf8))))
         XCTAssertFalse(CodeSessionE2E.macIsBack(PortalCodeBackend.error(status: 409, data: Data(#"{"error":"agent_not_connected"}"#.utf8))))
     }

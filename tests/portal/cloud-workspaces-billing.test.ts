@@ -191,8 +191,7 @@ describe("workspace billing: windows and keys", () => {
 
   it("the session says the balance is spent", () => {
     const base: CodeBlockInput = {
-      failoverEnabled: true, workspacesEnabled: true, accountEnabled: true, machineControls: "on", repo: "acme/site", synced: true, e2e: false,
-      hasGithubConnection: true, secretsEnabled: true, verified: true, funded: false, walletSpent: true, sessionSpentToday: 0, accountSpentToday: 0,
+      failoverEnabled: true, workspacesEnabled: true, synced: true, verified: true, funded: false, walletSpent: true, sessionSpentToday: 0, accountSpentToday: 0,
       accountActive: 0, totalActive: 0, hasWorkspace: true, config: { sessionCSatsPerDay: 100, accountCSatsPerDay: 500, maxPerAccount: 2, maxTotal: 20 },
     };
     expect(codeBlock(base)).toBe("wallet_spent");

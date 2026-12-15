@@ -54,16 +54,15 @@ Settings (web or Mac app).
 
 - A verified email address.
 - At least **100 cSats** in your [wallet](/guide/buy-csats).
-- **GitHub connected** to your account, for a session with a repository: **Connect GitHub** on the
-  web, or **Settings → Integrations** in the Mac app.
-- For an end-to-end encrypted session: send from the EdgeCoder app (iPhone, iPad or another Mac,
-  desktop 1.5.10 or iOS 1.0.16 (72) and later). The app lets the cloud read the session for that
-  one turn, and the replies are stored encrypted. The web can't send to an encrypted session, and an
-  end-to-end encrypted account can't start a session in the cloud yet.
-- A Mac session also needs a project folder with a GitHub remote.
+- For your repository's files: **GitHub connected** to your account (**Connect GitHub** on the web,
+  or **Settings → Integrations** in the Mac app). A public repository is cloned without it. Without
+  it, or for a folder with no GitHub remote, the turn still runs, without the repository's files,
+  and the reply's first line says so with a **Connect GitHub** link.
+- End-to-end encrypted sessions run too: the EdgeCoder app sends each message encrypted with a key
+  for that one turn, the web sends it as a web turn, and the replies are stored encrypted.
 
-If something is missing, the session says what, for example "Runs when its computer is back: connect
-GitHub to continue in the cloud".
+Only a billing or abuse limit stops a turn, and the session says which in one line with the fix,
+for example "Add cSats to continue in the cloud." Your message is kept.
 
 ## What the cloud can do
 

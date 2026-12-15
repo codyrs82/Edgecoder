@@ -162,8 +162,10 @@ export function createCloudWorkspaces(deps: {
       : {}),
     shell: config.shell,
     fixRerun: config.fixRerun,
-    // docs/chat-e2e.md "Sessions started in the cloud" and "Web turns": off unless CODE_E2E_ANYWHERE=on.
-    e2eAnywhere: env.CODE_E2E_ANYWHERE?.trim() === "on",
+    // docs/chat-e2e.md "Sessions started in the cloud" and "Web turns": on unless CODE_E2E_ANYWHERE=off
+    // (owner, 2026-12-15: an encrypted session runs in the cloud from any device).
+    e2eAnywhere: !/^(off|false|0|no)$/i.test(env.CODE_E2E_ANYWHERE?.trim() ?? ""),
+    portalUrl: /^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/?$/.test(env.PORTAL_PUBLIC_URL?.trim() ?? "") ? env.PORTAL_PUBLIC_URL!.trim() : "https://edgecoder.io",
     log,
   });
   return { manager, codeFailover };

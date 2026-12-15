@@ -225,7 +225,7 @@ describe("an end-to-end encrypted Code session's account copy", () => {
     // One line (here the cloud is off, so the Mac runs them), never a cloud turn without a turn key; the snapshot says something waits.
     const status = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
     expect(status).toMatchObject({ reason: "server_off", canMessage: true });
-    expect(status.text).toMatch(/when its computer is back/);
+    expect(status.text).toBe("The cloud isn't on for this server.");
     expect(((await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0])).body as any).session.queued).toBe(1);
     await t.failover.sweep();
     await t.failover.idle();
