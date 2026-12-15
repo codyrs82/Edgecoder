@@ -1072,6 +1072,34 @@ describe("Code sessions run in the cloud whenever their Mac is away (owner, 2026
     expect((await t.state()).codeE2E?.[CHAT]).toBeUndefined();
   });
 
+  it("a held sealed turn isn't dropped when another portal machine (without its key) sweeps first after the limit is lifted", async () => {
+    let funded = false;
+    const t = awaySetup({ isFunded: () => funded, turns: [[{ delta: "Ran on the machine with the key." }, { done: true, cSatsSpent: 0.5 }]] });
+    const d = await device();
+    const msg = await d.seal("what open PRs do we have?", t.now());
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: msg, cloud: { ...(await newTurnKey(d.key, CHAT)), history: [{ role: "user", content: "what open PRs do we have?" }] } })).toMatchObject({ status: 202 });
+    await t.failover.idle();
+    // Topped up five minutes later; another portal machine (same rows, no key in its memory) sweeps first.
+    t.tick(5 * MIN);
+    funded = true;
+    (t.failover as unknown as { accountCache: Map<string, unknown> }).accountCache.clear();
+    const other = new CodeFailover((t.failover as unknown as { d: ConstructorParameters<typeof CodeFailover>[0] }).d);
+    other.attach({ machinesFor: async () => [t.mac()] });
+    await other.sweep();
+    await other.idle();
+    const lost = () => t.conversations.convs.get(CHAT)!.messages.filter((m) => m.role === "system" && JSON.stringify(m).includes("e2e_lost"));
+    expect(lost()).toHaveLength(0);
+    expect((await t.state()).code?.[CHAT]?.pendingAtMs).not.toBeNull();
+    // The machine with the key runs it at its next sweep, once.
+    t.tick(30_000);
+    await t.failover.sweep();
+    await t.failover.idle();
+    const replies = t.conversations.convs.get(CHAT)!.messages.filter((m) => m.role === "assistant");
+    expect(replies).toHaveLength(1);
+    expect((await d.open(replies[0])).content).toContain("Ran on the machine with the key.");
+    expect(lost()).toHaveLength(0);
+  });
+
   it("the Mac comes back mid-turn: the cloud turn stops at its next step, the session is handed back, and its later turns go to the Mac", async () => {
     const t = awaySetup();
     let release!: () => void;

@@ -114,7 +114,10 @@ export class WorkspaceManager {
     const maxPerAccount = (await this.d.maxPerAccountFor?.(input.userId).catch(() => null)) ?? this.d.config.maxPerAccount;
     if (account >= maxPerAccount && input.evictable) {
       // Idle workspaces of the account's other sessions make room (their branches are pushed; a later turn makes one anew).
-      const idle = (await this.d.store.listLiveForUser(input.userId)).filter((w) => w.sessionKey !== input.sessionKey && input.evictable!(w)).sort((a, b) => a.lastUsedAtMs - b.lastUsedAtMs);
+      const idle = (await this.d.store.listLiveForUser(input.userId)).filter((w) => w.sessionKey !== input.sessionKey && input.evictable!(w))
+        // Ones with a repository first (their work is pushed to GitHub); one without keeps commits only
+        // in the workspace, so it goes last. Then least recently used first.
+        .sort((a, b) => Number(!a.repo) - Number(!b.repo) || a.lastUsedAtMs - b.lastUsedAtMs);
       for (const w of idle.slice(0, account - maxPerAccount + 1)) {
         await this.destroy(w.id).catch((err) => this.d.log?.warn({ workspace: w.id, err: (err as Error).message.slice(0, 200) }, "cloud_workspace_evict_failed"));
         this.d.log?.info({ workspace: w.id }, "cloud_workspace_evicted");
@@ -196,7 +199,9 @@ export class WorkspaceManager {
         await this.call(ws, "/v1/git/status", {}, 10_000);
         return;
       } catch (err) {
-        if (err instanceof ExecutorError) return;
+        // The executor's own answer (it listens). Fly's proxy answers 502/503 with no error code of its
+        // own while the machine's executor isn't listening yet: waited on like a reset connection.
+        if (err instanceof ExecutorError && (err.status < 500 || err.code !== "failed")) return;
         if (this.now() >= until) throw err;
         await new Promise((r) => setTimeout(r, Math.min(500 * (i + 1), 2_000)));
       }

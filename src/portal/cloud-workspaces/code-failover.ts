@@ -1033,11 +1033,16 @@ export class CodeFailover {
       const cur = st.code?.[key];
       const codeQueue = { ...st.codeQueue };
       delete codeQueue[key];
-      if (cur) return { ...st, codeQueue, code: { ...st.code, [key]: { ...cur, untilMs: nowMs + LEASE_TTL_MS, pendingAtMs: cur.pendingAtMs ?? queued?.atMs ?? null } } };
+      // pendingAtMs counts from now, when the turn can run (not when the message was sent): an end-to-end
+      // encrypted turn's key is in memory on the portal machine that took the message, and another
+      // machine's sweep may take over first (after the grace period, or once a billing limit is
+      // lifted). That machine leaves the turn to the one with the key, and calls it lost
+      // (e2eTurnLost) only if no machine has started it E2E_TURN_LOST_MS after this.
+      if (cur) return { ...st, codeQueue, code: { ...st.code, [key]: { ...cur, untilMs: nowMs + LEASE_TTL_MS, pendingAtMs: cur.pendingAtMs ?? (queued ? nowMs : null) } } };
       const epoch = st.epoch + 1;
       const lease: CodeLease = {
         holder: "cloud", epoch, sinceMs: nowMs, untilMs: nowMs + LEASE_TTL_MS, agentId: m.agentId, sessionId: s.sessionId, machineName: m.name,
-        repo, branch: project?.branch ?? null, workBranch: workBranchFor(s.sessionId), mode: st.codeSettings?.[key]?.settings.mode ?? s.mode ?? "ask", turns: 0, commits: 0, pendingAtMs: queued?.atMs ?? nowMs,
+        repo, branch: project?.branch ?? null, workBranch: workBranchFor(s.sessionId), mode: st.codeSettings?.[key]?.settings.mode ?? s.mode ?? "ask", turns: 0, commits: 0, pendingAtMs: nowMs,
       };
       return { ...st, epoch, codeQueue, code: { ...st.code, [key]: lease } };
     });

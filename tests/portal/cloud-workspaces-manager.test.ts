@@ -193,6 +193,17 @@ describe("workspace manager (Fly Machines API mocked)", () => {
     expect(await t.manager.counts("u1")).toEqual({ account: 0, total: 0 });
   });
 
+  it("waits while Fly's proxy answers 502/503 with no executor error (the executor isn't listening yet)", async () => {
+    const t = setup();
+    const fetch = t.fly.fetch;
+    let proxyErrors = 2;
+    const warming: FetchLike = async (url, init) => (new URL(url).pathname === "/v1/git/status" && proxyErrors-- > 0 ? { status: 503, json: async () => { throw new Error("not json"); }, text: async () => "" } : fetch(url, init));
+    const m = new WorkspaceManager({ config: t.config, store: t.store, fly: new FlyMachines({ app: t.config.app, token: "fly-token", fetch }), secrets: new BotSecrets(KEY), fetch: warming, now: t.now });
+    const r = await m.open({ userId: "u1", sessionKey: "conv-cccccccc", repo: "acme/site", branch: "main", workBranch: "edgecoder/cloud/x", leaseEpoch: 1, token: "t" });
+    expect(r.ok).toBe(true);
+    expect(proxyErrors).toBe(-1);
+  });
+
   it("cleans up a machine whose clone failed", async () => {
     const t = setup();
     const fetch = t.fly.fetch;
