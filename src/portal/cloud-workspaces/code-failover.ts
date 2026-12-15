@@ -136,8 +136,16 @@ export interface E2EQueuedMessage {
   e2e: Record<string, unknown>;
 }
 
-/** The one line clients show for an end-to-end encrypted session while its Mac is away (no machine names). */
+/**
+ * The generic line older clients show for an end-to-end encrypted session while its Mac is away (no
+ * machine names). Newer portals send the session's own reason instead (`e2eAway`, e2eAwayText).
+ */
 export const E2E_AWAY_TEXT = "End-to-end encrypted: new turns run when its computer is back.";
+
+/** The one line for an end-to-end encrypted session the cloud can't run while its Mac is away: the reason and its fix. */
+export function e2eAwayText(block: CodeBlock): string {
+  return `${AWAY_PREFIX}: ${CODE_BLOCK_TEXT[block]}`;
+}
 
 export interface CodeFailoverDeps {
   failover: FailoverConfig;
@@ -218,6 +226,8 @@ interface SessionSettings {
   e2eCloud?: boolean;
   /** ...and the web can send to it too (a web turn: e2e-turn.ts webTurnKeyFrom; CODE_E2E_ANYWHERE). */
   e2eWeb?: boolean;
+  /** End-to-end encrypted, its Mac away, and the cloud can't run it: why (devices say it and how to fix it, never the generic line). */
+  e2eCloudBlock?: CodeBlock;
 }
 
 /** What a device sent to run one turn of an end-to-end encrypted session here (memory only, e2e-turn.ts). */
@@ -846,13 +856,14 @@ export class CodeFailover {
    * with a turn key (e2eMessageCloud), so devices with the key send one.
    */
   private async withE2ECloud(userId: string, state: FailoverAccountState, m: CodeMachineLike, s: SessionLike, settings: SessionSettings): Promise<SessionSettings> {
-    if (!settings.e2e || !this.enabled || !this.d.conversations.appendE2E) return settings;
+    if (!settings.e2e || !this.d.conversations.appendE2E) return settings;
     const cloudOwned = m.agentId === CLOUD_SESSIONS_AGENT_ID;
     if (cloudOwned && !this.d.e2eAnywhere) return settings;
     // (Only while its Mac is away: an online Mac takes the message itself.)
     if (m.online === true && !cloudOwned) return settings;
-    const can = !!state.code?.[sessionKeyOf(s)] || !(await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off"));
-    if (!can) return settings;
+    // Why the cloud can't run it, said by the devices (with the fix) instead of a generic line.
+    const block: CodeBlock | null = !this.enabled ? "server_off" : state.code?.[sessionKeyOf(s)] ? null : await this.blockFor(userId, state, m, s, { e2eRun: true }).catch(() => "server_off" as const);
+    if (block) return { ...settings, e2eCloudBlock: block };
     // The web can send too when some device could open what it sends (a web turn's key is wrapped to the account's devices).
     const web = !!this.d.e2eAnywhere && (await this.anyE2EDevice(userId));
     return { ...settings, e2eCloud: true, ...(web ? { e2eWeb: true } : {}) };
@@ -918,7 +929,7 @@ export class CodeFailover {
     const waiting = lease?.approval && lease.approval.answer === undefined ? lease.approval : null;
     return {
       // Settings from the account's copy (changed from anywhere while its Mac was away, else the Mac's last).
-      session: { id: s.sessionId, title: settings.title ?? s.title, projectId: s.projectId, model: settings.model ?? s.model ?? "auto", mode: lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? cloudMode(settings.mode ?? s.mode) : sessionMode(settings.mode ?? s.mode), ...(settings.changedAway ? { settingsPending: true } : {}), ...(settings.e2e ? { e2e: true } : {}), ...(settings.e2eTitle ? { e2eTitle: settings.e2eTitle } : {}), ...(settings.e2eCloud ? { e2eCloud: true } : {}), ...(settings.e2eWeb ? { e2eWeb: true } : {}), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
+      session: { id: s.sessionId, title: settings.title ?? s.title, projectId: s.projectId, model: settings.model ?? s.model ?? "auto", mode: lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? cloudMode(settings.mode ?? s.mode) : sessionMode(settings.mode ?? s.mode), ...(settings.changedAway ? { settingsPending: true } : {}), ...(settings.e2e ? { e2e: true } : {}), ...(settings.e2eTitle ? { e2eTitle: settings.e2eTitle } : {}), ...(settings.e2eCloud ? { e2eCloud: true } : {}), ...(settings.e2eWeb ? { e2eWeb: true } : {}), ...(settings.e2eCloudBlock ? { e2eCloudBlock: settings.e2eCloudBlock, e2eAway: e2eAwayText(settings.e2eCloudBlock) } : {}), running: !!turn, pending: waiting ? 1 : 0, queued: queued || lease?.pendingAtMs ? 1 : 0, updatedAt: nowMs,
         // In the cloud: a cloud session, or one the cloud holds; otherwise only read from the account's copy (its Mac away or slow).
         ...(lease || m.agentId === CLOUD_SESSIONS_AGENT_ID ? { cloud: true } : { accountCopy: true }),
         tasks: true, ...(turn ? { runningTasks: 1 } : {}) },

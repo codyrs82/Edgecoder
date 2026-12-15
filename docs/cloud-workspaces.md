@@ -50,7 +50,6 @@ Code sessions say "Runs when its computer is back: the cloud isn't on for this s
 | The Mac shares its sessions read-only | it shares sessions read-only |
 | The project folder has no GitHub `origin` | this folder isn't on GitHub |
 | The session's conversation belongs to another account | this session belongs to another account |
-| The session is end-to-end encrypted and the cloud can't take a turn key (no `session.e2eCloud` in the snapshot) | (the whole line, shown by the apps) End-to-end encrypted: new turns run when its computer is back. |
 | GitHub isn't connected on the account | connect GitHub to continue in the cloud |
 | `PORTAL_BOT_SECRETS_KEY` is unset | cloud GitHub isn't set up on this server |
 | The email isn't verified | verify your email to continue in the cloud |
@@ -97,7 +96,13 @@ needs its computer; it will run once that computer is back online." and kept in 
 An end-to-end encrypted session's message is sealed on the device that sends it (`codeE2E`). When
 the cloud can run it (snapshot `session.e2eCloud`: none of the reasons above blocks it), the device
 also sends a one-time turn key and the cloud runs that turn with everything it stores sealed
-(docs/chat-e2e.md, "Cloud turns"); otherwise it waits sealed for the Mac's app, failover on or off.
+(docs/chat-e2e.md, "Cloud turns"); otherwise it waits sealed for the Mac's app, failover on or off. Then the snapshot says why instead:
+`session.e2eCloudBlock` (one of the reasons above, `server_off` when the cloud is off on the server)
+and `session.e2eAway`, the line the apps show (for example "Runs when its computer is back: connect
+GitHub to continue in the cloud"; the iPhone adds a Connect GitHub button for `no_token`). The kept
+message shows in the session as "Waiting for its computer: it runs when it's back." When its Mac never
+synced an account copy, the apps say its earlier messages are on that computer. Older portals send
+neither field, and the apps show the generic "End-to-end encrypted: new turns run when its computer is back."
 A plaintext message for such a session is refused with 409 `e2e`; with `CODE_E2E_ANYWHERE` on, the
 web's message is instead sealed in the cloud as a web turn, run in the cloud only, and accounts with end-to-end encryption can
 start sessions in the cloud (docs/chat-e2e.md, "Web turns" and "Sessions started in the cloud"). Any

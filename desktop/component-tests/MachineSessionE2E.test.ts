@@ -63,4 +63,18 @@ describe("another Mac's end-to-end encrypted session", () => {
     const opened = await decryptMessage((k) => (k === e2e.key!.kid ? e2e.key! : undefined), SID, { messageId: args.e2e.messageId, role: "user" }, args.e2e.envelope);
     expect(opened.content).toBe("deploy it");
   });
+
+  it("says the portal's reason and fix when the cloud can't run it, not the generic line", async () => {
+    e2e.key = await generateChatKey();
+    api.machineSessionAccount.mockResolvedValue({
+      conversationId: SID,
+      session: { id: SID, title: "Session", mode: "ask", running: false, pending: 0, queued: 1, e2e: true, e2eCloudBlock: "no_token", e2eAway: "Runs when its computer is back: connect GitHub to continue in the cloud" },
+      tail: [],
+      pending: [],
+      running: null,
+      synced: false,
+    });
+    render(MachineSessionPanel, { machine, session });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Runs when its computer is back: connect GitHub to continue in the cloud"));
+  });
 });

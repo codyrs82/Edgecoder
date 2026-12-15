@@ -475,9 +475,26 @@ enum CodeSessionE2E {
         try JSONDecoder().decode(CodeJSON.self, from: JSONEncoder().encode(env))
     }
 
-    /// The one line shown while an encrypted session's Mac is away and the cloud can't run it (the
-    /// portal's E2E_AWAY_TEXT; no machine names). Not shown when the session says `e2eCloud`.
+    /// The generic line older portals leave to the app (their E2E_AWAY_TEXT; no machine names). Newer
+    /// portals say the session's own reason (`e2eAway`), which `awayLine(for:)` shows instead.
     static let awayLine = "End-to-end encrypted: new turns run when its computer is back."
+
+    /// The line while an encrypted session's Mac is away and the cloud can't run it: the portal's
+    /// reason and fix ("Runs when its computer is back: connect GitHub to continue in the cloud"),
+    /// else the generic line. nil when the cloud runs it (`e2eCloud`).
+    static func awayLine(for info: CodeSessionInfo) -> String? {
+        if info.e2eCloud { return nil }
+        return info.e2eAway ?? awayLine
+    }
+
+    /// A fix the app can open for that reason: Connect GitHub (on the web) when the account never connected it.
+    static func needsGitHub(_ info: CodeSessionInfo) -> Bool {
+        !info.e2eCloud && info.e2eCloudBlock == "no_token"
+    }
+
+    /// Said when its computer never sent the account a copy: its earlier messages are on that computer
+    /// (not lost, and not waiting here), and show once it's back.
+    static let notSyncedLine = "Earlier messages are on its computer and show here when it's back."
 
     /// The portal refused the sealed write because the Mac is back: send it plainly to the Mac.
     static func macIsBack(_ error: Error) -> Bool {
