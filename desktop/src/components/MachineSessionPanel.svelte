@@ -43,10 +43,10 @@
   const tail = $derived(mergeTails(accountTail, snap?.tail ?? []));
   const messages = $derived([...tail, ...local.filter((m) => !tail.some((t) => t.role === "user" && t.content === m.content))]);
   // End-to-end encrypted with its Mac away: messages go sealed; the cloud runs them with a turn key
-  // from this device (e2eCloud), or else they wait for the Mac (said in one line).
+  // from this device (e2eCloud), or else they wait for the Mac (said in one line: the portal's reason and fix).
   const e2eAway = $derived(!!snap?.session.e2e && !machine.online);
   const statusLine = $derived(
-    e2eAway && !snap?.session.e2eCloud ? E2E_AWAY_LINE : snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
+    e2eAway && !snap?.session.e2eCloud ? (snap?.session.e2eAway ?? E2E_AWAY_LINE) : snap ? (snap.pending.length > 0 ? "Waiting for your approval" : snap.running ? snap.running.text || "Working…" : machine.online ? machineLine(machine) : sessionLine(session)) : sessionLine(session),
   );
 
   function errorText(err: unknown): string {

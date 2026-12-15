@@ -58,9 +58,10 @@ class MemoryConversations implements ConversationAccess {
     if (!c) throw new Error("not_found");
     for (const m of msgs) c.messages.push({ ...m, extra: m.extra ?? null });
   }
-  async appendE2E(_u: string, id: string, m: { messageId: string; createdAtMs: number; e2e: Record<string, unknown>; role?: "user" | "assistant" | "system" }) {
-    const c = this.convs.get(id);
-    if (!c) throw new Error("not_found");
+  async appendE2E(u: string, id: string, m: { messageId: string; createdAtMs: number; e2e: Record<string, unknown>; role?: "user" | "assistant" | "system" }) {
+    // As conversation-sync.ts: the first sealed message starts the account's copy.
+    if (!this.convs.has(id)) this.convs.set(id, { owner: u, e2e: true, messages: [] });
+    const c = this.convs.get(id)!;
     c.messages.push({ messageId: m.messageId, role: m.role ?? "user", content: "", createdAtMs: m.createdAtMs, extra: null, e2e: m.e2e });
   }
   async envelopes(_u: string, id: string, ids: string[]) {
@@ -928,5 +929,73 @@ describe("Code sessions in the cloud: started encrypted (docs/chat-e2e.md \"Sess
     const s = view.machine.sessions.find((x) => x.sessionId === id)!;
     expect(((await on.failover.accountRead("u1", view.machine, s, {})).body as { session: Record<string, unknown> }).session).not.toHaveProperty("e2e");
     expect((await on.failover.setCloudE2ETitle("u1", id, {})).status).toBe(409);
+  });
+});
+
+
+describe("Code sessions in the cloud: an encrypted session the cloud can't run says why (docs/cloud-workspaces.md)", () => {
+  /** An e2e account's Mac session that never synced an account copy, its Mac away for days. */
+  function awaySetup(opts: Parameters<typeof setup>[0] = {}) {
+    const t = setup({ e2e: true, ...opts });
+    t.conversations.convs.delete(CHAT);
+    t.conversations.accountE2EOn = true;
+    t.tick(7 * 24 * 60 * MIN);
+    return t;
+  }
+  type Read = { session: Record<string, unknown>; tail: unknown[] };
+
+  it("never connected GitHub: the session's own reason and fix, not the generic line; still e2e and no cloud turn asked for", async () => {
+    const t = awaySetup({ github: false });
+    const read = await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0], {});
+    const session = (read.body as unknown as Read).session;
+    expect(session).toMatchObject({ e2e: true, e2eCloudBlock: "no_token", e2eAway: "Runs when its computer is back: connect GitHub to continue in the cloud" });
+    expect(session.e2eCloud).toBeUndefined();
+    expect(JSON.stringify(read.body)).not.toContain("End-to-end encrypted: new turns run");
+    // The snapshot command (cloud-snap) says the same.
+    const snap = await t.failover.result("u1", `cloud-snap-${SESSION}`, async () => ({ machine: t.mac(), session: t.mac().sessions[0] }));
+    expect((snap!.body as { result: Read }).result.session).toMatchObject({ e2eCloudBlock: "no_token", e2eAway: "Runs when its computer is back: connect GitHub to continue in the cloud" });
+  });
+
+  it("each reason that legitimately stops the cloud is the one said", async () => {
+    const noRemote = awaySetup();
+    noRemote.setMac({ projects: [{ projectId: "0123456789abcdef", branch: "main" }] });
+    expect(((await noRemote.failover.accountRead("u1", noRemote.mac(), noRemote.mac().sessions[0], {})).body as unknown as Read).session).toMatchObject({ e2eCloudBlock: "no_github", e2eAway: "Runs when its computer is back: this folder isn't on GitHub" });
+    const viewOnly = awaySetup();
+    viewOnly.setMac({ controls: "view" });
+    expect(((await viewOnly.failover.accountRead("u1", viewOnly.mac(), viewOnly.mac().sessions[0], {})).body as unknown as Read).session).toMatchObject({ e2eCloudBlock: "view_only" });
+    const unfunded = awaySetup({ funded: false });
+    expect(((await unfunded.failover.accountRead("u1", unfunded.mac(), unfunded.mac().sessions[0], {})).body as unknown as Read).session).toMatchObject({ e2eCloudBlock: "unfunded", e2eAway: "Runs when its computer is back: add cSats to continue in the cloud" });
+  });
+
+  it("the cloud off on this server is said too (it used to fall back to the generic line)", async () => {
+    const t = awaySetup();
+    const off = new CodeFailover({ ...(t.failover as unknown as { d: ConstructorParameters<typeof CodeFailover>[0] }).d, failover: { enabled: false, graceMs: 10 * MIN, messageGraceMs: 2 * MIN } });
+    const session = ((await off.accountRead("u1", t.mac(), t.mac().sessions[0], {})).body as unknown as Read).session;
+    expect(session).toMatchObject({ e2e: true, e2eCloudBlock: "server_off", e2eAway: "Runs when its computer is back: the cloud isn't on for this server" });
+  });
+
+  it("with GitHub connected the cloud runs it (e2eCloud), with no reason", async () => {
+    const t = awaySetup();
+    const session = ((await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0], {})).body as unknown as Read).session;
+    expect(session).toMatchObject({ e2e: true, e2eCloud: true });
+    expect(session.e2eCloudBlock).toBeUndefined();
+    expect(session.e2eAway).toBeUndefined();
+  });
+
+  it("a sealed message sent while it can't run is kept, never lost: in the account's copy, waiting for its computer, and the session reads queued", async () => {
+    const t = awaySetup({ github: false });
+    const d = await device();
+    const msg = await d.seal("what open PRs do we have?", t.now());
+    expect(await t.failover.command("u1", t.mac(), "message", { sessionId: SESSION, e2e: msg })).toMatchObject({ status: 202 });
+    expect((await t.state()).codeE2E?.[CHAT]?.messages.map((m) => m.messageId)).toEqual([msg.messageId]);
+    const read = (await t.failover.accountRead("u1", t.mac(), t.mac().sessions[0], {})).body as unknown as Read & { synced: boolean };
+    expect(read.session).toMatchObject({ queued: 1, e2eCloudBlock: "no_token" });
+    expect(read.tail).toHaveLength(1);
+    expect((await d.open({ ...(read.tail[0] as { id: string; e2e: Record<string, unknown> }), messageId: (read.tail[0] as { id: string }).id, role: "user" })).content).toBe("what open PRs do we have?");
+    // Nothing of it in the clear.
+    expect(JSON.stringify(t.conversations.convs.get(CHAT))).not.toContain("open PRs");
+    // The list says the reason for that session as well.
+    const st = (await t.failover.statuses("u1", [t.mac()])).get(SESSION)!;
+    expect(st).toMatchObject({ text: "Runs when its computer is back: connect GitHub to continue in the cloud", reason: "no_token", canMessage: true });
   });
 });

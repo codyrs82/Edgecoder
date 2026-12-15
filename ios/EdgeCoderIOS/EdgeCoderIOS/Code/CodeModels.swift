@@ -551,8 +551,12 @@ struct CodeSessionInfo: Decodable, Equatable {
     /// Its Mac away, the cloud runs an encrypted session's messages sent with a turn key from a
     /// device that holds the chat key (docs/chat-e2e.md "Cloud turns").
     let e2eCloud: Bool
+    /// Its Mac away and the cloud can't run it: why (cloud-workspaces/logic.ts CodeBlock, e.g. "no_token")
+    /// and the one line that says it with its fix (newer portals; nil otherwise).
+    let e2eCloudBlock: String?
+    let e2eAway: String?
 
-    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles, turnModel, fallbackModel, e2e, e2eTitle, e2eCloud }
+    enum CodingKeys: String, CodingKey { case id, title, projectId, projectName, branch, model, mode, origin, running, pending, queued, cSats, updatedAt, remoteModes, allowances, tasks, checkoutActions, checkout, lostFiles, turnModel, fallbackModel, e2e, e2eTitle, e2eCloud, e2eCloudBlock, e2eAway }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenient(.id, "")
@@ -580,6 +584,10 @@ struct CodeSessionInfo: Decodable, Equatable {
         e2e = c.lenient(.e2e, false)
         e2eTitle = c.lenient(.e2eTitle)
         e2eCloud = c.lenient(.e2eCloud, false)
+        let block: String? = c.lenient(.e2eCloudBlock)
+        e2eCloudBlock = (block?.isEmpty ?? true) ? nil : block
+        let away: String? = c.lenient(.e2eAway)
+        e2eAway = (away?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : away
     }
 
     /// "421 commits behind origin/main", or nil when the checkout is current.
@@ -1232,10 +1240,14 @@ struct CodeTurnWatch: Equatable {
         status.isActive || Self.lastReply(transcript) != replyBefore
     }
 
-    /// The quiet line under the transcript while it waits.
-    static func waitingText(queued: Bool) -> String {
-        queued ? "Queued: it starts shortly\u{2026}" : "Sent: waiting for it to start\u{2026}"
+    /// The quiet line under the transcript while it waits. `forComputer`: kept until its computer is back (the cloud can't run it).
+    static func waitingText(queued: Bool, forComputer: Bool = false) -> String {
+        if forComputer { return keptText }
+        return queued ? "Queued: it starts shortly\u{2026}" : "Sent: waiting for it to start\u{2026}"
     }
+
+    /// A message kept for its computer (an encrypted session the cloud can't run): shown while it waits, never "sent".
+    static let keptText = "Waiting for its computer: it runs when it's back."
 
     /// What the banner says once it's stalled. Queued: the message is kept (Retry checks again, never sends it twice).
     static func stalledText(queued: Bool) -> String {

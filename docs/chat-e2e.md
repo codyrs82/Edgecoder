@@ -336,7 +336,8 @@ synced chat, so iOS and other desktops open them with the code they already have
   and keeps only its id in the account's failover row (`codeE2E`, at most 20 per session). A plain
   message for such a session is refused. When the cloud can run it (the snapshot's
   `session.e2eCloud`), the client adds a cloud turn and the cloud runs it (below, "Cloud turns");
-  otherwise it waits for the Mac and clients say why in one line. If the Mac is back by then, the
+  otherwise it waits for the Mac and clients say why in one line (the snapshot's `session.e2eAway`
+  and `session.e2eCloudBlock`; docs/cloud-workspaces.md). If the Mac is back by then, the
   portal answers 409 `agent_connected` and the client sends it as usual.
 - **Applying them.** The Mac's app reads `GET /portal/api/code/e2e-inbox` on each pass (envelopes
   from the conversation, the sealed title), opens them, runs the messages as one turn and renames
