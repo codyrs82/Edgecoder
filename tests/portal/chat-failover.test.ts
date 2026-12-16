@@ -4,6 +4,9 @@ import { createChatCapacityDirectory } from "../../src/portal/chat-capacity.js";
 import { coordinatorUrlAllowed, coordinatorUrlPolicyFromEnv } from "../../src/portal/coordinator-url-policy.js";
 import { servedLine } from "../../src/common/served.js";
 import { CHAT_MAX_COORDINATOR_ATTEMPTS, NO_COMPUTE_BODY, registerChatApiRoutes, sseDataLines } from "../../src/portal/routes/chat.js";
+import { defaultFallbackModel } from "../../src/common/capacity-fallback.js";
+
+const FB = defaultFallbackModel()!;
 
 // #39: /portal/api/chat runs on a coordinator that has capacity and fails over once, before any token.
 
@@ -16,6 +19,8 @@ interface Behaviour {
   agentModels?: string[];
   /** What /inference/submit answers; "ok" accepts the job. */
   submit?: "ok" | { status: number; error: string };
+  /** What /inference/submit answers for one model (the capacity fallback's tests); default as submit. */
+  submitByModel?: Record<string, "ok" | { status: number; error: string }>;
   /** What /inference/submit answers for target "mine" (your own machines); default as submit. */
   submitMine?: "ok" | { status: number; error: string };
   /** "slow" chat: ms before the first token. */
@@ -66,7 +71,7 @@ async function coordinator(b: Behaviour = {}) {
   co.get("/inference/models", async (req) => (note(req), { models: (b.agentModels ?? []).map((model) => ({ model, agents: 1, classes: ["gpu"] })) }));
   co.post("/inference/submit", async (req, reply) => {
     note(req);
-    const s = ((req.body as { target?: string } | undefined)?.target === "mine" ? b.submitMine : undefined) ?? b.submit ?? "ok";
+    const s = ((req.body as { target?: string } | undefined)?.target === "mine" ? b.submitMine : undefined) ?? b.submitByModel?.[(req.body as { model?: string } | undefined)?.model ?? ""] ?? b.submit ?? "ok";
     return s === "ok" ? { subtaskId: "sub-1" } : reply.code(s.status).send({ error: s.error, neededCSats: 9 });
   });
   co.post("/inference/stream", async (req, reply) => {
@@ -342,7 +347,9 @@ describe("network chat picks and fails over", () => {
     const res = await portal([us.url, eu.url]).chat(network());
     expect(res.statusCode).toBe(404);
     expect(res.json()).toEqual({ error: "No machine on the network has m right now.", compute: "Network · m" });
-    expect([us.paths("/inference/submit").length, eu.paths("/inference/submit").length]).toEqual([1, 1]);
+    // Each asked once for m, then once more for the default cloud model (the capacity fallback), which neither has either.
+    expect([us.paths("/inference/submit").length, eu.paths("/inference/submit").length]).toEqual([2, 2]);
+    expect(us.paths("/inference/submit").map((x) => x.body.model)).toEqual(["m", FB]);
   });
 
   it("says no compute is available when no coordinator answers", async () => {
@@ -572,5 +579,45 @@ describe("the coordinator's own chat reports Ollama's counts and timings", () =>
     const { ollamaDoneUsage } = await import("../../src/swarm/coordinator/routes/portal.js");
     expect(ollamaDoneUsage("qwen3.5:9b", { prompt_eval_count: 420, eval_count: 12, prompt_eval_duration: 300_000_000, eval_duration: 900_000_000 })).toEqual({ model: "qwen3.5:9b", promptTokens: 420, outputTokens: 12, promptMs: 300, genMs: 900 });
     expect(ollamaDoneUsage("m", {})).toEqual({ model: "m", promptTokens: undefined, outputTokens: undefined, promptMs: undefined, genMs: undefined });
+  });
+});
+
+describe("network chat: a busy model runs the reply on the default cloud model", () => {
+  const busy = { status: 503, error: "no_capacity" };
+  it("no capacity on the chosen model: the reply comes from the fallback, the status says so, the footer names it", async () => {
+    const us = await coordinator({ name: "us", agentModels: ["qwen3-coder:30b", FB], submitByModel: { "qwen3-coder:30b": busy } });
+    const p = portal([us.url]);
+    const res = await p.chat(network("qwen3-coder:30b"));
+    expect(res.statusCode).toBe(200);
+    expect(events(res.body)[0]).toEqual({ status: `qwen3-coder:30b was busy; used ${FB}.` });
+    expect(text(res.body)).toBe("us-net");
+    expect(events(res.body).find((e) => e.done)?.compute).toBe(`Network · ${FB}`);
+    expect(us.paths("/inference/submit").map((x) => x.body.model)).toEqual(["qwen3-coder:30b", FB]);
+  });
+
+  it("the fallback busy too: the original refusal, as before (the page offers Try with)", async () => {
+    const us = await coordinator({ name: "us", agentModels: ["qwen3-coder:30b", FB], submit: busy });
+    const res = await portal([us.url]).chat(network("qwen3-coder:30b"));
+    // Exactly what the same chat answers with no fallback model to try (the chosen model is the fallback's peer here).
+    const alone = await coordinator({ name: "alone", agentModels: [FB], submit: busy });
+    const before = await portal([alone.url]).chat(network(FB));
+    expect(res.statusCode).toBe(before.statusCode);
+    expect(res.json()).toEqual({ ...before.json(), error: before.json().error, compute: "Network · qwen3-coder:30b" });
+    expect(res.json().error).toMatch(/no_capacity/);
+    expect(us.paths("/inference/submit").map((x) => x.body.model)).toEqual(["qwen3-coder:30b", FB]);
+  });
+
+  it("a refusal that isn't about capacity (cSats) never falls back", async () => {
+    const us = await coordinator({ name: "us", agentModels: ["qwen3-coder:30b", FB], submitByModel: { "qwen3-coder:30b": { status: 402, error: "insufficient_credits" } } });
+    const res = await portal([us.url]).chat(network("qwen3-coder:30b"));
+    expect(res.statusCode).toBe(402);
+    expect(us.paths("/inference/submit").map((x) => x.body.model)).toEqual(["qwen3-coder:30b"]);
+  });
+
+  it("never for your own machines, or when the chosen model is the fallback", async () => {
+    const us = await coordinator({ name: "us", agentModels: [FB], submit: busy });
+    await portal([us.url]).chat(network(FB));
+    await portal([us.url]).chat({ compute: { target: "mine", model: "qwen3-coder:30b" } });
+    expect(us.paths("/inference/submit").map((x) => x.body.model)).toEqual([FB, "qwen3-coder:30b"]);
   });
 });

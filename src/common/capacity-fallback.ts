@@ -4,7 +4,10 @@
 /**
  * When the chosen network model can't take a call (every machine that serves it is busy, or none is
  * online), the call can run on the default cloud model instead (docs/using-compute.md#when-a-network-model-has-no-capacity):
- * - interactive turns (chat, Code) offer "Try with <fallback>" on the failure, one tap, for that turn;
+ * - interactive turns (Code sessions, the desktop chat and Code view, web and iPhone chat) run that call
+ *   on it by themselves and stay on it for the rest of the turn; the session or chat keeps its model,
+ *   so the next turn tries it first again. Only when the fallback can't take the call either (busy,
+ *   or over the account's budget or price ceiling) does the failure offer "Try with <fallback>";
  * - unattended runs (bits, helpers) switch to it by themselves, once per call, inside their budget.
  *
  * Never for Auto (it already picks), a frontier model on the user's own key, the user's own machines
@@ -16,6 +19,7 @@
  */
 
 import { cloudCatalog } from "../cloud-host/catalog.js";
+import { isFrontierModelId } from "../inference-api/frontier-models.js";
 
 /** The default cloud model (catalog rank 1), read from the catalog in use; undefined when it is empty. */
 export function defaultFallbackModel(): string | undefined {
@@ -70,9 +74,34 @@ export function capacityFallbackFor(modelId: string | undefined, opts: { network
   return fallback;
 }
 
-/** The line a substitution leaves in a run's activity: "<model> had no capacity; used <fallback>". */
+/**
+ * An interactive turn's capacityFallback (agent-loop.ts AgentLoopDeps) for a turn on `modelId`, or
+ * undefined when it gets none (capacityFallbackFor). `make(model)` builds the fallback model's calls
+ * on first use, through the same cost check, budget and account limits as the turn's own; the turn
+ * stays on it once it has fallen back.
+ */
+export function interactiveCapacityFallback<C extends (...args: never[]) => unknown>(modelId: string, from: string, make: (model: string) => C, opts: { fallback?: string } = {}): { from: string; model: string; chat: C; stayForTurn: true } | undefined {
+  const to = capacityFallbackFor(modelId, opts);
+  if (!to) return undefined;
+  let built: C | undefined;
+  const chat = ((...args: Parameters<C>) => (built ??= make(to))(...args)) as unknown as C;
+  return { from, model: to, chat, stayForTurn: true };
+}
+
+/**
+ * The desktop chat's capacityFallback (/v1/ide/chat and /v1/ide/web-chat), as a spread for
+ * runAgentLoop: only a named network model (never Auto, a frontier key, this computer, your
+ * machines or a reservation). `make(model)` builds the fallback's calls on the chat's own limits.
+ */
+export function desktopChatCapacityFallback<C extends (...args: never[]) => unknown>(compute: { target?: string; computeClass?: string } | undefined, model: string, make: (model: string) => C, opts: { fallback?: string } = {}): { capacityFallback?: { from: string; model: string; chat: C; stayForTurn: true } } {
+  if (compute?.target !== "network" || isFrontierModelId(model)) return {};
+  const fb = interactiveCapacityFallback(`network/${model}${compute.computeClass && compute.computeClass !== "any" ? `@${compute.computeClass}` : ""}`, model, make, opts);
+  return fb ? { capacityFallback: fb } : {};
+}
+
+/** The line a substitution leaves in a run's activity: "<model> was busy; used <fallback>". */
 export function capacityFallbackNote(from: string, to: string): string {
-  return `${from} had no capacity; used ${to}`;
+  return `${from} was busy; used ${to}`;
 }
 
 const re = (r: RegExp) => `new RegExp(${JSON.stringify(r.source)}, ${JSON.stringify(r.flags)})`;

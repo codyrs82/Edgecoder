@@ -10,6 +10,7 @@ import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import type { ChatApiRoutesDeps } from "../server.js";
 import { networkBackend } from "../../inference-api/backends.js";
+import { capacityFallbackFor, capacityFallbackNote, isNoCapacityError } from "../../common/capacity-fallback.js";
 import { ChatBackendError, type ChatPiece } from "../../inference-api/types.js";
 import type { Transport } from "../../apps/ide/network-inference.js";
 import { accountIdFor, chatComputeSchema, computeLabel, networkTargetFor, portalNetworkDeps, type ChatCompute } from "./compute.js";
@@ -290,7 +291,7 @@ export function registerChatApiRoutes(
     conversationId: string,
     compute: ChatCompute,
     messages: Array<{ role: "user" | "assistant" | "system"; content: string }>,
-    /** Auto only: where the chat goes when this compute turns it down before any reply (given the refusal, if any). */
+    /** Where the chat goes when this compute turns it down before any reply (given the refusal, if any): Auto's next place, or a named model's capacity fallback. */
     fallback?: (refusal: unknown) => Promise<unknown>
   ) {
     const ac = new AbortController();
@@ -324,7 +325,8 @@ export function registerChatApiRoutes(
             : await capacity.pick({ kind: "network", model: compute.model }, tried).then((r) => ({ url: r.url, known: r.known }));
       if (!url) {
         if (tried.length > 0) break;
-        if (fallback) return fallback(undefined);
+        // (A named model's capacity fallback can't help when no coordinator answers at all.)
+        if (fallback && !(compute.target !== "auto" && known === 0)) return fallback(undefined);
         if (known === 0) return out.fail(502, { error: "no_coordinators_available", compute: computeLabel(compute) });
         return out.fail(503, { ...NO_COMPUTE_BODY, compute: computeLabel(compute) });
       }
@@ -398,6 +400,38 @@ export function registerChatApiRoutes(
     await saveReply(req, conversationId, fullContent, cSatsSpent, usage);
     send({ done: true, compute: computeLabel(compute), ...(cSatsSpent !== undefined ? { cSatsSpent } : {}), usage });
     return out.end();
+  }
+  /**
+   * A chat on a named network model that no machine could take (no_capacity, or no machine has it):
+   * the reply runs on the default cloud model, said in the status line ("<model> was busy; used
+   * <fallback>"); the chat keeps its model. The same account limits apply to that call. A refusal
+   * that isn't about capacity (cSats, budget, price), or a fallback that can't take it either, fails
+   * as before with the original answer, so the page still offers "Try with <fallback>".
+   * Undefined for any other compute (capacity-fallback.ts).
+   */
+  function capacityFallbackRunner(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    out: ChatResponse,
+    userId: string,
+    conversationId: string,
+    compute: ChatCompute,
+    messages: Array<{ role: "user" | "assistant" | "system"; content: string }>,
+  ): ((refusal: unknown) => Promise<unknown>) | undefined {
+    if (compute.target !== "network") return undefined;
+    const to = capacityFallbackFor(`network/${compute.model}`);
+    if (!to) return undefined;
+    const failAsBefore = (refusal: unknown) => {
+      if (refusal === undefined) return out.fail(503, { ...NO_COMPUTE_BODY, compute: computeLabel(compute) });
+      const status = refusal instanceof ChatBackendError ? refusal.status : 502;
+      return out.fail(status >= 400 && status < 600 ? status : 502, { error: (refusal as Error | undefined)?.message ?? "all_coordinators_failed", compute: computeLabel(compute) });
+    };
+    return async (refusal) => {
+      if (refusal !== undefined && !isNoCapacityError(refusal)) return failAsBefore(refusal);
+      req.log.info({ compute: computeLabel(compute), to, reason: (refusal as Error | undefined)?.message?.slice(0, 200) }, "portal_chat_capacity_fallback");
+      out.status(`${capacityFallbackNote(compute.model, to)}.`);
+      return runOnNetwork(req, reply, out, userId, conversationId, { target: "network", model: to, computeClass: "any" }, messages, () => Promise.resolve(failAsBefore(refusal)));
+    };
   }
   /** POST /portal/chat on one coordinator, held until its first event so a dead end can still be retried elsewhere. */
   async function openDefaultChat(url: string, payload: Record<string, unknown>, signal: AbortSignal): Promise<OpenedDefaultChat | { reason: string; retry: boolean; drainingWaitMs?: number }> {
@@ -568,7 +602,7 @@ export function registerChatApiRoutes(
       }
       if (body.compute) {
         decided("runOnNetwork");
-        return await runOnNetwork(req, reply, out, user.userId, body.conversationId, body.compute, withHelp);
+        return await runOnNetwork(req, reply, out, user.userId, body.conversationId, body.compute, withHelp, capacityFallbackRunner(req, reply, out, user.userId, body.conversationId, body.compute, withHelp));
       }
       decided("default_chat");
       return await runDefaultChat(req, reply, out, body.conversationId, chatPayload);
@@ -607,6 +641,13 @@ export function registerChatApiRoutes(
         : compute.target === "network"
           ? await capacity.pick({ kind: "network", model: compute.model, computeClass: compute.computeClass }, [], where).catch(() => ({ url: null }))
           : await capacity.pick({ kind: "network", model: compute.model }, []).catch(() => ({ url: null }));
+    // A named network model with no coordinator that can place it: the reply runs on the default
+    // cloud model (capacity-fallback.ts), said in the status line; the chat keeps its model.
+    const fallbackTo = compute.target === "network" ? capacityFallbackFor(`network/${compute.model}`) : undefined;
+    if (!picked.url && fallbackTo && compute.target === "network") {
+      out.status(`${capacityFallbackNote(compute.model, fallbackTo)}.`);
+      return runWebChat(req, reply, out, userId, conversationId, { target: "network", model: fallbackTo, computeClass: "any" }, messages, client);
+    }
     if (!picked.url) return out.fail(503, { ...NO_COMPUTE_BODY, compute: computeLabel(compute) });
     const url = picked.url;
     const pinnedDeps = portalNetworkDeps({ PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: async () => [url] }, accountId);
@@ -672,12 +713,39 @@ export function registerChatApiRoutes(
     );
     // Grounding (docs/web-tool.md): a question that needs fresh facts is searched once by the server
     // before the model's first turn (same web.run: same billing, caps and per-reply limits).
+    // A named network model refused for capacity mid-turn: that call (and the rest of the turn) on the
+    // default cloud model, on a coordinator that serves it; same account and limits (agent-loop.ts).
+    let ranOn: ChatCompute = compute;
+    const capacityFallback = fallbackTo && compute.target === "network"
+      ? {
+          from: compute.model,
+          model: fallbackTo,
+          stayForTurn: true as const,
+          chat: (() => {
+            const fbCompute: ChatCompute = { target: "network", model: fallbackTo, computeClass: "any" };
+            let built: ReturnType<typeof backendChat> | undefined;
+            return async (r: Parameters<ReturnType<typeof backendChat>>[0], onDelta?: Parameters<ReturnType<typeof backendChat>>[1]) => {
+              if (!built) {
+                const fbPicked: { url: string | null; choice?: CoordinatorChoice } = await capacity.pick({ kind: "network", model: fallbackTo, computeClass: "any" }, [], where).catch(() => ({ url: null }));
+                if (!fbPicked.url) throw new Error(`no_capacity: no coordinator serves ${fallbackTo}`);
+                const fbUrl = fbPicked.url;
+                const fbDeps = portalNetworkDeps({ PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: async () => [fbUrl] }, accountId);
+                const fbBackend = networkBackend({ ...fbDeps, transport: cancelOnClose(fbDeps.transport!, coordinatorHost(fbUrl)) }, { ...networkTargetFor(fbCompute), ...(fbPicked.choice ? { coordinatorChoice: fbPicked.choice } : {}) });
+                built = backendChat(fbBackend, (cSats) => sendEvent({ type: "usage", cSats, where: computeLabel(fbCompute) }), ac.signal, { cacheKey: promptCacheKey("portal-chat", conversationId), origin: portalChatOrigin(conversationId) });
+              }
+              ranOn = fbCompute;
+              return built(r, onDelta);
+            };
+          })(),
+        }
+      : undefined;
     const grounding = webGrounding(web, messages);
     Object.assign(loop, { grounded: Boolean(grounding.prefetch) });
     out.status("Thinking...");
     try {
       await runAgentLoop({
         chat: chatFn,
+        ...(capacityFallback ? { capacityFallback } : {}),
         systemPrompt: () => `${chatAppPrompt(client)}\n\n${webSystemNote(new Date(), { cite: "ask" })}`,
         messages,
         ...grounding,
@@ -714,7 +782,7 @@ export function registerChatApiRoutes(
       await store!.addMessage({ messageId: randomUUID(), conversationId, role: "assistant", content: fullContent + sourcesMarkdown(sources), ...(cSatsSpent > 0 ? { creditsSpent: cSatsSpent } : {}) });
     }
     const footer = webFooter(usage);
-    out.send({ done: true, compute: computeLabel(compute), cSatsSpent, ...(footer ? { web: { searches: usage.searches, pages: usage.pages, cSats: usage.cSats, sources, footer, ...(usage.free ? { free: true } : {}) } } : {}) });
+    out.send({ done: true, compute: computeLabel(ranOn), cSatsSpent, ...(footer ? { web: { searches: usage.searches, pages: usage.pages, cSats: usage.cSats, sources, footer, ...(usage.free ? { free: true } : {}) } } : {}) });
     return out.end();
   }
 

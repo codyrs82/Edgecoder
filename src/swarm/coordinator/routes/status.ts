@@ -29,8 +29,12 @@ import {
   activeBlacklistRecord,
   activeTunnels,
   directWorkById,
-  blacklistByAgent
+  blacklistByAgent,
+  listsAsHost
 } from "../agent-state.js";
+import { agentSocketLost } from "../agent-liveness.js";
+import { circuitOpen } from "../memory-admission.js";
+import { powerRefuses } from "../power-limits.js";
 import { diagnosticsByAgentId } from "../services.js";
 import { agentAccount, agentSignatureAtGate, hasMeshToken, hasPortalServiceToken } from "../auth.js";
 import { isFrontierModelId } from "../../../inference-api/frontier-models.js";
@@ -144,10 +148,13 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
   app.get("/models/available", async (_req, reply) => {
     const modelMap: Record<string, { model: string; paramSize: number; agentCount: number; avgLoad: number }> = {};
 
-    for (const [_agentId, cap] of agentCapabilities) {
+    const now = Date.now();
+    for (const [agentId, cap] of agentCapabilities) {
       const model = cap.activeModel;
       // Frontier ids (someone's own key) are never advertised as network models.
       if (!model || isFrontierModelId(model)) continue;
+      // Only hosts that are fresh and can claim a call now (as /inference/models).
+      if (!listsAsHost({ lastSeenMs: cap.lastSeenMs, blacklisted: !!activeBlacklistRecord(agentId), socketLost: agentSocketLost(agentId, now), circuitOpen: circuitOpen(agentId, now), powerRefuses: powerRefuses(agentId, undefined, now) }, now)) continue;
       if (!modelMap[model]) {
         modelMap[model] = { model, paramSize: cap.activeModelParamSize ?? 0, agentCount: 0, avgLoad: 0 };
       }

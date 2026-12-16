@@ -39,6 +39,7 @@ import { parseFrontierModelId } from "../../inference-api/frontier-models.js";
 import { normalizeComputeClass } from "../../economy/compute-classes.js";
 import type { IdeStreamEvent, ToolName } from "./tool-types.js";
 import { handoffNote, type BriefingChat } from "./workstream-briefing.js";
+import { interactiveCapacityFallback } from "../../common/capacity-fallback.js";
 import { checkoutEvent, enterTurn, turnMayHaveChanged, type TurnCheckout } from "./checkout-freshness.js";
 import { COST_ASK_TIMEOUT_MS, COST_CHECK_TOOL, ReplyCostMeter, makeCostCheck, replyAskCSats, replyAskUsd, type CostChoice } from "./cost-guard.js";
 
@@ -831,8 +832,13 @@ export class SessionHub {
         failureDigest: projectFailureDigest(s.projectRoot),
         autoRerun: rerun && s.mode !== "plan",
       });
+      // A named network model with no free machine: that call runs on the default cloud model and the
+      // turn stays there; the session keeps its model, so the next turn tries it first again. The
+      // fallback's calls go through the same cost check, budget and account limits as the lead's.
+      const capacityFallback = interactiveCapacityFallback(modelIdOf(lead), lead.model, (to): ChatFn => this.env.chat(withTurnModel(s, `network/${to}`), sendEvent, r.abort.signal, { client: r.by ?? null, role: "lead" }));
       await runAgentLoop({
         chat: this.env.chat(lead, sendEvent, r.abort.signal, { client: r.by ?? null, role: "lead" }),
+        ...(capacityFallback ? { capacityFallback } : {}),
         systemPrompt: await (async () => {
           const base = await this.env.systemPrompt(s);
           return checkout.note ? (format: "native" | "text") => `${base(format)}\n\n${checkout.note}` : base;
