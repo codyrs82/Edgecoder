@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capacityFallbackFor, capacityFallbackNote, defaultFallbackModel, interactiveCapacityFallback, isHostGlitch, isNoCapacityError } from "../../src/common/capacity-fallback.js";
+import { capacityFallbackFor, capacityFallbackNote, defaultFallbackModel, desktopChatCapacityFallback, interactiveCapacityFallback, isHostGlitch, isNoCapacityError } from "../../src/common/capacity-fallback.js";
 import { BUILTIN_CLOUD_MODELS } from "../../src/cloud-host/catalog.js";
 import { noCapacityError } from "../../src/apps/ide/network-inference.js";
 
@@ -72,5 +72,26 @@ describe("interactiveCapacityFallback", () => {
     for (const id of ["auto", "frontier/anthropic/claude-opus-5-5", "mine/qwen3-coder:30b", "reserved/r1/qwen3-coder:30b", "qwen3-coder:30b", `network/${FB}`]) {
       expect(interactiveCapacityFallback(id, "x", () => () => 0)).toBeUndefined();
     }
+  });
+});
+
+describe("desktopChatCapacityFallback (desktop chat and its Web toggle)", () => {
+  it("a named network model (any class) gets the fallback for the turn", async () => {
+    const made: string[] = [];
+    const r = desktopChatCapacityFallback({ target: "network", computeClass: "gpu" }, "qwen3-coder:30b", (m) => (made.push(m), async () => "ok"));
+    expect(r.capacityFallback).toMatchObject({ from: "qwen3-coder:30b", model: FB, stayForTurn: true });
+    expect(await r.capacityFallback!.chat()).toBe("ok");
+    expect(made).toEqual([FB]);
+  });
+
+  it("nothing for Auto, this computer, your machines, a reservation, a frontier key, no compute, or the fallback itself", () => {
+    const make = () => () => 0;
+    expect(desktopChatCapacityFallback({ target: "auto" }, "auto", make)).toEqual({});
+    expect(desktopChatCapacityFallback({ target: "local" }, "qwen3.5:9b", make)).toEqual({});
+    expect(desktopChatCapacityFallback({ target: "mine" }, "qwen3-coder:30b", make)).toEqual({});
+    expect(desktopChatCapacityFallback({ target: "reserved" }, "qwen3-coder:30b", make)).toEqual({});
+    expect(desktopChatCapacityFallback({ target: "network" }, "frontier/anthropic/claude-opus-5-5", make)).toEqual({});
+    expect(desktopChatCapacityFallback(undefined, "qwen3-coder:30b", make)).toEqual({});
+    expect(desktopChatCapacityFallback({ target: "network" }, FB, make)).toEqual({});
   });
 });

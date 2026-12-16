@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerChatApiRoutes } from "../../src/portal/routes/chat.js";
 import { forgetWebAvailability } from "../../src/web-tool/tools.js";
 import { chatAppPrompt } from "../../src/model/app-help.js";
+import { defaultFallbackModel } from "../../src/common/capacity-fallback.js";
 
 // Web is automatic (docs/web-tool.md): /portal/api/web/status says why it can't be used, and
 // /portal/api/chat with web doesn't offer the tools to an account without cSats (it notes it once).
@@ -13,13 +14,15 @@ afterEach(async () => {
   forgetWebAvailability();
 });
 
-async function coordinator(status: Record<string, unknown>, opts: { submitted?: Array<Record<string, unknown>>; ownStatus?: Record<string, unknown>; searches?: Array<Record<string, unknown>>; results?: Array<Record<string, unknown>>; answer?: string } = {}) {
+async function coordinator(status: Record<string, unknown>, opts: { submitted?: Array<Record<string, unknown>>; busy?: string[]; ownStatus?: Record<string, unknown>; searches?: Array<Record<string, unknown>>; results?: Array<Record<string, unknown>>; answer?: string } = {}) {
   const seen: string[] = [];
   const bodies: Array<Record<string, unknown>> = [];
   const app = Fastify();
   // A model call that answers in words, without calling a tool.
-  app.post("/inference/submit", async (req) => {
+  app.post("/inference/submit", async (req, reply) => {
     opts.submitted?.push(req.body as Record<string, unknown>);
+    // A model every machine of which is busy (the capacity fallback's tests).
+    if (opts.busy?.includes(String((req.body as { model?: unknown }).model))) return reply.code(503).send({ error: "no_capacity" });
     return { ok: true, subtaskId: "s1" };
   });
   app.post("/inference/stream", async () => ({ chunks: [opts.answer ?? "I can't browse the web."], next: 1, done: true, creditsSpent: 0 }));
@@ -264,5 +267,36 @@ describe("web grounding (portal)", () => {
     const c = await coordinator({ configured: true, canAfford: true, searchesLeftThisHour: 10 }, { results: RESULTS, answer: "Use a loop." });
     await chat(portal(c.url, { history: "How do I reverse a linked list in Python?", ownMachineModels: async () => ["qwen3-coder:30b"] }), { target: "auto" });
     expect(c.seen).toEqual(["status"]);
+  });
+});
+
+describe("/portal/api/chat with web on a busy network model", () => {
+  const FB = defaultFallbackModel()!;
+  const sse = (body: string) => body.split("\n").filter((l) => l.startsWith("data: ") && l !== "data: [DONE]").map((l) => JSON.parse(l.slice(6)) as Record<string, unknown>);
+
+  it("runs the reply on the default cloud model, says so, names it in the footer; the next chat tries the chosen model first again", async () => {
+    const submitted: Array<Record<string, unknown>> = [];
+    const c = await coordinator({ configured: true, canAfford: true, searchesLeftThisHour: 10 }, { submitted, busy: ["qwen3-coder:30b"], answer: "Rust 2.0 is out." });
+    const app = portal(c.url, { history: "hello there" });
+    const payload = { conversationId: "c1", message: "hello there", web: true, compute: { target: "network", model: "qwen3-coder:30b" } };
+    const res = await app.inject({ method: "POST", url: "/portal/api/chat", payload });
+    const ev = sse(res.body);
+    expect(ev.some((e) => e.status === `qwen3-coder:30b was busy; used ${FB}.`)).toBe(true);
+    expect(ev.filter((e) => typeof e.content === "string").map((e) => e.content).join("")).toBe("Rust 2.0 is out.");
+    expect(ev.find((e) => e.done)?.compute).toBe(`Network · ${FB}`);
+    expect(submitted.map((b) => b.model)).toEqual(["qwen3-coder:30b", FB]);
+    // The next message starts on the chosen model again.
+    await app.inject({ method: "POST", url: "/portal/api/chat", payload });
+    expect(submitted.map((b) => b.model)).toEqual(["qwen3-coder:30b", FB, "qwen3-coder:30b", FB]);
+  });
+
+  it("the fallback busy too: the original no-capacity failure (the page offers Try with), one try each", async () => {
+    const submitted: Array<Record<string, unknown>> = [];
+    const c = await coordinator({ configured: true, canAfford: true, searchesLeftThisHour: 10 }, { submitted, busy: ["qwen3-coder:30b", FB] });
+    const res = await portal(c.url, { history: "hello there" }).inject({ method: "POST", url: "/portal/api/chat", payload: { conversationId: "c1", message: "hello there", web: true, compute: { target: "network", model: "qwen3-coder:30b" } } });
+    const err = sse(res.body).find((e) => e.error);
+    expect(String(err?.error)).toMatch(/no_capacity/);
+    expect(err?.compute).toBe("Network · qwen3-coder:30b");
+    expect(submitted.map((b) => b.model).filter((m) => m === FB)).toHaveLength(1);
   });
 });

@@ -19,6 +19,7 @@
  */
 
 import { cloudCatalog } from "../cloud-host/catalog.js";
+import { isFrontierModelId } from "../inference-api/frontier-models.js";
 
 /** The default cloud model (catalog rank 1), read from the catalog in use; undefined when it is empty. */
 export function defaultFallbackModel(): string | undefined {
@@ -85,6 +86,17 @@ export function interactiveCapacityFallback<C extends (...args: never[]) => unkn
   let built: C | undefined;
   const chat = ((...args: Parameters<C>) => (built ??= make(to))(...args)) as unknown as C;
   return { from, model: to, chat, stayForTurn: true };
+}
+
+/**
+ * The desktop chat's capacityFallback (/v1/ide/chat and /v1/ide/web-chat), as a spread for
+ * runAgentLoop: only a named network model (never Auto, a frontier key, this computer, your
+ * machines or a reservation). `make(model)` builds the fallback's calls on the chat's own limits.
+ */
+export function desktopChatCapacityFallback<C extends (...args: never[]) => unknown>(compute: { target?: string; computeClass?: string } | undefined, model: string, make: (model: string) => C, opts: { fallback?: string } = {}): { capacityFallback?: { from: string; model: string; chat: C; stayForTurn: true } } {
+  if (compute?.target !== "network" || isFrontierModelId(model)) return {};
+  const fb = interactiveCapacityFallback(`network/${model}${compute.computeClass && compute.computeClass !== "any" ? `@${compute.computeClass}` : ""}`, model, make, opts);
+  return fb ? { capacityFallback: fb } : {};
 }
 
 /** The line a substitution leaves in a run's activity: "<model> was busy; used <fallback>". */

@@ -291,7 +291,7 @@ export function registerChatApiRoutes(
     conversationId: string,
     compute: ChatCompute,
     messages: Array<{ role: "user" | "assistant" | "system"; content: string }>,
-    /** Auto only: where the chat goes when this compute turns it down before any reply (given the refusal, if any). */
+    /** Where the chat goes when this compute turns it down before any reply (given the refusal, if any): Auto's next place, or a named model's capacity fallback. */
     fallback?: (refusal: unknown) => Promise<unknown>
   ) {
     const ac = new AbortController();
@@ -641,6 +641,13 @@ export function registerChatApiRoutes(
         : compute.target === "network"
           ? await capacity.pick({ kind: "network", model: compute.model, computeClass: compute.computeClass }, [], where).catch(() => ({ url: null }))
           : await capacity.pick({ kind: "network", model: compute.model }, []).catch(() => ({ url: null }));
+    // A named network model with no coordinator that can place it: the reply runs on the default
+    // cloud model (capacity-fallback.ts), said in the status line; the chat keeps its model.
+    const fallbackTo = compute.target === "network" ? capacityFallbackFor(`network/${compute.model}`) : undefined;
+    if (!picked.url && fallbackTo && compute.target === "network") {
+      out.status(`${capacityFallbackNote(compute.model, fallbackTo)}.`);
+      return runWebChat(req, reply, out, userId, conversationId, { target: "network", model: fallbackTo, computeClass: "any" }, messages, client);
+    }
     if (!picked.url) return out.fail(503, { ...NO_COMPUTE_BODY, compute: computeLabel(compute) });
     const url = picked.url;
     const pinnedDeps = portalNetworkDeps({ PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: async () => [url] }, accountId);
@@ -706,12 +713,39 @@ export function registerChatApiRoutes(
     );
     // Grounding (docs/web-tool.md): a question that needs fresh facts is searched once by the server
     // before the model's first turn (same web.run: same billing, caps and per-reply limits).
+    // A named network model refused for capacity mid-turn: that call (and the rest of the turn) on the
+    // default cloud model, on a coordinator that serves it; same account and limits (agent-loop.ts).
+    let ranOn: ChatCompute = compute;
+    const capacityFallback = fallbackTo && compute.target === "network"
+      ? {
+          from: compute.model,
+          model: fallbackTo,
+          stayForTurn: true as const,
+          chat: (() => {
+            const fbCompute: ChatCompute = { target: "network", model: fallbackTo, computeClass: "any" };
+            let built: ReturnType<typeof backendChat> | undefined;
+            return async (r: Parameters<ReturnType<typeof backendChat>>[0], onDelta?: Parameters<ReturnType<typeof backendChat>>[1]) => {
+              if (!built) {
+                const fbPicked: { url: string | null; choice?: CoordinatorChoice } = await capacity.pick({ kind: "network", model: fallbackTo, computeClass: "any" }, [], where).catch(() => ({ url: null }));
+                if (!fbPicked.url) throw new Error(`no_capacity: no coordinator serves ${fallbackTo}`);
+                const fbUrl = fbPicked.url;
+                const fbDeps = portalNetworkDeps({ PORTAL_SERVICE_TOKEN, discoverCoordinatorUrlsForPortal: async () => [fbUrl] }, accountId);
+                const fbBackend = networkBackend({ ...fbDeps, transport: cancelOnClose(fbDeps.transport!, coordinatorHost(fbUrl)) }, { ...networkTargetFor(fbCompute), ...(fbPicked.choice ? { coordinatorChoice: fbPicked.choice } : {}) });
+                built = backendChat(fbBackend, (cSats) => sendEvent({ type: "usage", cSats, where: computeLabel(fbCompute) }), ac.signal, { cacheKey: promptCacheKey("portal-chat", conversationId), origin: portalChatOrigin(conversationId) });
+              }
+              ranOn = fbCompute;
+              return built(r, onDelta);
+            };
+          })(),
+        }
+      : undefined;
     const grounding = webGrounding(web, messages);
     Object.assign(loop, { grounded: Boolean(grounding.prefetch) });
     out.status("Thinking...");
     try {
       await runAgentLoop({
         chat: chatFn,
+        ...(capacityFallback ? { capacityFallback } : {}),
         systemPrompt: () => `${chatAppPrompt(client)}\n\n${webSystemNote(new Date(), { cite: "ask" })}`,
         messages,
         ...grounding,
@@ -748,7 +782,7 @@ export function registerChatApiRoutes(
       await store!.addMessage({ messageId: randomUUID(), conversationId, role: "assistant", content: fullContent + sourcesMarkdown(sources), ...(cSatsSpent > 0 ? { creditsSpent: cSatsSpent } : {}) });
     }
     const footer = webFooter(usage);
-    out.send({ done: true, compute: computeLabel(compute), cSatsSpent, ...(footer ? { web: { searches: usage.searches, pages: usage.pages, cSats: usage.cSats, sources, footer, ...(usage.free ? { free: true } : {}) } } : {}) });
+    out.send({ done: true, compute: computeLabel(ranOn), cSatsSpent, ...(footer ? { web: { searches: usage.searches, pages: usage.pages, cSats: usage.cSats, sources, footer, ...(usage.free ? { free: true } : {}) } } : {}) });
     return out.end();
   }
 
