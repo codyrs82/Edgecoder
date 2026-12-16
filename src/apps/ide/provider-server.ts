@@ -51,7 +51,7 @@ import { autoBackend, localBackend, networkBackend, networkCacheKey } from "../.
 import { promptCacheKey } from "../../common/prompt-cache-key.js";
 import { cleanSpendOrigin, helperOrigin, type SpendOrigin } from "../../common/spend-origin.js";
 import { capacityFallbackBackend, withSpendOrigin } from "../../inference-api/backends.js";
-import { capacityFallbackFor } from "../../common/capacity-fallback.js";
+import { capacityFallbackFor, interactiveCapacityFallback } from "../../common/capacity-fallback.js";
 import { machineName } from "../../common/machine-name.js";
 import { routingHintsFrom } from "../../inference-api/job-descriptor.js";
 import { forwarderBluetoothLink } from "../../inference-api/bluetooth-failover.js";
@@ -2014,6 +2014,9 @@ app.post("/v1/ide/chat", { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply
       chat: isFrontierModelId(chatModel)
         ? frontierChatFn(chatModel, { sessionKey: `chat:${turnId}` }, sendEvent, abort.signal)
         : chatFnFor(body.compute, chatModel, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", body.compute?.target === "auto" ? { sessionKey: `chat:${turnId}` } : undefined, promptCacheKey("ide-chat", body.chatId ?? body.helpers?.sessionId), turnOrigin),
+      // A named network model with no free machine: that call (and the rest of the turn) on the default
+      // cloud model; the chat keeps its model (capacity-fallback.ts). Same cost check and limits.
+      ...ideChatFallback(body.compute, chatModel, (to) => chatFnFor({ target: "network", computeClass: "any" }, to, ollamaHost, sendEvent, abort.signal, "EdgeCoder chat", undefined, promptCacheKey("ide-chat", body.chatId ?? body.helpers?.sessionId), turnOrigin)),
       systemPrompt: helpersOn ? withTentacleGuidance(basePrompt, true, tentacles.unreported(helperId!)) : basePrompt,
       messages,
       contextWindow: () => sessionContextWindow(lead),
@@ -2232,6 +2235,13 @@ function currentBranch(root: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The desktop chat's capacityFallback: only a named network model (never Auto, a frontier key, this computer, your machines or a reservation). */
+function ideChatFallback(compute: z.infer<typeof ideChatSchema>["compute"], model: string, make: (to: string) => ChatFn): { capacityFallback?: { from: string; model: string; chat: ChatFn; stayForTurn: true } } {
+  if (compute?.target !== "network" || isFrontierModelId(model)) return {};
+  const fb = interactiveCapacityFallback(sessionModelId(compute, model), model, make);
+  return fb ? { capacityFallback: fb } : {};
 }
 
 /** A session's model calls by model id (lead or worker); frontier ids only for the owner's own requests. */

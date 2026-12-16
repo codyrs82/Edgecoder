@@ -53,7 +53,7 @@ Most coordinator endpoints require the `x-mesh-token` header matching `MESH_AUTH
 | `GET` | `/models/available` | List available models across agents | mesh token |
 | `GET` | `/capacity` | Swarm capacity summary (agents, GPU/CPU, queue depth) | mesh token |
 | `GET` | `/identity` | Coordinator peer identity (peerId, publicKey, URL) | mesh token |
-| `GET` | `/inference/models` | The models agents on the network can run now, with agent counts, classes, prices and free hosts (cloud models included). The portal builds its model list from it (`src/portal/network-models.ts`, `GET /portal/api/models`), which is what web chat, the desktop app and the iOS app let users pick from. Restricted models are listed only to entitled accounts | agent signature (signed GET) or portal |
+| `GET` | `/inference/models` | The models agents on the network can run now, with agent counts (machines heard from in the last 2 minutes that can take a call: not cooling down after failures, and taking model calls on their power state), classes, prices and free hosts (cloud models included). The portal builds its model list from it (`src/portal/network-models.ts`, `GET /portal/api/models`), which is what web chat, the desktop app and the iOS app let users pick from. Restricted models are listed only to entitled accounts | agent signature (signed GET) or portal |
 | `GET` | `/network/registry` | Relay of the portal's signed coordinator registry (cached 30 s; the last good copy while the portal is down) | none |
 | `GET` | `/network/world` | The anonymized network world view for the app's Network page: coordinators (with `registryStatus`), agents, round trips | agent signature (signed GET) or portal |
 

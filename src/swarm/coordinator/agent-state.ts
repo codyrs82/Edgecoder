@@ -148,6 +148,19 @@ export const agentCapabilities = new Map<
 /** Agents seen this recently count as connected (/metrics edgecoder_connected_agents, the account page). */
 export const AGENT_CONNECTED_WINDOW_MS = 2 * 60_000;
 
+/**
+ * Whether a host counts in /inference/models (its `agents`, the pickers' "N online" and the portal's
+ * agentCount): heard from within the connected window (AGENT_CONNECTED_WINDOW_MS, as the admin view's
+ * "connected") with its socket not lost and not blacklisted, and able to claim a model call now: its
+ * circuit isn't open (cooling down after failed calls) and its power state takes model calls. A host
+ * that is busy or short of memory still counts (it frees up by itself); one that can't claim doesn't,
+ * so a model it alone serves isn't advertised while no call can run there.
+ */
+export function listsAsHost(h: { lastSeenMs?: number; blacklisted: boolean; socketLost: boolean; circuitOpen: boolean; powerRefuses: boolean }, nowMs: number): boolean {
+  if (h.blacklisted || h.socketLost || h.circuitOpen || h.powerRefuses) return false;
+  return h.lastSeenMs === undefined || nowMs - h.lastSeenMs < AGENT_CONNECTED_WINDOW_MS;
+}
+
 /** Agents seen within the connected window. */
 export function connectedAgentCount(nowMs = Date.now()): number {
   let n = 0;

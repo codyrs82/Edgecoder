@@ -148,6 +148,9 @@ export function applyAgentEvent(turn: AgentTurn, event: IdeStreamEvent): { turn:
     case "status": {
       // Auto says where each model call went ("Auto: this computer (free) · qwen3.5:9b for agent work").
       const msg = String(event.message ?? "");
+      // The chosen network model was busy and this call ran on the fallback: one line with the reply.
+      const fb = typeof (event as { fallback?: unknown }).fallback === "string" ? String((event as { fallback?: string }).fallback).trim() : "";
+      if (fb) return { turn: { ...turn, costNotes: [...(turn.costNotes ?? []).filter((n) => n !== fb), fb].slice(-5) }, filesChanged: false };
       if (isWebStatus(msg)) return { turn: { ...turn, activity: msg }, filesChanged: false };
       return msg.startsWith("Auto: ") ? { turn: { ...turn, usage: { ...turn.usage, cSats: turn.usage?.cSats ?? 0, where: msg.slice(6) } }, filesChanged: false } : { turn, filesChanged: false };
     }

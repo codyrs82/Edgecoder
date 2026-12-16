@@ -5,6 +5,14 @@ import { detectLanguage, joinPath, parentDir } from "../src/lib/editor-store";
 const empty: AgentTurn = { text: "", toolEvents: [] };
 
 describe("applyAgentEvent", () => {
+  it("a call that ran on the capacity fallback: its line shows with the reply, once", () => {
+    const e = { type: "status", message: "qwen3-coder:30b was busy; used deepseek-v4.1-flash.", fallback: "qwen3-coder:30b was busy; used deepseek-v4.1-flash" } as Parameters<typeof applyAgentEvent>[1];
+    let t = applyAgentEvent(empty, e).turn;
+    t = applyAgentEvent(t, e).turn;
+    expect(t.costNotes).toEqual(["qwen3-coder:30b was busy; used deepseek-v4.1-flash"]);
+    // Other status lines don't add notes.
+    expect(applyAgentEvent(empty, { type: "status", message: "Compacted the conversation" } as Parameters<typeof applyAgentEvent>[1]).turn.costNotes).toBeUndefined();
+  });
   it("retract: a call that broke off and is retried takes its text back (src/common/stream-retract.ts)", () => {
     let t = applyAgentEvent(empty, { type: "text", content: "Reading." }).turn;
     t = applyAgentEvent(t, { type: "tool_call", id: "c", tool: "read_file", args: {}, requires_approval: false }).turn;

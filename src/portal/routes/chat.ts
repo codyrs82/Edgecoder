@@ -10,6 +10,7 @@ import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
 import type { ChatApiRoutesDeps } from "../server.js";
 import { networkBackend } from "../../inference-api/backends.js";
+import { capacityFallbackFor, capacityFallbackNote, isNoCapacityError } from "../../common/capacity-fallback.js";
 import { ChatBackendError, type ChatPiece } from "../../inference-api/types.js";
 import type { Transport } from "../../apps/ide/network-inference.js";
 import { accountIdFor, chatComputeSchema, computeLabel, networkTargetFor, portalNetworkDeps, type ChatCompute } from "./compute.js";
@@ -324,7 +325,8 @@ export function registerChatApiRoutes(
             : await capacity.pick({ kind: "network", model: compute.model }, tried).then((r) => ({ url: r.url, known: r.known }));
       if (!url) {
         if (tried.length > 0) break;
-        if (fallback) return fallback(undefined);
+        // (A named model's capacity fallback can't help when no coordinator answers at all.)
+        if (fallback && !(compute.target !== "auto" && known === 0)) return fallback(undefined);
         if (known === 0) return out.fail(502, { error: "no_coordinators_available", compute: computeLabel(compute) });
         return out.fail(503, { ...NO_COMPUTE_BODY, compute: computeLabel(compute) });
       }
@@ -398,6 +400,38 @@ export function registerChatApiRoutes(
     await saveReply(req, conversationId, fullContent, cSatsSpent, usage);
     send({ done: true, compute: computeLabel(compute), ...(cSatsSpent !== undefined ? { cSatsSpent } : {}), usage });
     return out.end();
+  }
+  /**
+   * A chat on a named network model that no machine could take (no_capacity, or no machine has it):
+   * the reply runs on the default cloud model, said in the status line ("<model> was busy; used
+   * <fallback>"); the chat keeps its model. The same account limits apply to that call. A refusal
+   * that isn't about capacity (cSats, budget, price), or a fallback that can't take it either, fails
+   * as before with the original answer, so the page still offers "Try with <fallback>".
+   * Undefined for any other compute (capacity-fallback.ts).
+   */
+  function capacityFallbackRunner(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    out: ChatResponse,
+    userId: string,
+    conversationId: string,
+    compute: ChatCompute,
+    messages: Array<{ role: "user" | "assistant" | "system"; content: string }>,
+  ): ((refusal: unknown) => Promise<unknown>) | undefined {
+    if (compute.target !== "network") return undefined;
+    const to = capacityFallbackFor(`network/${compute.model}`);
+    if (!to) return undefined;
+    const failAsBefore = (refusal: unknown) => {
+      if (refusal === undefined) return out.fail(503, { ...NO_COMPUTE_BODY, compute: computeLabel(compute) });
+      const status = refusal instanceof ChatBackendError ? refusal.status : 502;
+      return out.fail(status >= 400 && status < 600 ? status : 502, { error: (refusal as Error | undefined)?.message ?? "all_coordinators_failed", compute: computeLabel(compute) });
+    };
+    return async (refusal) => {
+      if (refusal !== undefined && !isNoCapacityError(refusal)) return failAsBefore(refusal);
+      req.log.info({ compute: computeLabel(compute), to, reason: (refusal as Error | undefined)?.message?.slice(0, 200) }, "portal_chat_capacity_fallback");
+      out.status(`${capacityFallbackNote(compute.model, to)}.`);
+      return runOnNetwork(req, reply, out, userId, conversationId, { target: "network", model: to, computeClass: "any" }, messages, () => Promise.resolve(failAsBefore(refusal)));
+    };
   }
   /** POST /portal/chat on one coordinator, held until its first event so a dead end can still be retried elsewhere. */
   async function openDefaultChat(url: string, payload: Record<string, unknown>, signal: AbortSignal): Promise<OpenedDefaultChat | { reason: string; retry: boolean; drainingWaitMs?: number }> {
@@ -568,7 +602,7 @@ export function registerChatApiRoutes(
       }
       if (body.compute) {
         decided("runOnNetwork");
-        return await runOnNetwork(req, reply, out, user.userId, body.conversationId, body.compute, withHelp);
+        return await runOnNetwork(req, reply, out, user.userId, body.conversationId, body.compute, withHelp, capacityFallbackRunner(req, reply, out, user.userId, body.conversationId, body.compute, withHelp));
       }
       decided("default_chat");
       return await runDefaultChat(req, reply, out, body.conversationId, chatPayload);

@@ -232,3 +232,27 @@ describe("an agent gone silent with its socket still open (run 3, C4)", () => {
     expect(view(b)?.stale).toBe(false);
   });
 });
+
+describe("/inference/models counts only hosts that can claim a call now", () => {
+  test("one quiet past the connected window, or with its circuit open, is not counted; it counts again once it can claim", async () => {
+    const { agentCapabilities } = await import("../../src/swarm/coordinator/agent-state.js");
+    const { noteAgentOutcome, circuitThreshold } = await import("../../src/swarm/coordinator/memory-admission.js");
+    expect(await pull(a)).toBeNull();
+    expect(await pull(b)).toBeNull();
+    expect(await pull(pullOnly)).toBeNull();
+    const before = (await modelsRow())!.agents;
+    // Heard from 2.5 minutes ago (past the 2-minute connected window, under the old 3-minute cut).
+    const cap = agentCapabilities.get(b.peerId)!;
+    cap.lastSeenMs = Date.now() - 150_000;
+    expect((await modelsRow())!.agents).toBe(before - 1);
+    // Heard from again (a heartbeat).
+    cap.lastSeenMs = Date.now();
+    expect((await modelsRow())!.agents).toBe(before);
+    // Its circuit opens after failed calls: no call can run there until it cools down.
+    for (let i = 0; i < circuitThreshold(b.peerId); i++) noteAgentOutcome(b.peerId, false);
+    expect(circuitState(b.peerId).open).toBe(true);
+    expect((await modelsRow())!.agents).toBe(before - 1);
+    noteAgentOutcome(b.peerId, true);
+    expect((await modelsRow())!.agents).toBe(before);
+  });
+});

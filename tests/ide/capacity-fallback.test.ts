@@ -80,7 +80,7 @@ describe("agent loop: unattended capacity fallback", () => {
     expect(fb.calls()).toBe(1);
     expect(r.text).toBe("on the fallback");
     const s = r.statuses.find((x) => x.fallback);
-    expect(s?.fallback).toBe(`qwen3-coder:30b had no capacity; used ${FB}`);
+    expect(s?.fallback).toBe(`qwen3-coder:30b was busy; used ${FB}`);
   });
 
   it("the next call goes back to the chosen model (once per call)", async () => {
@@ -193,9 +193,9 @@ describe("helpers: capacityFallbackBackend", () => {
       yield { done: true, cSatsSpent: 1, where: "network cloud" };
     };
     const out = await collect(capacityFallbackBackend(backend(NO_CAPACITY()), { from: "qwen3-coder:30b", to: FB, fallback: () => fb, onFallback: (n) => notes.push(n) }));
-    expect(notes).toEqual([`qwen3-coder:30b had no capacity; used ${FB}`]);
+    expect(notes).toEqual([`qwen3-coder:30b was busy; used ${FB}`]);
     expect((req as { hints: { maxCSats: number } }).hints.maxCSats).toBe(2);
-    expect(out.at(-1)).toMatchObject({ done: true, cSatsSpent: 1, where: `network cloud (qwen3-coder:30b had no capacity; used ${FB})` });
+    expect(out.at(-1)).toMatchObject({ done: true, cSatsSpent: 1, where: `network cloud (qwen3-coder:30b was busy; used ${FB})` });
   });
 
   it("other errors and a failing fallback leave the original error", async () => {
@@ -239,5 +239,106 @@ describe("Code sessions: one turn on the fallback model", () => {
     hub.send(s.id, "next", me, { model: "frontier/anthropic/claude-opus-5-5" });
     await hub.idle(s.id);
     expect(used.at(-1)).toBe("network/qwen3-coder:30b");
+  });
+});
+
+describe("agent loop: interactive capacity fallback (stayForTurn)", () => {
+  const tool = { content: "", toolCalls: [{ name: "read_file", arguments: { path: "a.ts" } }] };
+  it("falls back on no capacity, then the turn's later calls go straight to the fallback", async () => {
+    const m = scripted([NO_CAPACITY()]);
+    const fb = scripted([tool, ok("finished on the fallback")]);
+    const r = await run(m.chat, { capacityFallback: { from: "qwen3-coder:30b", model: FB, chat: fb.chat, stayForTurn: true } });
+    expect(m.calls()).toBe(1);
+    expect(fb.calls()).toBe(2);
+    expect(r.text).toBe("finished on the fallback");
+    expect(r.statuses.filter((s) => s.fallback).map((s) => s.fallback)).toEqual([`qwen3-coder:30b was busy; used ${FB}`]);
+    expect(r.statuses.find((s) => s.fallback)?.message).toBe(`qwen3-coder:30b was busy; used ${FB}.`);
+  });
+
+  it("a fallback that can't take it either (busy, or over a spend limit) ends the turn with the original error: the apps offer Try with", async () => {
+    for (const fbErr of [new ChatBackendError(`Every machine that runs ${FB} is busy and none could start this request in time.`, 503), new ChatBackendError("Not enough cSats for this request", 402), new ChatBackendError("No machine within this call's price ceiling could start it", 503)]) {
+      const m = scripted([NO_CAPACITY()]);
+      const fb = scripted([fbErr]);
+      const r = await run(m.chat, { capacityFallback: { from: "qwen3-coder:30b", model: FB, chat: fb.chat, stayForTurn: true } });
+      expect(fb.calls()).toBe(1);
+      expect(r.text).toMatch(/^Error contacting model: Every machine that runs qwen3-coder:30b is busy/);
+    }
+  });
+
+  it("a turn whose chosen model answers never touches the fallback", async () => {
+    const m = scripted([ok("on the chosen model")]);
+    const fb = scripted([ok("should not run")]);
+    await run(m.chat, { capacityFallback: { from: "qwen3-coder:30b", model: FB, chat: fb.chat, stayForTurn: true } });
+    expect(fb.calls()).toBe(0);
+  });
+});
+
+describe("Code sessions: automatic fallback when the session's network model is busy", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "fb-auto-"));
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  function hubWith(answer: (modelId: string) => ChatResult | Error, used: string[]) {
+    return new SessionHub(
+      {
+        chat: (s: SessionData) => async (_req, onDelta) => {
+          const id = modelIdOf(s);
+          used.push(id);
+          const a = answer(id);
+          if (a instanceof Error) throw a;
+          onDelta?.(a.content);
+          return a;
+        },
+        systemPrompt: async () => () => "system",
+        executor: (s) => {
+          const ex = new ToolExecutor(s.projectRoot);
+          return { execute: (tool, args, o) => ex.execute(tool, args, o) };
+        },
+        checkpoints: new CheckpointStore(),
+        branch: () => "main",
+      },
+      { dir: null },
+    );
+  }
+  const me: ClientRef = { clientId: "desk", kind: "desktop" };
+
+  it("runs the turn on the fallback, says so, and the session keeps its model; the next turn tries it first again", async () => {
+    const used: string[] = [];
+    const hub = hubWith((id) => (id === "network/qwen3-coder:30b" ? NO_CAPACITY() : ok("from the fallback")), used);
+    const s = hub.create({ projectRoot: root, model: "network/qwen3-coder:30b", client: me });
+    hub.send(s.id, "hello", me);
+    await hub.idle(s.id);
+    expect(used).toEqual(["network/qwen3-coder:30b", `network/${FB}`]);
+    const snap = hub.snapshot(s.id);
+    expect(modelIdOf(snap.session)).toBe("network/qwen3-coder:30b");
+    const text = JSON.stringify(snap);
+    expect(text).toContain(`qwen3-coder:30b was busy; used ${FB}`);
+    expect(text).toContain("from the fallback");
+    expect(text).not.toContain("Error contacting model");
+    hub.send(s.id, "again", me);
+    await hub.idle(s.id);
+    expect(used.slice(2, 3)).toEqual(["network/qwen3-coder:30b"]);
+  });
+
+  it("when the fallback fails too, the turn ends with the original no-capacity error (the Try with card)", async () => {
+    const used: string[] = [];
+    const hub = hubWith((id) => (id === "network/qwen3-coder:30b" ? NO_CAPACITY() : new ChatBackendError("Not enough cSats for this request", 402)), used);
+    const s = hub.create({ projectRoot: root, model: "network/qwen3-coder:30b", client: me });
+    hub.send(s.id, "hello", me);
+    await hub.idle(s.id);
+    expect(JSON.stringify(hub.snapshot(s.id))).toContain("Error contacting model: Every machine that runs qwen3-coder:30b is busy");
+  });
+
+  it("never for Auto, a frontier key, this computer or your own machines", async () => {
+    for (const model of ["auto", "frontier/anthropic/claude-opus-5-5", "qwen3.5:9b", "mine/qwen3-coder:30b"]) {
+      const used: string[] = [];
+      const hub = hubWith(() => NO_CAPACITY(), used);
+      const s = hub.create({ projectRoot: root, model, client: me });
+      hub.send(s.id, "hello", me);
+      await hub.idle(s.id);
+      expect(used.some((u) => u === `network/${FB}`)).toBe(false);
+    }
   });
 });

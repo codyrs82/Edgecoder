@@ -298,13 +298,16 @@ export interface AgentLoopDeps {
    */
   escalate?: () => boolean;
   /**
-   * Unattended runs (bits, helpers): when a call on `from` can't be placed (no_capacity, no machine
-   * has it) or its host fails twice on its own output (isHostGlitch), that one call runs on `model`
-   * through `chat` (built within the same budget), once per call. Said in a status event whose
-   * `fallback` is the activity line ("<from> had no capacity; used <model>"). Interactive turns leave
-   * it unset: their failure offers "Try with <model>" instead (docs/using-compute.md#when-a-network-model-has-no-capacity).
+   * When a call on `from` can't be placed (no_capacity, no machine has it) or its host fails twice on
+   * its own output (isHostGlitch), that call runs on `model` through `chat` (built within the same
+   * budget and cost checks), once per call. Said in a status event whose `fallback` is the activity
+   * line ("<from> was busy; used <model>"). Unattended runs (bits, helpers) set it per call;
+   * interactive turns (Code sessions, desktop chat) set `stayForTurn`: once a call has run on the
+   * fallback, the turn's later calls go straight there (the next turn tries `from` first again). If
+   * the fallback can't take it either, the original error ends the turn and the apps offer
+   * "Try with <model>" (docs/using-compute.md#when-a-network-model-has-no-capacity).
    */
-  capacityFallback?: { from: string; model: string; chat: ChatFn };
+  capacityFallback?: { from: string; model: string; chat: ChatFn; stayForTurn?: boolean };
   /**
    * Plan mode: only read-only tools are offered (and other calls are refused here and by the tool
    * runner's decide), the system prompt asks for a plan, and no "go ahead" nudges fire: the turn
@@ -551,13 +554,16 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
   /**
    * One model call: compacts first when needed, compacts and retries once on context_too_long, retries transient failures.
    * `onRestart`: a call that broke off after some text streamed is about to be tried again (a host
-   * glitch, or the unattended fallback): the caller drops that text (retract) before the retry streams.
+   * glitch, or the capacity fallback): the caller drops that text (retract) before the retry streams.
    */
+  // An interactive turn's calls run on capacityFallback.model after the first one that fell back.
+  let onFallbackForTurn = false;
   const callModel = async (withTools: boolean, onDelta?: (t: string) => void, onRestart?: () => void): Promise<ChatResult> => {
     let compactedForError = false;
     let transient = 0;
     let glitches = 0;
     let fellBack = false;
+    const fb = d.capacityFallback;
     const delays = d.retryDelaysMs ?? [1_500, 4_000];
     for (;;) {
       const offered = withTools ? tools : undefined;
@@ -569,7 +575,8 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
       let streamed = false;
       try {
         const sent = waste ? estimateTokens(messages, offered) - REPLY_RESERVE_TOKENS : 0;
-        const r = await chat(withTools ? { messages, tools } : { messages }, onDelta ? (t) => {
+        // An interactive turn that already fell back stays on the fallback until it ends.
+        const r = await (onFallbackForTurn && fb ? fb.chat : chat)(withTools ? { messages, tools } : { messages }, onDelta ? (t) => {
           if (t) streamed = true;
           onDelta(t);
         } : undefined);
@@ -596,15 +603,15 @@ export async function runAgentLoop(d: AgentLoopDeps): Promise<void> {
           if (streamed) onRestart?.();
           continue;
         }
-        // Unattended: no capacity for the chosen model (or its host failed twice): this call, once, on the fallback.
-        const fb = d.capacityFallback;
-        if (fb && !fellBack && (isNoCapacityError(err) || isHostGlitch(err))) {
+        // No capacity for the chosen model (or its host failed twice): this call, once, on the fallback.
+        if (fb && !fellBack && !onFallbackForTurn && (isNoCapacityError(err) || isHostGlitch(err))) {
           fellBack = true;
           const note = isNoCapacityError(err) ? capacityFallbackNote(fb.from, fb.model) : `${fb.from} failed twice on its own output; used ${fb.model}`;
           d.sendEvent({ type: "status", message: `${note}.`, fallback: note });
           if (streamed) onRestart?.();
           try {
             const r = await fb.chat(withTools ? { messages, tools } : { messages }, onDelta);
+            if (fb.stayForTurn) onFallbackForTurn = true;
             return r;
           } catch (fbErr) {
             if (fbErr instanceof ToolsUnsupportedError || d.isCancelled()) throw fbErr;

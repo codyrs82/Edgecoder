@@ -45,7 +45,7 @@ import { app as coordinatorApp, type CoordinatorApp } from "../app.js";
 import { CC, FALLBACK_BTC_USD, portalActionKeys, claimedTradePrice, reservations, taskBilling, settledBilling, usagePending, queue, identity, securityLog, requestOrigin, agentRateLimiter, agentChunkRateLimiter, agentLeaseRateLimiter } from "../context.js";
 import { pickSameNetworkAgent } from "../../lan-proximity.js";
 import { mutable } from "../mutable-state.js";
-import { agentCapabilities, activeBlacklistRecord, autoBlacklister } from "../agent-state.js";
+import { agentCapabilities, activeBlacklistRecord, autoBlacklister, listsAsHost } from "../agent-state.js";
 import { agentSignatureAtGate, hasPortalServiceToken, resolveSubmitterAccount, verifyAgentRequest, isPortalCaller } from "../auth.js";
 import { readHeaderValue } from "../../coordinator-utils.js";
 import {
@@ -1421,17 +1421,17 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
     const classAgents: Partial<Record<ComputeClassId, Set<string>>> = {};
     const claims = queue.activeClaims();
     for (const [id, cap] of agentCapabilities) {
-      if (activeBlacklistRecord(id) || (cap.lastSeenMs !== undefined && now - cap.lastSeenMs > 3 * 60_000)) continue;
       // #524: an agent whose socket closed (nothing heard since) is not capacity: the portal must not
-      // send calls here for it.
-      if (agentSocketLost(id, now)) continue;
+      // send calls here for it. Nor one gone quiet, cooling down after failures, or whose power state
+      // refuses model calls (listsAsHost): the pickers must not advertise capacity no call can use.
+      const powerOff = powerRefuses(id, undefined, now);
+      if (!listsAsHost({ lastSeenMs: cap.lastSeenMs, blacklisted: !!activeBlacklistRecord(id), socketLost: agentSocketLost(id, now), circuitOpen: circuitOpen(id, now), powerRefuses: powerOff }, now)) continue;
       const cls = (effectiveHardware(id, cap)?.computeClass ?? "cpu") as ComputeClassId;
       // #54: only models the agent reported (what it can actually be routed).
       // Host memory (memory-admission.ts): a model the agent can neither load nor has loaded is not
       // capacity, and an agent under memory pressure or with its circuit open has no free slot.
       const held = claims.get(id)?.inference ?? 0;
       const unavailable = agentUnavailable(id, now);
-      const powerOff = powerRefuses(id, undefined, now);
       for (const m of new Set(routableModels(cap))) {
         const tier = restrictedCatalog.tierOf(m);
         if (tier && !accountHoldsTier(viewer, tier, now)) continue;
