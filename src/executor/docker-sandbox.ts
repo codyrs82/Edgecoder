@@ -22,7 +22,7 @@ USER sandbox
 WORKDIR /home/sandbox
 ENTRYPOINT ["python3", "-c"]
 `,
-  javascript: `FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+  javascript: `FROM node:26.15.1-bookworm-slim@sha256:f0998f07e1c8e9b5a537a36d4ca451c4a396716763543034a03d417f437af702
 RUN useradd -m -s /bin/sh sandbox
 USER sandbox
 WORKDIR /home/sandbox
