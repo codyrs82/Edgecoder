@@ -22,7 +22,7 @@ RUN test "$ZALLET_TAG" != unset && test "$ZALLET_COMMIT" != unset \
  && test "$(git -C /src/wallet rev-parse HEAD)" = "$ZALLET_COMMIT" \
  && cargo install --locked --path /src/wallet/zallet --root /opt/zallet
 
-FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS build
+FROM node:26.15.1-bookworm-slim@sha256:f0998f07e1c8e9b5a537a36d4ca451c4a396716763543034a03d417f437af702 AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 COPY package*.json ./
@@ -33,7 +33,7 @@ COPY scripts/copy-portal-assets.mjs ./scripts/
 COPY packages/tokens/dist/tokens.css ./packages/tokens/dist/
 RUN npm run build && npm prune --omit=dev --omit=optional
 
-FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS runtime
+FROM node:26.15.1-bookworm-slim@sha256:f0998f07e1c8e9b5a537a36d4ca451c4a396716763543034a03d417f437af702 AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini curl && rm -rf /var/lib/apt/lists/*

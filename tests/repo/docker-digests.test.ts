@@ -51,9 +51,17 @@ describe("Docker base image pins (#84)", () => {
     expect(pg.size).toBe(1);
   });
 
-  it("uses one node:26-bookworm-slim digest everywhere", () => {
-    const node = new Set(froms.filter((f) => f.image.startsWith("node:26-bookworm-slim@")).map((f) => f.image));
-    expect(node.size).toBe(1);
+  // The node pin carries its exact patch tag (e.g. node:26.15.1-bookworm-slim, CVE-2026-143945), and the
+  // zcash image (not in DOCKERFILES: its zebra/zallet stages are build args) must use the same pin.
+  it("uses one node:26.x-bookworm-slim tag and digest everywhere, including the zcash image", () => {
+    const zcash = readFileSync("deploy/zcash/Dockerfile", "utf8")
+      .split(/\r?\n/)
+      .filter((l) => /^FROM\s/i.test(l))
+      .map((l) => ({ file: "deploy/zcash/Dockerfile", image: l.split(/\s+/)[1] }));
+    const all = [...froms, ...zcash].filter((f) => /^node:26[.-]/.test(f.image));
+    expect(all.length).toBeGreaterThanOrEqual(10);
+    expect(all.filter((f) => !/^node:26(?:\.\d+){0,2}-bookworm-slim@sha256:[0-9a-f]{64}$/.test(f.image))).toEqual([]);
+    expect(new Set(all.map((f) => f.image)).size).toBe(1);
   });
 
   it("one dependabot docker entry covers every directory with a Dockerfile (single PR)", () => {
