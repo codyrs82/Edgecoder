@@ -29,8 +29,6 @@ export const CURATED_MODEL_NAMES: readonly string[] = [
   "deepseek-r1", "deepseek-v3", "deepseek-v3.1", "deepseek-v3.2", "deepseek-v4", "deepseek-v4.1", "deepseek-v4.1-flash", "deepseek-coder", "deepseek-coder-v2",
   // GLM (Z.ai)
   "glm4", "glm-4.5", "glm-4.6", "glm-4.7", "glm-5", "glm-5.3", "glm-5.3-flash",
-  // Muse (Meta): Muse Glimmer 1.5, open weights (local tag muse-glimmer-1.5:30b)
-  "muse-glimmer-1.5",
   // Llama (Meta)
   "llama2", "llama3", "llama3.1", "llama3.2", "llama3.2-vision", "llama3.3", "llama4", "codellama",
   // Gemma (Google)

@@ -209,6 +209,16 @@ export interface TokenPrice {
   input: number;
   output: number;
   cachedInput?: number;
+  /**
+   * Ordinary machines serve it too (a shared cloud model, cloud-pricing.ts sharedModelPrice): the
+   * power floor still applies, as for any local model, except on a cloud host (computeClass "cloud").
+   */
+  powerFloor?: boolean;
+}
+
+/** Whether a call at `price` in `computeClass` gets the power floor: always by size band, never on a cloud host's own price. */
+function floorApplies(price: TokenPrice | undefined, computeClass: string): boolean {
+  return !price || (price.powerFloor === true && computeClass !== "cloud");
 }
 
 /** USD for a call's tokens at a price; cached tokens are part of promptTokens. */
@@ -286,8 +296,8 @@ export function inferenceCostMsat(input: {
   const floorMs = Math.max(0, Math.min(input.durationMs - exclude, work, most));
   const slots = typeof input.floorSlots === "number" && Number.isFinite(input.floorSlots) ? Math.max(1, Math.floor(input.floorSlots)) : 1;
   // A model with its own price (a cloud model) has no power floor: it draws no power on the host,
-  // and its price already covers what it costs.
-  const floorUsd = input.price ? 0 : ((POWER_FLOOR_USD_PER_HOUR[input.computeClass] ?? POWER_FLOOR_USD_PER_HOUR.cpu) * Math.max(1, input.tierWeight) * floorMs) / 3_600_000 / slots;
+  // and its price already covers what it costs. A shared one keeps it on ordinary machines.
+  const floorUsd = !floorApplies(input.price, input.computeClass) ? 0 : ((POWER_FLOOR_USD_PER_HOUR[input.computeClass] ?? POWER_FLOOR_USD_PER_HOUR.cpu) * Math.max(1, input.tierWeight) * floorMs) / 3_600_000 / slots;
   const tokenMsat = usdToMsat(tokenUsd, input.btcUsd);
   const floorMsat = usdToMsat(floorUsd, input.btcUsd);
   if (tokenMsat < floorMsat) return { costMsat: Math.round(floorMsat), basis: "power_floor" };
@@ -345,7 +355,7 @@ export function inferenceReserveMsat(input: {
   const tokenUsd = (Math.max(0, input.promptTokensMax) * price.input + Math.max(0, input.outputTokensMax) * price.output) / 1_000_000;
   const hoursIn = (c: { computeClass: string; maxTierWeight: number }) =>
     Math.min(Math.max(0, input.maxDurationMs), expectedWorkMs({ paramsB: input.paramsB, computeClass: c.computeClass, promptTokens: Math.min(input.promptTokensMax, input.workPromptTokensMax ?? input.promptTokensMax), outputTokens: input.outputTokensMax, tierWeight: c.maxTierWeight })) / 3_600_000;
-  const floorUsd = input.price ? 0 : Math.max(0, ...input.floorClasses.map((c) => (POWER_FLOOR_USD_PER_HOUR[c.computeClass] ?? POWER_FLOOR_USD_PER_HOUR.cpu) * Math.max(1, c.maxTierWeight) * hoursIn(c)));
+  const floorUsd = Math.max(0, ...input.floorClasses.filter((c) => floorApplies(input.price, c.computeClass)).map((c) => (POWER_FLOOR_USD_PER_HOUR[c.computeClass] ?? POWER_FLOOR_USD_PER_HOUR.cpu) * Math.max(1, c.maxTierWeight) * hoursIn(c)));
   const tokenMsat = usdToMsat(tokenUsd, input.btcUsd);
   const floorMsat = usdToMsat(floorUsd, input.btcUsd);
   const bound = Math.max(1, Math.ceil(Math.max(tokenMsat, floorMsat) * (input.margin ?? INFERENCE_RESERVE_MARGIN)));

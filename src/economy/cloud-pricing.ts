@@ -30,6 +30,9 @@ import { cloudModelSpec, type CloudModelSpec } from "../cloud-host/catalog.js";
 
 export const DEFAULT_CLOUD_MARGIN_PCT = 30;
 
+/** A model's own price: every token kind set; `powerFloor` only on a shared model. */
+export type OwnPrice = Required<Omit<TokenPrice, "powerFloor">> & Pick<TokenPrice, "powerFloor">;
+
 /** The smallest margin (fraction) at which the host's share after a `feeBps` fee still covers the provider's cost. */
 export function minCloudMargin(feeBps: number): number {
   const fee = Math.max(0, Math.min(9_999, feeBps)) / 10_000;
@@ -43,7 +46,7 @@ export function effectiveCloudMargin(marginPct: number, feeBps: number): number 
 }
 
 /** A cloud model's price to the buyer, USD per million tokens. */
-export function costPlusPrice(spec: Pick<CloudModelSpec, "usdPerM">, margin: number): Required<TokenPrice> {
+export function costPlusPrice(spec: Pick<CloudModelSpec, "usdPerM">, margin: number): OwnPrice {
   const k = 1 + Math.max(0, margin);
   // Rounded up at 1e-9 USD/M so a float error can never land a hair under cost.
   const up = (usd: number) => Math.ceil(usd * k * 1e9) / 1e9;
@@ -61,7 +64,7 @@ export function configureCloudPricing(c: { marginPct: number; feeBps: number }):
  * The model's own token price when it is a cloud model (cost plus margin), else undefined: the
  * caller then prices it by size (job-pricing.ts tokenPriceUsdPerM).
  */
-export function modelTokenPrice(model: string | undefined | null): Required<TokenPrice> | undefined {
+export function modelTokenPrice(model: string | undefined | null): OwnPrice | undefined {
   const spec = cloudModelSpec(model);
   if (!spec) return undefined;
   const cost = costPlusPrice(spec, effectiveCloudMargin(config.marginPct, config.feeBps));
@@ -69,7 +72,8 @@ export function modelTokenPrice(model: string | undefined | null): Required<Toke
 }
 
 /** A shared cloud model's price: per token kind, the higher of the size band and the cost-plus price. */
-export function sharedModelPrice(costPlus: Required<TokenPrice>, paramsB: number): Required<TokenPrice> {
+export function sharedModelPrice(costPlus: OwnPrice, paramsB: number): OwnPrice {
   const band = tokenPriceUsdPerM(paramsB);
-  return { input: Math.max(band.input, costPlus.input), cachedInput: Math.max(band.input, costPlus.cachedInput), output: Math.max(band.output, costPlus.output) };
+  // powerFloor: a machine serving it keeps the power floor every local model has (job-pricing.ts).
+  return { input: Math.max(band.input, costPlus.input), cachedInput: Math.max(band.input, costPlus.cachedInput), output: Math.max(band.output, costPlus.output), powerFloor: true };
 }

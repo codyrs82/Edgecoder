@@ -3,7 +3,7 @@ import { CloudApiError, probeKey, reasoningChat, remoteChat, type RemoteBackendC
 import { CloudHost, PROVIDER_DEFAULTS, cloudHostConfigFromEnv } from "../../src/cloud-host/host.js";
 import { BUILTIN_CLOUD_MODELS, cloudModelLookAlike, cloudModelSpec, configureCloudCatalog, exclusiveCloudModelSpec, isExclusiveCloudModel, parseCloudCatalog, parseCloudModelSpec } from "../../src/cloud-host/catalog.js";
 import { configureCloudPricing, costPlusPrice, DEFAULT_CLOUD_MARGIN_PCT, effectiveCloudMargin, modelTokenPrice } from "../../src/economy/cloud-pricing.js";
-import { tokenPriceUsdPerM } from "../../src/economy/job-pricing.js";
+import { inferenceCostMsat, inferenceReserveMsat, tokenPriceUsdPerM } from "../../src/economy/job-pricing.js";
 import { filterCloudModels } from "../../src/swarm/coordinator/cloud-hosts.js";
 import { DEFAULT_BEST_FIT_CONFIG, bestFit, type NetworkView } from "../../src/swarm/coordinator/best-fit.js";
 import { describeJob } from "../../src/inference-api/job-descriptor.js";
@@ -198,7 +198,7 @@ describe("muse-glimmer-1.5:30b: a shared catalog model", () => {
     const cp = costPlusPrice(spec, effectiveCloudMargin(DEFAULT_CLOUD_MARGIN_PCT, 500));
     // Today's (1.0) price plus 30 % is under the band: the band, as for any 30B model.
     expect(cp.input).toBeLessThan(band.input);
-    expect(modelTokenPrice(MUSE)).toEqual({ input: band.input, cachedInput: band.input, output: band.output });
+    expect(modelTokenPrice(MUSE)).toEqual({ input: band.input, cachedInput: band.input, output: band.output, powerFloor: true });
     // A higher OpenRouter price (CLOUD_MODELS_JSON) lifts it to cost plus margin: never served at a loss.
     configureCloudCatalog(JSON.stringify([{ ...spec, usdPerM: { input: 1, cachedInput: 0.1, output: 4 } }]));
     const p = modelTokenPrice(MUSE)!;
@@ -207,6 +207,23 @@ describe("muse-glimmer-1.5:30b: a shared catalog model", () => {
     expect(p.cachedInput).toBe(band.input);
     // Exclusive cloud models are unchanged: cost plus margin.
     expect(modelTokenPrice("glm-5.3")).toEqual(costPlusPrice(BUILTIN_CLOUD_MODELS.find((m) => m.id === "glm-5.3")!, effectiveCloudMargin(DEFAULT_CLOUD_MARGIN_PCT, 500)));
+  });
+
+  it("keeps the power floor on ordinary machines, not on the cloud host", () => {
+    const price = modelTokenPrice(MUSE)!;
+    // A long, short-answer call on a Mac: the floor wins, as it does for the same model by size band.
+    const call = { promptTokens: 10, outputTokens: 10, paramsB: 30, btcUsd: 100_000, durationMs: 600_000, tierWeight: 1, perSecondCostMsat: 0 };
+    const band = inferenceCostMsat({ ...call, computeClass: "apple" });
+    expect(band.basis).toBe("power_floor");
+    expect(inferenceCostMsat({ ...call, price, computeClass: "apple" })).toEqual(band);
+    expect(inferenceCostMsat({ ...call, price, computeClass: "cloud" }).basis).toBe("tokens");
+    // Exclusive cloud models never had one.
+    expect(inferenceCostMsat({ ...call, price: modelTokenPrice("glm-5.3")!, computeClass: "apple" }).basis).toBe("tokens");
+    const reserve = { paramsB: 30, btcUsd: 100_000, promptTokensMax: 10, outputTokensMax: 10, workPromptTokensMax: 10_000, maxDurationMs: 600_000, floorClasses: [{ computeClass: "apple", maxTierWeight: 1 }] };
+    expect(inferenceReserveMsat({ ...reserve, price }).floorMsat).toBeGreaterThan(0);
+    expect(inferenceReserveMsat({ ...reserve, price }).floorMsat).toBe(inferenceReserveMsat(reserve).floorMsat);
+    expect(inferenceReserveMsat({ ...reserve, price, floorClasses: [{ computeClass: "cloud", maxTierWeight: 1 }] }).floorMsat).toBe(0);
+    expect(inferenceReserveMsat({ ...reserve, price: modelTokenPrice("glm-5.3")! }).floorMsat).toBe(0);
   });
 
   it("CLOUD_MODELS_JSON reads ids with a tag and the shared flag, and refuses :latest", () => {

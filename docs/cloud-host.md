@@ -372,7 +372,8 @@ price: the row carries Muse Glimmer 30B (1.0)'s OpenRouter price and context as 
 - one price whoever serves it: per token kind, the higher of its size band (30B: 0.57 in, 1.66
   out, as any 30B model) and OpenRouter's price plus `CLOUD_MARGIN_PCT`. With the placeholder
   price the band wins; a higher OpenRouter price lifts it, so the OpenRouter host never serves at a
-  loss. There is no power floor on it (a model with its own price has none);
+  loss. A machine serving it keeps the power floor every local model has; the OpenRouter host
+  does not get one (`powerFloor` in `src/economy/job-pricing.ts`);
 - it is not the default or recommended model (`qwen3-coder:30b` stays).
 
 **What differs from Fireworks** (`src/cloud-host/backend.ts`, all automatic):
