@@ -7,7 +7,7 @@
  * launchd and Windows scheduled tasks (services.ts), so every platform installs the same thing.
  */
 import { EDGECODER_SEED_KEYS, isEdgecoderNetworkUrl } from "../trust/seed-keys.js";
-import { gpuModelForVram, MODEL_CATALOG, type CatalogModel } from "../model/catalog.js";
+import { gpuModelForVram, MODEL_CATALOG, ollamaInstallable, type CatalogModel } from "../model/catalog.js";
 import { parallelInferenceFor } from "../swarm/parallelism.js";
 import { paramsB } from "../inference-api/auto-route.js";
 import type { GpuInfo, HostHardware } from "./hardware.js";
@@ -47,6 +47,7 @@ export interface InstallPlan {
  * gets the 24 GB coder. Recommended models first, then coding over general over small, then size.
  */
 export function pickModel(memoryGb: number, catalog: CatalogModel[] = MODEL_CATALOG): string {
+  catalog = catalog.filter(ollamaInstallable);
   const fits = catalog.filter((m) => m.minMemoryGb <= memoryGb);
   if (fits.length === 0) return catalog[catalog.length - 1]?.modelId ?? "qwen3.5:2b";
   const rank = (m: CatalogModel) => (m.recommended ? 2000 : 0) + (m.category === "coding" ? 1000 : m.category === "general" ? 500 : 0) + m.minMemoryGb;

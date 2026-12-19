@@ -14,7 +14,7 @@
  * the default (Q4_K_M unless noted) download sizes as listed on ollama.com.
  */
 
-export const MODEL_CATALOG_VERSION = "2026-11-15.1";
+export const MODEL_CATALOG_VERSION = "2026-12-18.1";
 
 export type CatalogCategory = "coding" | "general" | "small" | "large";
 
@@ -36,6 +36,13 @@ export interface CatalogModel {
   license: string;
   /** Ollama capability labels: tools, thinking, vision. */
   capabilities: Array<"tools" | "thinking" | "vision">;
+  /**
+   * Engines that can serve it today. Omitted: an Ollama library tag (the Model Manager and the
+   * installers pull it), which vLLM and MLX hosts can also serve (src/model/engine-models.ts).
+   * Without "ollama" the tag is the network's name for weights only those engines load yet
+   * (`ollama pull` would fail): install surfaces leave it out (ollamaInstallable).
+   */
+  engines?: Array<"ollama" | "vllm" | "mlx">;
 }
 
 export const MODEL_CATALOG: CatalogModel[] = [
@@ -146,6 +153,22 @@ export const MODEL_CATALOG: CatalogModel[] = [
     contextTokens: 131_072,
     license: "Gemma Terms of Use",
     capabilities: ["tools", "vision"]
+  },
+  {
+    // MLX only until Ollama ships llama.cpp b13489+ (its vision projector); then add "ollama".
+    // KV cache, memory gate and mlx-lm version: src/model/mlx-models.ts.
+    modelId: "muse-glimmer-1.5:30b",
+    name: "Muse Glimmer 1.5 30B",
+    paramSize: "30B",
+    diskSize: "20 GB",
+    description:
+      "Meta's dense 30B with tool use, reasoning effort and 1M context. Runs on Apple silicon Macs with 32 GB or more through MLX.",
+    category: "general",
+    minMemoryGb: 32,
+    contextTokens: 1_048_576,
+    license: "Apache-2.0",
+    capabilities: ["tools", "thinking", "vision"],
+    engines: ["mlx"]
   },
   {
     modelId: "deepseek-r1:14b",
@@ -331,8 +354,14 @@ export const CATEGORY_LABELS: Record<CatalogCategory, string> = {
   large: "Large (GPU servers)"
 };
 
-/** Default model for a host with `memoryGb` of RAM: the recommended entry that fits, largest first. */
+/** Whether `ollama pull` can install it (the Model Manager, installers, remote model control). */
+export function ollamaInstallable(m: Pick<CatalogModel, "engines">): boolean {
+  return !m.engines || m.engines.includes("ollama");
+}
+
+/** Default model for a host with `memoryGb` of RAM: the recommended Ollama entry that fits, largest first. */
 export function defaultModelForMemory(memoryGb: number, catalog: CatalogModel[] = MODEL_CATALOG): string {
+  catalog = catalog.filter(ollamaInstallable);
   const fits = catalog
     .filter((m) => m.minMemoryGb <= memoryGb)
     .sort((a, b) => b.minMemoryGb - a.minMemoryGb);

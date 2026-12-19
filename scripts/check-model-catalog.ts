@@ -9,7 +9,7 @@
 // the /tags/list endpoint, so tags are checked one by one.) Needs network access to
 // registry.ollama.ai. Exit 1 when any tag is missing or the registry is unreachable, so it can
 // gate a catalog refresh.
-import { MODEL_CATALOG } from "../src/model/catalog.js";
+import { MODEL_CATALOG, ollamaInstallable } from "../src/model/catalog.js";
 
 const REGISTRY = process.env.OLLAMA_REGISTRY ?? "https://registry.ollama.ai";
 
@@ -33,7 +33,7 @@ async function checkTag(id: string): Promise<Check> {
 }
 
 async function main(): Promise<void> {
-  const wanted = process.argv.slice(2).length ? process.argv.slice(2) : MODEL_CATALOG.map((m) => m.modelId);
+  const wanted = process.argv.slice(2).length ? process.argv.slice(2) : MODEL_CATALOG.filter(ollamaInstallable).map((m) => m.modelId); // MLX/vLLM-only tags are not on the registry
   const results = await Promise.all(wanted.map(checkTag));
   let bad = 0;
   for (const r of results) {

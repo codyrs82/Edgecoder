@@ -35,7 +35,7 @@ A model is curated when:
    Hugging Face repo such as `hf.co/org/model`, is always community);
 2. its base name, the part before `:`, is an official name from one of these families:
    Qwen, DeepSeek, GLM, Llama, Gemma, Mistral (Mistral, Mixtral, Codestral, Devstral, Magistral), gpt-oss,
-   Phi, Kimi, Granite and StarCoder; and
+   Muse Glimmer, Phi, Kimi, Granite and StarCoder; and
 3. its tag is made of ordinary parts: sizes (`8b`, `e4b`, `a3b`), quantizations (`q4_K_M`, `fp16`),
    variants (`instruct`, `thinking`, `coder`), dates (`2507`) or `latest`. A tag such as
    `8b-abliterated` makes the model community.

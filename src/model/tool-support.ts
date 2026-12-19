@@ -26,6 +26,7 @@ export const TOOL_FAMILIES: readonly string[] = [
   "mistral", "mistral-nemo", "mistral-small", "mistral-small3.1", "mistral-small3.2", "mistral-large", "mixtral", "devstral", "devstral-small-2", "magistral",
   "gpt-oss", "gemma4", "granite3.1-dense", "granite3.2", "granite3.3", "granite4", "command-r", "command-r-plus", "command-a",
   "hermes3", "firefunction-v2", "smollm2", "phi4-mini", "nemotron", "llama3-groq-tool-use", "athene-v2", "cogito", "kimi-k2", "glm4.5", "glm-4.6",
+  "muse-glimmer", "muse-glimmer-1.5",
 ];
 
 /**

@@ -13,7 +13,7 @@
  *   - a pull must fit the free disk and this machine's memory (fitCheck).
  */
 
-import { MODEL_CATALOG, catalogEntryForTag } from "../catalog.js";
+import { MODEL_CATALOG, catalogEntryForTag, ollamaInstallable } from "../catalog.js";
 import { isOllamaLibraryModelName } from "../ollama-installer.js";
 import type { ModelSettingsBounds } from "./protocol.js";
 
@@ -49,7 +49,7 @@ export function normalizeModelTag(name: string): string {
 export function resolveAllowlist(envValue: string | undefined): ModelAllowlist {
   const models = new Map<string, { sizeBytes?: number; minMemoryGb?: number }>();
   const addCatalog = () => {
-    for (const m of MODEL_CATALOG) models.set(normalizeModelTag(m.modelId), { sizeBytes: parseSizeText(m.diskSize), minMemoryGb: m.minMemoryGb });
+    for (const m of MODEL_CATALOG.filter(ollamaInstallable)) models.set(normalizeModelTag(m.modelId), { sizeBytes: parseSizeText(m.diskSize), minMemoryGb: m.minMemoryGb });
   };
   const raw = String(envValue ?? "").trim();
   if (!raw) {

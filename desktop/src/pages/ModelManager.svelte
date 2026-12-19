@@ -13,7 +13,7 @@
   } from "../lib/api";
   import { formatBytes, formatParamSize } from "../lib/format";
   import { scrollRegion } from "../lib/scroll-region";
-  import { MODEL_CATALOG, CATEGORY_LABELS, type CatalogModel } from "../lib/models";
+  import { MODEL_CATALOG, CATEGORY_LABELS, ollamaInstallable, type CatalogModel } from "../lib/models";
   import type { ModelInfo, OllamaModel, OllamaRunningModel } from "../lib/types";
   import ErrorBanner from "../components/ErrorBanner.svelte";
   import ServiceNotice from "../components/ServiceNotice.svelte";
@@ -130,7 +130,8 @@
     const activeModel = modelList.find((m) => m.active)?.modelId ?? "";
     const runningNames = runningModels.map((r) => r.name);
     const tagNames = ollamaTags.map((t) => t.name);
-    return catalog.map((cm) => ({
+    // Ollama installs only: an MLX- or vLLM-only tag (engines) can't be pulled here.
+    return catalog.filter(ollamaInstallable).map((cm) => ({
       ...cm,
       installed: tagNames.some((t) => tagMatchesCatalog(t, cm.modelId)),
       active: activeModel ? tagMatchesCatalog(activeModel, cm.modelId) : false,
