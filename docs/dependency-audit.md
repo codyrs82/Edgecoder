@@ -8,7 +8,7 @@ most 30 days out. An expired entry fails the job, so each accepted advisory is l
 
 | Advisory | Package | Expires | Why accepted |
 |---|---|---|---|
-| GHSA-fc5q-39xc-vjpf | picomatch (ReDoS) | 2026-12-18 | No fixed release yet. Reached in all three lockfiles only through build and test tooling (vite, tinyglobby, node-gyp, @vitest/coverage-v8), which matches globs from this repo, not user input. |
+| _none_ | | | GHSA-fc5q-39xc-vjpf (picomatch) was removed on 2026-12-19: GitHub withdrew the advisory. |
 
 ## Current status (2026-11-02)
 
