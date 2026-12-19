@@ -18,8 +18,14 @@
  * Never below cost: the margin is at least what keeps the host's share (after the network fee)
  * at or above the provider's cost, (1 + margin) × (1 − fee) ≥ 1, and token costs are rounded up.
  * The margin is CLOUD_MARGIN_PCT on the coordinator (default 30 %).
+ *
+ * A shared cloud model (catalog `shared`: ordinary machines serve it too, e.g. muse-glimmer-1.5:30b)
+ * has one price whoever serves it, the higher of its size band (tokenPriceUsdPerM, what a machine
+ * needs) and the provider's cost plus margin, per token kind. A cached prompt token is priced like
+ * any prompt token in the band (machines have no cache discount), so it is the higher of the band's
+ * input and the cost-plus cached price.
  */
-import type { TokenPrice } from "./job-pricing.js";
+import { tokenPriceUsdPerM, type TokenPrice } from "./job-pricing.js";
 import { cloudModelSpec, type CloudModelSpec } from "../cloud-host/catalog.js";
 
 export const DEFAULT_CLOUD_MARGIN_PCT = 30;
@@ -57,5 +63,13 @@ export function configureCloudPricing(c: { marginPct: number; feeBps: number }):
  */
 export function modelTokenPrice(model: string | undefined | null): Required<TokenPrice> | undefined {
   const spec = cloudModelSpec(model);
-  return spec ? costPlusPrice(spec, effectiveCloudMargin(config.marginPct, config.feeBps)) : undefined;
+  if (!spec) return undefined;
+  const cost = costPlusPrice(spec, effectiveCloudMargin(config.marginPct, config.feeBps));
+  return spec.shared ? sharedModelPrice(cost, spec.paramsB) : cost;
+}
+
+/** A shared cloud model's price: per token kind, the higher of the size band and the cost-plus price. */
+export function sharedModelPrice(costPlus: Required<TokenPrice>, paramsB: number): Required<TokenPrice> {
+  const band = tokenPriceUsdPerM(paramsB);
+  return { input: Math.max(band.input, costPlus.input), cachedInput: Math.max(band.input, costPlus.cachedInput), output: Math.max(band.output, costPlus.output) };
 }

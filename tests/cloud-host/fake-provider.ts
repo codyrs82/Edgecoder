@@ -4,11 +4,11 @@ import type { AddressInfo } from "node:net";
 /** One scripted answer of the fake OpenAI-compatible provider. */
 export type FakeReply =
   | { status: number; body?: unknown; headers?: Record<string, string> }
-  | { stream: Array<Record<string, unknown> | "[DONE]">; status?: 200 };
+  | { stream: Array<Record<string, unknown> | "[DONE]" | { raw: string }>; status?: 200 };
 
 export interface FakeProvider {
   url: string;
-  requests: Array<{ path: string; auth: string | undefined; body: any }>;
+  requests: Array<{ path: string; method: string; auth: string | undefined; headers: Record<string, string | string[] | undefined>; body: any }>;
   /** Answers in order; the last one repeats. */
   script: FakeReply[];
   close: () => Promise<void>;
@@ -22,11 +22,12 @@ export async function startFakeProvider(script: FakeReply[] = []): Promise<FakeP
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
-      state.requests.push({ path: req.url ?? "", auth: req.headers.authorization, body: raw ? JSON.parse(raw) : undefined });
+      state.requests.push({ path: req.url ?? "", method: req.method ?? "", auth: req.headers.authorization, headers: { ...req.headers }, body: raw ? JSON.parse(raw) : undefined });
       const reply = state.script[Math.min(n++, state.script.length - 1)] ?? { status: 404 };
       if ("stream" in reply) {
         res.writeHead(200, { "content-type": "text/event-stream" });
-        for (const ev of reply.stream) res.write(`data: ${ev === "[DONE]" ? "[DONE]" : JSON.stringify(ev)}\n\n`);
+        // { raw }: a line as is (an SSE comment such as OpenRouter's ": OPENROUTER PROCESSING").
+        for (const ev of reply.stream) res.write(typeof ev === "object" && "raw" in ev && typeof ev.raw === "string" ? `${ev.raw}\n\n` : `data: ${ev === "[DONE]" ? "[DONE]" : JSON.stringify(ev)}\n\n`);
         res.end();
         return;
       }

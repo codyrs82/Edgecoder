@@ -143,9 +143,9 @@ describe("a call on the cloud host", () => {
 
   it("CLOUD_HOST_REASONING_ALLOWANCE: defaults, a number, model pairs, off", () => {
     const models = ["glm-5.3", "deepseek-v4.1-flash"];
-    expect(parseReasoningAllowance(undefined, models)).toEqual({ "deepseek-v4.1-flash": 4_096, "glm-5.3": 2_048 });
+    expect(parseReasoningAllowance(undefined, models)).toEqual({ "deepseek-v4.1-flash": 4_096, "glm-5.3": 2_048, "muse-glimmer-1.5:30b": 4_096 });
     expect(parseReasoningAllowance("8192", models)).toEqual({ "glm-5.3": 8_192, "deepseek-v4.1-flash": 8_192 });
-    expect(parseReasoningAllowance("glm-5.3=0, deepseek-v4.1-flash=6000", models)).toEqual({ "deepseek-v4.1-flash": 6_000 });
+    expect(parseReasoningAllowance("glm-5.3=0, deepseek-v4.1-flash=6000", models)).toEqual({ "deepseek-v4.1-flash": 6_000, "muse-glimmer-1.5:30b": 4_096 });
     expect(parseReasoningAllowance("off", models)).toEqual({});
     expect(parseReasoningAllowance("0", models)).toEqual({});
     expect(() => parseReasoningAllowance("lots", models)).toThrow(/CLOUD_HOST_REASONING_ALLOWANCE/);

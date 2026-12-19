@@ -166,7 +166,7 @@ describe("cloud catalog order and flags", () => {
     expect(byId["deepseek-v4.1-flash"]).toMatchObject({ rank: 1, hint: "recommended", autoEligible: true });
     expect(byId["glm-5.3"]).toMatchObject({ rank: 2, hint: "premium", autoEligible: true });
     // The image describer (hidden, never a pick) is listed last.
-    expect(orderCloudModels(parseCloudCatalog(undefined), (m) => m.id).map((m) => m.id)).toEqual(["deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash"]);
+    expect(orderCloudModels(parseCloudCatalog(undefined), (m) => m.id).map((m) => m.id)).toEqual(["deepseek-v4.1-flash", "glm-5.3", "muse-glimmer-1.5:30b", "glm-5.3-flash"]);
     expect(byId["glm-5.3-flash"]).toMatchObject({ capabilities: ["tools", "vision"], hidden: true, autoEligible: false });
   });
 

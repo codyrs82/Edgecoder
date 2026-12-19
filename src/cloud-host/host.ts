@@ -27,8 +27,21 @@ import { cloudCatalog, cloudModelSpec, providerCostUsd, type CloudModelSpec, typ
 import { CloudApiError, probeKey, reasoningChat, type RemoteBackendConfig } from "./backend.js";
 import { DEFAULT_SPEND_GUARD, SpendGuard, type SpendEvent, type SpendGuardConfig, type SpendState } from "./spend-guard.js";
 
-export const PROVIDER_DEFAULTS: Record<CloudProviderId, { label: string; baseUrl: string }> = {
-  fireworks: { label: "Fireworks", baseUrl: "https://api.fireworks.ai/inference/v1" }
+/**
+ * Per provider: its name, OpenAI-compatible base URL and how calls are shaped (backend.ts). OpenRouter
+ * asks apps to identify themselves with HTTP-Referer (the site: PORTAL_URL, set in
+ * cloudHostConfigFromEnv) and X-Title (its attribution headers), and its GET /models answers without
+ * a key, so the key is probed at GET /key.
+ */
+export const PROVIDER_DEFAULTS: Record<CloudProviderId, { label: string; baseUrl: string; dialect?: "openai" | "openrouter"; headers?: Record<string, string>; probePath?: string }> = {
+  fireworks: { label: "Fireworks", baseUrl: "https://api.fireworks.ai/inference/v1" },
+  openrouter: {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    dialect: "openrouter",
+    headers: { "X-Title": "EdgeCoder" },
+    probePath: "/key"
+  }
 };
 
 export interface CloudHostConfig {
@@ -36,6 +49,9 @@ export interface CloudHostConfig {
   label: string;
   baseUrl: string;
   apiKey: string;
+  dialect?: "openai" | "openrouter";
+  headers?: Record<string, string>;
+  probePath?: string;
   /** Enabled network model ids (catalog ids of this provider). */
   models: string[];
   /** Network id -> provider model id, over the catalog's providerModel. */
@@ -61,7 +77,7 @@ export interface CloudHostConfig {
  * V4.1 Flash still ran out inside its reasoning on a standard refactor at max_tokens 2048; GLM-5.3
  * thinks less).
  */
-export const DEFAULT_REASONING_ALLOWANCE: Readonly<Record<string, number>> = { "deepseek-v4.1-flash": 4_096, "glm-5.3": 2_048 };
+export const DEFAULT_REASONING_ALLOWANCE: Readonly<Record<string, number>> = { "deepseek-v4.1-flash": 4_096, "glm-5.3": 2_048, "muse-glimmer-1.5:30b": 4_096 };
 
 /**
  * CLOUD_HOST_REASONING_ALLOWANCE: unset, DEFAULT_REASONING_ALLOWANCE; a number, every enabled model
@@ -95,6 +111,8 @@ export function parseReasoningAllowance(raw: string | undefined, models: readonl
 /** The subset of the worker's validated env (src/config/worker.ts) a cloud host reads. */
 export interface CloudHostEnv {
   CLOUD_HOST_API_KEY?: string;
+  /** The OpenRouter key under its own name: read when CLOUD_HOST_PROVIDER=openrouter and CLOUD_HOST_API_KEY is unset. */
+  OPENROUTER_API_KEY?: string;
   CLOUD_HOST_PROVIDER?: string;
   CLOUD_HOST_BASE_URL?: string;
   CLOUD_HOST_MODELS?: string;
@@ -109,15 +127,17 @@ export interface CloudHostEnv {
   CLOUD_HOST_STATE_FILE?: string;
   CLOUD_HOST_REASONING_EFFORT?: string;
   CLOUD_HOST_REASONING_ALLOWANCE?: string;
+  /** The site OpenRouter's HTTP-Referer names (the agent's PORTAL_URL). */
+  PORTAL_URL?: string;
 }
 
 /** The cloud host's configuration (throws with the variable named when something is missing or wrong). */
 export function cloudHostConfigFromEnv(env: CloudHostEnv, defaults: { stateFile?: string } = {}): CloudHostConfig {
-  const apiKey = env.CLOUD_HOST_API_KEY?.trim() ?? "";
-  if (!apiKey) throw new Error("CLOUD_HOST_API_KEY is required for a cloud host (EDGECODER_ENGINE=cloud)");
   const provider = (env.CLOUD_HOST_PROVIDER?.trim().toLowerCase() || "fireworks") as CloudProviderId;
-  const preset = PROVIDER_DEFAULTS[provider];
+  const preset = Object.prototype.hasOwnProperty.call(PROVIDER_DEFAULTS, provider) ? PROVIDER_DEFAULTS[provider] : undefined;
   if (!preset) throw new Error(`CLOUD_HOST_PROVIDER must be one of ${Object.keys(PROVIDER_DEFAULTS).join(", ")}`);
+  const apiKey = env.CLOUD_HOST_API_KEY?.trim() || (provider === "openrouter" ? env.OPENROUTER_API_KEY?.trim() : "") || "";
+  if (!apiKey) throw new Error(`CLOUD_HOST_API_KEY${provider === "openrouter" ? " (or OPENROUTER_API_KEY)" : ""} is required for a cloud host (EDGECODER_ENGINE=cloud)`);
   const baseUrl = (env.CLOUD_HOST_BASE_URL?.trim() || preset.baseUrl).replace(/\/+$/, "");
   if (!/^https?:\/\/\S+$/.test(baseUrl)) throw new Error("CLOUD_HOST_BASE_URL must be an http(s) URL");
   const ofProvider = cloudCatalog().filter((m) => m.provider === provider);
@@ -152,6 +172,9 @@ export function cloudHostConfigFromEnv(env: CloudHostEnv, defaults: { stateFile?
     label: preset.label,
     baseUrl,
     apiKey,
+    ...(preset.dialect ? { dialect: preset.dialect } : {}),
+    ...(preset.dialect === "openrouter" ? { headers: { "HTTP-Referer": openRouterReferer(env), ...preset.headers } } : preset.headers ? { headers: { ...preset.headers } } : {}),
+    ...(preset.probePath ? { probePath: preset.probePath } : {}),
     models,
     modelMap,
     maxSlots: Math.max(1, Math.min(16, env.CLOUD_HOST_MAX_SLOTS ?? 16)),
@@ -162,6 +185,16 @@ export function cloudHostConfigFromEnv(env: CloudHostEnv, defaults: { stateFile?
     ...(reasoningEffort ? { reasoningEffort } : {}),
     reasoningAllowance: parseReasoningAllowance(env.CLOUD_HOST_REASONING_ALLOWANCE, models)
   };
+}
+
+/** OpenRouter's HTTP-Referer: the site's origin (PORTAL_URL, default the public site). */
+function openRouterReferer(env: CloudHostEnv): string {
+  const url = env.PORTAL_URL || "https://edgecoder.io";
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
 }
 
 /** File storage for the spend totals (written atomically). */
@@ -312,7 +345,17 @@ export class CloudHost {
     this.now = deps.now ?? Date.now;
     const store = deps.store ?? (config.stateFile ? fileStateStore(config.stateFile) : undefined);
     this.guard = new SpendGuard(config.guard, { ...(deps.now ? { now: deps.now } : {}), ...(store ?? {}), ...(deps.notify ? { notify: deps.notify } : {}) });
-    this.backend = { label: config.label, baseUrl: config.baseUrl, apiKey: config.apiKey, maxRetries: config.maxRetries, ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}), ...deps.backend };
+    this.backend = {
+      label: config.label,
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey,
+      maxRetries: config.maxRetries,
+      ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
+      ...(config.dialect ? { dialect: config.dialect } : {}),
+      ...(config.headers ? { headers: config.headers } : {}),
+      ...(config.probePath ? { probePath: config.probePath } : {}),
+      ...deps.backend
+    };
     this.lastAdvertised = this.advertisedModels().join(",");
   }
 
@@ -397,10 +440,10 @@ export class CloudHost {
     if (need > spec.contextWindow) throw new EngineError(`${model} serves ${spec.contextWindow} tokens; the call needs about ${need}`, 400, true);
     let answered = false;
     let outChars = 0;
-    let usage: { promptTokens?: number; outputTokens?: number; cachedPromptTokens?: number } | undefined;
+    let usage: { promptTokens?: number; outputTokens?: number; cachedPromptTokens?: number; costUsd?: number } | undefined;
     try {
       const allowance = this.config.reasoningAllowance?.[spec.id] ?? 0;
-      const billed = (u: NonNullable<CloudApiError["usage"]>) => this.guard.record(providerCostUsd(spec, u));
+      const billed = (u: NonNullable<CloudApiError["usage"]>) => this.guard.record(spentUsd(spec, u));
       for await (const piece of reasoningChat(this.backend, { model: this.config.modelMap[spec.id] ?? spec.providerModel, ...req, ...(vision ? { images: true } : {}) }, allowance, signal, timeoutMs, billed, { thinkingBudget: spec.thinkingBudget === true })) {
         if (!answered) {
           answered = true;
@@ -408,7 +451,7 @@ export class CloudHost {
         }
         if ("delta" in piece) outChars += piece.delta.length;
         else if ("toolCalls" in piece) outChars += JSON.stringify(piece.toolCalls).length;
-        else if ("doneReason" in piece) usage = { promptTokens: piece.promptTokens, outputTokens: piece.outputTokens, cachedPromptTokens: piece.cachedPromptTokens };
+        else if ("doneReason" in piece) usage = { promptTokens: piece.promptTokens, outputTokens: piece.outputTokens, cachedPromptTokens: piece.cachedPromptTokens, ...(piece.costUsd !== undefined ? { costUsd: piece.costUsd } : {}) };
         yield piece;
       }
     } catch (err) {
@@ -426,8 +469,13 @@ export class CloudHost {
         const counted = usage && (usage.promptTokens !== undefined || usage.outputTokens !== undefined);
         const promptBytes = Buffer.byteLength(JSON.stringify(stripMedia(req.messages)) + (req.tools ? JSON.stringify(req.tools) : ""), "utf8");
         const tokens = counted ? usage! : { promptTokens: Math.ceil(promptBytes / 3) + mediaCount(req.messages) * MEDIA_TOKEN_ESTIMATE, outputTokens: Math.ceil(outChars / 3) };
-        this.guard.record(providerCostUsd(spec, tokens));
+        this.guard.record(spentUsd(spec, tokens));
       }
     }
   }
+}
+
+/** What a call cost the platform: the provider's own billed USD when it reports one (OpenRouter), else its tokens at the catalog price. */
+function spentUsd(spec: CloudModelSpec, usage: { promptTokens?: number; outputTokens?: number; cachedPromptTokens?: number; costUsd?: number }): number {
+  return usage.costUsd !== undefined ? usage.costUsd : providerCostUsd(spec, usage);
 }

@@ -11,7 +11,7 @@ import { DuplicateDebitError, reserveTaskCredits, rewardAccountForAgent, taskRes
 import { buyerProofFrom } from "../../../ledger-service/protocol.js";
 import { cSatsPerMTokens, cSatsToMsat, msatToCSats, ratePerSecondMsat } from "../../../economy/job-pricing.js";
 import { modelTokenPrice } from "../../../economy/cloud-pricing.js";
-import { cloudModelSpec, isCloudModel, isCloudVisionModel, orderCloudModels } from "../../../cloud-host/catalog.js";
+import { cloudModelSpec, exclusiveCloudModelSpec, isCloudModel, isCloudVisionModel, orderCloudModels } from "../../../cloud-host/catalog.js";
 import { MEDIA_TOKEN_ESTIMATE, NETWORK_MEDIA_MAX_CHARS, NETWORK_MEDIA_MAX_IMAGES, NETWORK_MEDIA_TYPES, mediaCount, stripMedia } from "../../../inference-api/media.js";
 import { catalogEntryForTag } from "../../../model/catalog.js";
 import { paramsB } from "../../../inference-api/auto-route.js";
@@ -1496,7 +1496,8 @@ export function registerInferenceRoutes(app: CoordinatorApp): void {
           // comes from (origin: the data for a "no models of origin X" filter) and who serves it;
           // cloudRank / cloudHint: its place among cloud models and its picker hint (catalog.ts).
           // paramsB: billions of parameters (MoE total), for the portal's model list.
-          const cloud = cloudModelSpec(model);
+          // A shared cloud model (catalog `shared`, also served by ordinary machines) is listed like a local model.
+          const cloud = exclusiveCloudModelSpec(model);
           const ctx = cloud ? Math.min(e.ctx ?? cloud.contextWindow, cloud.contextWindow) : e.ctx;
           // serviceMs: typical time a call of this model holds a slot here (C9; the portal's queue estimate).
           const serviceMs = serviceTimes.typicalMs(model, "any", now);

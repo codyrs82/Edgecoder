@@ -2,8 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * The cloud host's backend: an OpenAI-compatible hosted model API (Fireworks first:
- * https://api.fireworks.ai/inference/v1), called with the platform's one key.
+ * The cloud host's backend: an OpenAI-compatible hosted model API (Fireworks:
+ * https://api.fireworks.ai/inference/v1, or OpenRouter: https://openrouter.ai/api/v1), called with
+ * the platform's one key.
+ *
+ * OpenRouter (dialect "openrouter") differs in a few places, all handled here: its attribution
+ * headers (HTTP-Referer, X-Title) go with every call; reasoning_effort is sent as `reasoning:
+ * { effort }` (an integer budget as `reasoning: { max_tokens }`); `usage: { include: true }` asks for
+ * the usage chunk with what the call cost (`usage.cost`, USD), which is passed on as `costUsd` for
+ * the spend guard; `provider: { data_collection: "deny" }` keeps calls off providers that store or
+ * train on prompts; an error in the middle of a stream arrives as a chunk with `error` and
+ * finish_reason "error"; and the key is probed at GET /key (its GET /models needs no key).
  *
  * It streams a chat completion (server-sent events, OpenAI tool calls) and yields the pieces the
  * local engines yield (OllamaPiece: text, tool calls, then the end with token counts), so the
@@ -58,6 +67,12 @@ export interface RemoteBackendConfig {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Sent as `reasoning_effort` when set (CLOUD_HOST_REASONING_EFFORT); unset: the provider's default. */
   reasoningEffort?: string;
+  /** How the request is shaped: plain OpenAI (Fireworks, the default) or OpenRouter's (file comment). */
+  dialect?: "openai" | "openrouter";
+  /** Extra headers on every call (OpenRouter's attribution headers). Never the key: that is apiKey. */
+  headers?: Record<string, string>;
+  /** Path under baseUrl that answers 2xx only for a good key (the auth-pause probe). Default /models. */
+  probePath?: string;
 }
 
 /** The error text of a reply that was reasoning only (no answer, no tool call). */
@@ -84,7 +99,7 @@ export class CloudApiError extends EngineError {
     readonly kind: CloudErrorKind,
     contextOverflow = false,
     /** The provider's token counts, when it answered before failing (it bills them). */
-    readonly usage?: { promptTokens?: number; outputTokens?: number; cachedPromptTokens?: number }
+    readonly usage?: { promptTokens?: number; outputTokens?: number; cachedPromptTokens?: number; costUsd?: number }
   ) {
     super(message, status, contextOverflow);
   }
@@ -185,7 +200,7 @@ function parseArgs(raw: string): Record<string, unknown> {
 
 type SseChunk = {
   choices?: Array<{ delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null } | null;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null; cost?: number | null } | null;
   error?: unknown;
 };
 
@@ -199,6 +214,8 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
   const maxRetries = Math.max(0, cfg.maxRetries ?? 3);
   const url = `${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const contentCap = req.contentCap !== undefined && req.contentCap > 0 ? Math.floor(req.contentCap) : undefined;
+  const effort = req.reasoningEffort ?? cfg.reasoningEffort;
+  const openRouter = cfg.dialect === "openrouter";
   const body = JSON.stringify({
     model: req.model,
     messages: toOpenAiMessages(req.messages, { images: req.images === true }),
@@ -207,7 +224,12 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
     stream_options: { include_usage: true },
     ...(req.maxTokens !== undefined ? { max_tokens: req.maxTokens } : {}),
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.reasoningEffort !== undefined ? { reasoning_effort: req.reasoningEffort } : cfg.reasoningEffort ? { reasoning_effort: cfg.reasoningEffort } : {})
+    ...(effort === undefined || effort === ""
+      ? {}
+      : openRouter
+        ? { reasoning: typeof effort === "number" ? { max_tokens: effort } : { effort } }
+        : { reasoning_effort: effort }),
+    ...(openRouter ? { usage: { include: true }, provider: { data_collection: "deny" } } : {})
   });
 
   let res: Awaited<ReturnType<typeof request>> | undefined;
@@ -217,7 +239,7 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
     try {
       const r = await request(url, {
         method: "POST",
-        headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${cfg.apiKey}` },
+        headers: { ...(cfg.headers ?? {}), "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${cfg.apiKey}` },
         body,
         signal,
         headersTimeout: timeoutMs,
@@ -239,7 +261,7 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
 
   const calls = new Map<number, { name: string; args: string }>();
   let finish: string | undefined;
-  let usage: { promptTokens?: number; outputTokens?: number; cachedPromptTokens?: number } = {};
+  let usage: { promptTokens?: number; outputTokens?: number; cachedPromptTokens?: number; costUsd?: number } = {};
   let firstAt: number | undefined;
   let reasoningChars = 0;
   let reasoningPieces = 0;
@@ -260,7 +282,8 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
     } catch {
       return;
     }
-    if (chunk.error !== undefined && !chunk.choices) {
+    // An error mid-stream: alone (Fireworks), or with finish_reason "error" (OpenRouter, after HTTP 200).
+    if (chunk.error !== undefined && chunk.error !== null && (!chunk.choices || chunk.choices.some((c) => c.finish_reason === "error"))) {
       const msg = scrub(errorText(data), cfg.apiKey);
       throw new CloudApiError(`cloud_provider_error: ${cfg.label}: ${msg}`, 500, "server", isContextOverflowMessage(msg));
     }
@@ -299,7 +322,9 @@ export async function* remoteChat(cfg: RemoteBackendConfig, req: RemoteChatReque
       usage = {
         ...(typeof chunk.usage.prompt_tokens === "number" ? { promptTokens: chunk.usage.prompt_tokens } : {}),
         ...(typeof chunk.usage.completion_tokens === "number" ? { outputTokens: chunk.usage.completion_tokens } : {}),
-        ...(typeof cached === "number" && cached > 0 ? { cachedPromptTokens: cached } : {})
+        ...(typeof cached === "number" && cached > 0 ? { cachedPromptTokens: cached } : {}),
+        // OpenRouter's billed cost of the call, USD: the spend guard's figure in place of tokens × catalog price.
+        ...(typeof chunk.usage.cost === "number" && Number.isFinite(chunk.usage.cost) && chunk.usage.cost >= 0 ? { costUsd: chunk.usage.cost } : {})
       };
     }
   };
@@ -424,10 +449,11 @@ export async function* reasoningChat(
   }
 }
 
-/** GET /models with the key: is it accepted? (The auth-pause probe.) Never throws. */
-export async function probeKey(cfg: Pick<RemoteBackendConfig, "baseUrl" | "apiKey">, timeoutMs = 10_000): Promise<{ ok: boolean; status: number }> {
+/** GET the probe path (default /models; OpenRouter /key) with the key: is it accepted? (The auth-pause probe.) Never throws. */
+export async function probeKey(cfg: Pick<RemoteBackendConfig, "baseUrl" | "apiKey" | "headers" | "probePath">, timeoutMs = 10_000): Promise<{ ok: boolean; status: number }> {
   try {
-    const r = await request(`${cfg.baseUrl.replace(/\/+$/, "")}/models`, { method: "GET", headers: { authorization: `Bearer ${cfg.apiKey}` }, headersTimeout: timeoutMs, bodyTimeout: timeoutMs });
+    const path = `/${(cfg.probePath ?? "/models").replace(/^\/+/, "")}`;
+    const r = await request(`${cfg.baseUrl.replace(/\/+$/, "")}${path}`, { method: "GET", headers: { ...(cfg.headers ?? {}), authorization: `Bearer ${cfg.apiKey}` }, headersTimeout: timeoutMs, bodyTimeout: timeoutMs });
     await r.body.text().catch(() => "");
     return { ok: r.statusCode >= 200 && r.statusCode < 300, status: r.statusCode };
   } catch {
