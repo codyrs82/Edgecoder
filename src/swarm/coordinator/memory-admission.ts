@@ -33,7 +33,7 @@
  */
 
 import { estimateModelBytes, type MemoryTelemetry, type PressureLevel } from "../memory-budget.js";
-import { isCloudModel } from "../../cloud-host/catalog.js";
+import { isExclusiveCloudModel } from "../../cloud-host/catalog.js";
 import { agentSocketLost } from "./agent-liveness.js";
 import { DEFAULT_ABANDONED_BURST_MS } from "../../security/behavior-tracker.js";
 
@@ -228,8 +228,9 @@ function refused(agentId: string, model: string, nowMs: number): boolean {
  */
 export function memoryAdmits(agentId: string, model: string | undefined, heldInference: number, nowMs = Date.now(), opts: { ownerOnly?: boolean } = {}): boolean {
   if (model && refused(agentId, model, nowMs)) return false;
-  // A cloud model runs on a hosted API (src/cloud-host/): it takes no memory on the host.
-  if (model && isCloudModel(model)) return true;
+  // A cloud model runs on a hosted API (src/cloud-host/): it takes no memory on the host. A shared
+  // one (catalog `shared`) also runs on ordinary machines, so it is admitted like a local model.
+  if (model && isExclusiveCloudModel(model)) return true;
   const t = agentMemory(agentId, nowMs);
   if (!t) return true;
   if (opts.ownerOnly) return t.pressure !== "critical";

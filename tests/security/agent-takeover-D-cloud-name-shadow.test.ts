@@ -14,7 +14,9 @@ import { normalizeReportedModels } from "../../src/swarm/model-catalog.js";
  */
 
 describe("an ordinary host cannot list a look-alike of a platform cloud model as curated", () => {
-  const ids = cloudCatalog().map((m) => m.id);
+  // A `shared` entry (muse-glimmer-1.5:30b) is not the platform's to protect: ordinary hosts serve it
+  // under that very tag, so only the cloud-only models are checked.
+  const ids = cloudCatalog().filter((m) => m.shared !== true).map((m) => m.id);
   test("the default catalog has cloud models", () => {
     expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) expect(cloudModelSpec(id)?.id).toBe(id);

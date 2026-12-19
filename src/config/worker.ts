@@ -93,9 +93,11 @@ export const workerConfigSchema = z.object({
   // ---- cloud host (EDGECODER_ENGINE=cloud or `edgecoder cloud-host`; docs/cloud-host.md) ----
   /** The platform's API key for the hosted model provider. Required for a cloud host; never logged. */
   CLOUD_HOST_API_KEY: str(),
-  /** Hosted model provider: fireworks (default). */
-  CLOUD_HOST_PROVIDER: envEnumCi(["fireworks"]),
-  /** The provider's OpenAI-compatible base URL; default https://api.fireworks.ai/inference/v1. */
+  /** OpenRouter's key under its own name, read when CLOUD_HOST_PROVIDER=openrouter and CLOUD_HOST_API_KEY is unset; never logged. */
+  OPENROUTER_API_KEY: str(),
+  /** Hosted model provider: fireworks (default) or openrouter. */
+  CLOUD_HOST_PROVIDER: envEnumCi(["fireworks", "openrouter"]),
+  /** The provider's OpenAI-compatible base URL; default https://api.fireworks.ai/inference/v1 (openrouter: https://openrouter.ai/api/v1). */
   CLOUD_HOST_BASE_URL: envUrl(),
   /** Comma-separated cloud model ids to serve (src/cloud-host/catalog.ts); unset = every catalog model of the provider. */
   CLOUD_HOST_MODELS: str(),

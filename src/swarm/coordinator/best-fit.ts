@@ -77,7 +77,7 @@ import { isCodeJob, isLightJob, type JobDescriptor, type JobType } from "../../i
 import { catalogEntryForTag } from "../../model/catalog.js";
 import { inferenceCostMsat } from "../../economy/job-pricing.js";
 import { modelTokenPrice } from "../../economy/cloud-pricing.js";
-import { autoMayUseCloudModel, cloudModelSpec, isCloudModel, parseAutoCloudModels, type AutoCloudModels } from "../../cloud-host/catalog.js";
+import { autoMayUseCloudModel, cloudModelSpec, isCloudModel, isExclusiveCloudModel, parseAutoCloudModels, type AutoCloudModels } from "../../cloud-host/catalog.js";
 
 /** Complexity from which Auto may use a cloud model: where best fit asks for a 30B-class model (requirementsFor). */
 export const AUTO_CLOUD_MIN_COMPLEXITY = 0.75;
@@ -610,7 +610,7 @@ export function qualityPrior(model: string, job: JobDescriptor, req: Requirement
   const b = paramsB(model);
   const enough = Math.max(0.5, req.enoughParamsB);
   const q = Math.log2(1 + b) / Math.log2(1 + enough);
-  const oversize = isCloudModel(model) ? 0 : oversizePenalty * Math.max(0, Math.min(1, Math.log2(b / (4 * enough))));
+  const oversize = isExclusiveCloudModel(model) ? 0 : oversizePenalty * Math.max(0, Math.min(1, Math.log2(b / (4 * enough))));
   return Math.max(0, Math.min(1, q + (isCodeJob(job.job) && isCoder(model) ? 0.08 : 0)) - oversize);
 }
 
@@ -674,7 +674,8 @@ function cloudTier<T extends Pick<Evaluated, "cloud" | "model">>(job: JobDescrip
 
 /** "qwen2.5-coder:7b, qwen3.5:9b": the models online that Auto may use, for an error (at most 8). */
 function onlineModels(view: NetworkView, cfg: BestFitConfig): string {
-  const usable = (m: string) => !isEmbedding(m) && (!isCloudModel(m) || autoMayUseCloudModel(m, cfg.autoCloudModels ?? "all"));
+  // A shared cloud model (catalog `shared`) is a local model too: usable whenever a machine holds it.
+  const usable = (m: string) => !isEmbedding(m) && (!isExclusiveCloudModel(m) || autoMayUseCloudModel(m, cfg.autoCloudModels ?? "all"));
   const ms = [...new Set(view.agents.filter((a) => !a.stale).flatMap((a) => a.models).filter(usable))];
   ms.sort((a, b) => paramsB(a) - paramsB(b) || a.localeCompare(b));
   return ms.length ? `${ms.slice(0, 8).join(", ")}${ms.length > 8 ? `, +${ms.length - 8} more` : ""}` : "none";
@@ -693,7 +694,8 @@ function evaluate(job: JobDescriptor, view: NetworkView, cfg: BestFitConfig, req
       if (isEmbedding(model)) continue;
       // Cloud: only the models AUTO_CLOUD_MODELS allows (default: every autoEligible one); when it
       // may be used is bestFit's call (cloudConsidered).
-      const cloud = a.computeClass === "cloud" || isCloudModel(model);
+      // A shared model (catalog `shared`) on an ordinary machine is a local call: only the cloud host's copy is cloud.
+      const cloud = a.computeClass === "cloud" || isExclusiveCloudModel(model);
       if (cloud && !autoMayUseCloudModel(model, cfg.autoCloudModels ?? "all")) continue;
       // C5: a reasoning model whose thinking alone would use up the call's max_tokens.
       if (!outputRoomFor(model, job.maxTokens, cfg)) {
@@ -861,7 +863,7 @@ export function bestFit(job: JobDescriptor, view: NetworkView, cfg: BestFitConfi
   const floorNote = chosen.belowFloor ? ` (nothing ≥ ${req.minParamsB}B is available${cloudOverBudget ? ` within the ${job.maxCSats} cSats ceiling` : ""}${cc.cls === "complex" ? `; complex call (${cc.why}) on a smaller model` : ""})` : "";
   const spillNote = chosen.spill ? ` (spilled: every model ≥ ${req.minParamsB}B is full; ${cc.cls} band ≥ ${bandB}B)` : "";
   // The cloud as overflow (not a top-tier job): say so, so a decision log shows why.
-  const overflowNote = (chosen.computeClass === "cloud" || isCloudModel(chosen.model)) && cloudIn && !jobWantsTopTier(job) ? ` (cloud overflow: no machine ≥ ${bandB}B has a free slot that finishes within ${fmtS(cfg.maxCompletionMs ?? DEFAULT_BEST_FIT_CONFIG.maxCompletionMs)})` : "";
+  const overflowNote = (chosen.computeClass === "cloud" || isExclusiveCloudModel(chosen.model)) && cloudIn && !jobWantsTopTier(job) ? ` (cloud overflow: no machine ≥ ${bandB}B has a free slot that finishes within ${fmtS(cfg.maxCompletionMs ?? DEFAULT_BEST_FIT_CONFIG.maxCompletionMs)})` : "";
   return {
     chosen,
     candidates: ranked.slice(0, 8),

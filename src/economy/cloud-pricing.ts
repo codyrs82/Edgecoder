@@ -18,11 +18,20 @@
  * Never below cost: the margin is at least what keeps the host's share (after the network fee)
  * at or above the provider's cost, (1 + margin) × (1 − fee) ≥ 1, and token costs are rounded up.
  * The margin is CLOUD_MARGIN_PCT on the coordinator (default 30 %).
+ *
+ * A shared cloud model (catalog `shared`: ordinary machines serve it too, e.g. muse-glimmer-1.5:30b)
+ * has one price whoever serves it, the higher of its size band (tokenPriceUsdPerM, what a machine
+ * needs) and the provider's cost plus margin, per token kind. A cached prompt token is priced like
+ * any prompt token in the band (machines have no cache discount), so it is the higher of the band's
+ * input and the cost-plus cached price.
  */
-import type { TokenPrice } from "./job-pricing.js";
+import { tokenPriceUsdPerM, type TokenPrice } from "./job-pricing.js";
 import { cloudModelSpec, type CloudModelSpec } from "../cloud-host/catalog.js";
 
 export const DEFAULT_CLOUD_MARGIN_PCT = 30;
+
+/** A model's own price: every token kind set; `powerFloor` only on a shared model. */
+export type OwnPrice = Required<Omit<TokenPrice, "powerFloor">> & Pick<TokenPrice, "powerFloor">;
 
 /** The smallest margin (fraction) at which the host's share after a `feeBps` fee still covers the provider's cost. */
 export function minCloudMargin(feeBps: number): number {
@@ -37,7 +46,7 @@ export function effectiveCloudMargin(marginPct: number, feeBps: number): number 
 }
 
 /** A cloud model's price to the buyer, USD per million tokens. */
-export function costPlusPrice(spec: Pick<CloudModelSpec, "usdPerM">, margin: number): Required<TokenPrice> {
+export function costPlusPrice(spec: Pick<CloudModelSpec, "usdPerM">, margin: number): OwnPrice {
   const k = 1 + Math.max(0, margin);
   // Rounded up at 1e-9 USD/M so a float error can never land a hair under cost.
   const up = (usd: number) => Math.ceil(usd * k * 1e9) / 1e9;
@@ -55,7 +64,16 @@ export function configureCloudPricing(c: { marginPct: number; feeBps: number }):
  * The model's own token price when it is a cloud model (cost plus margin), else undefined: the
  * caller then prices it by size (job-pricing.ts tokenPriceUsdPerM).
  */
-export function modelTokenPrice(model: string | undefined | null): Required<TokenPrice> | undefined {
+export function modelTokenPrice(model: string | undefined | null): OwnPrice | undefined {
   const spec = cloudModelSpec(model);
-  return spec ? costPlusPrice(spec, effectiveCloudMargin(config.marginPct, config.feeBps)) : undefined;
+  if (!spec) return undefined;
+  const cost = costPlusPrice(spec, effectiveCloudMargin(config.marginPct, config.feeBps));
+  return spec.shared ? sharedModelPrice(cost, spec.paramsB) : cost;
+}
+
+/** A shared cloud model's price: per token kind, the higher of the size band and the cost-plus price. */
+export function sharedModelPrice(costPlus: OwnPrice, paramsB: number): OwnPrice {
+  const band = tokenPriceUsdPerM(paramsB);
+  // powerFloor: a machine serving it keeps the power floor every local model has (job-pricing.ts).
+  return { input: Math.max(band.input, costPlus.input), cachedInput: Math.max(band.input, costPlus.cachedInput), output: Math.max(band.output, costPlus.output), powerFloor: true };
 }

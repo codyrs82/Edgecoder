@@ -10,7 +10,7 @@ differs:
 
 | | Ordinary host | Cloud host |
 | --- | --- | --- |
-| Runs the model on | its own Ollama / vLLM / MLX | the provider's API (Fireworks first), `src/cloud-host/backend.ts` |
+| Runs the model on | its own Ollama / vLLM / MLX | the provider's API (Fireworks, or OpenRouter: see [OpenRouter](#openrouter)), `src/cloud-host/backend.ts` |
 | Compute class | `cpu` / `apple` / `gpu` / `gpu.dc`, from its hardware | `cloud`, granted only to `CLOUD_HOST_OWNER_EMAILS` |
 | Models | whatever it has installed | the cloud catalog (`src/cloud-host/catalog.ts`) |
 | Price of a call | token price by model size (job-pricing.ts) | provider's USD price + margin (`src/economy/cloud-pricing.ts`) |
@@ -344,12 +344,113 @@ A frontier model on your own key that sees images still gets the image itself.
 3. Add the id to `CLOUD_HOST_MODELS` (or leave it unset to serve every catalog model of the
    provider) and restart the cloud host.
 
+## OpenRouter
+
+OpenRouter (`https://openrouter.ai/api/v1`, OpenAI-compatible) is a second provider, chosen per
+cloud host with `CLOUD_HOST_PROVIDER=openrouter`. It is in the code but **not deployed**: the
+owner turns it on (below). Its first model is Meta Muse Glimmer 1.5 under the network's local tag:
+
+| Network id | OpenRouter model id | Input | Cached input | Output | Context (served) | Origin |
+| --- | --- | --- | --- | --- | --- | --- |
+| `muse-glimmer-1.5:30b` (`shared`) | `meta/muse-glimmer-1.5` | 0.30 | 0.04 | 1.20 | 131,072 | Meta, US |
+
+Read from `GET https://openrouter.ai/api/v1/models` and
+`/api/v1/models/meta/muse-glimmer-1.5/endpoints` (no key needed) on 2026-12-18. That day OpenRouter
+listed `meta/muse-glimmer-1.5` but **no provider served it yet** (`endpoints: []`), so it had no
+price: the row carries Muse Glimmer 30B (1.0)'s OpenRouter price and context as placeholders. When
+1.5 is served, read its price off the same URL and set it with `CLOUD_MODELS_JSON` (below).
+
+**Shared, not cloud-only.** The goal is to run Muse Glimmer 1.5 on the network's own machines
+(MLX, vLLM, and Ollama once it can load 1.5). The entry is flagged `shared`, so:
+
+- any host may advertise `muse-glimmer-1.5:30b`; the coordinator does not drop it from ordinary
+  hosts' model lists the way it drops `glm-5.3`, and the OpenRouter host is one more source;
+- it is listed like a local model (no `cloudRank`, `hostedBy` or "Cloud" label), admitted by host
+  memory like a local model, and Auto places it on ordinary machines as usual. Auto never sends it
+  to the OpenRouter host (`autoEligible: false`) unless `AUTO_CLOUD_MODELS` names it; a call that
+  names the model may be served by either;
+- one price whoever serves it: per token kind, the higher of its size band (30B: 0.57 in, 1.66
+  out, as any 30B model) and OpenRouter's price plus `CLOUD_MARGIN_PCT`. With the placeholder
+  price the band wins; a higher OpenRouter price lifts it, so the OpenRouter host never serves at a
+  loss. A machine serving it keeps the power floor every local model has; the OpenRouter host
+  does not get one (`powerFloor` in `src/economy/job-pricing.ts`);
+- it is not the default or recommended model (`qwen3-coder:30b` stays).
+
+**What differs from Fireworks** (`src/cloud-host/backend.ts`, all automatic):
+
+- OpenRouter's attribution headers on every call: `HTTP-Referer` (the site, `PORTAL_URL`'s origin)
+  and `X-Title: EdgeCoder`;
+- `CLOUD_HOST_REASONING_EFFORT` goes as `reasoning: { effort }` (Glimmer 1.5 defaults to `xhigh`;
+  `medium` or `low` thinks less), a thinking budget as `reasoning: { max_tokens }`. The reasoning
+  allowance for `muse-glimmer-1.5:30b` is 4096 by default;
+- `provider: { data_collection: "deny" }`: calls go only to OpenRouter providers that neither store
+  nor train on prompts. If no such provider serves the model, the call fails (`cloud_provider_error`);
+- `usage: { include: true }`: the last chunk carries the provider's counts and what the call cost
+  (`usage.cost`, USD). The spend guard counts that billed cost, not tokens × catalog price, so a
+  stale placeholder price does not skew the caps;
+- streaming, reasoning (`delta.reasoning`), tool calls and OpenRouter's `: OPENROUTER PROCESSING`
+  keep-alive lines pass through; an error in the middle of a 200 stream (`finish_reason: "error"`)
+  fails the call; HTTP 402 (out of credits) raises the provider-account alert;
+- the key is probed at `GET /key` while paused for 401s (OpenRouter's `/models` needs no key).
+
+### Turning it on (owner steps, not done by the PR)
+
+A cloud host serves one provider (its spend total and caps are per process), so OpenRouter runs as
+its **own Fly app with one machine**, next to `edgecoder-cloud-host` (Fireworks), which is
+unchanged. Nothing changes on the seeds' `CLOUD_HOST_OWNER_EMAILS` when the new node is enrolled
+under the same owner account.
+
+1. **Release**: deploy this code to both coordinators (they need the catalog entry and the
+   shared-model rules) and build the agent image the new app uses.
+2. **OpenRouter account**: create an API key with a credit limit, and keep a low balance.
+3. **Enrol a node** `cloud-openrouter-1` under the owner account, as in
+   [Running it](#running-it) step 2. Keep its registration token.
+4. **Fly app** (a new `deploy/fly/fly.cloud-host-openrouter.toml`, for the owner to add and approve):
+   the Fireworks config with these changes:
+
+   ```toml
+   app = "edgecoder-cloud-host-openrouter"
+   # [env]
+     AGENT_ID = "cloud-openrouter-1"
+     CLOUD_HOST_PROVIDER = "openrouter"
+     CLOUD_HOST_MODELS = "muse-glimmer-1.5:30b"
+     CLOUD_HOST_MAX_SLOTS = "8"
+     CLOUD_HOST_DAILY_CAP_USD = "20"
+     CLOUD_HOST_MONTHLY_CAP_USD = "200"
+     # optional: CLOUD_HOST_REASONING_EFFORT = "medium"
+   # [mounts]
+     source = "cloud_host_or_data"
+   ```
+
+   ```bash
+   fly apps create edgecoder-cloud-host-openrouter
+   fly volumes create cloud_host_or_data --app edgecoder-cloud-host-openrouter --region ord --size 1
+   fly secrets set --app edgecoder-cloud-host-openrouter \
+     CLOUD_HOST_API_KEY=<openrouter key> \
+     AGENT_REGISTRATION_TOKEN=<token from step 3> \
+     RESEND_API_KEY=<resend key> RESEND_FROM_EMAIL=<sender>
+   fly deploy --config deploy/fly/fly.cloud-host-openrouter.toml
+   fly ssh console --app edgecoder-cloud-host-openrouter -C "chown -R 1000:1000 /data" && fly machine restart --app edgecoder-cloud-host-openrouter
+   ```
+
+   The secret is `CLOUD_HOST_API_KEY` (as on the Fireworks app); `OPENROUTER_API_KEY` is read too
+   when `CLOUD_HOST_API_KEY` is unset.
+5. **Price** once OpenRouter serves 1.5: set `CLOUD_MODELS_JSON` with the read price on **both**
+   coordinators and the OpenRouter host (the whole entry, since it replaces the built-in one):
+   `[{"id":"muse-glimmer-1.5:30b","provider":"openrouter","providerModel":"meta/muse-glimmer-1.5","usdPerM":{"input":<in>,"cachedInput":<cached>,"output":<out>},"priceAsOf":"<date>","contextWindow":<served>,"paramsB":30,"origin":{"vendor":"Meta","country":"US"},"capabilities":["tools","thinking"],"rank":10,"autoEligible":false,"shared":true}]`.
+6. **Check**: the log shows `[cloud-host] OpenRouter at https://openrouter.ai/api/v1: serving
+   muse-glimmer-1.5:30b` and a registration, and `GET /inference/models` on a seed lists
+   `muse-glimmer-1.5:30b` with `cloud` among its classes.
+
+To stop it: `fly scale count 0 --app edgecoder-cloud-host-openrouter` (local hosts keep serving the tag).
+
 ## Known limits
 
 - A buyer's own `maxCSats` ceiling caps the reserve, and settlement never takes more than the
   reserve: a cloud call capped that way can settle below the provider's cost. The spend guard
   still bounds the platform's exposure. A follow-up could lower `max_tokens` to fit the ceiling.
-- The spend total is per cloud-host process; run one machine per provider key.
+- The spend total is per cloud-host process; run one machine per provider key, and one cloud
+  host (Fly app) per provider.
 - Auto / best-fit routing uses cloud hosts by default for top-tier jobs and as the fallback when nothing else fits; `AUTO_CLOUD_MODELS=off` stops it (see above).
 - The origin field is data only; no filter or UI uses it yet.
 
