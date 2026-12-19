@@ -37,6 +37,8 @@ export const CURATED_MODEL_NAMES: readonly string[] = [
   "mistral", "mistral-nemo", "mistral-small", "mistral-small3.1", "mistral-small3.2", "mistral-large", "mixtral", "codestral", "devstral", "devstral-small-2", "magistral", "ministral-3",
   // OpenAI
   "gpt-oss",
+  // Muse (Meta)
+  "muse-glimmer", "muse-glimmer-1.5",
   // Phi (Microsoft)
   "phi3", "phi3.5", "phi4", "phi4-mini", "phi4-reasoning", "phi4-mini-reasoning",
   // Kimi (Moonshot AI)

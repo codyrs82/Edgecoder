@@ -505,7 +505,7 @@ async function refreshEngine(why: string): Promise<void> {
   if (key === engineLogKey) return;
   engineLogKey = key;
   if (s.ok && s.model) {
-    console.log(`[agent:${AGENT_ID}] ${ENGINE_LABEL} at ${OPENAI_ENGINE.url} serves ${s.model.id} as ${s.model.tag} (${why}): context ${CONTEXT_WINDOW}${s.model.maxModelLen ? ` (max_model_len ${s.model.maxModelLen})` : ""}, ${MAX_PARALLEL_INFERENCE} slot(s)${s.kvCacheTokens ? `, KV cache ${s.kvCacheTokens} tokens` : ""}${s.prefixCaching !== undefined ? `, prefix caching ${s.prefixCaching ? "on" : "off"}` : ""}`);
+    console.log(`[agent:${AGENT_ID}] ${ENGINE_LABEL} at ${OPENAI_ENGINE.url} serves ${s.model.id} as ${s.model.tag} (${why}): context ${CONTEXT_WINDOW}${s.model.maxModelLen ? ` (max_model_len ${s.model.maxModelLen})` : ""}, ${MAX_PARALLEL_INFERENCE} slot(s)${s.mlxLmVersion ? `, mlx-lm ${s.mlxLmVersion}` : ""}${s.kvCacheTokens ? `, KV cache ${s.kvCacheTokens} tokens` : ""}${s.prefixCaching !== undefined ? `, prefix caching ${s.prefixCaching ? "on" : "off"}` : ""}`);
     // A conversation's calls come back to this host to reuse their prompt prefix (prompt cache affinity): without it each one is read in full.
     if (s.prefixCaching === false) console.warn(`[agent:${AGENT_ID}] ${ENGINE_LABEL} runs without prefix caching: start it with --enable-prefix-caching (docs/inference-engines.md)`);
   } else {
@@ -523,7 +523,7 @@ function servedEngineModel(tag: string): string | undefined {
 async function* engineChat(model: string, req: { messages: ChatMessage[]; tools?: ToolSpec[]; maxTokens?: number; temperature?: number }, signal: AbortSignal, timeoutMs: number) {
   const id = servedEngineModel(model);
   if (!OPENAI_ENGINE || !id) throw new Error(`model_unavailable: ${ENGINE_LABEL} here serves ${engineStatus?.model?.tag ?? "no model"}, not ${model}`);
-  yield* openAiEngineChat(OPENAI_ENGINE, { model: id, ...req }, signal, timeoutMs);
+  yield* openAiEngineChat(OPENAI_ENGINE, { model: id, tag: model, ...req }, signal, timeoutMs);
 }
 /** The engine is up and serving (always true with Ollama, whose failures show per call). */
 function engineReady(): boolean {

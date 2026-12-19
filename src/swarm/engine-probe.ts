@@ -11,10 +11,12 @@
  * down or serves something else, the agent reports no model and no free slot, and says why.
  */
 
+import { totalmem } from "node:os";
 import { catalogEntryForTag } from "../model/catalog.js";
 import { catalogTagForEngineModel } from "../model/engine-models.js";
+import { localEngineModelSpec, mlxContextWindow, mlxServingProblem } from "../model/mlx-models.js";
 import { paramsB } from "../inference-api/auto-route.js";
-import { ENGINE_PRESETS, engineCacheInfo, listEngineModels, type OpenAiEngine, type OpenAiEnginePreset } from "../inference-api/openai-engine.js";
+import { ENGINE_PRESETS, engineCacheInfo, listEngineModels, mlxLmServerVersion, type OpenAiEngine, type OpenAiEnginePreset } from "../inference-api/openai-engine.js";
 import { servedContextWindow } from "./parallelism.js";
 
 /** Largest context window an agent reports (AGENT_CONTEXT_WINDOW's bound). */
@@ -42,14 +44,21 @@ export interface EngineStatus {
   prefixCaching?: boolean;
   /** Why it is not ok, for the log (and the operator). */
   problem?: string;
+  /** mlx-lm's version, read for a model that needs a minimum one (src/model/mlx-models.ts). */
+  mlxLmVersion?: string;
 }
+
+/** mlx-lm versions read per engine URL and served id; dropped when the engine goes away (it may come back upgraded). */
+const mlxVersions = new Map<string, string>();
 
 /**
  * Probe the engine: /v1/models, then (vLLM) /metrics. `want` is VLLM_MODEL / MLX_MODEL: when
  * set, that served id must be listed; otherwise the first served model that maps to a catalog
- * tag is used. Never throws.
+ * tag is used. On MLX, a model with a spec (src/model/mlx-models.ts, Muse Glimmer 1.5) is served
+ * only with a new enough mlx-lm (read once per server from a one-token completion) on a Mac with
+ * the memory for it. Never throws.
  */
-export async function probeEngine(engine: OpenAiEngine & { model?: string }, aliases: Map<string, string> = new Map(), timeoutMs = 5_000): Promise<EngineStatus> {
+export async function probeEngine(engine: OpenAiEngine & { model?: string }, aliases: Map<string, string> = new Map(), timeoutMs = 5_000, host: { totalMemBytes?: number } = {}): Promise<EngineStatus> {
   const label = ENGINE_PRESETS[engine.preset].label;
   let served: EngineServedModel[];
   try {
@@ -58,6 +67,7 @@ export async function probeEngine(engine: OpenAiEngine & { model?: string }, ali
       return { id: m.id, ...(tag ? { tag } : {}), ...(m.maxModelLen ? { maxModelLen: m.maxModelLen } : {}) };
     });
   } catch (e) {
+    for (const k of mlxVersions.keys()) if (k.startsWith(`${engine.url} `)) mlxVersions.delete(k);
     return { ok: false, preset: engine.preset, served: [], problem: `${label} is not reachable at ${engine.url} (${String((e as Error).message ?? e).slice(0, 160)}); start it (docs/inference-engines.md)` };
   }
   const base = { preset: engine.preset, served };
@@ -71,9 +81,17 @@ export async function probeEngine(engine: OpenAiEngine & { model?: string }, ali
     pick = served.find((m) => m.tag);
     if (!pick) return { ...base, ok: false, problem: `${label} serves ${served.map((m) => m.id).slice(0, 5).join(", ")}, none of them a catalog model; set ENGINE_MODEL_ALIASES="<served id>=<catalog tag>"` };
   }
+  let mlxLmVersion: string | undefined;
+  if (engine.preset === "mlx" && localEngineModelSpec(pick.tag)) {
+    const key = `${engine.url} ${pick.id}`;
+    mlxLmVersion = mlxVersions.get(key) ?? (await mlxLmServerVersion(engine, pick.id));
+    if (mlxLmVersion) mlxVersions.set(key, mlxLmVersion);
+    const problem = mlxServingProblem(pick.tag as string, pick.id, { totalMemBytes: host.totalMemBytes ?? totalmem(), ...(mlxLmVersion ? { mlxLmVersion } : {}) });
+    if (problem) return { ...base, ok: false, problem, ...(mlxLmVersion ? { mlxLmVersion } : {}) };
+  }
   const cache = await engineCacheInfo(engine, timeoutMs);
   const kvCacheTokens = cache.kvTokens;
-  return { ...base, ok: true, model: { id: pick.id, tag: pick.tag as string, ...(pick.maxModelLen ? { maxModelLen: pick.maxModelLen } : {}) }, ...(kvCacheTokens ? { kvCacheTokens } : {}), ...(cache.prefixCaching !== undefined ? { prefixCaching: cache.prefixCaching } : {}) };
+  return { ...base, ok: true, ...(mlxLmVersion ? { mlxLmVersion } : {}), model: { id: pick.id, tag: pick.tag as string, ...(pick.maxModelLen ? { maxModelLen: pick.maxModelLen } : {}) }, ...(kvCacheTokens ? { kvCacheTokens } : {}), ...(cache.prefixCaching !== undefined ? { prefixCaching: cache.prefixCaching } : {}) };
 }
 
 /**
@@ -81,8 +99,9 @@ export async function probeEngine(engine: OpenAiEngine & { model?: string }, ali
  *
  * Context window: vLLM's max_model_len (a call longer than it would be refused by vLLM), lowered by
  * AGENT_CONTEXT_WINDOW when that is set and smaller. MLX does not report one: AGENT_CONTEXT_WINDOW,
- * else the memory estimate Ollama agents use (parallelism.ts servedContextWindow), never above the
- * model's own (catalog contextTokens).
+ * else, for a model with a KV layout (src/model/mlx-models.ts), the largest window whose caches fit
+ * next to its weights, else the memory estimate Ollama agents use (parallelism.ts
+ * servedContextWindow); never above the model's own (catalog contextTokens).
  *
  * Slots: VLLM_MAX_SLOTS / MLX_MAX_SLOTS, else AGENT_PARALLEL_INFERENCE, else the preset default:
  * MLX 1; vLLM from its KV cache, as many calls as fit if each uses half the window
@@ -109,7 +128,9 @@ export function engineServing(opts: {
     contextWindow = Math.min(override ?? served, served, MAX_AGENT_CONTEXT_WINDOW);
   } else {
     const slotsForEstimate = configured ?? (ENGINE_PRESETS[opts.preset].defaultSlots === "derive" ? 1 : (ENGINE_PRESETS[opts.preset].defaultSlots as number));
-    contextWindow = servedContextWindow(opts.totalMemBytes, override, { modelParamsB, slots: slotsForEstimate });
+    const spec = opts.preset === "mlx" ? localEngineModelSpec(tag) : undefined;
+    const fits = spec && opts.status.model ? mlxContextWindow(spec, opts.status.model.id, opts.totalMemBytes, slotsForEstimate) : undefined;
+    contextWindow = override === undefined && fits !== undefined ? fits : servedContextWindow(opts.totalMemBytes, override, { modelParamsB, slots: slotsForEstimate });
     const own = tag ? catalogEntryForTag(tag)?.contextTokens : undefined;
     if (own) contextWindow = Math.min(contextWindow, own);
     contextWindow = Math.min(contextWindow, MAX_AGENT_CONTEXT_WINDOW);

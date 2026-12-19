@@ -16,7 +16,7 @@
 import type { FastifyInstance } from "fastify";
 import { coordinatorRequest } from "../coordinator-request.js";
 import { z } from "zod";
-import { MODEL_CATALOG } from "../../model/catalog.js";
+import { MODEL_CATALOG, ollamaInstallable } from "../../model/catalog.js";
 import { modelControlRequestSchema, MODEL_CONTROL_ACTIONS, SETTINGS_AUTO_MIN_AGENT_VERSION } from "../../model/remote-control/protocol.js";
 import { registerBotRoutes } from "./bots.js";
 import { registerCodeRoutes } from "./code.js";
@@ -248,7 +248,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
       settingsAutoMinVersion: SETTINGS_AUTO_MIN_AGENT_VERSION,
       machines,
       actions: MODEL_CONTROL_ACTIONS,
-      catalog: MODEL_CATALOG.map((m) => ({ modelId: m.modelId, name: m.name, diskSize: m.diskSize, minMemoryGb: m.minMemoryGb, category: m.category }))
+      catalog: MODEL_CATALOG.filter(ollamaInstallable).map((m) => ({ modelId: m.modelId, name: m.name, diskSize: m.diskSize, minMemoryGb: m.minMemoryGb, category: m.category }))
     });
   });
 

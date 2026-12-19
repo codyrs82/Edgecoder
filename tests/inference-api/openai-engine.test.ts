@@ -216,3 +216,34 @@ describe("localEngineBackend (this computer's vLLM / MLX as a chat backend)", ()
     expect(err.message).toMatch(/MLX isn't running/);
   });
 });
+
+describe("Muse Glimmer 1.5 on mlx_lm.server 0.32.x (ATEM channels in content)", () => {
+  const GLIMMER = "Duckets/Muse-Glimmer-1.5-30B-MLX-4bit";
+
+  it("asks for low reasoning effort, strips the channel headers and reasoning, keeps the tool calls", async () => {
+    fake = await startFakeEngine({
+      flavor: "mlx",
+      models: [{ id: GLIMMER }],
+      systemFingerprint: "0.32.2-0.31.1-macOS-26.2-arm64-arm-64bit-applegpu_g15s",
+      reply: () => ({
+        pieces: [" to=", "self<|message|>Need", " the file.<|eom|><|start|>assistant to=comm", "entary<|message|>Reading it.<|e", "om|><|start|>assistant to=read_file<|message|>"],
+        toolCalls: [{ name: "read_file", arguments: { path: "src/a.ts" } }],
+        usage: { prompt_tokens: 120, completion_tokens: 40 }
+      })
+    });
+    const out = await collect(openAiEngineChat(engineAt(fake.url, "mlx"), { model: GLIMMER, messages: [{ role: "user", content: "open a.ts" }], tools: [] }));
+    expect(out.filter((p) => "delta" in p).map((p) => (p as { delta: string }).delta).join("")).toBe("Reading it.");
+    expect(out.find((p) => "toolCalls" in p)).toEqual({ toolCalls: [{ function: { name: "read_file", arguments: { path: "src/a.ts" } } }] });
+    expect(out.at(-1)).toMatchObject({ doneReason: "stop", promptTokens: 120, outputTokens: 40 });
+    expect(fake.requests[0].body.chat_template_kwargs).toEqual({ enable_thinking: false, reasoning_effort: "low" });
+  });
+
+  it("an ENGINE_MODEL_ALIASES name gets the same treatment through its tag; other models are untouched", async () => {
+    fake = await startFakeEngine({ flavor: "mlx", models: [{ id: "my-glimmer" }], reply: () => ({ pieces: [" to=user<|message|>Hi"] }) });
+    const aliased = await collect(openAiEngineChat(engineAt(fake.url, "mlx"), { model: "my-glimmer", tag: "muse-glimmer-1.5:30b", messages: [{ role: "user", content: "hi" }] }));
+    expect(aliased.filter((p) => "delta" in p).map((p) => (p as { delta: string }).delta).join("")).toBe("Hi");
+    const other = await collect(openAiEngineChat(engineAt(fake.url, "mlx"), { model: "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit", messages: [{ role: "user", content: "hi" }] }));
+    expect(other.filter((p) => "delta" in p).map((p) => (p as { delta: string }).delta).join("")).toBe(" to=user<|message|>Hi");
+    expect(fake.requests[1].body.chat_template_kwargs).toEqual({ enable_thinking: false });
+  });
+});

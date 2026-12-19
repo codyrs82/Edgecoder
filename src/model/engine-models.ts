@@ -36,6 +36,8 @@ export const UPSTREAM_MODEL_NAMES: Record<string, string[]> = {
   "gpt-oss:120b": ["gpt-oss-120b"],
   "gemma4:26b": ["gemma-4-26b-it", "gemma-4-26b"],
   "gemma4:e4b": ["gemma-4-e4b-it", "gemma-4-e4b"],
+  // Not 1.0 ("Muse-Glimmer-30B"), which is another model.
+  "muse-glimmer-1.5:30b": ["Muse-Glimmer-1.5-30B"],
   "deepseek-r1:14b": ["DeepSeek-R1-Distill-Qwen-14B"],
   "deepseek-r1:70b": ["DeepSeek-R1-Distill-Llama-70B"],
   "llama3.3:70b": ["Llama-3.3-70B-Instruct"],

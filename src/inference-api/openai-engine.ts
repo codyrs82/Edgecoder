@@ -29,6 +29,9 @@
  */
 
 import { request } from "undici";
+import { catalogTagForEngineModel } from "../model/engine-models.js";
+import { localEngineModelSpec, mlxLmVersionFromFingerprint } from "../model/mlx-models.js";
+import { AtemChannelFilter } from "./atem-channels.js";
 import type { OllamaPiece } from "./ollama.js";
 import type { ChatMessage, ToolCall, ToolSpec } from "./types.js";
 
@@ -150,6 +153,28 @@ export async function listEngineModels(engine: OpenAiEngine, timeoutMs = 5_000):
 }
 
 /**
+ * mlx-lm's version, read from mlx_lm.server's `system_fingerprint` ("0.32.2-0.31.1-macOS-…") on a
+ * one-token completion of `model` (the server reports it nowhere else). Undefined when the engine
+ * does not answer or does not say. Costs one short prompt on the served model.
+ */
+export async function mlxLmServerVersion(engine: OpenAiEngine, model: string, timeoutMs = 30_000): Promise<string | undefined> {
+  try {
+    const res = await request(`${engine.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: headers(engine),
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "ok" }], max_tokens: 1, stream: false }),
+      headersTimeout: timeoutMs,
+      bodyTimeout: timeoutMs
+    });
+    const text = await res.body.text();
+    if (res.statusCode < 200 || res.statusCode >= 300) return undefined;
+    return mlxLmVersionFromFingerprint((JSON.parse(text) as { system_fingerprint?: unknown }).system_fingerprint);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * vLLM's cache settings from /metrics: the KV-cache size (kvTokensFromMetrics) and whether
  * automatic prefix caching is on (prefixCachingFromMetrics). Empty when /metrics does not say.
  */
@@ -235,6 +260,8 @@ function parseArgs(raw: string): Record<string, unknown> {
 export interface EngineChatRequest {
   /** The served model id (not the catalog tag). */
   model: string;
+  /** Its catalog tag, when the caller knows it (an ENGINE_MODEL_ALIASES mapping); else mapped from `model`. */
+  tag?: string;
   messages: ChatMessage[];
   tools?: ToolSpec[];
   maxTokens?: number;
@@ -257,6 +284,10 @@ type SseChunk = {
  */
 export async function* openAiEngineChat(engine: OpenAiEngine, req: EngineChatRequest, signal?: AbortSignal, timeoutMs = 120_000): AsyncGenerator<OllamaPiece> {
   const started = Date.now();
+  // Models with their own chat conventions (src/model/mlx-models.ts): template arguments, and
+  // channel headers the server may leave in the text (Muse's ATEM format, atem-channels.ts).
+  const spec = localEngineModelSpec(req.tag ?? catalogTagForEngineModel(req.model));
+  const channels = spec?.outputFormat === "atem" ? new AtemChannelFilter() : undefined;
   const res = await request(`${engine.url}/v1/chat/completions`, {
     method: "POST",
     headers: headers(engine),
@@ -270,7 +301,7 @@ export async function* openAiEngineChat(engine: OpenAiEngine, req: EngineChatReq
       ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
       ...(req.seed !== undefined ? { seed: req.seed } : {}),
       // Ollama's think:false: hybrid-thinking models (Qwen3 / Qwen3.5) answer without a reasoning pass.
-      chat_template_kwargs: { enable_thinking: false }
+      chat_template_kwargs: { enable_thinking: false, ...spec?.chatTemplateKwargs }
     }),
     signal,
     headersTimeout: timeoutMs,
@@ -300,11 +331,10 @@ export async function* openAiEngineChat(engine: OpenAiEngine, req: EngineChatReq
       throw new EngineError(`${ENGINE_PRESETS[engine.preset].label}: ${msg}`, 500, isContextOverflowMessage(msg));
     }
     for (const c of chunk.choices ?? []) {
-      const text = c.delta?.content;
-      if (text) {
-        firstAt ??= Date.now();
-        yield { delta: text };
-      }
+      const raw = c.delta?.content;
+      if (raw) firstAt ??= Date.now();
+      const text = raw && channels ? channels.push(raw) : raw;
+      if (text) yield { delta: text };
       for (const t of c.delta?.tool_calls ?? []) {
         firstAt ??= Date.now();
         const i = t.index ?? calls.size;
@@ -337,6 +367,8 @@ export async function* openAiEngineChat(engine: OpenAiEngine, req: EngineChatReq
     if (ended) break;
   }
   if (!ended && buf.trim().startsWith("data:")) yield* handle(buf.trim().slice(5).trim());
+  const rest = channels?.end();
+  if (rest) yield { delta: rest };
   const toolCalls: ToolCall[] = [...calls.entries()].sort((a, b) => a[0] - b[0]).filter(([, c]) => c.name).map(([, c]) => ({ function: { name: c.name, arguments: parseArgs(c.args) } }));
   if (toolCalls.length) yield { toolCalls };
   const end = Date.now();
@@ -365,6 +397,7 @@ export async function engineGenerate(engine: OpenAiEngine, input: { model: strin
   let first: number | undefined;
   let last: number | undefined;
   let outputTokens: number | undefined;
+  let genMs: number | undefined;
   for await (const p of openAiEngineChat(engine, { model: input.model, messages: [{ role: "user", content: input.prompt }], maxTokens: input.maxTokens, temperature: 0, seed: input.seed }, undefined, input.timeoutMs)) {
     if ("delta" in p) {
       const now = Date.now();
@@ -372,9 +405,16 @@ export async function engineGenerate(engine: OpenAiEngine, input: { model: strin
       last = now;
       pieces++;
       response += p.delta;
-    } else if ("doneReason" in p) outputTokens = p.outputTokens;
+    } else if ("doneReason" in p) {
+      outputTokens = p.outputTokens;
+      genMs = p.genMs;
+    }
   }
   const count = outputTokens !== undefined && outputTokens > 0 ? outputTokens : pieces;
+  // A model whose reasoning is filtered out of the text (atem-channels.ts) wrote tokens before the
+  // first piece shown: time the whole generation (first streamed piece to the end) instead.
+  const hidden = localEngineModelSpec(catalogTagForEngineModel(input.model))?.outputFormat === "atem";
+  if (hidden && genMs !== undefined && genMs > 0 && count > 1) return { response, evalCount: count, evalDurationMs: (genMs * count) / (count - 1) };
   const span = first !== undefined && last !== undefined ? last - first : 0;
   return {
     response,

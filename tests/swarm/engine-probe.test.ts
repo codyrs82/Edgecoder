@@ -84,3 +84,43 @@ describe("engineServing: context window and slots", () => {
     expect([8192, 16_384, 32_768]).toContain(est.contextWindow);
   });
 });
+
+describe("Muse Glimmer 1.5 on MLX: mlx-lm version and memory gate, context from its KV layout", () => {
+  const GLIMMER = "Duckets/Muse-Glimmer-1.5-30B-MLX-4bit";
+  const fp = (v: string) => `${v}-0.31.1-macOS-26.2-arm64-arm-64bit-applegpu_g15s`;
+
+  it("mlx-lm 0.32+ on a 32 GB Mac: serves it, and reads the version once per server", async () => {
+    fake = await startFakeEngine({ flavor: "mlx", models: [{ id: GLIMMER }], systemFingerprint: fp("0.32.2"), reply: () => ({ pieces: ["x"] }) });
+    const s = await probeEngine({ preset: "mlx", url: fake.url, model: GLIMMER }, new Map(), 5_000, { totalMemBytes: 32 * GB });
+    expect(s).toMatchObject({ ok: true, model: { id: GLIMMER, tag: "muse-glimmer-1.5:30b" }, mlxLmVersion: "0.32.2" });
+    expect(fake.requests.filter((r) => r.path === "/v1/chat/completions")).toHaveLength(1);
+    expect(fake.requests[1].body).toMatchObject({ model: GLIMMER, max_tokens: 1, stream: false });
+    await probeEngine({ preset: "mlx", url: fake.url, model: GLIMMER }, new Map(), 5_000, { totalMemBytes: 32 * GB });
+    expect(fake.requests.filter((r) => r.path === "/v1/chat/completions")).toHaveLength(1);
+  });
+
+  it("too old an mlx-lm, an unreadable version, or a 24 GB Mac: not served, with the reason", async () => {
+    fake = await startFakeEngine({ flavor: "mlx", models: [{ id: GLIMMER }], systemFingerprint: fp("0.31.3"), reply: () => ({ pieces: ["x"] }) });
+    expect((await probeEngine({ preset: "mlx", url: fake.url }, new Map(), 5_000, { totalMemBytes: 32 * GB })).problem).toMatch(/mlx-lm 0\.31\.3 cannot load muse-glimmer-1\.5:30b: upgrade to 0\.32\.1/);
+    await fake.close();
+    fake = await startFakeEngine({ flavor: "mlx", models: [{ id: GLIMMER }], reply: () => ({ pieces: ["x"] }) });
+    expect((await probeEngine({ preset: "mlx", url: fake.url }, new Map(), 5_000, { totalMemBytes: 32 * GB })).problem).toMatch(/could not read mlx_lm\.server's version/);
+    await fake.close();
+    fake = await startFakeEngine({ flavor: "mlx", models: [{ id: GLIMMER }], systemFingerprint: fp("0.32.2"), reply: () => ({ pieces: ["x"] }) });
+    expect((await probeEngine({ preset: "mlx", url: fake.url }, new Map(), 5_000, { totalMemBytes: 24 * GB })).problem).toMatch(/needs a Mac with 32 GB or more/);
+  });
+
+  it("other MLX models are not asked for a version", async () => {
+    fake = await startFakeEngine({ flavor: "mlx", models: [{ id: "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit" }], reply: () => ({}) });
+    expect((await probeEngine({ preset: "mlx", url: fake.url }, new Map(), 5_000, { totalMemBytes: 16 * GB })).ok).toBe(true);
+    expect(fake.requests.some((r) => r.path === "/v1/chat/completions")).toBe(false);
+  });
+
+  it("context window from the KV math: 128K with one slot on 32 GB, 64K with two; AGENT_CONTEXT_WINDOW still wins", () => {
+    const status = { model: { id: GLIMMER, tag: "muse-glimmer-1.5:30b" } };
+    expect(engineServing({ preset: "mlx", status, totalMemBytes: 32 * GB })).toEqual({ contextWindow: 131_072, slots: 1 });
+    expect(engineServing({ preset: "mlx", status, maxSlots: 2, totalMemBytes: 32 * GB })).toEqual({ contextWindow: 65_536, slots: 2 });
+    expect(engineServing({ preset: "mlx", status, maxSlots: 2, totalMemBytes: 64 * GB })).toEqual({ contextWindow: 131_072, slots: 2 });
+    expect(engineServing({ preset: "mlx", status, contextOverride: 32_768, totalMemBytes: 32 * GB })).toEqual({ contextWindow: 32_768, slots: 1 });
+  });
+});

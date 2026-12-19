@@ -39,6 +39,8 @@ export async function startFakeEngine(opts: {
   blockSize?: number;
   /** vLLM: a prompt longer than this many characters gets the context-length 400. */
   maxPromptChars?: number;
+  /** mlx_lm.server's system_fingerprint ("0.32.2-0.31.1-macOS-…"), on every completion. */
+  systemFingerprint?: string;
   reply: (body: any) => FakeReply;
 }): Promise<FakeEngine> {
   const requests: FakeEngine["requests"] = [];
@@ -81,9 +83,15 @@ export async function startFakeEngine(opts: {
         res.end(JSON.stringify(r.errorBody ?? { object: "error", message: "boom" }));
         return;
       }
+      const fp = opts.systemFingerprint ? { system_fingerprint: opts.systemFingerprint } : {};
+      if (body.stream !== true) {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ id: "c1", object: "chat.completion", created: 1, model: body.model, ...fp, choices: [{ index: 0, message: { role: "assistant", content: (r.pieces ?? []).join("") }, finish_reason: r.finishReason ?? "stop" }] }));
+        return;
+      }
       res.setHeader("content-type", "text/event-stream");
       const send = (o: unknown) => res.write(`data: ${JSON.stringify(o)}\n\n`);
-      const chunk = (delta: Record<string, unknown>, finish: string | null = null) => send({ id: "c1", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] });
+      const chunk = (delta: Record<string, unknown>, finish: string | null = null) => send({ id: "c1", object: "chat.completion.chunk", created: 1, model: body.model, ...fp, choices: [{ index: 0, delta, finish_reason: finish }] });
       const wait = () => new Promise((ok) => setTimeout(ok, r.pieceDelayMs ?? 0));
       chunk({ role: "assistant", content: "" });
       for (const p of r.pieces ?? []) {
