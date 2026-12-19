@@ -110,13 +110,16 @@ describe("mlx-lm version and memory gate", () => {
     expect(mlxLmVersionFromFingerprint(undefined)).toBeUndefined();
     expect(versionAtLeast("0.32.2", "0.32.0")).toBe(true);
     expect(versionAtLeast("0.32.0", "0.32.0")).toBe(true);
+    expect(versionAtLeast("0.32.0", "0.32.1")).toBe(false);
     expect(versionAtLeast("0.31.3", "0.32.0")).toBe(false);
     expect(versionAtLeast("1.0.0", "0.32.0")).toBe(true);
   });
 
   it("serves on a 32 GB Mac with mlx-lm 0.32+, says why not otherwise", () => {
     expect(mlxServingProblem(TAG, REPO, { totalMemBytes: 32 * GIB, mlxLmVersion: "0.32.2" })).toBeUndefined();
-    expect(mlxServingProblem(TAG, REPO, { totalMemBytes: 32 * GIB, mlxLmVersion: "0.31.3" })).toMatch(/mlx-lm 0\.31\.3 cannot load muse-glimmer-1\.5:30b: upgrade to 0\.32\.0/);
+    expect(mlxServingProblem(TAG, REPO, { totalMemBytes: 32 * GIB, mlxLmVersion: "0.31.3" })).toMatch(/mlx-lm 0\.31\.3 cannot load muse-glimmer-1\.5:30b: upgrade to 0\.32\.1/);
+    // 0.32.0 loads it but has no ATEM tool parser: tool calls would be lost.
+    expect(mlxServingProblem(TAG, REPO, { totalMemBytes: 32 * GIB, mlxLmVersion: "0.32.0" })).toMatch(/upgrade to 0\.32\.1/);
     expect(mlxServingProblem(TAG, REPO, { totalMemBytes: 32 * GIB })).toMatch(/could not read mlx_lm\.server's version/);
     expect(mlxServingProblem(TAG, REPO, { totalMemBytes: 24 * GIB, mlxLmVersion: "0.32.2" })).toMatch(/needs a Mac with 32 GB or more \(this one has 24 GB\)/);
     expect(mlxServingProblem(TAG, "x/Muse-Glimmer-1.5-30B-8bit", { totalMemBytes: 32 * GIB, mlxLmVersion: "0.32.2" })).toMatch(/does not fit in 32 GB with an 8K context; serve the 4-bit build/);

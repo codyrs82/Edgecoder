@@ -282,10 +282,11 @@ The 6-bit (24.8 GB) and 8-bit (32.4 GB) Qwen3-Coder-30B builds do not fit a 32 G
 
 Meta's Muse Glimmer 1.5 (30B dense, Apache-2.0) is on the network as `muse-glimmer-1.5:30b`. Ollama
 cannot load it yet, so for now a Mac serves it with MLX: Apple silicon, 32 GB or more, mlx-lm
-0.32.0 or newer (the first with `muse_glimmer`; it serves the text model, not images).
+0.32.1 or newer (0.32.0 loads `muse_glimmer` but cannot parse its tool calls; it serves the text
+model, not images).
 
 ```bash
-~/.edgecoder/mlx/bin/pip install -U 'mlx-lm>=0.32.0'
+~/.edgecoder/mlx/bin/pip install -U 'mlx-lm>=0.32.1'
 ~/.edgecoder/mlx/bin/mlx_lm.server --model Duckets/Muse-Glimmer-1.5-30B-MLX-4bit \
   --host 127.0.0.1 --port 8080 --max-tokens 4096 --temp 1.0 --top-p 0.95 --top-k 64 \
   --prompt-cache-bytes 2GB
@@ -296,20 +297,21 @@ and in the agent's env: `EDGECODER_ENGINE=mlx`, `MLX_MODEL=Duckets/Muse-Glimmer-
 
 - **Weights.** No `mlx-community` build of 1.5 yet; `Duckets/Muse-Glimmer-1.5-30B-MLX-4bit` is a
   community 4-bit (group size 64) conversion of Meta's weights, laid out like the `mlx-community`
-  1.0 builds: 19.5 GB to download, 15.7 GB in memory (mlx-lm drops the vision tower). To build it yourself (about 60 GB of disk while it runs):
-  `mlx_lm.convert --hf-path meta-models/Muse-Glimmer-1.5-30B -q --q-bits 4 --mlx-path ~/models/Muse-Glimmer-1.5-30B-4bit`
-  and serve that folder. Any repo or folder named `Muse-Glimmer-1.5-30B` plus a quant suffix
-  (`-4bit`, `-MLX-4bit`, `-INT4`, …) maps to the tag; other names need
+  1.0 builds: 19.5 GB to download, 15.7 GB in memory (mlx-lm drops the vision tower). Do not point `mlx_lm.convert` at Meta's own repo: mlx-lm
+  0.32.x only strips the vision weights from the converted layout, so loading Meta's original
+  (`model.vision_tower.*`) fails with unexpected parameters; Meta's `-INT4` repo is
+  compressed-tensors, which MLX does not load either. Any repo or folder named
+  `Muse-Glimmer-1.5-30B` plus a quant suffix (`-4bit`, `-MLX-4bit`, `-5bit-mlx`, …) maps to the tag; other names need
   `ENGINE_MODEL_ALIASES="<id>=muse-glimmer-1.5:30b"`. 1.0 (`Muse-Glimmer-30B`) is another model.
 - **Checks.** The agent reads mlx-lm's version from the server (`system_fingerprint`) and takes no
-  calls for this model on mlx-lm older than 0.32.0 or a Mac under 32 GB.
+  calls for this model on mlx-lm older than 0.32.1 or a Mac under 32 GB.
 - **Context.** 13 of its 52 layers cache every token (2 KV heads of 128: 13,312 bytes per token);
   the other 39 keep only the last 2,048 tokens (82 MB in all). A 128K call holds 1.83 GB of cache.
   The agent serves the largest of 128K / 64K / 32K / 16K / 8K whose cache, twice per slot (the
   call and one cached prompt), fits in 60% of memory next to the weights and 1 GB of runtime:
   128K with one slot on 32 GB, 64K with two; 128K with two from 48 GB.
 - **Reasoning and tools.** The agent asks for `reasoning_effort: "low"` (the template defaults to
-  `xhigh`). mlx-lm 0.32.x turns the model's `<atem:function_calls>` into OpenAI tool calls but
+  `xhigh`). mlx-lm 0.32.1 and newer turn the model's `<atem:function_calls>` into OpenAI tool calls but
   leaves the channel headers and reasoning in the text; the agent keeps only what is addressed to
   the user (mlx-lm PR #2108 fixes this in the server; the agent handles both).
 

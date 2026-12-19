@@ -8,7 +8,7 @@
  *     to=self<|message|>reasoning<|eom|><|start|>assistant to=user<|message|>answer<|eot|>
  *     … <|start|>assistant to=read_file<|message|><atem:function_calls>…</atem:function_calls><|eom|>
  *
- * mlx_lm.server 0.32.x loads Muse Glimmer but has no response format for it (mlx-lm PR #2108, not
+ * mlx_lm.server 0.32.1+ loads Muse Glimmer but has no response format for it (mlx-lm PR #2108, not
  * released): it moves the <atem:function_calls> blocks into OpenAI tool calls (its muse_spark tool
  * parser, picked from the chat template) and leaves the rest, headers and reasoning included, in
  * `content`. This filter keeps what is meant for the user: messages to "user" or "commentary",

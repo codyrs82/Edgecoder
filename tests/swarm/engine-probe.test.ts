@@ -101,7 +101,7 @@ describe("Muse Glimmer 1.5 on MLX: mlx-lm version and memory gate, context from 
 
   it("too old an mlx-lm, an unreadable version, or a 24 GB Mac: not served, with the reason", async () => {
     fake = await startFakeEngine({ flavor: "mlx", models: [{ id: GLIMMER }], systemFingerprint: fp("0.31.3"), reply: () => ({ pieces: ["x"] }) });
-    expect((await probeEngine({ preset: "mlx", url: fake.url }, new Map(), 5_000, { totalMemBytes: 32 * GB })).problem).toMatch(/mlx-lm 0\.31\.3 cannot load muse-glimmer-1\.5:30b: upgrade to 0\.32\.0/);
+    expect((await probeEngine({ preset: "mlx", url: fake.url }, new Map(), 5_000, { totalMemBytes: 32 * GB })).problem).toMatch(/mlx-lm 0\.31\.3 cannot load muse-glimmer-1\.5:30b: upgrade to 0\.32\.1/);
     await fake.close();
     fake = await startFakeEngine({ flavor: "mlx", models: [{ id: GLIMMER }], reply: () => ({ pieces: ["x"] }) });
     expect((await probeEngine({ preset: "mlx", url: fake.url }, new Map(), 5_000, { totalMemBytes: 32 * GB })).problem).toMatch(/could not read mlx_lm\.server's version/);

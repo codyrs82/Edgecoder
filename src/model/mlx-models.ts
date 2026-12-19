@@ -10,7 +10,10 @@
  * [sliding, sliding, sliding, full] pattern, so 13 full-attention layers and 39 sliding-window
  * layers (window 2048, RoPE on those only); 32 query heads, 2 KV heads of 128. mlx-lm keeps a full
  * KVCache on the 13 global layers and a RotatingKVCache of 2048 tokens on the 39 local ones
- * (mlx_lm/models/muse_glimmer, since 0.32.0), fp16:
+ * (mlx_lm/models/muse_glimmer, since 0.32.0), fp16. The floor is 0.32.1, the first release that
+ * parses its <atem:function_calls> into tool calls (tool_parsers/muse_spark_open, picked from the
+ * chat template); on 0.32.0 the calls stay in a hidden channel and would be lost.
+ *
  *
  *   per token  13 x 2 KV heads x 128 x 2 (K, V) x 2 bytes = 13,312 B
  *   fixed      39 x 2048 x 1,024 B                         = 81.8 MB (whatever the context)
@@ -52,7 +55,7 @@ export interface LocalEngineModelSpec {
 
 export const LOCAL_ENGINE_MODEL_SPECS: Record<string, LocalEngineModelSpec> = {
   "muse-glimmer-1.5:30b": {
-    minMlxLm: "0.32.0",
+    minMlxLm: "0.32.1",
     weights4BitBytes: 15.67e9,
     kv: { fullAttentionLayers: 13, slidingLayers: 39, slidingWindow: 2048, kvHeads: 2, headDim: 128, bytesPerValue: 2 },
     outputFormat: "atem",
