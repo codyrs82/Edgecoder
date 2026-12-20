@@ -8,7 +8,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { availableParallelism, cpus, freemem, hostname, totalmem } from "node:os";
 import { machineName } from "../common/machine-name.js";
 import { cpuSlotCap, defaultServing, parallelInferenceFor } from "./parallelism.js";
-import { fitModel, fmtGb, memoryBudgetBytes, memoryBudgetPct, modelFacts } from "./memory-budget.js";
+import { fitModel, fmtGb, knownKvLayout, memoryBudgetBytes, memoryBudgetPct, modelFacts } from "./memory-budget.js";
 import { readMemoryPressure } from "./memory-pressure.js";
 import { HostMemoryManager } from "./memory-manager.js";
 import { paramsB } from "../inference-api/auto-route.js";
@@ -55,6 +55,7 @@ import { NobleBLETransport } from "../mesh/ble/noble-ble-transport.js";
 import { BLEMeshManager } from "../mesh/ble/ble-mesh-manager.js";
 import { BleCosignProvider } from "../mesh/ble/ble-cosign.js";
 import { catalogEntryForTag, paramSizeBillions } from "../model/catalog.js";
+import { ollamaServingProblem } from "../model/mlx-models.js";
 import { ledgerRowToTransaction, settledBleTxIds } from "../mesh/ble/offline-ledger.js";
 import { localStore } from "../db/local-store.js";
 import { hashRequestBody, signRequest } from "../security/request-signing.js";
@@ -356,14 +357,19 @@ function computeModelSettings(): CurrentModelSettings {
    * says about the model (size, KV cache per token, context length), else by RAM (parallelism.ts).
    */
   const facts = model ? modelFacts(model) : undefined;
-  const want = defaultServing(totalmem(), Number.isInteger(ctxRaw) ? ctxRaw : undefined, {
+  // A model with a known sliding-window KV layout (Muse Glimmer 1.5, src/model/mlx-models.ts) on
+  // Ollama: ask for up to 128K and let the memory budget (fitModel, which counts that layout) bring
+  // it down (a 32 GB Mac at the default 60% budget: 32K; a 24 GB GPU: 128K with one slot).
+  const nativeContext = facts?.contextLength ?? (model ? catalogEntryForTag(model)?.contextTokens : undefined);
+  const layoutSized = model && !OPENAI_ENGINE && !CLOUD_MODE && !Number.isInteger(ctxRaw) && knownKvLayout(model) !== undefined;
+  const want = layoutSized ? { contextWindow: Math.min(131_072, nativeContext ?? 131_072), slots: parallel } : defaultServing(totalmem(), Number.isInteger(ctxRaw) ? ctxRaw : undefined, {
     modelParamsB,
     slots: parallel,
     slotsFixed: Number.isInteger(parRaw) && parRaw >= 1 && parRaw <= 16,
     discreteGpu: OPENAI_ENGINE ? undefined : gpu,
     weightsBytes: facts?.sizeBytes,
     kvBytesPer8k: facts?.kvBytesPer8k,
-    nativeContext: facts?.contextLength ?? (model ? catalogEntryForTag(model)?.contextTokens : undefined),
+    nativeContext,
     kvSlotsFloor: OLLAMA_SERVER_PARALLEL
   });
   const wantContext = want.contextWindow;
@@ -902,7 +908,14 @@ const hostMemory = new HostMemoryManager({
     console.warn(`[agent:${AGENT_ID}] critical memory pressure: network calls cancelled${r.ok ? `, ${r.released} claim(s) handed back` : ""}`);
   },
   log: (msg) => console.log(`[agent:${AGENT_ID}] ${msg}`),
-  onModelFacts: () => resizeServing("sized from Ollama's model details")
+  onModelFacts: () => resizeServing("sized from Ollama's model details"),
+  // A model that needs a newer Ollama (catalog minOllamaVersion) or more memory than this host has
+  // (Muse Glimmer 1.5: Ollama 0.40.25, a 32 GB Mac or a 24 GB GPU) is never advertised.
+  servingProblem: (model, ollamaVersion) => {
+    const gpu = HARDWARE_PROFILE.gpu as { vendor?: string; vramGb?: number } | undefined;
+    const vramBytes = gpu && gpu.vendor !== "apple" && gpu.vramGb ? gpu.vramGb * 1024 ** 3 : undefined;
+    return ollamaServingProblem(model, { ollamaVersion, totalMemBytes: totalmem(), vramBytes });
+  }
 });
 setInterval(() => void hostMemory.refresh(), 5_000).unref?.();
 void hostMemory.refresh();

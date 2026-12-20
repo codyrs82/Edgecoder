@@ -23,6 +23,8 @@
  */
 
 import { paramsB } from "../inference-api/auto-route.js";
+import { catalogEntryForTag } from "../model/catalog.js";
+import { kvCacheBytes, localEngineModelSpec, type KvLayout } from "../model/mlx-models.js";
 
 export const GB = 1024 ** 3;
 export const DEFAULT_MEMORY_BUDGET_PCT = 60;
@@ -149,10 +151,22 @@ export interface ModelEstimate {
   totalBytes: number;
 }
 
+/**
+ * The exact KV layout of a catalog model whose cache is not "every layer, every token" (sliding-
+ * window layers: src/model/mlx-models.ts), by tag ("name:latest" included). Ollama's /api/show
+ * metadata would count every layer in full, many times the real cache at long windows.
+ */
+export function knownKvLayout(model: string): KvLayout | undefined {
+  return localEngineModelSpec(catalogEntryForTag(model)?.modelId)?.kv;
+}
+
 /** Memory a model takes loaded with `numCtx` tokens per slot and `slots` parallel slots. */
 export function estimateModelBytes(model: string, opts: { sizeBytes?: number; numCtx: number; slots: number }): ModelEstimate {
   const w = weightsBytes(model, opts.sizeBytes) + RUNTIME_OVERHEAD_BYTES;
-  const kv = kvBytesPer8kSlot(model) * Math.max(1, opts.slots) * (Math.max(512, opts.numCtx) / 8192);
+  const layout = knownKvLayout(model);
+  const kv = layout
+    ? kvCacheBytes(layout, Math.max(512, opts.numCtx)) * Math.max(1, opts.slots)
+    : kvBytesPer8kSlot(model) * Math.max(1, opts.slots) * (Math.max(512, opts.numCtx) / 8192);
   return { weightsBytes: Math.round(w), kvBytes: Math.round(kv), totalBytes: Math.round(w + kv) };
 }
 

@@ -5,6 +5,7 @@
     getModelCatalog,
     getOllamaTags,
     getOllamaPs,
+    getOllamaVersion,
     pullModelStream,
     deleteOllamaModel,
     swapModel,
@@ -13,7 +14,7 @@
   } from "../lib/api";
   import { formatBytes, formatParamSize } from "../lib/format";
   import { scrollRegion } from "../lib/scroll-region";
-  import { MODEL_CATALOG, CATEGORY_LABELS, ollamaInstallable, type CatalogModel } from "../lib/models";
+  import { MODEL_CATALOG, CATEGORY_LABELS, ollamaInstallable, ollamaVersionProblem, type CatalogModel } from "../lib/models";
   import type { ModelInfo, OllamaModel, OllamaRunningModel } from "../lib/types";
   import ErrorBanner from "../components/ErrorBanner.svelte";
   import ServiceNotice from "../components/ServiceNotice.svelte";
@@ -49,6 +50,14 @@
   let catalog = $state<CatalogModel[]>(MODEL_CATALOG);
   let ollamaTags = $state<OllamaModel[]>([]);
   let runningModels = $state<OllamaRunningModel[]>([]);
+  /** Local Ollama's version (/api/version); undefined until read or when it cannot be read. */
+  let ollamaVersion = $state<string | undefined>(undefined);
+
+  /** The minimum Ollama a catalog model needs when this machine's (known) Ollama is older. */
+  function needsNewerOllama(cm: CatalogModel): string | undefined {
+    if (!ollamaVersion || !cm.minOllamaVersion) return undefined;
+    return ollamaVersionProblem(cm, ollamaVersion) ? cm.minOllamaVersion : undefined;
+  }
 
   // ---- Pull state ----
   let pullTarget = $state("");
@@ -188,6 +197,10 @@
         if (Array.isArray(served?.models) && served.models.length > 0) catalog = served.models;
       })
       .catch(() => undefined);
+    // Best-effort too: lets a row say "Needs Ollama X" before anyone clicks Install.
+    getOllamaVersion()
+      .then((v) => { ollamaVersion = v?.version?.trim() || undefined; })
+      .catch(() => undefined);
     try {
       const [list, tags, ps] = await Promise.all([
         getModelList(),
@@ -245,6 +258,13 @@
     pullError = null;
 
     try {
+      // A model that needs a newer Ollama (minOllamaVersion) would fail mid-pull: say so first.
+      const entry = catalog.find((cm) => cm.modelId === name);
+      if (entry?.minOllamaVersion) {
+        const version = await getOllamaVersion().then((v) => v.version, () => undefined);
+        const problem = ollamaVersionProblem(entry, version);
+        if (problem) throw new Error(problem);
+      }
       const stream = await pullModelStream(name);
       // TS's lib types TextDecoderStream's input as BufferSource, which is not assignable to the stream's Uint8Array chunks.
       const reader = stream.pipeThrough(new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>).getReader();
@@ -434,7 +454,7 @@
                 <button
                   class="btn btn-install"
                   onclick={() => { pullTarget = model.modelId; handlePull(); }}
-                  disabled={pulling}
+                  disabled={pulling || needsNewerOllama(model) !== undefined}
                 >
                   {pullingModelId === model.modelId ? "Installing..." : "Install"}
                 </button>
@@ -442,6 +462,8 @@
                   <span class="row-pull-status">{pullStatus}{pullTotal > 0 ? ` ${pullPercent}%` : ""}</span>
                 {:else if pullError?.modelId === model.modelId}
                   <span class="row-pull-error">{pullError.message}</span>
+                {:else if needsNewerOllama(model)}
+                  <span class="row-pull-error">Needs Ollama {needsNewerOllama(model)}</span>
                 {/if}
               {/if}
             </div>

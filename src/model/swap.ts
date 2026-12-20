@@ -7,6 +7,7 @@ import type {
   ModelListEntry,
 } from "../common/types.js";
 import type { PullTracker } from "./pull-tracker.js";
+import { catalogEntryForTag, ollamaVersionProblem } from "./catalog.js";
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434";
 
@@ -69,7 +70,9 @@ export async function swapModel(
     };
   }
 
-  // Model not installed — trigger streaming pull
+  // Model not installed — trigger streaming pull (unless this Ollama is too old for it)
+  const tooOld = await ollamaTooOldFor(targetModel);
+  if (tooOld) return { previous: currentModel, active: currentModel, status: "error", paramSize: 0, error: tooOld };
   tracker?.startPull(targetModel);
   if (!(await beginOllamaPull(targetModel, tracker))) {
     return {
@@ -88,6 +91,25 @@ export async function swapModel(
     paramSize: 0,
     progress: 0,
   };
+}
+
+/**
+ * Why this machine's Ollama cannot pull `model`: the catalog names a newer minimum Ollama
+ * (minOllamaVersion; Muse Glimmer 1.5 needs 0.40.25) than /api/version reports. Undefined when the
+ * model names no minimum, or this Ollama is new enough.
+ */
+export async function ollamaTooOldFor(model: string): Promise<string | undefined> {
+  const entry = catalogEntryForTag(model);
+  if (!entry?.minOllamaVersion) return undefined;
+  let version: string | undefined;
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/version`);
+    if (res.ok) version = ((await res.json()) as { version?: string }).version;
+  } catch {
+    // unknown: counted as too old
+  }
+  const problem = ollamaVersionProblem(entry, version);
+  return problem ? `ollama_too_old: ${problem}` : undefined;
 }
 
 /**
@@ -134,6 +156,11 @@ export async function pullModel(
   if (tags.models.some((m) => m.name === model)) {
     tracker?.completePull();
     return { model, status: "ready" };
+  }
+  const tooOld = await ollamaTooOldFor(model);
+  if (tooOld) {
+    tracker?.failPull(tooOld);
+    return { model, status: "error", error: tooOld };
   }
   if (!(await beginOllamaPull(model, tracker))) return { model, status: "error", error: "pull_failed" };
   return { model, status: "pulling" };

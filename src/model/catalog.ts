@@ -14,7 +14,7 @@
  * the default (Q4_K_M unless noted) download sizes as listed on ollama.com.
  */
 
-export const MODEL_CATALOG_VERSION = "2026-12-18.1";
+export const MODEL_CATALOG_VERSION = "2026-12-20.1";
 
 export type CatalogCategory = "coding" | "general" | "small" | "large";
 
@@ -43,6 +43,12 @@ export interface CatalogModel {
    * (`ollama pull` would fail): install surfaces leave it out (ollamaInstallable).
    */
   engines?: Array<"ollama" | "vllm" | "mlx">;
+  /**
+   * Oldest Ollama release that loads the tag (`ollama pull` of a newer model fails on an older
+   * Ollama, and an already pulled one fails to load). Hosts on an older Ollama neither pull nor
+   * serve it (ollamaVersionProblem).
+   */
+  minOllamaVersion?: string;
 }
 
 export const MODEL_CATALOG: CatalogModel[] = [
@@ -155,20 +161,22 @@ export const MODEL_CATALOG: CatalogModel[] = [
     capabilities: ["tools", "vision"]
   },
   {
-    // MLX only until Ollama ships llama.cpp b13489+ (its vision projector); then add "ollama".
-    // KV cache, memory gate and mlx-lm version: src/model/mlx-models.ts.
+    // Ollama's official tag (same name) since Ollama 0.40.25 (llama.cpp b13494, which loads its
+    // vision projector), or MLX on a Mac. KV cache, memory gate, context and engine versions:
+    // src/model/mlx-models.ts. ~19 GB with Ollama: weights 15.7 GB, projector 1.7 GB, draft 1.9 GB.
     modelId: "muse-glimmer-1.5:30b",
     name: "Muse Glimmer 1.5 30B",
     paramSize: "30B",
-    diskSize: "20 GB",
+    diskSize: "19 GB",
     description:
-      "Meta's dense 30B with tool use, reasoning effort and 1M context. Runs on Apple silicon Macs with 32 GB or more through MLX.",
+      "Meta's dense 30B with tool use, reasoning effort and 1M context. Needs Ollama 0.40.25 or newer (or MLX), and a 32 GB Mac or a 24 GB GPU.",
     category: "general",
     minMemoryGb: 32,
     contextTokens: 1_048_576,
     license: "Apache-2.0",
     capabilities: ["tools", "thinking", "vision"],
-    engines: ["mlx"]
+    engines: ["ollama", "mlx"],
+    minOllamaVersion: "0.40.25"
   },
   {
     modelId: "deepseek-r1:14b",
@@ -357,6 +365,29 @@ export const CATEGORY_LABELS: Record<CatalogCategory, string> = {
 /** Whether `ollama pull` can install it (the Model Manager, installers, remote model control). */
 export function ollamaInstallable(m: Pick<CatalogModel, "engines">): boolean {
   return !m.engines || m.engines.includes("ollama");
+}
+
+/** a >= b for dotted versions ("0.40.25" >= "0.40.3"); a pre-release suffix ("0.40.25-rc1") is ignored. */
+export function versionAtLeast(a: string, b: string): boolean {
+  const pa = a.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  const pb = b.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return true;
+}
+
+/**
+ * Why this machine's Ollama (`ollamaVersion`, from /api/version) cannot pull or load `entry`, or
+ * undefined when it can (or the entry names no minimum). An unknown version counts as too old.
+ */
+export function ollamaVersionProblem(entry: Pick<CatalogModel, "modelId" | "minOllamaVersion"> | undefined, ollamaVersion: string | null | undefined): string | undefined {
+  const min = entry?.minOllamaVersion;
+  if (!entry || !min) return undefined;
+  const v = ollamaVersion?.trim().replace(/^v/, "");
+  if (v && /^\d+\.\d+/.test(v) && versionAtLeast(v, min)) return undefined;
+  return `${entry.modelId} needs Ollama ${min} or newer (${v ? `this machine has ${v}` : "could not read this machine's Ollama version"}): update Ollama to ${min}`;
 }
 
 /** Default model for a host with `memoryGb` of RAM: the recommended Ollama entry that fits, largest first. */

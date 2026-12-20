@@ -25,9 +25,18 @@
  * size; on 24 GB the weights alone pass the budget, hence minMemoryGb 32 in the catalog.
  *
  * The chat fields (outputFormat, chatTemplateKwargs) apply on any OpenAI-compatible engine.
+ *
+ * Ollama (official tag muse-glimmer-1.5:30b, Ollama 0.40.25+, catalog minOllamaVersion) keeps the
+ * same KV layout (llama.cpp caches only the window on sliding layers), so the agent's memory
+ * budget sizes num_ctx from it (memory-budget.ts estimateModelBytes). Its weights are the Q4_K_S
+ * GGUF (15.7 GB) plus the vision projector (1.7 GB) and a speculative draft model (1.9 GB); the
+ * budget counts the whole 19.2 GB download. Its own parser returns tool calls and keeps reasoning
+ * in Ollama's separate `thinking` field, which the agent never reads (ollama.ts sends think:false).
  */
 
-import { catalogEntryForTag } from "./catalog.js";
+import { catalogEntryForTag, ollamaVersionProblem, versionAtLeast } from "./catalog.js";
+
+export { versionAtLeast };
 
 export interface KvLayout {
   /** Layers that cache every token. */
@@ -44,6 +53,8 @@ export interface KvLayout {
 export interface LocalEngineModelSpec {
   /** First mlx-lm release whose server loads the model (read from its system_fingerprint). */
   minMlxLm: string;
+  /** Smallest discrete-GPU VRAM (GB) that serves it through Ollama; unified memory uses the catalog's minMemoryGb. */
+  minVramGb?: number;
   /** Text weights resident at 4 bits (group size 64: 4.5 bits per weight), bytes. */
   weights4BitBytes: number;
   kv: KvLayout;
@@ -56,6 +67,7 @@ export interface LocalEngineModelSpec {
 export const LOCAL_ENGINE_MODEL_SPECS: Record<string, LocalEngineModelSpec> = {
   "muse-glimmer-1.5:30b": {
     minMlxLm: "0.32.1",
+    minVramGb: 24,
     weights4BitBytes: 15.67e9,
     kv: { fullAttentionLayers: 13, slidingLayers: 39, slidingWindow: 2048, kvHeads: 2, headDim: 128, bytesPerValue: 2 },
     outputFormat: "atem",
@@ -119,17 +131,6 @@ export function mlxLmVersionFromFingerprint(fingerprint: unknown): string | unde
   return typeof fingerprint === "string" ? /^(\d+\.\d+\.\d+)/.exec(fingerprint.trim())?.[1] : undefined;
 }
 
-/** a >= b for dotted versions ("0.32.2" >= "0.32.0"). */
-export function versionAtLeast(a: string, b: string): boolean {
-  const pa = a.split(".").map((x) => Number.parseInt(x, 10) || 0);
-  const pb = b.split(".").map((x) => Number.parseInt(x, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d > 0;
-  }
-  return true;
-}
-
 const GIB = 1024 ** 3;
 
 /**
@@ -149,4 +150,25 @@ export function mlxServingProblem(tag: string, servedId: string, host: { totalMe
     return `${servedId} (${(weightsBytesOf(spec, servedId) / 1e9).toFixed(1)} GB of weights) does not fit in ${Math.round(gb)} GB with an 8K context; serve the 4-bit build`;
   }
   return undefined;
+}
+
+/**
+ * Why this machine's Ollama cannot serve `tag` on the network, or undefined when it can: an Ollama
+ * older than the catalog's minOllamaVersion (or one whose version could not be read), or less
+ * memory than the model needs (a discrete GPU's VRAM against minVramGb, else RAM / unified memory
+ * against the catalog's minMemoryGb). Tags with neither a minimum version nor a spec pass.
+ */
+export function ollamaServingProblem(tag: string, host: { ollamaVersion?: string | null; totalMemBytes: number; vramBytes?: number }): string | undefined {
+  const entry = catalogEntryForTag(tag);
+  const versionProblem = ollamaVersionProblem(entry, host.ollamaVersion);
+  if (versionProblem) return versionProblem;
+  const spec = localEngineModelSpec(entry?.modelId);
+  if (!spec || !entry) return undefined;
+  if (host.vramBytes && host.vramBytes > 0) {
+    const vramGb = host.vramBytes / GIB;
+    const min = spec.minVramGb ?? entry.minMemoryGb;
+    return vramGb < min * 0.98 ? `${tag} needs a GPU with ${min} GB or more (this one has ${Math.round(vramGb)} GB)` : undefined;
+  }
+  const gb = host.totalMemBytes / GIB;
+  return gb < entry.minMemoryGb * 0.98 ? `${tag} needs ${entry.minMemoryGb} GB of memory or more (this machine has ${Math.round(gb)} GB)` : undefined;
 }

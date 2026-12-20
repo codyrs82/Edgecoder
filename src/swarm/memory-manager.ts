@@ -40,6 +40,8 @@ export interface MemoryOllama {
   unload(model: string): Promise<void>;
   /** /api/show model_info: the model's KV-cache geometry and context length (memory-budget.ts learnModelFacts). */
   show?(model: string): Promise<{ modelInfo?: Record<string, unknown> }>;
+  /** /api/version: models that need a newer Ollama are not served (servingProblem). */
+  version?(): Promise<string | undefined>;
 }
 
 export interface MemorySettings {
@@ -82,6 +84,12 @@ export interface MemoryManagerDeps {
    * agent re-sizes its context window from it (worker-runner.ts).
    */
   onModelFacts?: () => void;
+  /**
+   * Why this host cannot serve an installed model at all (an Ollama older than the model needs, too
+   * little memory for it: src/model/mlx-models.ts ollamaServingProblem), or undefined. Such a model
+   * is left out of the plan: not advertised, not run for the owner either (Ollama cannot load it).
+   */
+  servingProblem?: (model: string, ollamaVersion: string | undefined) => string | undefined;
 }
 
 export type Admission = { ok: true; release: () => void } | { ok: false; error: string };
@@ -122,6 +130,10 @@ export class HostMemoryManager {
   private refreshing: Promise<void> | undefined;
   /** Models whose /api/show has been read. */
   private readonly shown = new Set<string>();
+  /** Ollama's version (/api/version), the last one read. */
+  private ollamaVersion: string | undefined;
+  /** Installed models left out of the plan (servingProblem), with why; logged once per reason. */
+  private blocked = new Map<string, string>();
 
   constructor(private readonly d: MemoryManagerDeps) {
     this.guard = new PressureGuard(d.recoverMs ?? 30_000);
@@ -193,6 +205,13 @@ export class HostMemoryManager {
       } catch {
         // keep the last list
       }
+      if (this.d.ollama.version) {
+        try {
+          this.ollamaVersion = (await this.d.ollama.version()) ?? this.ollamaVersion;
+        } catch {
+          // keep the last version
+        }
+      }
     }
     await this.learnFacts();
   }
@@ -238,7 +257,16 @@ export class HostMemoryManager {
       this.plan = undefined;
       return;
     }
-    this.plan = planServing({ installed: this.installed, loaded: this.loaded, preferred: s.primary, budgetBytes: this.d.budgetBytes, contextWindow: s.contextWindow, kvSlots: s.kvSlots, maxModels: this.d.maxModels });
+    const blocked = new Map<string, string>();
+    for (const m of this.installed) {
+      const problem = this.d.servingProblem?.(m.name, this.ollamaVersion);
+      if (!problem) continue;
+      blocked.set(m.name, problem);
+      if (this.blocked.get(m.name) !== problem) this.log(`not serving ${m.name}: ${problem}`);
+    }
+    this.blocked = blocked;
+    const installed = blocked.size ? this.installed.filter((m) => !blocked.has(m.name)) : this.installed;
+    this.plan = planServing({ installed, loaded: this.loaded, preferred: s.primary, budgetBytes: this.d.budgetBytes, contextWindow: s.contextWindow, kvSlots: s.kvSlots, maxModels: this.d.maxModels });
   }
 
   /** The installed models to advertise: those served on the network (all of `installed` before the first plan). */
@@ -393,7 +421,9 @@ export class HostMemoryManager {
   private pausedReason(): string | null {
     const level = this.pressure();
     if (level !== "normal") return level === "critical" ? "This machine is critically low on memory: network work was stopped and handed back" : "This machine is low on memory";
-    if (this.plan && this.plan.serving.length === 0 && this.installed.length > 0) return "No installed model fits this machine's memory budget";
+    if (this.plan && this.plan.serving.length === 0 && this.installed.length > 0) {
+      return this.blocked.size === this.installed.length ? [...this.blocked.values()][0] : "No installed model fits this machine's memory budget";
+    }
     return null;
   }
 

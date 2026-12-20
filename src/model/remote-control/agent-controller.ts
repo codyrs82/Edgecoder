@@ -12,6 +12,7 @@ import { verifyModelControlFrame, CommandReplayGuard, MODEL_CONTROL_FEATURES, ty
 import { SETTINGS_BOUNDS, allowedModel, fitCheck, normalizeModelTag, settingsProblem, type ModelAllowlist } from "./policy.js";
 import { saveOverrides, withOverride, withoutKeys, type EnvModelSettings, type ModelOverridesFile } from "./overrides.js";
 import type { OllamaAdmin } from "./ollama-admin.js";
+import { catalogEntryForTag, ollamaVersionProblem } from "../catalog.js";
 
 /** The model settings the agent runs with now. */
 export interface CurrentModelSettings {
@@ -139,6 +140,13 @@ export class ModelControlAgent {
     }
   }
 
+  /** A catalog model that needs a newer Ollama than this one (minOllamaVersion): why, else undefined. */
+  private async ollamaTooOld(tag: string): Promise<string | undefined> {
+    const entry = catalogEntryForTag(tag);
+    if (!entry?.minOllamaVersion) return undefined;
+    return ollamaVersionProblem(entry, await this.deps.ollama.version().catch(() => undefined));
+  }
+
   private async installed(): Promise<Array<{ name: string; sizeBytes: number }>> {
     return this.deps.ollama.list();
   }
@@ -154,6 +162,8 @@ export class ModelControlAgent {
     } catch (e) {
       return { status: "failed", error: "ollama_unreachable", message: String(e).slice(0, 160) };
     }
+    const tooOld = await this.ollamaTooOld(tag);
+    if (tooOld) return { status: "refused", error: "ollama_too_old", message: tooOld };
     const already = installed.find((m) => normalizeModelTag(m.name) === tag);
     const sizeBytes = allowed.sizeBytes ?? (await this.deps.sizeOf(tag)) ?? already?.sizeBytes;
     if (!sizeBytes) return { status: "refused", error: "model_size_unknown", message: "add a catalog model, or check the tag exists" };
@@ -225,6 +235,8 @@ export class ModelControlAgent {
     }
     const found = installed.find((m) => normalizeModelTag(m.name) === tag);
     if (!found) return { status: "refused", error: "model_not_installed", message: "pull it first" };
+    const tooOld = await this.ollamaTooOld(tag);
+    if (tooOld) return { status: "refused", error: "ollama_too_old", message: tooOld };
     return this.exclusive(async () => {
       try {
         this.persist("model", found.name, command);

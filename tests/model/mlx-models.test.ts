@@ -30,11 +30,14 @@ const GIB = 1024 ** 3;
 const spec = localEngineModelSpec(TAG)!;
 
 describe("catalog entry", () => {
-  it("is listed with its size, memory floor, context and capabilities, MLX only", () => {
-    expect(catalogEntryForTag(TAG)).toMatchObject({ paramSize: "30B", minMemoryGb: 32, contextTokens: 1_048_576, license: "Apache-2.0", engines: ["mlx"] });
+  it("is listed with its size, memory floor, context and capabilities, on Ollama (0.40.25+) and MLX", () => {
+    expect(catalogEntryForTag(TAG)).toMatchObject({ paramSize: "30B", diskSize: "19 GB", minMemoryGb: 32, contextTokens: 1_048_576, license: "Apache-2.0", engines: ["ollama", "mlx"], minOllamaVersion: "0.40.25" });
     expect(catalogEntryForTag(TAG)?.capabilities).toEqual(["tools", "thinking", "vision"]);
-    expect(ollamaInstallable(catalogEntryForTag(TAG)!)).toBe(false);
-    expect(MODEL_CATALOG.filter((m) => !ollamaInstallable(m)).map((m) => m.modelId)).toEqual([TAG]);
+    expect(ollamaInstallable(catalogEntryForTag(TAG)!)).toBe(true);
+    // The official :latest tag is the same manifest.
+    expect(catalogEntryForTag("muse-glimmer-1.5:latest")?.modelId).toBe(TAG);
+    // 1.0 is another model, not this entry.
+    expect(catalogEntryForTag("muse-glimmer:latest")).toBeUndefined();
   });
 
   it("prices like the other ~30B dense models (same band and modality as qwen3.5:27b)", () => {
@@ -45,7 +48,7 @@ describe("catalog entry", () => {
     expect(modalityMultiplier(catalogEntryForTag(TAG)?.capabilities)).toBe(modalityMultiplier(catalogEntryForTag("qwen3.5:27b")?.capabilities));
   });
 
-  it("is curated, calls tools, and never becomes an Ollama default or install", () => {
+  it("is curated, calls tools, is in the remote-control allowlist, and never becomes the default", () => {
     expect(isCuratedModel(TAG)).toBe(true);
     expect(toolSupport(TAG).tools).toBe(true);
     for (const gb of [32, 36, 48, 64, 128]) {
@@ -53,7 +56,7 @@ describe("catalog entry", () => {
       expect(pickModel(gb)).not.toBe(TAG);
     }
     expect(defaultModelForMemory(32)).toBe("qwen3-coder:30b");
-    expect(resolveAllowlist(undefined).models.has(TAG)).toBe(false);
+    expect(resolveAllowlist(undefined).models.has(TAG)).toBe(true);
   });
 });
 
