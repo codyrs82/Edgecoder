@@ -287,9 +287,8 @@ same name as Ollama's official tag. A host serves it with Ollama or, on a Mac, w
 muse-glimmer-1.5:30b` (about 19 GB: Q4_K_S weights 15.7 GB, vision projector 1.7 GB, draft model
 1.9 GB), or install it from the Model Manager. It needs a 32 GB Mac or a GPU with 24 GB. On an
 older Ollama the agent neither pulls nor advertises it and logs `update Ollama to 0.40.25`; the
-Model Manager and remote model control refuse it with the same message. EdgeCoder's installers
-and the desktop app's bundled Ollama still ship 0.40.21, so update Ollama yourself until that pin
-moves. The agent sizes `num_ctx`
+Model Manager and remote model control refuse it with the same message.
+EdgeCoder's installers and the desktop app's bundled Ollama ship 0.40.25. The agent sizes `num_ctx`
 from its sliding-window KV cache (below) inside the memory budget: 32K on a 32 GB Mac at the
 default 60% (`AGENT_MEMORY_BUDGET_PCT=70` gives 128K), 128K with one slot on a 24 GB GPU.
 Reasoning stays in Ollama's separate `thinking` field, which the agent never passes on; tool calls
