@@ -5,6 +5,7 @@
     getModelCatalog,
     getOllamaTags,
     getOllamaPs,
+    getOllamaVersion,
     pullModelStream,
     deleteOllamaModel,
     swapModel,
@@ -13,7 +14,7 @@
   } from "../lib/api";
   import { formatBytes, formatParamSize } from "../lib/format";
   import { scrollRegion } from "../lib/scroll-region";
-  import { MODEL_CATALOG, CATEGORY_LABELS, ollamaInstallable, type CatalogModel } from "../lib/models";
+  import { MODEL_CATALOG, CATEGORY_LABELS, ollamaInstallable, ollamaVersionProblem, type CatalogModel } from "../lib/models";
   import type { ModelInfo, OllamaModel, OllamaRunningModel } from "../lib/types";
   import ErrorBanner from "../components/ErrorBanner.svelte";
   import ServiceNotice from "../components/ServiceNotice.svelte";
@@ -245,6 +246,13 @@
     pullError = null;
 
     try {
+      // A model that needs a newer Ollama (minOllamaVersion) would fail mid-pull: say so first.
+      const entry = catalog.find((cm) => cm.modelId === name);
+      if (entry?.minOllamaVersion) {
+        const version = await getOllamaVersion().then((v) => v.version, () => undefined);
+        const problem = ollamaVersionProblem(entry, version);
+        if (problem) throw new Error(problem);
+      }
       const stream = await pullModelStream(name);
       // TS's lib types TextDecoderStream's input as BufferSource, which is not assignable to the stream's Uint8Array chunks.
       const reader = stream.pipeThrough(new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>).getReader();

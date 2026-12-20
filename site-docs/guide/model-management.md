@@ -20,12 +20,11 @@ memory, context length, license and Ollama capability labels (tools, thinking, v
 - `defaultModelForMemory(ramGb)` picks the largest recommended entry that fits: `qwen3.5:4b` on
   8 GB, `qwen3.5:9b` (the project default) on 12-24 GB, `qwen3-coder:30b` from 24 GB.
 
-Catalog as of version `2026-12-18.1` (`MODEL_CATALOG_VERSION`): Qwen3-Coder 30B MoE, Devstral
+Catalog as of version `2026-12-20.1` (`MODEL_CATALOG_VERSION`): Qwen3-Coder 30B MoE, Devstral
 Small 2 24B, Qwen 4 35B MoE (`qwen4:35b-a3b`, 48 GB machines, needs Ollama 0.40.21 or newer), Qwen 3.5 (0.8B, 2B, 4B, 9B, 27B, 35B MoE), Qwen2.5-Coder 7B (8 GB machines),
 GPT-OSS 20B, Gemma 4 (E4B, 26B), DeepSeek-R1 14B, Muse Glimmer 1.5 30B (`muse-glimmer-1.5:30b`,
-MLX on 32 GB Macs only for now, see
-[MLX on a Mac](https://github.com/codyrs82/Edgecoder/blob/main/docs/inference-engines.md#muse-glimmer-15-on-a-mac);
-the Model Manager does not list it until Ollama can load it), and a **Large** category for datacenter GPUs
+needs Ollama 0.40.25 or newer and a 32 GB Mac or 24 GB GPU, or MLX, see
+[Muse Glimmer 1.5](https://github.com/codyrs82/Edgecoder/blob/main/docs/inference-engines.md#muse-glimmer-15-on-a-mac)), and a **Large** category for datacenter GPUs
 (one card or several pooled): Qwen2.5-Coder 32B, Llama 3.3 70B, DeepSeek-R1 70B (distill),
 Qwen3-Coder-Next 80B MoE, gpt-oss 120B MoE, DeepSeek-Coder-V2 236B MoE, Qwen3 235B MoE and
 Qwen3-Coder 480B MoE.

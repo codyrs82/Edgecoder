@@ -10,6 +10,7 @@ import * as os from "node:os";
 import * as https from "node:https";
 import * as http from "node:http";
 import * as path from "node:path";
+import { catalogEntryForTag, ollamaVersionProblem } from "./catalog.js";
 import { OLLAMA_ASSETS, OLLAMA_VERSION, ollamaAssetUrl, ollamaTargetFor, type OllamaAsset } from "../install/ollama-pins.js";
 
 // ---------------------------------------------------------------------------
@@ -71,6 +72,20 @@ function ollamaApiBase(host?: string): string {
     return host.startsWith("http") ? host.replace(/\/$/, "") : `http://${host}`;
   }
   return "http://127.0.0.1:11434";
+}
+
+/** The catalog's minimum Ollama for `model` against this Ollama's /api/version, or undefined. */
+async function ollamaTooOldForPull(model: string, host?: string): Promise<string | undefined> {
+  const entry = catalogEntryForTag(model);
+  if (!entry?.minOllamaVersion) return undefined;
+  let version: string | undefined;
+  try {
+    const res = await fetch(`${ollamaApiBase(host)}/api/version`, { signal: AbortSignal.timeout(5_000) });
+    if (res.ok) version = ((await res.json()) as { version?: string }).version;
+  } catch {
+    // unknown: counted as too old
+  }
+  return ollamaVersionProblem(entry, version);
 }
 
 // ---------------------------------------------------------------------------
@@ -420,7 +435,15 @@ export async function ensureOllamaModelInstalled(
     log(role, "serve already running, skipping start");
   }
 
-  // Phase 5: Pull model
+  // Phase 5: Pull model, unless this Ollama is too old for it (catalog minOllamaVersion). At
+  // startup the agent goes on without it (it is then not served); a coordinator switch fails.
+  const tooOld = await ollamaTooOldForPull(options.model, host);
+  if (tooOld) {
+    if (options.allowBinaryInstall === false) throw new Error(`[${role}] ollama_too_old: ${tooOld}`);
+    console.warn(`[${role}] ollama: not pulling ${options.model}: ${tooOld}`);
+    await onStatus?.("error", tooOld);
+    return;
+  }
   log(role, `pulling model: ${options.model}`);
   await onStatus?.("pulling_model", "Pulling model…");
   if (onStatus) {

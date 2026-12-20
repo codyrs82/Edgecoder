@@ -380,6 +380,10 @@ export const getOllamaTags = () =>
 export const getOllamaPs = () =>
   get<{ models: OllamaRunningModel[] }>(OLLAMA_BASE, "/api/ps");
 
+/** Ollama's version (/api/version), e.g. "0.40.25". */
+export const getOllamaVersion = () =>
+  get<{ version?: string }>(OLLAMA_BASE, "/api/version");
+
 export const deleteOllamaModel = (name: string) =>
   del<unknown>(OLLAMA_BASE, "/api/delete", { name });
 

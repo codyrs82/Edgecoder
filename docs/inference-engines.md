@@ -280,10 +280,21 @@ The 6-bit (24.8 GB) and 8-bit (32.4 GB) Qwen3-Coder-30B builds do not fit a 32 G
 
 ### Muse Glimmer 1.5 on a Mac
 
-Meta's Muse Glimmer 1.5 (30B dense, Apache-2.0) is on the network as `muse-glimmer-1.5:30b`. Ollama
-cannot load it yet, so for now a Mac serves it with MLX: Apple silicon, 32 GB or more, mlx-lm
-0.32.1 or newer (0.32.0 loads `muse_glimmer` but cannot parse its tool calls; it serves the text
-model, not images).
+Meta's Muse Glimmer 1.5 (30B dense, Apache-2.0) is on the network as `muse-glimmer-1.5:30b`, the
+same name as Ollama's official tag. A host serves it with Ollama or, on a Mac, with MLX.
+
+**With Ollama** (0.40.25 or newer: older releases cannot load its vision projector): `ollama pull
+muse-glimmer-1.5:30b` (about 19 GB: Q4_K_S weights 15.7 GB, vision projector 1.7 GB, draft model
+1.9 GB), or install it from the Model Manager. It needs a 32 GB Mac or a GPU with 24 GB. On an
+older Ollama the agent neither pulls nor advertises it and logs `update Ollama to 0.40.25`; the
+Model Manager and remote model control refuse it with the same message. The agent sizes `num_ctx`
+from its sliding-window KV cache (below) inside the memory budget: 32K on a 32 GB Mac at the
+default 60% (`AGENT_MEMORY_BUDGET_PCT=70` gives 128K), 128K with one slot on a 24 GB GPU.
+Reasoning stays in Ollama's separate `thinking` field, which the agent never passes on; tool calls
+come back as structured `tool_calls`.
+
+**With MLX:** Apple silicon, 32 GB or more, mlx-lm 0.32.1 or newer (0.32.0 loads `muse_glimmer`
+but cannot parse its tool calls; it serves the text model, not images).
 
 ```bash
 ~/.edgecoder/mlx/bin/pip install -U 'mlx-lm>=0.32.1'

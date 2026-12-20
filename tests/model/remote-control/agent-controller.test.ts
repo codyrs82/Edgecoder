@@ -73,6 +73,23 @@ beforeEach(async () => {
 afterEach(async () => ollama.close());
 
 describe("agent model control", () => {
+  it("refuses Muse Glimmer 1.5 on an Ollama older than 0.40.25 (pull and switch), pulls it on 0.40.25", async () => {
+    ollama.pullSizes.set("muse-glimmer-1.5:30b", 19.2 * GB);
+    const r = await send(agent(), { action: "pull", args: { model: "muse-glimmer-1.5:30b" } });
+    expect(r).toMatchObject({ status: "refused", error: "ollama_too_old" });
+    expect(r.message).toMatch(/needs Ollama 0\.40\.25 or newer \(this machine has 0\.40\.7\): update Ollama to 0\.40\.25/);
+    expect(ollama.calls.some((c) => c.path === "/api/pull")).toBe(false);
+    // Pulled earlier (or Ollama downgraded since): not made the network model either.
+    ollama.models.set("muse-glimmer-1.5:30b", 19.2 * GB);
+    const s = await send(agent(), { action: "set_model", args: { model: "muse-glimmer-1.5:30b" } });
+    expect(s).toMatchObject({ status: "refused", error: "ollama_too_old" });
+    ollama.models.delete("muse-glimmer-1.5:30b");
+    ollama.version = "0.40.25";
+    const ok = await send(agent(), { action: "pull", args: { model: "muse-glimmer-1.5:30b" } });
+    expect(ok.status).toBe("done");
+    expect(ollama.models.has("muse-glimmer-1.5:30b")).toBe(true);
+  });
+
   it("pulls an allowlisted model with progress and reports the result and new state", async () => {
     ollama.pullSizes.set("qwen3.5:4b", 3.4 * GB);
     const r = await send(agent(), { action: "pull", args: { model: "qwen3.5:4b" } });

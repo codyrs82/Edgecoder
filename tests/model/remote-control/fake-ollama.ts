@@ -9,6 +9,8 @@ export interface FakeOllama {
   calls: Array<{ method: string; path: string; body: any }>;
   /** Bytes a pulled model gets. */
   pullSizes: Map<string, number>;
+  /** What /api/version reports (default 0.40.7). */
+  version: string;
   close(): Promise<void>;
 }
 
@@ -17,6 +19,7 @@ export async function startFakeOllama(initial: Record<string, number> = {}): Pro
   const loaded = new Set<string>();
   const calls: FakeOllama["calls"] = [];
   const pullSizes = new Map<string, number>();
+  const fake = { version: "0.40.7" };
   const server: Server = createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => (raw += c));
@@ -27,7 +30,7 @@ export async function startFakeOllama(initial: Record<string, number> = {}): Pro
         res.writeHead(code, { "content-type": "application/json" });
         res.end(JSON.stringify(b));
       };
-      if (req.url === "/api/version") return json(200, { version: "0.40.7" });
+      if (req.url === "/api/version") return json(200, { version: fake.version });
       if (req.url === "/api/tags") return json(200, { models: [...models].map(([name, size]) => ({ name, size, modified_at: "2026-11-15T00:00:00Z" })) });
       if (req.url === "/api/ps") return json(200, { models: [...loaded].map((name) => ({ name, size: models.get(name) ?? 0, size_vram: models.get(name) ?? 0 })) });
       if (req.url === "/api/delete") {
@@ -53,12 +56,12 @@ export async function startFakeOllama(initial: Record<string, number> = {}): Pro
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  return {
+  return Object.assign(fake, {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     models,
     loaded,
     calls,
     pullSizes,
     close: () => new Promise<void>((r) => server.close(() => r()))
-  };
+  });
 }

@@ -361,7 +361,7 @@ price: the row carries Muse Glimmer 30B (1.0)'s OpenRouter price and context as 
 1.5 is served, read its price off the same URL and set it with `CLOUD_MODELS_JSON` (below).
 
 **Shared, not cloud-only.** The goal is to run Muse Glimmer 1.5 on the network's own machines
-(MLX, vLLM, and Ollama once it can load 1.5). The entry is flagged `shared`, so:
+(Ollama 0.40.25 or newer, MLX, vLLM). The entry is flagged `shared`, so:
 
 - any host may advertise `muse-glimmer-1.5:30b`; the coordinator does not drop it from ordinary
   hosts' model lists the way it drops `glm-5.3`, and the OpenRouter host is one more source;
