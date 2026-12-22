@@ -61,12 +61,12 @@ node_sha256() {
   esac
 }
 
-OLLAMA_VERSION=0.40.21
+OLLAMA_VERSION=0.40.25
 ollama_asset() {
   case "$1" in
-    linux-x64)    echo "ollama-linux-amd64.tar.zst cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b" ;;
-    linux-arm64)  echo "ollama-linux-arm64.tar.zst 3c1ea88ea926ff2996ded5d2062a4fca3cccde198b2b3997603b10d121a8be67" ;;
-    darwin-*)     echo "ollama-darwin.tgz f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac" ;;
+    linux-x64)    echo "ollama-linux-amd64.tar.zst 48dae470e2cf4a5d42d36dcf8a9364facef4bd277bf2a7a5e7518a9991d4ef99" ;;
+    linux-arm64)  echo "ollama-linux-arm64.tar.zst cdc2e8b70f6550fc42979eafc2dc1b8d1d2ed9343f430660696bb0a81027c373" ;;
+    darwin-*)     echo "ollama-darwin.tgz 156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988" ;;
     *) return 1 ;;
   esac
 }

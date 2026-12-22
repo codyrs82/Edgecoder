@@ -7,9 +7,9 @@ DEFAULT_MODEL="${OLLAMA_MODEL:-qwen3.5:9b}"
 # Ollama comes only from its official release archive, pinned to this version and SHA-256
 # (source of truth: src/install/ollama-pins.ts; tests/install/ollama-pins.test.ts keeps these in
 # sync). Nothing downloaded is piped into a shell.
-OLLAMA_VERSION=0.40.21
+OLLAMA_VERSION=0.40.25
 OLLAMA_ASSET="ollama-darwin.tgz"
-OLLAMA_SHA256="f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac"
+OLLAMA_SHA256="156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988"
 OLLAMA_DIR="/opt/edgecoder/ollama"
 SERVICE_USER="_edgecoder"
 MODELS_DIR="/var/lib/edgecoder/ollama"

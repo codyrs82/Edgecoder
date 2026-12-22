@@ -27,9 +27,9 @@ $ErrorActionPreference = 'Continue'
 $DefaultModel   = if ($env:OLLAMA_MODEL) { $env:OLLAMA_MODEL } else { 'qwen3.5:9b' }
 $OllamaExeName  = 'ollama.exe'
 # Pinned release (source of truth: src/install/ollama-pins.ts, win-x64).
-$OllamaVersion   = '0.40.21'
+$OllamaVersion   = '0.40.25'
 $OllamaZip       = 'ollama-windows-amd64.zip'
-$OllamaSha256    = 'fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130'
+$OllamaSha256    = '200af8fb0c11526e1f35fff6302edd18908e571da77d30a228eeed49a73b0ec1'
 $OllamaUrl       = "https://github.com/ollama/ollama/releases/download/v$OllamaVersion/$OllamaZip"
 $OllamaDir       = Join-Path $env:ProgramFiles 'Ollama'
 $IsElevated      = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
