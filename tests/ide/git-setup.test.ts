@@ -2,7 +2,13 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Real git plus a fake `gh`. Agent VMs with global commit.gpgsign make the first
+// commit in publishGitHub slow enough to miss the default 15s testTimeout.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
 import { GitError, GitOps } from "../../src/apps/ide/git-ops.js";
 import { GitSetupError, cloneRepo, githubStatus, normalizeRemoteUrl, repoNameFromUrl } from "../../src/apps/ide/git-setup.js";
 

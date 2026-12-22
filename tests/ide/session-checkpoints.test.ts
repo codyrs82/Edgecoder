@@ -5,8 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordSessionCheckpoint, restoreSessionCheckpoint, sessionCheckpointStatus, sessionRefKey, SESSION_REF_PREFIX } from "../../src/apps/ide/session-checkpoints.js";
 
-// These suites drive real git (fetch, bundles, clones); Windows CI runners are several times slower at it.
-if (process.platform === "win32") vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+// Real git (index copies, commits, refs). Windows CI and loaded agent VMs with
+// global gpgsign/fsmonitor are several times slower than a laptop.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+
 
 let dir: string;
 let root: string;
