@@ -18,8 +18,8 @@ FROM node:26.15.1-bookworm-slim@sha256:f0998f07e1c8e9b5a537a36d4ca451c4a39671676
 # amd64 only (Fly): the pinned tarball and checksum are for linux-amd64. An arm64 build
 # needs ollama-linux-arm64.tar.zst and its own sha256, otherwise sha256sum -c fails.
 # Pinned Ollama release; bump both values together (sha256 from the release's sha256sum.txt).
-ARG OLLAMA_VERSION=0.40.21
-ARG OLLAMA_SHA256=cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b
+ARG OLLAMA_VERSION=0.40.25
+ARG OLLAMA_SHA256=48dae470e2cf4a5d42d36dcf8a9364facef4bd277bf2a7a5e7518a9991d4ef99
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl zstd && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /tmp/ollama.tar.zst "https://github.com/ollama/ollama/releases/download/v${OLLAMA_VERSION}/ollama-linux-amd64.tar.zst" \
  && echo "${OLLAMA_SHA256}  /tmp/ollama.tar.zst" | sha256sum -c - \
