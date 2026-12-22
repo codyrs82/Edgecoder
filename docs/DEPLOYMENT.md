@@ -168,8 +168,9 @@ fly secrets set -a <seed app> \
 # Postgres); PORTAL_COORDINATOR_TOKEN is retired (legacy, do not set it). The portal signs its calls to
 # coordinators with PORTAL_ACTION_SIGNING_KEY and publishes the public key in the signed registry
 # (portalActionKeys), so coordinators need no PORTAL_ACTION_VERIFY_KEYS (it only overrides the registry).
-# Once the seed logs show no portal_signature_refused_token_accepted, set PORTAL_SERVICE_TOKEN_INBOUND=false
-# on the seeds.
+# Once GET /admin/security/portal-auth on each seed shows tokenOnly 0 (logs: no portal_token_only_accepted),
+# set PORTAL_SERVICE_TOKEN_INBOUND=false on the seeds (docs/security/rotation.md, "Inbound cutover").
+# A portal signature that fails is refused even with the token.
 # The portal sends PORTAL_SERVICE_TOKEN only to https coordinators on PORTAL_COORDINATOR_HOSTS
 # (default: the COORDINATOR_DISCOVERY_URLS hosts). Node approval needs CONTROL_PLANE_ADMIN_TOKEN.
 

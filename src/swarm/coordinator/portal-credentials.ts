@@ -111,13 +111,13 @@ export function verifyPortalInFull(
 /**
  * What a request that carries a portal signature gets once the body is in:
  * - "signed": the signature verified in full; the request is the portal's.
- * - "token": the signature failed, but the legacy service token is valid and still accepted
- *   (PORTAL_SERVICE_TOKEN_INBOUND); the token decides, as before.
- * - "refuse": the signature failed and nothing else stands in for it.
+ * - "refuse": the signature failed. Refused even when a valid PORTAL_SERVICE_TOKEN came with it and
+ *   PORTAL_SERVICE_TOKEN_INBOUND is on: the portal signs every call it makes to a coordinator
+ *   (src/portal/coordinator-request.ts), so a failed signature is never the portal falling back to
+ *   its token; it is a forgery, a replay, or a key or audience the operator has to fix.
  */
-export function portalSignatureOutcome(decision: PortalRequestDecision, legacyTokenOk: boolean): "signed" | "token" | "refuse" {
-  if (decision.ok) return "signed";
-  return legacyTokenOk ? "token" : "refuse";
+export function portalSignatureOutcome(decision: PortalRequestDecision): "signed" | "refuse" {
+  return decision.ok ? "signed" : "refuse";
 }
 
 /**

@@ -16,7 +16,8 @@ import { pgStore } from "../../db/store.js";
 import { checkTokenSet } from "../../common/env-guard.js";
 import { legacyPortalTokenAccepted, portalSignatureAtGate, portalSignaturesChecked, portalSignatureOutcome, verifyPortalInFull } from "./portal-credentials.js";
 import { hasPortalRequestSignature, SERVICE_REQUEST_MAX_SKEW_MS } from "../../security/service-request-signing.js";
-import { matchesTokenSet } from "../../common/token-rotation.js";
+import { acceptedTokens, matchesTokenSet } from "../../common/token-rotation.js";
+import { portalAuthStats, type PortalAuthStats } from "./portal-auth-stats.js";
 import { adminOriginDecision, socketAddressOf } from "../../common/admin-origin.js";
 import { PORTAL_ACTION_HEADER, verifyPortalAction, type PortalAction } from "../../security/portal-action.js";
 import { unsignedRequestDecision } from "../result-integrity.js";
@@ -70,7 +71,9 @@ export function hasMeshToken(headers: Record<string, unknown>): boolean {
  *   audience = this coordinator, fresh, body hash, single-use nonce). The account it acts for
  *   (x-edgecoder-account, or named in the path or body) is covered by that signature; or
  * - during the migration (PORTAL_SERVICE_TOKEN_INBOUND, default on), it carries the portal's
- *   service token. Turn the flag off once the portal signs every call.
+ *   service token and no portal signature. A signature that is present and fails is refused even
+ *   with a valid token (checkPortalRequest). Turn the flag off once
+ *   GET /admin/security/portal-auth shows tokenOnly at zero (docs/security/rotation.md).
  * The shared outside-coordinator token (PORTAL_COORDINATOR_TOKEN) is never taken as the portal.
  */
 const portalSignedRequests = new WeakSet<object>();
@@ -109,19 +112,30 @@ export async function portalSignedAtGate(headers: Record<string, unknown>, metho
   return portalSignatureAtGate(headers, method, url, PORTAL_INBOUND_SIGNATURES);
 }
 
-let portalSignatureFallbackLoggedAt = 0;
-
 /**
- * preValidation: a portal signature that is present is verified in full. Valid: the request is the
- * portal's. Invalid: refused, unless the legacy service token is valid and still accepted (logged).
- * Sends the refusal and returns false. Nothing happens without a signature or without keys.
+ * preValidation, once per request. A portal signature that is present is verified in full. Valid:
+ * the request is the portal's. Invalid: refused, whatever token came with it (the portal signs every
+ * call, so a bad signature is never a legitimate token fallback); counted and logged
+ * (portal_signature_refused, once a minute). Without a signature, a valid service token the
+ * migration flag still accepts is counted and logged (portal_token_only_accepted, once a minute):
+ * that is the traffic PORTAL_SERVICE_TOKEN_INBOUND=false would refuse. Counts:
+ * GET /admin/security/portal-auth. Sends the refusal and returns false.
  */
 export async function checkPortalRequest(
   req: { method: string; url: string; headers: Record<string, unknown>; log?: { warn: (o: unknown, m: string) => void } },
-  reply: { code: (n: number) => { send: (b: unknown) => unknown } }
+  reply: { code: (n: number) => { send: (b: unknown) => unknown } },
+  stats: PortalAuthStats = portalAuthStats
 ): Promise<boolean> {
   const headers = (req.headers ?? {}) as Record<string, unknown>;
-  if (!portalSignaturesChecked(PORTAL_INBOUND_SIGNATURES) || !hasPortalRequestSignature(headers)) return true;
+  const route = String(req.url ?? "").split("?")[0];
+  const tokenPresented = headers["x-portal-service-token"] !== undefined;
+  if (!portalSignaturesChecked(PORTAL_INBOUND_SIGNATURES) || !hasPortalRequestSignature(headers)) {
+    // No signature to check (or no keys to check it with): the token rules decide, as before.
+    if (tokenPresented && hasLegacyPortalToken(headers) && stats.tokenOnly(route)) {
+      req.log?.warn({ route, sinceStart: stats.snapshot().tokenOnly }, "portal_token_only_accepted");
+    }
+    return true;
+  }
   const decision = await verifyPortalInFull(headers, req.method, String(req.url ?? ""), rawBodyOf(req), PORTAL_INBOUND_SIGNATURES, async (nonce, issuedAtMs) =>
     (
       await verifyNonce(nonceStore, {
@@ -133,21 +147,29 @@ export async function checkPortalRequest(
       })
     ).valid
   );
-  const outcome = portalSignatureOutcome(decision, hasLegacyPortalToken(headers));
-  if (outcome === "signed") {
+  if (portalSignatureOutcome(decision) === "signed") {
     portalSignedRequests.add(headers);
+    stats.signed();
     return true;
   }
   const reason = decision.ok ? "ok" : decision.error;
-  if (outcome === "token") {
-    if (Date.now() - portalSignatureFallbackLoggedAt > 60_000) {
-      portalSignatureFallbackLoggedAt = Date.now();
-      req.log?.warn({ reason, route: String(req.url ?? "").split("?")[0] }, "portal_signature_refused_token_accepted");
-    }
-    return true;
+  const withToken = tokenPresented && hasLegacyPortalToken(headers);
+  if (stats.signatureRefused(reason, withToken)) {
+    req.log?.warn({ reason, route, withToken, sinceStart: stats.snapshot().signatureRefused }, "portal_signature_refused");
   }
   reply.code(decision.ok ? 401 : decision.code).send({ error: "portal_unauthorized", reason });
   return false;
+}
+
+/** GET /admin/security/portal-auth: how portal callers authenticated since this process started. */
+export function portalAuthReport(stats: PortalAuthStats = portalAuthStats) {
+  return {
+    tokenInbound: PORTAL_SERVICE_TOKEN_INBOUND,
+    requirePortalActionSignature: REQUIRE_PORTAL_ACTION_SIGNATURE,
+    signaturesChecked: portalSignaturesChecked(PORTAL_INBOUND_SIGNATURES),
+    previousTokenAccepted: acceptedTokens(PORTAL_SERVICE_TOKENS).length > 1,
+    ...stats.snapshot()
+  };
 }
 
 /*
