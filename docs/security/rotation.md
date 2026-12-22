@@ -107,7 +107,7 @@ anyway so the next rotation starts clean.
 with no portal signature, as the portal. With it `false`, only a request the portal signed for that
 coordinator (`PORTAL_ACTION_SIGNING_KEY`, verified against `PORTAL_ACTION_VERIFY_KEYS` or the
 registry's `portalActionKeys`) counts. A portal signature that is present and fails is refused
-either way, token or not. Production seeds have had it `false` since before the 2026-12-22 audit.
+either way, token or not.
 
 Before turning it off on a coordinator, measure on that coordinator (admin token, from inside, e.g.
 `fly ssh console -a <seed app>`):
