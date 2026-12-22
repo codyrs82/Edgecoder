@@ -2,14 +2,16 @@
 # Usage: entrypoint.sh lnd | bitcoind
 #
 # BITCOIND_MODE picks LND's chain backend (README.md):
-#   external (default)  an existing, unpruned Bitcoin Core outside this app (ocean-node, reached
+#   external (the default when unset; fly.toml sets the mode explicitly)
+#                       an existing, unpruned Bitcoin Core outside this app (ocean-node, reached
 #                       over Fly's private network as a WireGuard peer). No bitcoind runs here.
 #                       Secrets: BITCOIND_RPC_USER, BITCOIND_RPC_PASS, LND_WALLET_PASS.
 #                       Env: BITCOIND_HOST (6PN address or name), BITCOIND_RPC_PORT (8332),
 #                       BITCOIND_ZMQ_BLOCK, BITCOIND_ZMQ_TX (default tcp://[host]:28332 / :28333),
 #                       BITCOIND_ESTIMATEMODE (ECONOMICAL), BITCOIND_LABEL (ocean-node, for logs).
-#   bundled             the fallback: the pruned Bitcoin Core in this app's `bitcoind` process
-#                       group. Secrets: BTC_RPC_PASS, LND_WALLET_PASS.
+#   bundled             the pruned Bitcoin Core in this app's `bitcoind` process group
+#                       (README: "Switching from ocean-node to the bundled node").
+#                       Secrets: BTC_RPC_PASS, LND_WALLET_PASS.
 # Both: LND_ALIAS, LND_EXTERNAL_IP (optional).
 # Both: the watchtower client is on (--wtclient.active; towers are added with `lnc wtclient add`,
 # README: "Watchtower"), and scb-watch runs beside lnd, shipping channel.backup off the node on

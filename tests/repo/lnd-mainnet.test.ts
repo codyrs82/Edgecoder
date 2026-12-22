@@ -363,9 +363,15 @@ describe("deploy/lnd-mainnet fly config", () => {
   const ext = read("fly.toml");
   const host = "fdaa:ec:ae3e:a7b:9016:7eba:d6ac:1b02";
 
-  it("is external mode against ocean-node's 6PN address, with ZMQ by the peer's DNS name (no IPv6 brackets)", () => {
+  it("is bundled mode (the app's own bitcoind)", () => {
     expect(ext).toMatch(/^app = "edgecoder-lnd"$/m);
-    expect(ext).toMatch(/^\s*BITCOIND_MODE = "external"$/m);
+    expect(ext).toMatch(/^\s*BITCOIND_MODE = "bundled"$/m);
+    expect(ext.match(/^\s*BITCOIND_MODE\s*=/gm)).toHaveLength(1);
+    // The README runbook deploys the lnd group only, so the syncing bitcoind machine is not reset.
+    expect(read("README.md")).toContain("fly deploy --config fly.toml --process-groups lnd --remote-only");
+  });
+
+  it("keeps the external settings for the rollback: ocean-node's 6PN address, ZMQ by the peer's DNS name (no IPv6 brackets)", () => {
     expect(ext).toContain(`BITCOIND_HOST = "${host}"`);
     expect(ext).toMatch(/^\s*BITCOIND_RPC_PORT = "8332"$/m);
     expect(ext).toContain(`BITCOIND_ZMQ_BLOCK = "tcp://ocean-node-lnd._peer.internal:28332"`);
@@ -381,7 +387,7 @@ describe("deploy/lnd-mainnet fly config", () => {
     expect(ext).toMatch(/source = "btcdata"\n\s+destination = "\/data"\n\s+initial_size = "80gb"\n\s+processes = \["bitcoind"\]/);
     expect(ext).toMatch(/source = "lnddata"/);
     expect(ext).toMatch(/processes = \["bitcoind"\]\n\s+size = "shared-cpu-4x"/);
-    // The first external-mode deploy keeps the current lnd size.
+    // The switch keeps the current lnd size.
     expect(ext).toMatch(/size = "shared-cpu-2x"\n\s+memory = "2gb"/);
     expect(existsSync(resolve(DIR, "fly.bundled.toml"))).toBe(false);
   });

@@ -4,18 +4,19 @@ The coordinators' own Lightning node on Fly: LND in the `edgecoder` org, next to
 in Chicago (`ord`). It holds **real funds**. The keys stay with us: the wallet seed exists only on
 paper, and the node runs on machines we control.
 
-Its chain backend is chosen by `BITCOIND_MODE`:
+Its chain backend is chosen by `BITCOIND_MODE` in `fly.toml`:
 
-- **external** (the default): the owner's existing, fully synced Bitcoin Knots node `ocean-node`
-  in Azure, reached over the org's private network as a WireGuard peer. The app's `bitcoind`
-  machine is **stopped, not destroyed**, and kept with its `btcdata` volume for 30 days as the
-  rollback. See [External Bitcoin node](#external-bitcoin-node-ocean-node-over-wireguard).
-- **bundled** (the rollback): this app's own pruned Bitcoin Core in the `bitcoind` machine, the
-  original layout (steps 3 and [Rollback](#rollback-to-bundled-mode)).
+- **bundled** (what `fly.toml` sets): this app's own pruned Bitcoin Core in the `bitcoind`
+  machine (step 3). Moving the live node back to it from ocean-node is
+  [Switching from ocean-node to the bundled node](#switching-from-ocean-node-to-the-bundled-node).
+- **external** (the rollback, and the entrypoint's default when the variable is unset): the
+  owner's fully synced, unpruned node `ocean-node` in Azure, reached over the org's private
+  network as a WireGuard peer. See [External Bitcoin node](#external-bitcoin-node-ocean-node-over-wireguard).
 
 `fly.toml` keeps the `bitcoind` process group, its volume and its VM size in both modes. If the
-group were removed, `fly deploy` would destroy that machine. External-mode deploys therefore run
-`fly deploy --process-groups lnd`, which leaves the stopped bitcoind machine alone.
+group were removed, `fly deploy` would destroy that machine. Deploys that change lnd only run
+`fly deploy --process-groups lnd`, which leaves the bitcoind machine (and any sync-time size
+set on it with `fly machine update`) alone.
 
 This sets up and funds the node only. The coordinators keep using the regtest node
 (`deploy/lnd-test`) until the mainnet switch in [docs/going-to-mainnet.md](../../docs/going-to-mainnet.md),
@@ -24,7 +25,7 @@ which is where they are pointed at this one (step 8).
 | Machine | Mode | Size | Volume | Reachable on |
 | --- | --- | --- | --- | --- |
 | `lnd` | both | shared-cpu-2x, 2 GB (shared-cpu-1x, 1 GB proposed for external mode) | `lnddata`, 10 GB, 30-day snapshots | REST/gRPC: private network only. P2P 9735: public |
-| `bitcoind` | bundled (stopped, kept, in external) | shared-cpu-4x, 4 GB (performance-4x, 8 GB while syncing) | `btcdata`, 80 GB | private network only |
+| `bitcoind` | bundled (may be stopped, and kept, in external) | shared-cpu-4x, 4 GB (performance-4x, 8 GB while syncing) | `btcdata`, 80 GB | private network only |
 
 Cost at Fly's list prices (Chicago is 1.25× Ashburn), external mode: about $14/month for the lnd
 machine (about $7 at the proposed smaller size), $2/month for the dedicated IPv4 and $1.50/month
@@ -198,6 +199,135 @@ undone (a later rollback would then sync the chain from scratch on a new volume:
 performance-4x VM while it runs):
 
 Keep both for at least 30 days after the switch. Removing them later needs the owner's yes.
+
+## Switching from ocean-node to the bundled node
+
+From December 2026 the plan is to move LND off `ocean-node` (Azure) and back to this app's own
+pruned Bitcoin Core, so the Azure node and its WireGuard peer can be shut down. The PR that sets
+`BITCOIND_MODE = "bundled"` in `fly.toml` is merged and deployed only once the bundled node has
+caught up.
+
+What changes: in bundled mode the entrypoint points LND at `bitcoind.process.edgecoder-lnd.internal`
+(RPC `:8332`, ZMQ rawblock `:28332`, rawtx `:28333`; a DNS name, so the ZMQ IPv6-bracket problem
+above does not arise), with RPC user `edgecoder` and the `BTC_RPC_PASS` secret, which both
+machines already have. That bitcoind binds RPC and ZMQ on `[::]` and allows RPC from `fdaa::/16`
+only; nothing is public. It is a full RPC user (no whitelist), so LND's chain-backend health
+check (`uptime`, `getpeerinfo`) stays on in this mode. The `BITCOIND_HOST`/`BITCOIND_ZMQ_*`/
+`BITCOIND_RPC_*` settings are ignored and stay in place for the rollback.
+
+A pruned backend works with LND (it has supported one since 0.15): when LND needs a block the
+node has pruned (old channel funding blocks while validating the graph, or a rescan), it asks
+bitcoind for its peers with `getpeerinfo` and fetches the block from them over P2P. That needs
+outbound internet from the lnd machine, which it has. LND does not need `txindex`.
+`estimatemode` stays `ECONOMICAL`. Keep the prune window (50,000 MB, several months of blocks)
+well ahead of this node's oldest open channel and its wallet birthday, so normal operation never
+reaches pruned blocks.
+
+### Switch: preconditions
+
+- The bundled node has finished its initial sync: `initialblockdownload` is `false` and
+  `blocks` equals `headers`, within a few blocks of the public tip, and stays there for a day.
+- `estimatesmartfee 6` returns a `feerate` (a fresh node needs some blocks and mempool history
+  before it can estimate; without it LND falls back to its default fee rate).
+- Disk: at least 10 GB free on `/data` (see Risks).
+- `BTC_RPC_PASS` shows `Deployed` in `fly secrets list -a edgecoder-lnd` (it does today).
+- The lnd machine is healthy on `ocean-node` (`lnc getinfo`: `synced_to_chain: true`), and the
+  newest `channel.backup` is off the node (`scb-watch` log, or `backup-scb.sh`).
+
+```bash
+unset FLY_API_TOKEN
+B=$(fly machines list -a edgecoder-lnd --json | jq -r '.[] | select(.config.metadata.fly_process_group=="bitcoind") | .id')
+fly ssh console -a edgecoder-lnd --machine "$B" -q \
+  -C "bitcoin-cli -conf=/tmp/bitcoin.conf -datadir=/data getblockchaininfo" | jq '{blocks, headers, initialblockdownload, pruned, size_on_disk}'
+fly ssh console -a edgecoder-lnd --machine "$B" -q -C "bitcoin-cli -conf=/tmp/bitcoin.conf -datadir=/data estimatesmartfee 6"
+fly ssh console -a edgecoder-lnd --machine "$B" -q -C "df -h /data"
+fly logs -a edgecoder-lnd --machine "$B" --no-tail | grep UpdateTip | tail -1     # progress=1.000000
+fly secrets list -a edgecoder-lnd                                                  # names and status only
+```
+
+Compare `blocks` with a public explorer's height (or `bitcoin-cli getblockcount` on ocean-node).
+
+### Switch: deploy (the lnd machine only)
+
+```bash
+unset FLY_API_TOKEN
+cd deploy/lnd-mainnet && fly deploy --config fly.toml --process-groups lnd --remote-only --wait-timeout 600 && cd -
+```
+
+`--process-groups lnd` matters: a full deploy would also update the bitcoind machine to
+`fly.toml`'s shared-cpu-4x, 4 GB and `BITCOIN_DBCACHE_MB=2000` and restart it. Move it to that
+steady size only after the switch is verified, with step 3's `fly machine update` line. LND
+restarts on the new backend and unlocks itself from `LND_WALLET_PASS`; channels drop for the
+restart and reconnect.
+
+### Switch: verify
+
+```bash
+L=2870645bd9de18        # the lnd machine
+fly logs -a edgecoder-lnd --machine "$L" --no-tail | grep -iE 'bitcoind|chain backend|zmq' | tail
+fly ssh console -a edgecoder-lnd --machine "$L" -q -C "lnc getinfo" | jq '{synced_to_chain, synced_to_graph, block_height, num_active_channels, num_inactive_channels}'
+fly ssh console -a edgecoder-lnd --machine "$B" -q -C "bitcoin-cli -conf=/tmp/bitcoin.conf -datadir=/data getblockcount"
+fly ssh console -a edgecoder-lnd --machine "$L" -q -C "lnc listchannels --active_only" | jq '.channels | length'
+fly ssh console -a edgecoder-lnd --machine "$L" -q -C "lnc wtclient towers"   # active_session_candidate: true, sessions > 0
+fly ssh console -a edgecoder-lnd --machine "$L" -q -C "lnc wtclient stats"
+```
+
+- `synced_to_chain: true`, and `block_height` equals the bundled node's `getblockcount` (or one
+  behind for a few seconds after a new block). Check again after the next block to see ZMQ
+  delivering it.
+- Every channel that was active before is active again (`num_inactive_channels: 0`).
+- The watchtower client still has its tower and a session; `wtclient stats` keeps counting
+  backups after the next channel update.
+- The coordinators' payouts and invoices work (seed logs, `/admin` reconciliation clean).
+
+### Switch: rollback (back to ocean-node)
+
+While ocean-node and its WireGuard peer still exist, rollback is a redeploy of the previous
+(external) config: revert this PR on a branch, or set `BITCOIND_MODE = "external"` in
+`fly.toml`, and
+
+```bash
+unset FLY_API_TOKEN
+cd deploy/lnd-mainnet && fly deploy --config fly.toml --process-groups lnd --remote-only --wait-timeout 600 && cd -
+```
+
+For a quick revert without a build: `fly machine update 2870645bd9de18 -a edgecoder-lnd --env BITCOIND_MODE=external --yes`
+(then make `fly.toml` match, so the next deploy does not switch back). The `BITCOIND_RPC_USER`/
+`BITCOIND_RPC_PASS` secrets must still be set. Verify as in
+[External Bitcoin node: Verify](#verify) (the external mode one).
+
+### Switch: shutting down ocean-node (after N days)
+
+Only after N days on the bundled node with no rollback (the owner picks N; at least 14 is
+suggested), and with the owner's yes:
+
+1. Shut down `ocean-node` in Azure (the owner, in the Azure portal).
+2. Remove its WireGuard peer: `unset FLY_API_TOKEN; fly wireguard list edgecoder`, then
+   `fly wireguard remove edgecoder ocean-node-lnd`.
+3. Then, in a follow-up PR: remove the external-mode settings from `fly.toml`, and unset
+   `BITCOIND_RPC_USER`/`BITCOIND_RPC_PASS` (`fly secrets unset -a edgecoder-lnd --stage ...`).
+
+After that the rollback above no longer exists, and there is **no unpruned archive** left: the
+bundled node keeps only about the last 50 GB of blocks (`prune=50000`). A full rescan from an
+old wallet birthday, or restoring a node whose channels predate the prune window, then depends on
+LND fetching those blocks from P2P peers, and rebuilding the bundled node means a new initial
+sync (days).
+
+### Switch: risks
+
+- **Sync speed.** On 2026-12-22 the bundled node (performance-4x, 8 GB, `dbcache=6000`) was at
+  height about 880,830 of 981,235 and processing a few blocks a minute, so catching up may take
+  one to two weeks or more. Check the rate before planning the switch.
+- **Memory.** At 8 GB with `dbcache=6000`, bitcoind's resident memory was about 6.4 GB with about
+  1.5 GB free and the cache still filling: an OOM restart is possible (it resumes, but loses the
+  unflushed cache). If it happens, set `BITCOIN_DBCACHE_MB=4500` on that machine. After the
+  sync, fly.toml's steady state (shared-cpu-4x, 4 GB, `dbcache=2000`) has ample headroom.
+  Never apply the 6000 cache to a 4 GB machine.
+- **Disk.** The `btcdata` volume is 80 GB (79 GB usable). On 2026-12-22: 58 GB used, 17 GB free
+  (blocks 44 GB, still growing to the 50,000 MB prune target; chainstate 14 GB). At the target
+  that leaves roughly 10 to 15 GB, and the UTXO set grows over time. If free space drops below
+  10 GB, extend the volume (`fly volumes extend <btcdata volume id> -s 100`, about $3/month
+  more) rather than lowering the prune target.
 
 ## 4. Create the wallet (the operator, by hand)
 
