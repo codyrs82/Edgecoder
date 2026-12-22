@@ -30,7 +30,7 @@ import {
   agentCapabilities
 } from "../agent-state.js";
 import { nodeRemovalBlocker } from "../node-removal.js";
-import { requireMeshToken, authorizeAdmin, isAdminRequest } from "../auth.js";
+import { requireMeshToken, authorizeAdmin, isAdminRequest, portalAuthReport } from "../auth.js";
 
 export function registerSecurityRoutes(app: CoordinatorApp): void {
   app.get("/mesh/reputation", async () => ({
@@ -182,6 +182,16 @@ export function registerSecurityRoutes(app: CoordinatorApp): void {
         }));
       reply.header("cache-control", "no-store");
       return { coordinatorId: identity.peerId, version: mutable.blacklistVersion, records };
+    });
+    /**
+     * How portal callers authenticated since this process started (auth.ts checkPortalRequest):
+     * signed, token only (refused once PORTAL_SERVICE_TOKEN_INBOUND=false) and refused signatures by
+     * reason, plus the flags in force. Booleans and counts only: no token or key material.
+     */
+    admin.get("/admin/security/portal-auth", async (req, reply) => {
+      if (!authorizeAdmin(req, reply)) return reply;
+      reply.header("cache-control", "no-store");
+      return { coordinatorId: identity.peerId, ...portalAuthReport() };
     });
     admin.post("/admin/security/blacklist/:agentId/lift", async (req, reply) => {
       if (!authorizeAdmin(req, reply)) return reply;

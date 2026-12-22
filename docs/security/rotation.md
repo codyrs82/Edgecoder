@@ -94,6 +94,50 @@ Held by: the portal, both seeds (coordinator and control plane), and the backup-
 5. Check: the wallet page, a chat, a node validation (`/internal/nodes/validate` from a seed).
 6. Unset the `_PREVIOUS` values and `TOKEN_PREVIOUS_UNTIL` on all three apps.
 
+After the inbound cutover below, the seeds no longer take this token as the portal on their own
+routes (the portal signs every call), so a leaked value no longer acts for the portal on a
+coordinator. It still opens the portal's `/internal/*` routes and its origin lock, and the seeds'
+control-plane reads, so rotate it when it may have leaked. A `PORTAL_SERVICE_TOKEN_PREVIOUS` whose
+`TOKEN_PREVIOUS_UNTIL` has passed is ignored everywhere (src/common/token-rotation.ts); unset it
+anyway so the next rotation starts clean.
+
+### Inbound cutover: PORTAL_SERVICE_TOKEN_INBOUND=false on the coordinators
+
+`PORTAL_SERVICE_TOKEN_INBOUND` (default `true`) lets a coordinator take the portal's service token,
+with no portal signature, as the portal. With it `false`, only a request the portal signed for that
+coordinator (`PORTAL_ACTION_SIGNING_KEY`, verified against `PORTAL_ACTION_VERIFY_KEYS` or the
+registry's `portalActionKeys`) counts. A portal signature that is present and fails is refused
+either way, token or not.
+
+Before turning it off on a coordinator, measure on that coordinator (admin token, from inside, e.g.
+`fly ssh console -a <seed app>`):
+
+```sh
+curl -s -H "x-admin-token: $ADMIN_API_TOKEN" http://127.0.0.1:4301/admin/security/portal-auth
+```
+
+`tokenOnly` (and `tokenOnlyByRoute`) counts requests since the process started that carried a valid
+service token and no portal signature, which the flag would refuse; it must stay `0` over a period
+of normal portal use (a chat, the wallet page, Settings > Machines). `signed` should grow with that
+use. `signatureRefused` / `refusedByReason` are signatures that failed (`portal_audience_mismatch`:
+add the origin the portal calls to `PORTAL_REQUEST_AUDIENCES`; `portal_signature_invalid`: the
+coordinator lacks the portal's current key). The logs carry the same as `portal_token_only_accepted`
+and `portal_signature_refused` (each at most once a minute).
+
+Order (one coordinator at a time):
+
+1. Confirm the portal has `PORTAL_ACTION_SIGNING_KEY` and the coordinator has the matching public
+   key (`signaturesChecked: true` in the report).
+2. Read the report; `tokenOnly` must be `0`.
+3. `fly secrets set -a <seed app> PORTAL_SERVICE_TOKEN_INBOUND=false` (restarts it). Check
+   `/health/runtime` through the public domain, then the report: `tokenInbound: false`, `signed`
+   growing, no new `signatureRefused`.
+4. Repeat for the other seed.
+
+Rollback: `fly secrets set -a <seed app> PORTAL_SERVICE_TOKEN_INBOUND=true` (or `fly secrets unset`
+it; the default is on). A bad signature stays refused after a rollback; only unsigned token calls
+come back.
+
 `PORTAL_COORDINATOR_TOKEN` is retired on EdgeCoder's production portal: coordinators sign their
 calls with their own key, so there is nothing to rotate. On a deployment that still sets it (legacy;
 turn it off with `PORTAL_COORDINATOR_TOKEN_ACCEPTED=false` on the portal), it has no previous-value

@@ -13,6 +13,7 @@ import {
 import { signPortalRequest, verifyCoordinatorPortalSignature } from "../../src/security/service-request-signing.js";
 import { tokenSet } from "../../src/common/token-rotation.js";
 import { bootstrapRegisterLogLevel } from "../../src/mesh/peer-trust.js";
+import { PortalAuthStats } from "../../src/swarm/coordinator/portal-auth-stats.js";
 
 describe("coordinator inbound portal token", () => {
   const service = tokenSet("portal-service-token", undefined, undefined);
@@ -96,7 +97,7 @@ describe("coordinator inbound: portal-signed requests and the migration flag", (
     const decision = await verifyPortalInFull(headers, "POST", "/account/summary", body, seedCfg, once());
     expect(decision).toMatchObject({ ok: false, error: "portal_audience_mismatch" });
     // Without the seed's service token (the portal never sends it to outside hosts) it is refused.
-    expect(portalSignatureOutcome(decision, false)).toBe("refuse");
+    expect(portalSignatureOutcome(decision)).toBe("refuse");
   });
 
   it("PORTAL_SERVICE_TOKEN_INBOUND: on, the token still counts; off, only a signature does", () => {
@@ -105,9 +106,10 @@ describe("coordinator inbound: portal-signed requests and the migration flag", (
     expect(legacyPortalTokenAccepted(service, "", "portal-service-token", true, false)).toBe(false);
     // The outbound-only coordinator token never counts, flag or not.
     expect(legacyPortalTokenAccepted(tokenSet("shared", undefined, undefined), "shared", "shared", true, true)).toBe(false);
-    // A bad signature next to a token the flag still accepts: the token decides (logged).
-    expect(portalSignatureOutcome({ ok: false, code: 401, error: "portal_signature_invalid" }, true)).toBe("token");
-    expect(portalSignatureOutcome({ ok: true, audience: "a", nonce: "n", issuedAtMs: 1, account: "" }, false)).toBe("signed");
+    // EC-02: a bad signature is refused even next to a token the flag still accepts (no fallback).
+    expect(portalSignatureOutcome({ ok: false, code: 401, error: "portal_signature_invalid" })).toBe("refuse");
+    expect(portalSignatureOutcome({ ok: false, code: 409, error: "portal_signature_replayed" })).toBe("refuse");
+    expect(portalSignatureOutcome({ ok: true, audience: "a", nonce: "n", issuedAtMs: 1, account: "" })).toBe("signed");
   });
 
   it("ignores signatures when no portal key is configured", async () => {
@@ -126,5 +128,38 @@ describe("coordinator outbound: signed with its own key", () => {
     expect(headers["x-portal-service-token"]).toBeUndefined();
     expect(headers["x-coordinator-node-id"]).toBe("coord-a");
     expect(verifyCoordinatorPortalSignature({ headers, method: "POST", path: "/internal/nodes/validate", rawBody: body })).toMatchObject({ ok: true, coordinatorId: "coord-a" });
+  });
+});
+
+describe("portal auth counters (GET /admin/security/portal-auth)", () => {
+  it("counts each outcome and logs each kind at most once a minute", () => {
+    let t = 1_000;
+    const stats = new PortalAuthStats(() => t, 60_000);
+    stats.signed();
+    expect(stats.tokenOnly("/account/summary")).toBe(true);
+    expect(stats.tokenOnly("/account/summary")).toBe(false);
+    expect(stats.signatureRefused("portal_signature_invalid", true)).toBe(true);
+    expect(stats.signatureRefused("portal_audience_mismatch", false)).toBe(false);
+    t += 60_000;
+    expect(stats.tokenOnly("/inference/submit")).toBe(true);
+    expect(stats.snapshot()).toEqual({
+      signed: 1,
+      tokenOnly: 3,
+      signatureRefused: 2,
+      signatureRefusedWithToken: 1,
+      refusedByReason: { portal_signature_invalid: 1, portal_audience_mismatch: 1 },
+      tokenOnlyByRoute: { "/account/summary": 2, "/inference/submit": 1 },
+      sinceMs: 1_000
+    });
+    stats.reset();
+    expect(stats.snapshot()).toMatchObject({ signed: 0, tokenOnly: 0, sinceMs: t });
+  });
+
+  it("keeps a bounded number of routes", () => {
+    const stats = new PortalAuthStats();
+    for (let i = 0; i < 80; i++) stats.tokenOnly(`/r/${i}`);
+    const byRoute = stats.snapshot().tokenOnlyByRoute;
+    expect(Object.keys(byRoute).length).toBe(51);
+    expect(byRoute.other).toBe(30);
   });
 });

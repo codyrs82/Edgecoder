@@ -196,8 +196,9 @@ rollover, keeps a year's allowance from being stockpiled and spent at once.
   `PORTAL_ACTION_SIGNING_KEY`, src/security/service-request-signing.ts): no new key.
 - **Believed only from the portal.** The coordinator keeps it only when the request is the portal's
   (a verified portal signature, or its service token while `PORTAL_SERVICE_TOKEN_INBOUND` is on) and
-  the call is billed network work; from an agent, the desktop app or the CLI calling directly, with a
-  bad signature or an unknown value, the call is standard (`src/common/plan-priority.ts`).
+  the call is billed network work; from an agent, the desktop app or the CLI calling directly, or
+  with an unknown value, the call is standard (`src/common/plan-priority.ts`). A bad portal signature
+  is refused outright, token or not.
 - **Signed priority pass** for calls that don't go through the portal (the desktop app, local coding
   agents and anything else sending through this machine's agent). `POST /portal/api/plans/priority-pass`
   gives a signed-in Max or Ultra account a pass `{accountId, priority, nonce, iat, exp}` (15 minutes,

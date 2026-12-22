@@ -107,8 +107,8 @@ describe("/inference/submit plan priority", () => {
   });
 
   test("a portal signature by another key never gives priority", async () => {
-    // Outside production with no service token configured the coordinator lets it through as before
-    // (auth.ts checkPortalRequest, "token" outcome); in production it is refused. Either way: standard.
+    // A failed portal signature is refused (auth.ts checkPortalRequest), whatever token came with it.
+    // Either way it never ranks up.
     const bad = await asPortal(call({ planPriority: "top" }), other);
     if (bad.statusCode === 200) expect(queue.planRankOf(bad.json().subtaskId)).toBe(0);
     else expect(bad.statusCode).toBe(401);
