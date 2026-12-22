@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import axe from "axe-core";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const wizardSource = readFileSync(join(import.meta.dirname, "../src/components/OnboardingWizard.svelte"), "utf8");
 
 const api = vi.hoisted(() => ({
   getOnboarding: vi.fn(),
@@ -327,7 +331,9 @@ describe("Getting started (desktop wizard)", () => {
       expect(badge.classList.contains("wz-num")).toBe(true);
       expect(label.classList.contains("wz-step-label")).toBe(true);
       expect(label.textContent).toBe("Choose models and where they run");
-      expect(getComputedStyle(btn).alignItems).toBe("flex-start");
+      // Component CSS isn't loaded in jsdom (an old jsdom only passed a computed-style check through its own
+      // button default), so check the stylesheet itself: the base .wz-step rule top-aligns the badge.
+      expect(wizardSource).toMatch(/^\s*\.wz-step \{[^}]*align-items: flex-start;/m);
     });
   });
 
