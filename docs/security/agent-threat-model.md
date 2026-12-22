@@ -74,8 +74,8 @@ Coordinator routes that agents may reach without the coordinators' token are lis
 - signed GETs of `/inference/models`, `/agent-mesh/peers/:self` and `/tasks/:t/subtasks/:s/result`
   (results of the signer's own account only).
 
-Unauthenticated routes: `/register`, `/identity`, the identity challenge, `/health/runtime`, discovery
-and registry mirrors.
+Unauthenticated routes: `/register`, `/identity`, the identity challenge, `/health/runtime` (only
+`{ ok: true }` unless loopback, mesh token or portal), discovery and registry mirrors.
 
 Listeners on an agent install:
 

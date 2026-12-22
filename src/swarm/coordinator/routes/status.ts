@@ -36,13 +36,23 @@ import { agentSocketLost } from "../agent-liveness.js";
 import { circuitOpen } from "../memory-admission.js";
 import { powerRefuses } from "../power-limits.js";
 import { diagnosticsByAgentId } from "../services.js";
-import { agentAccount, agentSignatureAtGate, hasMeshToken, hasPortalServiceToken } from "../auth.js";
+import { agentAccount, agentSignatureAtGate, hasMeshToken, hasPortalServiceToken, isPortalCaller } from "../auth.js";
 import { isFrontierModelId } from "../../../inference-api/frontier-models.js";
 
 /**
  * /health/runtime is what the portal, the peer coordinators (production alerting) and Fly probe: a
  * slow or unreachable local Ollama must not hold the answer past their timeouts.
  */
+/**
+ * Who sees /health/runtime in full (EC-01): this machine, a peer coordinator (mesh token) or the
+ * portal (a verified signature, or its service token while PORTAL_SERVICE_TOKEN_INBOUND accepts it).
+ * isPortalCaller, not hasPortalServiceToken: a development coordinator without a portal token
+ * configured must not take every anonymous caller as the portal.
+ */
+export function healthDetailAllowed(req: unknown, headers: Record<string, unknown>): boolean {
+  return requestOrigin(req).loopback || hasMeshToken(headers) || isPortalCaller(headers);
+}
+
 const ollamaProbeLimits = () => ({ headersTimeout: 2_000, bodyTimeout: 2_000, signal: AbortSignal.timeout(2_500) });
 
 export function registerStatusRoutes(app: CoordinatorApp): void {
@@ -91,6 +101,13 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
   app.get("/health/runtime", async (req, reply) => {
     // Stopping for a deploy or restart (../drain.ts): not ready, so the portal and probes pick another.
     if (coordinatorDrain.draining) return reply.code(503).send({ ok: false, draining: true });
+    // EC-01: an anonymous caller (Fly's health check, the deploy smoke, uptime probes, the portal's
+    // reachability pickers, anyone on the internet) learns only that this coordinator is up: no
+    // queue or agent counts, no model server state. The runtime detail goes to this machine
+    // (loopback), a peer (mesh token) or the portal (its signature, or its token while accepted).
+    // Anonymous calls also never trigger the model-server probes below.
+    const headers = ((req as any).headers ?? {}) as Record<string, unknown>;
+    if (!healthDetailAllowed(req, headers)) return { ok: true };
     const status = queue.status();
     const ollamaHost = OLLAMA_HOST ?? "http://127.0.0.1:11434";
     let ollamaReachable = false;
@@ -120,11 +137,6 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
       if (!ollamaError) ollamaError = String(error);
     }
 
-    // Public callers (the portal's chat-capacity probe, agents' coordinator picker, Fly smoke) get
-    // what they read: ok, counts, and whether the model server is up. The model server's address,
-    // version and raw errors only to this machine, a peer (mesh token) or the portal.
-    const headers = ((req as any).headers ?? {}) as Record<string, unknown>;
-    const detail = requestOrigin(req as any).loopback || hasMeshToken(headers) || hasPortalServiceToken(headers);
     return {
       ok: true,
       coordinator: {
@@ -137,7 +149,9 @@ export function registerStatusRoutes(app: CoordinatorApp): void {
         expectedProvider: PROVIDER,
         reachable: ollamaReachable,
         modelCount: ollamaModelCount,
-        ...(detail ? { host: ollamaHost, version: ollamaVersion, error: ollamaError } : {})
+        host: ollamaHost,
+        version: ollamaVersion,
+        error: ollamaError
       }
     };
   });

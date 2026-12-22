@@ -175,7 +175,7 @@ docker compose logs -f edgecoder lnd bitcoind       # follow logs
 docker compose exec bitcoind bitcoin-cli -conf=/etc/bitcoin/bitcoin.conf -datadir=/data getblockchaininfo
 docker compose exec lnd lncli --lnddir=/data/lnd --network=mainnet getinfo
 docker compose exec lnd lncli --lnddir=/data/lnd --network=mainnet listchannels
-curl -s http://127.0.0.1:4301/health/runtime        # coordinator health (no auth)
+curl -s http://127.0.0.1:4301/health/runtime        # coordinator health (no auth; loopback sees counts and Ollama state)
 docker compose pull && docker compose up -d --build # update images and the coordinator
 docker compose down                                 # stop (volumes are kept; -v deletes them)
 ```

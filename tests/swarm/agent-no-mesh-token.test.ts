@@ -150,13 +150,12 @@ describe("agent GET routes are scoped to the signer", () => {
     expect([200, 401]).toContain(portalRead.statusCode);
   });
 
-  test("/health/runtime: public callers get ok and counts, not the model server's address, version or errors", async () => {
+  test("/health/runtime: public callers get only ok (EC-01); a peer gets counts and the model server's state", async () => {
     const pub = await app.inject({ method: "GET", url: "/health/runtime", remoteAddress: REMOTE });
     expect(pub.statusCode).toBe(200);
-    expect(pub.json()).toMatchObject({ ok: true, coordinator: { queued: expect.any(Number), agents: expect.any(Number) }, ollama: { reachable: expect.any(Boolean) } });
-    expect(pub.json().ollama).not.toHaveProperty("host");
-    expect(pub.json().ollama).not.toHaveProperty("error");
+    expect(pub.json()).toEqual({ ok: true });
     const peer = await app.inject({ method: "GET", url: "/health/runtime", remoteAddress: REMOTE, headers: { "x-mesh-token": MESH } });
+    expect(peer.json()).toMatchObject({ ok: true, coordinator: { queued: expect.any(Number), agents: expect.any(Number) }, ollama: { reachable: expect.any(Boolean) } });
     expect(peer.json().ollama).toHaveProperty("host");
   });
 

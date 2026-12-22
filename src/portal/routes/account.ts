@@ -377,8 +377,9 @@ export function registerAccountApiRoutes(app: FastifyInstance, { retryWelcomeGra
     return reply.send({ nodes });
   });
 
-  // Network status for the dashboard's status cards: any signed-in user (the coordinator's public
-  // /health/runtime), not the operator-only /coordinator/ops/summary.
+  // Network status for the dashboard's status cards: any signed-in user. The counts come from each
+  // coordinator's /health/runtime, which gives them only to the portal (getCoordinatorJson signs the
+  // call; EC-01), not the operator-only /coordinator/ops/summary.
   app.get("/dashboard/network-status", async (req, reply) => {
     const user = await getCurrentUser(req as any);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });

@@ -48,7 +48,7 @@ Most coordinator endpoints require the `x-mesh-token` header matching `MESH_AUTH
 
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
-| `GET` | `/health/runtime` | Runtime health (uptime, memory, active agents) | mesh token |
+| `GET` | `/health/runtime` | Health. Anyone: `{ ok: true }` (`503 { ok: false, draining: true }` while draining). Loopback, mesh token or portal (signature or service token): also queue/agent counts and the coordinator's own model server (`ollama`: reachable, modelCount, host, version, error) | none (detail: loopback, mesh token or portal) |
 | `GET` | `/features` | Feature flags | mesh token |
 | `GET` | `/models/available` | List available models across agents | mesh token |
 | `GET` | `/capacity` | Swarm capacity summary (agents, GPU/CPU, queue depth) | mesh token |
@@ -290,7 +290,7 @@ Protected by `ADMIN_API_TOKEN` (via `x-admin-token` header or `Authorization: Be
 
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
-| `GET` | `/health/runtime` | Runtime health (uptime, memory) | admin |
+| `GET` | `/health/runtime` | Proxies the coordinator's `/health/runtime` with the mesh token (full detail) | admin |
 
 ### Rollouts
 

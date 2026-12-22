@@ -117,7 +117,9 @@ export async function probeCoordinator(url: string, opts: Omit<SelectorOptions, 
   if (opts.portalToken) tokenHeaders["x-portal-service-token"] = opts.portalToken;
 
   const started = now();
-  const health = await getJson(fetchImpl, `${base}/health/runtime`, {}, timeoutMs);
+  // Anonymous, /health/runtime answers only { ok } (EC-01); a peer's mesh token or the portal's token
+  // (trusted candidates only, see rankCoordinators) also gets the queue and agent counts scored below.
+  const health = await getJson(fetchImpl, `${base}/health/runtime`, tokenHeaders, timeoutMs);
   const latencyMs = now() - started;
   if (!health || health.status < 200 || health.status >= 300) {
     return { healthy: false, latencyMs: health ? latencyMs : null, queued: null, agents: null, capacity: null, priceMsatPerCredit: null, error: health ? `health_${health.status}` : "unreachable" };
@@ -193,8 +195,9 @@ export async function rankCoordinators(opts: SelectorOptions): Promise<RankedCoo
     const pinned =
       (c.peerId !== undefined && pinnedPeers.has(c.peerId)) || (c.publicKeyPem !== undefined && pins.some((pin) => pinMatchesKey(pin, c.publicKeyPem as string)));
     const latency = p.latencyMs === null ? 0 : clamp01(1 - p.latencyMs / ceiling);
-    // Queue depth vs capacity. Without a token /capacity is unauthorized, so the agent count from
-    // /health/runtime stands in for capacity (each agent runs at least one task).
+    // Queue depth vs capacity. When /capacity is not readable, the agent count from /health/runtime
+    // (sent only to a mesh or portal credential) stands in for capacity (each agent runs at least one
+    // task). With neither, nothing is known and the load score is neutral.
     const effectiveCapacity = p.capacity !== null ? p.capacity : p.agents;
     let load: number;
     // An unverified candidate's queue and agent counts are self-reported: score them neutral.

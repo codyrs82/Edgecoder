@@ -9,7 +9,7 @@
  * coordinator-only: no model of its own), so chat hung or failed while another seed had capacity.
  *
  * Before a chat is sent, each vetted coordinator is asked what it can serve:
- * - GET /health/runtime (public, no credentials): is the coordinator's own model server reachable
+ * - GET /health/runtime (signed as the portal; anonymous callers get only { ok }): is the coordinator's own model server reachable
  *   and does it hold a model. That is what answers POST /portal/chat.
  * - GET /inference/models (portal service token): the models connected agents can run. That is
  *   what answers a chat on network compute (POST /inference/submit).
@@ -157,7 +157,9 @@ export function httpCapacityProbe(opts: { serviceToken?: string; timeoutMs: numb
     const base = url.replace(/\/+$/, "");
     try {
       if (kind === "chat") {
-        // Public route: no credential is attached.
+        // No service token: the call is signed as the portal's (coordinatorRequest), which is what
+        // gets the model server's state; an anonymous caller gets only { ok } (EC-01), read below
+        // as reachable with the model count unknown.
         const res = await coordinatorRequest(`${base}/health/runtime`, {
           method: "GET",
           headersTimeout: opts.timeoutMs,

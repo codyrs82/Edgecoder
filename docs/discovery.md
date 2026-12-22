@@ -129,8 +129,9 @@ Transport: the `ws` package when installed, otherwise Node 22's global `WebSocke
 
 `rankCoordinators()` probes every candidate in parallel with a per-request timeout (3 s default):
 
-- `GET /health/runtime` (public) — health gate and latency measurement; also `coordinator.queued`
-  and `coordinator.agents`.
+- `GET /health/runtime` (public) — health gate and latency measurement. With the mesh or portal
+  token (trusted candidates only) it also gives `coordinator.queued` and `coordinator.agents`; an
+  anonymous caller gets only `{ ok: true }`.
 - `GET /capacity` (needs `x-mesh-token`) — `totals.totalCapacity`.
 - `GET /economy/market/book?computeClass=<class>` (needs `x-mesh-token` or
   `x-portal-service-token`) — the class's `clearingMsatPerCredit` (falling back to mid, then
@@ -476,8 +477,8 @@ verify the key over `/identity`, so DNS stays a hint and never becomes a trust a
 
 - Nothing here blocks startup: DNS, relay and probe calls all carry timeouts and discovery failures
   fall back to the configured/bootstrap URL.
-- `/health/runtime` is the only probe that must succeed; without a mesh token the selector still
-  ranks on health, latency and the agent count.
+- `/health/runtime` is the only probe that must succeed; without a mesh or portal token the selector
+  still ranks on health and latency (load is scored neutral: the counts are not public).
 - To check what a coordinator publishes: `curl https://coord.example/discovery/announcement`.
 - To check what the network sees: `curl https://coord.example/discovery/peers`, or query a relay
   for `{"kinds":[30078],"#d":["edgecoder-coordinator"]}`.

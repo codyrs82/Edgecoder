@@ -72,8 +72,8 @@ needs a coordinator-hosted model is served by a seed that has one (`edgecoder-se
 Ollama and its `ollama_data_eu` volume):
 
 - The portal checks capacity before it sends a chat (`src/portal/chat-capacity.ts`). For each vetted
-  coordinator it reads `GET /health/runtime` (is the coordinator's own Ollama reachable, and does it
-  hold a model) and, for chats on network compute, `GET /inference/models` (which models connected
+  coordinator it reads `GET /health/runtime`, signed as the portal (is the coordinator's own Ollama
+  reachable, and does it hold a model; an anonymous caller gets only `{ ok: true }`) and, for chats on network compute, `GET /inference/models` (which models connected
   agents can run). It prefers the first coordinator in `COORDINATOR_DISCOVERY_URLS`, falls over to
   the next one that reports capacity, retries once on another coordinator when the chosen one fails
   before any token was streamed, and answers "No compute is available right now" at once when no
