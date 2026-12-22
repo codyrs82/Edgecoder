@@ -9,7 +9,8 @@
 # (set by `fly machine update`, README step 3): a full `fly deploy` would put fly.toml's
 # shared-cpu-4x / 4 GB / dbcache 2000 back and restart it.
 # The external settings for ocean-node (BITCOIND_HOST, BITCOIND_ZMQ_*, ...) stay below for the
-# rollback: the entrypoint reads them only when BITCOIND_MODE = "external" (README: "Rollback").
+# rollback: the entrypoint reads them only when BITCOIND_MODE = "external" (README:
+# "Switch: rollback (back to ocean-node)", #switch-rollback-back-to-ocean-node).
 # The coordinators reach lnd at https://lnd.process.edgecoder-lnd.internal:8080 over Fly's 6PN.
 app = "edgecoder-lnd"
 primary_region = "ord" # next to edgecoder-seed and edgecoder-pg

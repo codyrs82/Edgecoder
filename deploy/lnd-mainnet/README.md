@@ -9,9 +9,11 @@ Its chain backend is chosen by `BITCOIND_MODE` in `fly.toml`:
 - **bundled** (what `fly.toml` sets): this app's own pruned Bitcoin Core in the `bitcoind`
   machine (step 3). Moving the live node back to it from ocean-node is
   [Switching from ocean-node to the bundled node](#switching-from-ocean-node-to-the-bundled-node).
-- **external** (the rollback, and the entrypoint's default when the variable is unset): the
-  owner's fully synced, unpruned node `ocean-node` in Azure, reached over the org's private
-  network as a WireGuard peer. See [External Bitcoin node](#external-bitcoin-node-ocean-node-over-wireguard).
+- **external** (used from 2026-11-16 until the switch; now the rollback only, and the
+  entrypoint's default when the variable is unset): the owner's fully synced, unpruned node
+  `ocean-node` in Azure, reached over the org's private network as a WireGuard peer. See
+  [External Bitcoin node](#external-bitcoin-node-ocean-node-over-wireguard); to go back to it, see
+  [Switch: rollback](#switch-rollback-back-to-ocean-node).
 
 `fly.toml` keeps the `bitcoind` process group, its volume and its VM size in both modes. If the
 group were removed, `fly deploy` would destroy that machine. Deploys that change lnd only run
@@ -57,10 +59,11 @@ fly secrets set -a edgecoder-lnd --stage BTC_RPC_PASS="$(openssl rand -hex 32)" 
   LND_WALLET_PASS="$(cat ~/.config/edgecoder/lnd-wallet-pass)"
 ```
 
-## 3. Deploy and sync the chain (bundled mode only)
+## 3. Deploy and sync the chain
 
-External mode skips this step: follow [External Bitcoin node](#external-bitcoin-node-ocean-node-over-wireguard)
-instead. In bundled mode, set `BITCOIND_MODE = "bundled"` in `fly.toml`, then:
+For a new app. `fly.toml` already sets `BITCOIND_MODE = "bundled"`. LND waits (and logs
+`waiting for bundled bitcoind to sync`) until the bitcoind machine has finished its initial
+sync, so step 4 comes after that:
 
 ```bash
 cd deploy/lnd-mainnet && fly deploy && cd -
@@ -75,7 +78,13 @@ fly machine update "$B" -a edgecoder-lnd --vm-size shared-cpu-4x --vm-memory 409
 
 ## External Bitcoin node (ocean-node over WireGuard)
 
-LND uses `ocean-node` (Bitcoin Core in Azure, fully synced, unpruned) as its backend. `ocean-node`
+> **Historical / rollback only.** This is how LND ran from 2026-11-16 until the switch back to
+> the bundled node ([Switching from ocean-node to the bundled node](#switching-from-ocean-node-to-the-bundled-node)).
+> Use it now only to roll back, with the steps in
+> [Switch: rollback](#switch-rollback-back-to-ocean-node). In a rollback, **do not stop the
+> bitcoind machine**: it keeps syncing and is the way back.
+
+In external mode, LND uses `ocean-node` (Bitcoin Core in Azure, fully synced, unpruned) as its backend. `ocean-node`
 is a WireGuard peer of the `edgecoder` org (peer `ocean-node-lnd`), so it has an `fdaa:` address on
 Fly's private network (6PN) that the lnd machine can reach; nothing about it is public:
 
@@ -129,7 +138,7 @@ line or into the logs) and starts LND. The wallet unlocks from `LND_WALLET_PASS`
 - Its credentials are staged on this app (names only shown by `fly secrets list`):
   `fly secrets set -a edgecoder-lnd --stage BITCOIND_RPC_USER=lnd-edgecoder BITCOIND_RPC_PASS=...`
   (typed by whoever holds the password, not pasted into a chat). `LND_WALLET_PASS` stays as is;
-  keep `BTC_RPC_PASS` too while the bundled fallback is wanted.
+  `BTC_RPC_PASS` must stay: the bitcoind machine and bundled mode use it.
 - `BITCOIND_HOST` in `fly.toml` is ocean-node's 6PN address (the entrypoint refuses a
   `REPLACE...` placeholder and adds the IPv6 brackets). `BITCOIND_RPC_PORT` is `8332`;
   `BITCOIND_ZMQ_BLOCK` / `BITCOIND_ZMQ_TX` are set to the `28332` / `28333` URLs (without them they
@@ -154,12 +163,8 @@ cd deploy/lnd-mainnet && fly deploy --process-groups lnd && cd -
 ```
 
 Only the lnd machine gets the new image, the new env and the staged secrets. The `bitcoind`
-machine is not updated. Once LND is verified on `ocean-node` (below), stop it, and do not destroy
-it or its volume:
-
-```bash
-fly machine stop <bitcoind machine id> -a edgecoder-lnd
-```
+machine is not updated. (In November 2026 that machine was then stopped, and later restarted to
+sync for the switch back. During a rollback, leave it running.)
 
 ### Verify
 
@@ -180,25 +185,17 @@ backend's height.
 
 Then create the wallet (step 4) as before, by the owner, by hand.
 
-### Rollback to bundled mode
+### Back to bundled mode
 
-```bash
-fly machine start <bitcoind machine id> -a edgecoder-lnd        # its sync resumes where it stopped
-fly machine update <lnd machine id> -a edgecoder-lnd --env BITCOIND_MODE=bundled --yes
-```
+Superseded: moving LND from ocean-node back to the bundled node is now
+[Switching from ocean-node to the bundled node](#switching-from-ocean-node-to-the-bundled-node),
+with its preconditions and the entrypoint's sync check.
 
-LND then uses the app's own pruned node and waits for it to catch up. It needs `BTC_RPC_PASS` to
-still be set. Revert this PR (or set `BITCOIND_MODE = "bundled"` in `fly.toml`) so the next
-deploy does not switch back.
+### The `btcdata` volume
 
-### The old `btcdata` volume
-
-The stopped bitcoind machine keeps it attached; it costs about $12/month (80 GB at $0.15/GB, plus its
-snapshots). Keeping it makes the rollback quick; deleting it is the owner's call and cannot be
-undone (a later rollback would then sync the chain from scratch on a new volume: days, and the
-performance-4x VM while it runs):
-
-Keep both for at least 30 days after the switch. Removing them later needs the owner's yes.
+Historical: while LND ran in external mode the stopped bitcoind machine kept `btcdata`
+(about $12/month) so that a return to the bundled node would not need a sync from scratch. Since
+the switch it is that node's live volume; never delete it.
 
 ## Switching from ocean-node to the bundled node
 
@@ -227,6 +224,9 @@ reaches pruned blocks.
 
 - The bundled node has finished its initial sync: `initialblockdownload` is `false` and
   `blocks` equals `headers`, within a few blocks of the public tip, and stays there for a day.
+  `check-backend.sh --bundled` (run from the repo root; it runs itself on the lnd machine, using
+  that machine's `BTC_RPC_PASS`) checks this from where LND will connect: DNS, RPC and ZMQ ports,
+  mainnet, not in initial block download, and `blocks` within 2 of `headers`. It must print `PASS`.
 - `estimatesmartfee 6` returns a `feerate` (a fresh node needs some blocks and mempool history
   before it can estimate; without it LND falls back to its default fee rate).
 - Disk: at least 10 GB free on `/data` (see Risks).
@@ -243,6 +243,7 @@ fly ssh console -a edgecoder-lnd --machine "$B" -q -C "bitcoin-cli -conf=/tmp/bi
 fly ssh console -a edgecoder-lnd --machine "$B" -q -C "df -h /data"
 fly logs -a edgecoder-lnd --machine "$B" --no-tail | grep UpdateTip | tail -1     # progress=1.000000
 fly secrets list -a edgecoder-lnd                                                  # names and status only
+deploy/lnd-mainnet/check-backend.sh --bundled                                      # PASS
 ```
 
 Compare `blocks` with a public explorer's height (or `bitcoin-cli getblockcount` on ocean-node).
@@ -259,6 +260,14 @@ cd deploy/lnd-mainnet && fly deploy --config fly.toml --process-groups lnd --rem
 steady size only after the switch is verified, with step 3's `fly machine update` line. LND
 restarts on the new backend and unlocks itself from `LND_WALLET_PASS`; channels drop for the
 restart and reconnect.
+
+If the bundled node is not synced when LND starts (this deploy too early, or any later restart
+after the bitcoind machine was rebuilt or reindexed), the entrypoint does not start LND: it logs
+`waiting for bundled bitcoind to sync before starting lnd: chain=main blocks=... headers=...`
+every 30 s and starts LND once the node is out of initial block download and within
+`BITCOIND_MAX_BEHIND` (2) blocks of its headers. It refuses a node that is not on mainnet. Channels
+are offline while it waits, so if that will take long, roll back (below) instead of waiting.
+`BITCOIND_ALLOW_UNSYNCED=1` on the lnd machine skips the check (emergency only).
 
 ### Switch: verify
 
