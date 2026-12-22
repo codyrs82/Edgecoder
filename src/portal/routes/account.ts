@@ -16,6 +16,7 @@ import { nextMachineName } from "./node-transfer.js";
 import { registerCommunityModelsRoutes } from "./community-models.js";
 import { registerChatE2ERoutes } from "./chat-e2e.js";
 import { askEveryCoordinator, getCoordinatorJson } from "../coordinator-fanout.js";
+import { networkStatusFromHealth } from "../health-detail-warning.js";
 import { regionForCountry, regionFromRequestHeaders } from "../platform-coordinators.js";
 
 const logger = moduleLogger("portal-account");
@@ -377,15 +378,15 @@ export function registerAccountApiRoutes(app: FastifyInstance, { retryWelcomeGra
     return reply.send({ nodes });
   });
 
-  // Network status for the dashboard's status cards: any signed-in user (the coordinator's public
-  // /health/runtime), not the operator-only /coordinator/ops/summary.
+  // Network status for the dashboard's status cards: any signed-in user. The counts come from each
+  // coordinator's /health/runtime, which gives them only to the portal (getCoordinatorJson signs the
+  // call; EC-01), not the operator-only /coordinator/ops/summary.
   app.get("/dashboard/network-status", async (req, reply) => {
     const user = await getCurrentUser(req as any);
     if (!user) return reply.code(401).send({ error: "not_authenticated" });
     // Every coordinator (each counts only the machines linked to it): online when any answers; counts add up.
     const answers = await askEveryCoordinator(await everyCoordinatorUrl(), (base, signal) => getCoordinatorJson(base, "/health/runtime", { signal, timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS }), { timeoutMs: EXTERNAL_HTTP_TIMEOUT_MS });
-    const up = answers.flatMap((a) => (a.ok ? [(a.value as { coordinator?: { agents?: number; queued?: number } }).coordinator ?? {}] : []));
-    return reply.send({ coordinatorOnline: up.length > 0, agents: up.reduce((n, c) => n + (Number(c.agents) || 0), 0), queued: up.reduce((n, c) => n + (Number(c.queued) || 0), 0) });
+    return reply.send(networkStatusFromHealth(answers));
   });
 
   app.get("/dashboard/summary", async (req, reply) => {

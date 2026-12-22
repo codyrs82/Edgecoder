@@ -61,17 +61,17 @@
   // ---------------------------------------------------------------------------
 
   let nodeOnline: boolean = $derived(health?.ok ?? false);
-  let providerName: string = $derived(health?.coordinator.provider ?? "---");
+  let providerName: string = $derived(health?.coordinator?.provider ?? "---");
   let agentCount: number = $derived(status?.agents ?? 0);
   let queuedTasks: number = $derived(status?.queued ?? 0);
   let completedResults: number = $derived(status?.results ?? 0);
 
   let ollamaVersion: string = $derived(
-    health?.ollama.reachable ? `v${health!.ollama.version}` : "Unreachable"
+    health?.ollama?.reachable ? (health.ollama.version ? `v${health.ollama.version}` : "Reachable") : "Unreachable"
   );
-  let ollamaReachable: boolean = $derived(health?.ollama.reachable ?? false);
+  let ollamaReachable: boolean = $derived(health?.ollama?.reachable ?? false);
   let activeModel: string = $derived(overview?.activeModel ?? "---");
-  let modelCount: number = $derived(health?.ollama.modelCount ?? 0);
+  let modelCount: number = $derived(health?.ollama?.modelCount ?? 0);
   let uptimeFormatted: string = $derived(
     overview ? formatUptime(overview.uptimeSeconds) : "---"
   );

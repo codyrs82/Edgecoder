@@ -1,16 +1,17 @@
 // Shared TypeScript interfaces for EdgeCoder Desktop
 // Based on verified API responses from coordinator, inference, and Ollama services.
 
-// From :4301/health/runtime
+// From :4301/health/runtime. The local agent (loopback) gets every field; a remote coordinator
+// answers an anonymous caller with { ok } only (EC-01), so the rest is optional.
 export interface HealthRuntime {
   ok: boolean;
-  coordinator: {
+  coordinator?: {
     provider: string;
     queued: number;
     agents: number;
     results: number;
   };
-  ollama: {
+  ollama?: {
     expectedProvider: string;
     host: string;
     reachable: boolean;

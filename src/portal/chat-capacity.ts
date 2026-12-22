@@ -9,7 +9,7 @@
  * coordinator-only: no model of its own), so chat hung or failed while another seed had capacity.
  *
  * Before a chat is sent, each vetted coordinator is asked what it can serve:
- * - GET /health/runtime (public, no credentials): is the coordinator's own model server reachable
+ * - GET /health/runtime (signed as the portal; anonymous callers get only { ok }): is the coordinator's own model server reachable
  *   and does it hold a model. That is what answers POST /portal/chat.
  * - GET /inference/models (portal service token): the models connected agents can run. That is
  *   what answers a chat on network compute (POST /inference/submit).
@@ -27,6 +27,7 @@ import { coordinatorRequest } from "./coordinator-request.js";
 import { cleanRegion, coordinatorHost, type CoordinatorChoice } from "../common/coordinator-choice.js";
 import { chooseByLatency, DEFAULT_CALL_TOKENS, latencyPolicyFromEnv, openHosts, type CallSize, type FreeHost, type LatencyCandidate, type LatencyPolicy } from "./coordinator-latency.js";
 import { paramsB } from "../inference-api/auto-route.js";
+import { warnHealthDetailMissing, type HealthDetailCaller } from "./health-detail-warning.js";
 
 /**
  * - yes: it reports something to run the chat on.
@@ -152,12 +153,15 @@ export function chatCapacityOptionsFromEnv(env: NodeJS.ProcessEnv = process.env)
 }
 
 /** Ask one coordinator over HTTP. Never throws; an unusable answer is `reachable: false`. */
-export function httpCapacityProbe(opts: { serviceToken?: string; timeoutMs: number }): CapacityProbe {
+export function httpCapacityProbe(opts: { serviceToken?: string; timeoutMs: number; warnDetailMissing?: (url: string, caller: HealthDetailCaller, missing: "ollama") => unknown }): CapacityProbe {
+  const warnDetailMissing = opts.warnDetailMissing ?? warnHealthDetailMissing;
   return async (url, kind) => {
     const base = url.replace(/\/+$/, "");
     try {
       if (kind === "chat") {
-        // Public route: no credential is attached.
+        // No service token: the call is signed as the portal's (coordinatorRequest), which is what
+        // gets the model server's state; an anonymous caller gets only { ok } (EC-01), read below
+        // as reachable with the model count unknown.
         const res = await coordinatorRequest(`${base}/health/runtime`, {
           method: "GET",
           headersTimeout: opts.timeoutMs,
@@ -170,7 +174,13 @@ export function httpCapacityProbe(opts: { serviceToken?: string; timeoutMs: numb
         }
         const json = (await res.body.json().catch(() => null)) as { ollama?: { reachable?: unknown; modelCount?: unknown } } | null;
         const o = json?.ollama;
-        if (!o || typeof o.reachable !== "boolean") return { reachable: true };
+        if (!o || typeof o.reachable !== "boolean") {
+          // A 200 without the model server's state: the coordinator did not take this signed call as
+          // the portal's (verify keys not loaded, bad signature, or an older coordinator). Routing
+          // still works (count unknown), so say so in the log (health-detail-warning.ts).
+          warnDetailMissing(base, "chat_capacity", "ollama");
+          return { reachable: true };
+        }
         const count = typeof o.modelCount === "number" && Number.isFinite(o.modelCount) ? o.modelCount : 0;
         return { reachable: true, ownModelCount: o.reachable ? count : 0 };
       }

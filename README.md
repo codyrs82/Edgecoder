@@ -328,7 +328,7 @@ This section was merged in from the old `README.dev.md` (#21). See [CONTRIBUTING
 
 ### Useful checks
 
-- `GET /status` and `GET /health/runtime` on the coordinator (require `x-mesh-token`)
+- `GET /status` on the coordinator (requires `x-mesh-token`); `GET /health/runtime` is public but answers only `{ "ok": true }` unless the caller is loopback, a peer (`x-mesh-token`) or the portal
 - `GET /health` on inference; `POST /decompose` requires `x-inference-token` when `INFERENCE_AUTH_TOKEN` is set
 - `GET /models` on the IDE provider
 - `GET /network/summary` and `GET /network/coordinators` (public discovery feed) on the control plane

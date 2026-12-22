@@ -12,7 +12,7 @@ order book and ledger plumbing); those are omitted here.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/status` | service status and readiness summary |
-| GET | `/health/runtime` | runtime health details |
+| GET | `/health/runtime` | health: `{ ok: true }` for anyone; queue/agent counts and model server state for loopback, peers (mesh token) and the portal |
 | GET | `/identity` | coordinator identity metadata |
 | GET | `/mesh/peers` | current mesh peers |
 | POST | `/mesh/register-peer` | register mesh peer |

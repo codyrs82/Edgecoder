@@ -175,6 +175,26 @@ describe("credentials and trust (discovered candidates)", () => {
     expect(withToken).toEqual(["configured", "dns-ok"]);
     // Unverified candidates are still probed, anonymously.
     expect(r.seen.some((s) => s.host === "dns-a" && s.path === "/health/runtime")).toBe(true);
+    // EC-01: the health probe itself carries the credential to trusted candidates (the counts are
+    // in /health/runtime only for a mesh or portal caller), never to an unverified one.
+    const health = (host: string) => r.seen.find((s) => s.host === host && s.path === "/health/runtime");
+    expect(health("configured")).toMatchObject({ mesh: "mesh-secret", portal: "portal-secret" });
+    expect(health("dns-ok")).toMatchObject({ mesh: "mesh-secret", portal: "portal-secret" });
+    expect(health("dns-a")).toMatchObject({ mesh: undefined, portal: undefined });
+    expect(health("peer-b")).toMatchObject({ mesh: undefined, portal: undefined });
+  });
+
+  it("an anonymous probe of a coordinator that answers only { ok } (EC-01) is healthy with unknown load", async () => {
+    const fetch: FetchLike = async (url) => {
+      const u = new URL(url);
+      if (u.pathname === "/health/runtime") return { status: 200, json: async () => ({ ok: true }) };
+      return { status: 401, json: async () => ({ error: "mesh_unauthorized" }) };
+    };
+    const p = await probeCoordinator("https://minimal", { fetch });
+    expect(p).toMatchObject({ healthy: true, queued: null, agents: null, capacity: null });
+    const [ranked] = await rankCoordinators({ candidates: [cand("https://minimal")], fetch });
+    expect(ranked.healthy).toBe(true);
+    expect(ranked.score).toBeGreaterThan(0);
   });
 
   it("sends no token to a discovered candidate without a trust decision, or when it throws", async () => {

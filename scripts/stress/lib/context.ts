@@ -316,7 +316,9 @@ export class RunContext {
           continue;
         }
       }
-      const h = await call(null, "health", `${c.url}/health/runtime`);
+      // The queue count is in /health/runtime only for a mesh-token caller (EC-01).
+      const mesh = this.meshToken ?? this.t.creds.tokens?.mesh;
+      const h = await call(null, "health", `${c.url}/health/runtime`, mesh ? { headers: { "x-mesh-token": mesh } } : {});
       if (h.status === 200) this.rec.gauge(`${c.id}.queue_depth`, Number(h.json?.coordinator?.queued ?? NaN));
       else this.rec.gauge(`${c.id}.up`, 0);
     }

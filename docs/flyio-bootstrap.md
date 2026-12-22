@@ -44,7 +44,7 @@ records to create. Passkeys are bound to that host (`PASSKEY_RP_ID`), so pick it
 ## After the first deploy
 
 - Portal: `https://<prefix>-portal.fly.dev/health`, `/`, `/portal`, `/portal/chat`, `/auth/capabilities`
-- Seeds: `https://<prefix>-seed.fly.dev/health/runtime` (public), `/status` and `/capacity` (mesh token)
+- Seeds: `https://<prefix>-seed.fly.dev/health/runtime` (public, `{ "ok": true }` only), `/status` and `/capacity` (mesh token)
 - Enrol a node on the portal Nodes page, then start a worker with `AGENT_REGISTRATION_TOKEN`,
   `MESH_AUTH_TOKEN` (from the secrets file) and `COORDINATOR_URL=https://<prefix>-seed.fly.dev`.
 - The EU seed's Ollama pulls `OLLAMA_MODEL` on first use (`OLLAMA_AUTO_INSTALL=true`); the first chat
@@ -63,7 +63,7 @@ Coordinator routes are mesh-internal. Public unauthenticated requests must fail:
 ```bash
 curl -i https://<prefix>-seed.fly.dev/status
 # expected: HTTP 401 {"error":"mesh_unauthorized"}
-curl -s https://<prefix>-seed.fly.dev/health/runtime      # the only public route (Fly health probe)
+curl -s https://<prefix>-seed.fly.dev/health/runtime      # the only public route (Fly health probe): {"ok":true}
 curl -s -H "x-mesh-token: $MESH_AUTH_TOKEN" https://<prefix>-seed.fly.dev/capacity
 ```
 

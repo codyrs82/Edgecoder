@@ -32,7 +32,8 @@ sets `x-edgecoder-origin: <secret>` on each request Cloudflare forwards. The por
 With it set, a request that entered through Fly's public edge without the secret gets
 `403 origin_locked`. Not checked:
 
-- `/health/runtime` (unauthenticated; the deploy workflow smokes it on `<app>.fly.dev`),
+- `/health/runtime` (unauthenticated; the deploy workflow smokes it on `<app>.fly.dev`; an anonymous
+  caller gets only `{ "ok": true }`, counts and model state need loopback, the mesh token or the portal),
 - Fly health checks, `<app>.internal` calls, the internal admin listener (`ADMIN_LISTEN_PORT`) and
   Flycast: none of them pass the public edge, so they carry no public `Fly-Client-IP`.
 
