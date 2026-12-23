@@ -42,6 +42,10 @@ desktop/a11y-report/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+# Hook bytecode: importing .claude/hooks writes this and would dirty git status
+__pycache__/
+*.py[cod]
+
 # ec-fleet session state (scripts/ec-fleet)
 .claude/ec-fleet/
 

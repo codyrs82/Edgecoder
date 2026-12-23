@@ -7,8 +7,12 @@ import {
   autoUpdateEnabled, checkFreshness, CheckoutError, enterTurn, fastForward, forgetFreshness, inGitWorkTree, peekFreshness, prepareTurnCheckout, setAutoUpdate, settleGitWork, turnsIn, updateBlocker,
 } from "../../src/apps/ide/checkout-freshness.js";
 
-// These suites drive real git (fetch, bundles, clones); Windows CI runners are several times slower at it.
-if (process.platform === "win32") vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+// Real git (fetch, clones, commits). Windows CI and loaded agent VMs with
+// global gpgsign/fsmonitor are several times slower than a laptop.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+
 
 // Every repository here is a temp folder: a bare "origin", the checkout under test, and a second
 // clone that pushes new commits so the checkout falls behind.
