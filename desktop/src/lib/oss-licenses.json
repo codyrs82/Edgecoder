@@ -2,12 +2,12 @@
  "generatedBy": "node scripts/gen-oss-licenses.mjs",
  "lockfiles": {
   "desktop/package-lock.json": {
-   "sha256": "96cd94438d1e8b02dc22f8e3e63e4405864dd57d49f769c961d9d97444561db0",
+   "sha256": "2b136234a80ee2746ddd256d4ff5e8b337706d16fef43eebfa636c4e52e17ab8",
    "packagesSha256": "7f91cb56aea274db70dadfcb3bde5754838a5df0133be4b3f266325a0a80b17c"
   },
   "desktop/src-tauri/Cargo.lock": {
-   "sha256": "50e044b4c8300da3af79087b71c4b930416e178473ca7b7167565b9a7a0155ef",
-   "packagesSha256": "aa99851d1c9c0e283c4b4b9d3bd2c3a5d21bf89d93dfc94d47e979f6e90d6f93"
+   "sha256": "e0f7b2828f30ddf2c3324fb07e36623eac057ec3ef99a01273f6a74dfe61d5a5",
+   "packagesSha256": "955f62ded34974795d369cfe17d35cbc08d9353a263d787b2d1933b6c2ad7bfb"
   }
  },
  "packages": [
@@ -498,7 +498,7 @@
   },
   {
    "name": "cookie",
-   "version": "0.18.1",
+   "version": "0.18.3",
    "license": "MIT OR Apache-2.0",
    "repository": "https://github.com/SergioBenitez/cookie-rs",
    "ecosystem": "cargo",
