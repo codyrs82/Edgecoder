@@ -69,3 +69,23 @@ describe("IDE agent system prompt: harness rules", () => {
     expect(busy).not.toContain("Queue depth");
   });
 });
+
+describe("minimal prompt for frontier leads (EDGECODER_FRONTIER_PROMPT=minimal)", () => {
+  const on = { EDGECODER_FRONTIER_PROMPT: "minimal" } as NodeJS.ProcessEnv;
+  const frontier = "frontier/anthropic/claude-opus-5-5";
+  it("is off by default: a frontier lead gets the full prompt", () => {
+    expect(buildIdeAgentSystemPrompt(ctx, "/p", "", "native", { leadModel: frontier, env: {} })).toContain("Finish the task");
+  });
+  it("when on, a frontier lead gets the short prompt, with the project's rules", () => {
+    const p = buildIdeAgentSystemPrompt(ctx, "/p", "Use pnpm.", "native", { leadModel: frontier, env: on });
+    expect(p).toContain("You are EdgeCoder's coding agent, working in the project at /p.");
+    expect(p).toContain("Use pnpm.");
+    expect(p).not.toContain("--- About EdgeCoder ---");
+    expect(p.split(/\s+/).length).toBeLessThan(250);
+  });
+  it("network and local models, text-mode tools and unattended runs keep the full prompt", () => {
+    expect(buildIdeAgentSystemPrompt(ctx, "/p", "", "native", { leadModel: "qwen3-coder:30b", env: on })).toContain("Finish the task");
+    expect(buildIdeAgentSystemPrompt(ctx, "/p", "", "text", { leadModel: frontier, env: on })).toContain("## Tool Call Format");
+    expect(buildIdeAgentSystemPrompt(ctx, "/p", "", "native", { leadModel: frontier, env: on, unattended: true })).toContain("Nobody is watching this run");
+  });
+});

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from "zod";
-import { envFlag, envNumber, envPort, envUrl } from "../common/config.js";
+import { envEnumCi, envFlag, envNumber, envPort, envUrl } from "../common/config.js";
 import { agentStepsEnv, modelEnv, observabilityEnv, promptCacheKeyEnv, sandboxEnv, serviceUrlsEnv, webReplyEnv } from "./shared.js";
 
 const str = () => z.string().optional();
@@ -83,6 +83,8 @@ export const ideProviderConfigSchema = z.object({
   EDGECODER_FRONTIER_FILE: str(),
   /** "off": keep frontier keys in a 0600 file next to frontier.json instead of the OS keychain. */
   EDGECODER_FRONTIER_KEYCHAIN: str(),
+  /** "minimal": a short agent prompt when a frontier model leads a Code turn (src/model/system-prompt.ts). Default "full". */
+  EDGECODER_FRONTIER_PROMPT: envEnumCi(["minimal", "full"]),
   /** The credential-store tools (tests, unusual installs): macOS `security`, Linux `secret-tool`, Windows PowerShell. */
   EDGECODER_SECURITY_BIN: str(),
   EDGECODER_SECRET_TOOL_BIN: str(),
