@@ -71,7 +71,9 @@ function setup(bot = harry()) {
 describe("BotView header", () => {
   it("is compact: name, status chip, one metadata line and what it's doing next; no Pause or Run now; no error text in it", () => {
     setup();
-    expect(screen.getByRole("heading", { name: /Harry · Lead Developer/ })).toBeTruthy();
+    // \s* : the role is "\u00a0· Lead Developer" in an inline span, and dom-accessibility-api 0.5 trims
+    // the no-break space off inline children (jsdom 27+ reports display: inline), so the name reads "Harry· Lead Developer".
+    expect(screen.getByRole("heading", { name: /Harry\s*· Lead Developer/ })).toBeTruthy();
     expect(screen.getByTestId("bot-status-chip").textContent).toBe("Failed");
     const meta = screen.getByTestId("bot-meta").textContent ?? "";
     expect(meta).toMatch(/Every 30 minutes/);
