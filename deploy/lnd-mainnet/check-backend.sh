@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Pre-flight for external mode: can the lnd machine reach ocean-node's RPC and ZMQ ports, and does
-# the limited RPC user work? Prints no credentials.
+# the limited RPC user work? With --bundled: can it reach this app's own bitcoind
+# (bitcoind.process.<app>.internal, rpcuser edgecoder / BTC_RPC_PASS), and is that node synced
+# (README: "Switch: preconditions")? Prints no credentials.
 #
 # From the repo root (runs itself inside the lnd machine over `fly ssh console`):
 #   deploy/lnd-mainnet/check-backend.sh                  # uses the machine's BITCOIND_* env
 #   deploy/lnd-mainnet/check-backend.sh --host fdaa:...  # before the deploy: ports only
+#   deploy/lnd-mainnet/check-backend.sh --bundled        # the bundled node: ports, RPC, synced
 # Inside the machine (the image installs it as check-backend):
-#   check-backend [--host H] [--rpc-port P] [--zmq-block URL] [--zmq-tx URL]
+#   check-backend [--bundled] [--host H] [--rpc-port P] [--zmq-block URL] [--zmq-tx URL]
 #
 # Before the external-mode deploy the running machine has neither the BITCOIND_* env nor the
 # staged secrets, so only the ports are checked; after it, the RPC user is checked too.
@@ -28,17 +31,28 @@ if [ -z "${FLY_MACHINE_ID:-}" ] && [ -z "${CHECK_BACKEND_IN_MACHINE:-}" ] && ! c
     -C "bash -c 'echo $b64 | base64 -d > /tmp/check-backend.sh && CHECK_BACKEND_IN_MACHINE=1 bash /tmp/check-backend.sh$args'"
 fi
 
-host=${BITCOIND_HOST:-} rpc_port=${BITCOIND_RPC_PORT:-8332}
-zmq_block=${BITCOIND_ZMQ_BLOCK:-} zmq_tx=${BITCOIND_ZMQ_TX:-}
+bundled="" a_host="" a_port="" a_zb="" a_zt=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --host) host=$2; zmq_block=; zmq_tx=; shift 2 ;;
-    --rpc-port) rpc_port=$2; shift 2 ;;
-    --zmq-block) zmq_block=$2; shift 2 ;;
-    --zmq-tx) zmq_tx=$2; shift 2 ;;
+    --bundled) bundled=1; shift ;;
+    --host) a_host=$2; shift 2 ;;
+    --rpc-port) a_port=$2; shift 2 ;;
+    --zmq-block) a_zb=$2; shift 2 ;;
+    --zmq-tx) a_zt=$2; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+if [ -n "$bundled" ]; then
+  # The machine's BITCOIND_* env describes ocean-node; none of it applies here.
+  host=${a_host:-bitcoind.process.${FLY_APP_NAME:-edgecoder-lnd}.internal} rpc_port=${a_port:-8332}
+  zmq_block=$a_zb zmq_tx=$a_zt
+  rpc_user=edgecoder rpc_pass=${BTC_RPC_PASS:-}
+else
+  host=${a_host:-${BITCOIND_HOST:-}} rpc_port=${a_port:-${BITCOIND_RPC_PORT:-8332}}
+  # --host drops the env's ZMQ URLs (they name the env's host).
+  if [ -n "$a_host" ]; then zmq_block=$a_zb zmq_tx=$a_zt; else zmq_block=${a_zb:-${BITCOIND_ZMQ_BLOCK:-}} zmq_tx=${a_zt:-${BITCOIND_ZMQ_TX:-}}; fi
+  rpc_user=${BITCOIND_RPC_USER:-} rpc_pass=${BITCOIND_RPC_PASS:-}
+fi
 [ -n "$host" ] || { echo "no host: set BITCOIND_HOST in fly.toml or pass --host" >&2; exit 2; }
 
 bare=${host#[}; bare=${bare%]}
@@ -78,14 +92,16 @@ check_port "RPC $h:$rpc_port" "$bare" "$rpc_port"
 url_check "ZMQ rawblock" "$zmq_block"
 url_check "ZMQ rawtx" "$zmq_tx"
 
-echo "rpc (limited user):"
-if [ -z "${BITCOIND_RPC_USER:-}" ] || [ -z "${BITCOIND_RPC_PASS:-}" ]; then
+if [ -n "$bundled" ]; then echo "rpc (edgecoder / BTC_RPC_PASS):"; else echo "rpc (limited user):"; fi
+if [ -n "$bundled" ] && [ -z "$rpc_pass" ]; then
+  bad "BTC_RPC_PASS is not in this machine's env"
+elif [ -z "$rpc_user" ] || [ -z "$rpc_pass" ]; then
   echo "  skip  BITCOIND_RPC_USER/BITCOIND_RPC_PASS are not in this machine's env yet (staged secrets arrive with the deploy)"
 else
   dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
   ( umask 077
-    printf 'user = "%s:%s"\n' "$(printf '%s' "$BITCOIND_RPC_USER" | sed 's/[\\"]/\\&/g')" \
-      "$(printf '%s' "$BITCOIND_RPC_PASS" | sed 's/[\\"]/\\&/g')" > "$dir/curl.conf" )
+    printf 'user = "%s:%s"\n' "$(printf '%s' "$rpc_user" | sed 's/[\\"]/\\&/g')" \
+      "$(printf '%s' "$rpc_pass" | sed 's/[\\"]/\\&/g')" > "$dir/curl.conf" )
   call() { # method params-json -> HTTP status; body in $dir/out.json
     curl -sS -o "$dir/out.json" -w '%{http_code}' --max-time 15 -K "$dir/curl.conf" -H 'content-type: text/plain' \
       --data-binary "{\"jsonrpc\":\"1.0\",\"id\":\"check\",\"method\":\"$1\",\"params\":$2}" "http://$h:$rpc_port/" 2> /dev/null || true
@@ -96,14 +112,22 @@ else
       summary=$(jq -r '.result | "chain=\(.chain) blocks=\(.blocks) headers=\(.headers) initialblockdownload=\(.initialblockdownload) pruned=\(.pruned)"' "$dir/out.json")
       ok "getblockchaininfo: $summary"
       [ "$(jq -r .result.chain "$dir/out.json")" = main ] || bad "not mainnet"
-      [ "$(jq -r .result.pruned "$dir/out.json")" = false ] || bad "pruned; external mode expects an unpruned node"
+      if [ -z "$bundled" ]; then
+        [ "$(jq -r .result.pruned "$dir/out.json")" = false ] || bad "pruned; external mode expects an unpruned node"
+      fi
       [ "$(jq -r .result.initialblockdownload "$dir/out.json")" = false ] || bad "still in initial block download"
+      if [ -n "$bundled" ]; then
+        behind=$(jq -r '((.result.headers // 0) - (.result.blocks // 0))' "$dir/out.json")
+        [ "$behind" -le 2 ] || bad "$behind blocks behind its headers"
+        echo "  note  also compare blocks with a public explorer's height"
+      fi
       ;;
-    401) bad "getblockchaininfo: 401, the node rejected BITCOIND_RPC_USER/BITCOIND_RPC_PASS" ;;
+    401) bad "getblockchaininfo: 401, the node rejected the RPC credentials" ;;
     403) bad "getblockchaininfo: 403, not in the user's rpcwhitelist" ;;
     *) bad "getblockchaininfo: HTTP ${code:-none}" ;;
   esac
-  if [ "$code" = 200 ]; then
+  # The bundled node's edgecoder user has no rpcwhitelist: nothing to probe.
+  if [ "$code" = 200 ] && [ -z "$bundled" ]; then
     # The calls LND v0.21.8 makes on a bitcoind backend (entrypoint.sh: LND_BITCOIND_RPCS says
     # why each is needed). Each probe is harmless: read-only, or given an invalid argument so the
     # node rejects it after the whitelist check (HTTP 500, not 403). getinfo no longer exists in

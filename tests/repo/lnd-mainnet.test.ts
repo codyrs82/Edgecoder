@@ -26,11 +26,21 @@ const listen = (s: HttpServer | TcpServer, host: string) =>
     s.listen(0, host, () => ok((s.address() as { port: number }).port));
   });
 
-type RpcOpts = { chain?: string; pruned?: boolean; forbid?: string[] };
+// Read on every request, so a test can change the node's state while the entrypoint waits.
+type RpcOpts = {
+  chain?: string;
+  pruned?: boolean;
+  forbid?: string[];
+  user?: string;
+  pass?: string;
+  blocks?: number;
+  headers?: number;
+  ibd?: boolean;
+};
 
 function fakeRpc(opts: RpcOpts = {}) {
   return createHttpServer(async (req, res) => {
-    const want = "Basic " + Buffer.from(`${USER}:${PASS}`).toString("base64");
+    const want = "Basic " + Buffer.from(`${opts.user ?? USER}:${opts.pass ?? PASS}`).toString("base64");
     if (req.headers.authorization !== want) {
       res.writeHead(401).end();
       return;
@@ -52,7 +62,13 @@ function fakeRpc(opts: RpcOpts = {}) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
-        result: { chain: opts.chain ?? "main", blocks: 900000, headers: 900000, initialblockdownload: false, pruned: opts.pruned ?? false },
+        result: {
+          chain: opts.chain ?? "main",
+          blocks: opts.blocks ?? 900000,
+          headers: opts.headers ?? 900000,
+          initialblockdownload: opts.ibd ?? false,
+          pruned: opts.pruned ?? false,
+        },
         error: null,
         id: "edgecoder-lnd",
       }),
@@ -304,9 +320,16 @@ describe.skipIf(!canRunScripts)("deploy/lnd-mainnet entrypoint", () => {
     expect(out.log).not.toContain(USER);
   });
 
-  it("bundled mode starts lnd exactly as before", async () => {
-    const r = await run("lnd", { BITCOIND_MODE: "bundled", BTC_RPC_PASS: BTC_RPC, FLY_APP_NAME: "edgecoder-lnd", LND_EXTERNAL_IP: "37.16.0.48" });
+  it("bundled mode starts lnd exactly as before (sync check skipped with BITCOIND_ALLOW_UNSYNCED=1)", async () => {
+    const r = await run("lnd", {
+      BITCOIND_MODE: "bundled",
+      BTC_RPC_PASS: BTC_RPC,
+      FLY_APP_NAME: "edgecoder-lnd",
+      LND_EXTERNAL_IP: "37.16.0.48",
+      BITCOIND_ALLOW_UNSYNCED: "1",
+    });
     expect(r.code, r.log).toBe(0);
+    expect(r.log).toMatch(/WARNING: BITCOIND_ALLOW_UNSYNCED=1/);
     const btc = "bitcoind.process.edgecoder-lnd.internal";
     const run_ = r.args[0].slice("--configfile=".length, -"/lnd.conf".length);
     expect(r.args).toEqual([
@@ -337,6 +360,90 @@ describe.skipIf(!canRunScripts)("deploy/lnd-mainnet entrypoint", () => {
     expect(r.log).not.toContain(WALLET);
   });
 
+  const bundled = (p: { rpc: number }) => ({
+    BITCOIND_MODE: "bundled",
+    BTC_RPC_PASS: BTC_RPC,
+    BUNDLED_BITCOIND_HOST: "127.0.0.1",
+    BUNDLED_BITCOIND_RPC_PORT: String(p.rpc),
+    // The ocean-node settings stay in the env after the switch; bundled mode must ignore them.
+    BITCOIND_HOST: "fdaa::1",
+    BITCOIND_RPC_USER: USER,
+    BITCOIND_RPC_PASS: PASS,
+  });
+  const bundledNode = (o: RpcOpts = {}): RpcOpts => ({ user: "edgecoder", pass: BTC_RPC, pruned: true, ...o });
+
+  it("bundled mode checks the node is synced, then starts lnd against it", async () => {
+    const p = await serve("127.0.0.1", bundledNode());
+    const r = await run("lnd", bundled(p));
+    expect(r.code, r.log).toBe(0);
+    expect(r.log).toMatch(/bundled bitcoind RPC at 127\.0\.0\.1:\d+ is synced: chain=main blocks=900000 headers=900000 initialblockdownload=false pruned=true/);
+    expect(r.args).toContain(`--bitcoind.rpchost=127.0.0.1:${p.rpc}`);
+    expect(r.conf).toBe(`[Bitcoind]\nbitcoind.rpcuser=edgecoder\nbitcoind.rpcpass=${BTC_RPC}\n`);
+    for (const s of [BTC_RPC, WALLET, PASS]) expect(r.log).not.toContain(s);
+  });
+
+  it("bundled mode waits (does not start lnd) while the node is in initial block download, then starts", async () => {
+    const node = bundledNode({ blocks: 880877, headers: 981235, ibd: true });
+    const p = await serve("127.0.0.1", node);
+    const pending = run("lnd", { ...bundled(p), BITCOIND_WAIT_INTERVAL: "1" });
+    await new Promise((r) => setTimeout(r, 2500));
+    Object.assign(node, { blocks: 981235, ibd: false });
+    const r = await pending;
+    expect(r.code, r.log).toBe(0);
+    expect(r.log).toMatch(/waiting for bundled bitcoind to sync before starting lnd: chain=main blocks=880877 headers=981235 initialblockdownload=true/);
+    expect(r.log).toMatch(/is synced: chain=main blocks=981235 headers=981235/);
+    expect(r.log).not.toContain(BTC_RPC);
+  });
+
+  it("bundled mode keeps waiting while blocks trail headers by more than BITCOIND_MAX_BEHIND", async () => {
+    const p = await serve("127.0.0.1", bundledNode({ blocks: 981230, headers: 981235 }));
+    const r = await run("lnd", bundled(p), 3500);
+    expect(r.code).not.toBe(0); // killed by the test while still waiting
+    expect(r.args).toEqual([]);
+    expect(r.log).toMatch(/waiting for bundled bitcoind to sync/);
+    // ...and accepts the same node with a wider threshold.
+    const ok = await run("lnd", { ...bundled(p), BITCOIND_MAX_BEHIND: "5" });
+    expect(ok.code, ok.log).toBe(0);
+  });
+
+  it("bundled mode refuses a node that is not on mainnet, and says when BTC_RPC_PASS is rejected", async () => {
+    const t = await serve("127.0.0.1", bundledNode({ chain: "test" }));
+    const r = await run("lnd", bundled(t));
+    expect(r.code).toBe(1);
+    expect(r.args).toEqual([]);
+    expect(r.log).toMatch(/bundled bitcoind .* not mainnet; refusing to start lnd/);
+    const w = await serve("127.0.0.1", bundledNode({ pass: "some-other-pass" }));
+    const r2 = await run("lnd", bundled(w), 3500);
+    expect(r2.args).toEqual([]);
+    expect(r2.log).toMatch(/rejected rpcuser edgecoder \/ BTC_RPC_PASS \(401\)/);
+    expect(r2.log).not.toContain(BTC_RPC);
+  });
+
+  it("check-backend.sh --bundled checks the bundled node's sync with BTC_RPC_PASS, without printing it", async () => {
+    const check = (p: { rpc: number; zb: number; zt: number }) =>
+      new Promise<{ code: number | null; log: string }>((done) => {
+        const child = spawn(
+          "bash",
+          [resolve(DIR, "check-backend.sh"), "--bundled", "--host", "127.0.0.1", "--rpc-port", String(p.rpc), "--zmq-block", `tcp://127.0.0.1:${p.zb}`, "--zmq-tx", `tcp://127.0.0.1:${p.zt}`],
+          { env: { PATH: process.env.PATH, FLY_MACHINE_ID: "test", ...external("127.0.0.1", p), BTC_RPC_PASS: BTC_RPC } },
+        );
+        let log = "";
+        child.stdout.on("data", (d) => (log += d));
+        child.stderr.on("data", (d) => (log += d));
+        child.on("close", (code) => done({ code, log }));
+      });
+    const good = await check(await serve("127.0.0.1", bundledNode()));
+    expect(good.code, good.log).toBe(0);
+    expect(good.log).toMatch(/ok {4}getblockchaininfo: chain=main blocks=900000 headers=900000 initialblockdownload=false pruned=true/);
+    expect(good.log).not.toMatch(/rpcwhitelist/);
+    expect(good.log).toMatch(/PASS$/m);
+    const syncing = await check(await serve("127.0.0.1", bundledNode({ blocks: 880877, headers: 981235, ibd: true })));
+    expect(syncing.code).toBe(1);
+    expect(syncing.log).toMatch(/FAIL {2}still in initial block download/);
+    expect(syncing.log).toMatch(/FAIL {2}100358 blocks behind its headers/);
+    for (const o of [good, syncing]) expect(o.log).not.toContain(BTC_RPC);
+  });
+
   it("bundled mode starts the pruned bitcoind exactly as before", async () => {
     const r = await run("bitcoind", { BITCOIND_MODE: "bundled", BTC_RPC_PASS: BTC_RPC });
     expect(r.code, r.log).toBe(0);
@@ -363,9 +470,15 @@ describe("deploy/lnd-mainnet fly config", () => {
   const ext = read("fly.toml");
   const host = "fdaa:ec:ae3e:a7b:9016:7eba:d6ac:1b02";
 
-  it("is external mode against ocean-node's 6PN address, with ZMQ by the peer's DNS name (no IPv6 brackets)", () => {
+  it("is bundled mode (the app's own bitcoind)", () => {
     expect(ext).toMatch(/^app = "edgecoder-lnd"$/m);
-    expect(ext).toMatch(/^\s*BITCOIND_MODE = "external"$/m);
+    expect(ext).toMatch(/^\s*BITCOIND_MODE = "bundled"$/m);
+    expect(ext.match(/^\s*BITCOIND_MODE\s*=/gm)).toHaveLength(1);
+    // The README runbook deploys the lnd group only, so the syncing bitcoind machine is not reset.
+    expect(read("README.md")).toContain("fly deploy --config fly.toml --process-groups lnd --remote-only");
+  });
+
+  it("keeps the external settings for the rollback: ocean-node's 6PN address, ZMQ by the peer's DNS name (no IPv6 brackets)", () => {
     expect(ext).toContain(`BITCOIND_HOST = "${host}"`);
     expect(ext).toMatch(/^\s*BITCOIND_RPC_PORT = "8332"$/m);
     expect(ext).toContain(`BITCOIND_ZMQ_BLOCK = "tcp://ocean-node-lnd._peer.internal:28332"`);
@@ -381,7 +494,7 @@ describe("deploy/lnd-mainnet fly config", () => {
     expect(ext).toMatch(/source = "btcdata"\n\s+destination = "\/data"\n\s+initial_size = "80gb"\n\s+processes = \["bitcoind"\]/);
     expect(ext).toMatch(/source = "lnddata"/);
     expect(ext).toMatch(/processes = \["bitcoind"\]\n\s+size = "shared-cpu-4x"/);
-    // The first external-mode deploy keeps the current lnd size.
+    // The switch keeps the current lnd size.
     expect(ext).toMatch(/size = "shared-cpu-2x"\n\s+memory = "2gb"/);
     expect(existsSync(resolve(DIR, "fly.bundled.toml"))).toBe(false);
   });

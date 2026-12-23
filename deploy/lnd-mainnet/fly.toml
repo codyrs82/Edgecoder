@@ -1,13 +1,16 @@
 # Mainnet Lightning node for the coordinators (see Dockerfile and README.md). Real funds.
-# External mode (BITCOIND_MODE below): lnd's chain backend is the owner's Bitcoin Knots node
-# `ocean-node` in Azure, reached over Fly's private network as a WireGuard peer of the edgecoder
-# org. README: "External Bitcoin node".
+# Bundled mode (BITCOIND_MODE below): lnd's chain backend is this app's own pruned Bitcoin Core in
+# the `bitcoind` process group, reached over Fly's private network. README: "Switching from
+# ocean-node to the bundled node".
 #   lnd       the coordinators' payout/invoice node; REST (8080) on the private network only,
-#             P2P (9735) public so other nodes can open channels to it
-#   bitcoind  the old pruned Bitcoin Core. STOPPED in external mode, not destroyed: its process
-#             group, volume and VM size stay declared here so no `fly deploy` can remove the
-#             machine. It is the rollback (README: "Rollback"). Always deploy external mode with
-#             `fly deploy --process-groups lnd`, so the bitcoind machine is not touched.
+#             P2P outbound only (the public 9735 service is disabled, below)
+#   bitcoind  pruned Bitcoin Core (prune 50000 MB): RPC 8332 and ZMQ 28332/28333 on 6PN only.
+# Deploy with `fly deploy --process-groups lnd` while bitcoind runs its sync-time size and cache
+# (set by `fly machine update`, README step 3): a full `fly deploy` would put fly.toml's
+# shared-cpu-4x / 4 GB / dbcache 2000 back and restart it.
+# The external settings for ocean-node (BITCOIND_HOST, BITCOIND_ZMQ_*, ...) stay below for the
+# rollback: the entrypoint reads them only when BITCOIND_MODE = "external" (README:
+# "Switch: rollback (back to ocean-node)", #switch-rollback-back-to-ocean-node).
 # The coordinators reach lnd at https://lnd.process.edgecoder-lnd.internal:8080 over Fly's 6PN.
 app = "edgecoder-lnd"
 primary_region = "ord" # next to edgecoder-seed and edgecoder-pg
@@ -25,8 +28,11 @@ primary_region = "ord" # next to edgecoder-seed and edgecoder-pg
   # TCP proxy dropped every ~5 min (pong failures), taking the ACINQ channel offline. The node
   # connects outbound only (direct egress) and advertises no address. To accept inbound peers
   # again, uncomment the services block and set LND_EXTERNAL_IP = "37.16.0.48" (still allocated).
-  # lnd's backend: external (ocean-node) or bundled (this app's bitcoind machine, the rollback).
-  BITCOIND_MODE = "external"
+  # lnd's backend: bundled (this app's bitcoind machine) or external (ocean-node, the rollback).
+  # Bundled mode uses rpcuser `edgecoder` / secret BTC_RPC_PASS and
+  # bitcoind.process.edgecoder-lnd.internal:8332 (ZMQ :28332/:28333); none of the settings below
+  # apply to it. Everything from BITCOIND_LABEL to BITCOIND_ESTIMATEMODE is for external mode only.
+  BITCOIND_MODE = "bundled"
   BITCOIND_LABEL = "ocean-node"  # names the backend in logs only
   # ocean-node's 6PN address as a WireGuard peer of the edgecoder org (peer ocean-node-lnd).
   # The entrypoint adds the IPv6 brackets: rpchost [fdaa:...]:8332.
@@ -38,8 +44,9 @@ primary_region = "ord" # next to edgecoder-seed and edgecoder-pg
   BITCOIND_ZMQ_TX = "tcp://ocean-node-lnd._peer.internal:28333"
   BITCOIND_ESTIMATEMODE = "ECONOMICAL"
   # Secrets (fly secrets list -a edgecoder-lnd): BITCOIND_RPC_USER, BITCOIND_RPC_PASS (the limited
-  # `lnd-edgecoder` user on ocean-node), LND_WALLET_PASS. BTC_RPC_PASS is used by the bitcoind
-  # machine and by lnd in bundled mode; keep it while the rollback is wanted.
+  # `lnd-edgecoder` user on ocean-node; external mode only, keep them while the rollback is
+  # wanted), LND_WALLET_PASS, BTC_RPC_PASS (the bitcoind machine's RPC password, used by lnd in
+  # bundled mode).
   # Used by the bitcoind machine only:
   BITCOIN_PRUNE_MB = "50000"   # keeps ~50 GB of blocks
   BITCOIN_DBCACHE_MB = "2000"
@@ -79,7 +86,6 @@ primary_region = "ord" # next to edgecoder-seed and edgecoder-pg
 
 [[vm]]
   processes = ["lnd"]
-  # Unchanged for the first external-mode deploy. Without a local bitcoind, lnd alone may fit
-  # shared-cpu-1x with 1gb; move down only after a week of memory graphs shows the headroom.
+  # lnd's size is unchanged by the switch (bitcoind runs on its own machine in both modes).
   size = "shared-cpu-2x"
   memory = "2gb"

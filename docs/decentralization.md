@@ -12,7 +12,7 @@ Nothing here changes a live coordinator until its configuration does.
 
 | Piece | Today | Single point of trust |
 | --- | --- | --- |
-| Funds | One custodial Lightning node, `edgecoder-lnd` (LND, mainnet), using the owner's full node `ocean-node` as its chain backend over WireGuard. It holds customers' prepaid sats, hosts' unpaid earnings and the fee pool, in channels and in its on-chain wallet. | Whoever controls `edgecoder-lnd`: its seed, its macaroons, its machine. |
+| Funds | One custodial Lightning node, `edgecoder-lnd` (LND, mainnet), using the app's own pruned Bitcoin Core (its `bitcoind` machine) as its chain backend; until the switch in deploy/lnd-mainnet/README.md it used the owner's full node `ocean-node` over WireGuard. It holds customers' prepaid sats, hosts' unpaid earnings and the fee pool, in channels and in its on-chain wallet. | Whoever controls `edgecoder-lnd`: its seed, its macaroons, its machine. |
 | Records | One Postgres ledger (`credit_transactions`, `payouts`, `ledger_records`, ...) shared by both coordinators. Hash-chained ordering records (`src/ledger/chain.ts`), signed work receipts (`src/receipts/`). | The database operator could rewrite history. Bitcoin anchoring would make that detectable, but it is **off** in production. |
 | Routing | Two coordinators run by EdgeCoder: `seed` (Chicago, ord) and `seed-eu` (Paris, cdg). They gossip capabilities and forward work (site-docs/operations/coordinator-federation.md). | EdgeCoder runs both. |
 
@@ -305,9 +305,11 @@ including whether co-signing operators take on obligations of their own. The non
 
 **Built, off.** Anchoring writes a checkpoint hash (`EC` + version + 32-byte hash, 35 bytes) in an
 OP_RETURN output (`src/economy/anchoring.ts`, site-docs/economy/bitcoin-anchoring.md). It needs
-`BITCOIN_ANCHOR_PROVIDER` (`bitcoind` or `anchor-proxy`) and a funded wallet. Today `edgecoder-lnd`
-reaches `ocean-node` over WireGuard at `[fdaa:ec:ae3e:a7b:9016:7eba:d6ac:1b02]:8332` with an RPC user
-whose whitelist is for LND only, and no wallet is set up for anchoring.
+`BITCOIN_ANCHOR_PROVIDER` (`bitcoind` or `anchor-proxy`) and a funded wallet. `ocean-node` is
+reachable over WireGuard at `[fdaa:ec:ae3e:a7b:9016:7eba:d6ac:1b02]:8332` with an RPC user whose
+whitelist is for LND only, and no wallet is set up for anchoring. `edgecoder-lnd` is moving off it to
+its own bundled node, after which ocean-node may be shut down (deploy/lnd-mainnet/README.md): option 1
+below only applies while ocean-node is kept.
 
 ### Options
 
