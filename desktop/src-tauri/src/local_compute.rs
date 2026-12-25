@@ -1332,16 +1332,49 @@ fn macos_major() -> Option<u32> {
     String::from_utf8_lossy(&out.stdout).trim().split('.').next()?.parse().ok()
 }
 
+const CURL: &str = "/usr/bin/curl";
+
+/// macOS's curl (seen with 8.14.1) can exit 0 after a failed download when --retry is set; with
+/// --retry-all-errors it reports the failure. Older curls lack that option, so ask first.
+fn curl_retry_args(curl: &str) -> Vec<&'static str> {
+    let mut args = vec!["--retry", "3"];
+    let supported = Command::new(curl)
+        .args(["--retry-all-errors", "--version"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if supported {
+        args.push("--retry-all-errors");
+    }
+    args
+}
+
+/// The last attempt's error. Each attempt prints "curl: (code) reason"; certificate errors add help
+/// text after it, which is left out.
+fn curl_error(stderr: &str) -> Option<String> {
+    let lines = || stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = lines().filter(|l| l.starts_with("curl: (")).last().or_else(|| lines().last())?;
+    Some(line.trim_start_matches("curl: ").to_string())
+}
+
 /// curl (shipped with macOS) into `file`, reporting bytes so far.
 fn download(a: &Artifact, file: &Path, progress: impl Fn(u64)) -> Result<(), String> {
     if !a.url.starts_with("https://") {
         return Err("refusing a non-https download".into());
     }
+    run_curl(CURL, "=https", a.url, file, progress)
+}
+
+fn run_curl(curl: &str, proto: &str, url: &str, file: &Path, progress: impl Fn(u64)) -> Result<(), String> {
     let _ = fs::remove_file(file);
-    let mut child = Command::new("/usr/bin/curl")
-        .args(["--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--retry", "3", "--connect-timeout", "30", "--output"])
+    let mut child = Command::new(curl)
+        .args(["--fail", "--location", "--silent", "--show-error", "--proto", proto, "--connect-timeout", "30"])
+        .args(curl_retry_args(curl))
+        .arg("--output")
         .arg(file)
-        .arg(a.url)
+        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -1357,8 +1390,7 @@ fn download(a: &Artifact, file: &Path, progress: impl Fn(u64)) -> Result<(), Str
             if let Some(mut s) = child.stderr.take() {
                 let _ = s.read_to_string(&mut err);
             }
-            let err = err.trim().trim_start_matches("curl: ").to_string();
-            return Err(if err.is_empty() { format!("curl exited with {status}") } else { err });
+            return Err(curl_error(&err).unwrap_or_else(|| format!("curl exited with {status}")));
         }
         if Instant::now() > deadline {
             let _ = child.kill();
@@ -1734,5 +1766,58 @@ mod tests {
         assert_eq!(last_log_line(log).as_deref(), Some("error starting vm: exit status 1"));
         assert_eq!(last_log_line("plain failure\n").as_deref(), Some("plain failure"));
         assert_eq!(last_log_line("\n \n"), None);
+    }
+
+    #[test]
+    fn curl_error_is_the_last_attempts_message() {
+        assert_eq!(curl_error("curl: (7) first\ncurl: (22) The requested URL returned error: 404\n\n").as_deref(), Some("(22) The requested URL returned error: 404"));
+        let tls = "curl: (60) SSL certificate problem: self signed certificate\nMore details here: https://curl.se/docs/sslcerts.html\n\ncurl failed to verify the legitimacy of the server.\nhow to fix it, please visit the webpage mentioned above.\n";
+        assert_eq!(curl_error(&tls.repeat(2)).as_deref(), Some("(60) SSL certificate problem: self signed certificate"));
+        assert_eq!(curl_error("dyld: missing library\n").as_deref(), Some("dyld: missing library"));
+        assert_eq!(curl_error(" \n"), None);
+    }
+
+    /// A curl without --retry-all-errors still gets the plain retries.
+    #[cfg(unix)]
+    #[test]
+    fn retry_all_errors_is_only_passed_when_curl_has_it() {
+        assert_eq!(curl_retry_args("/usr/bin/true"), ["--retry", "3", "--retry-all-errors"]);
+        assert_eq!(curl_retry_args("/usr/bin/false"), ["--retry", "3"]);
+        assert_eq!(curl_retry_args("/nonexistent/curl"), ["--retry", "3"]);
+    }
+
+    /// The system curl: a 404 or a cut-off download is an error, not a success.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_downloads_are_reported() {
+        let dir = tmpdir("curl");
+        for (reply, want) in [
+            ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", Some("(22)")),
+            ("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nshort", Some("(18)")),
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nwhole", None),
+        ] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/file", server.local_addr().unwrap());
+            thread::spawn(move || {
+                for conn in server.incoming().flatten() {
+                    let mut conn = conn;
+                    let _ = conn.read(&mut [0u8; 4096]);
+                    let _ = conn.write_all(reply.as_bytes());
+                }
+            });
+            let file = dir.join("out file");
+            let got = run_curl(CURL, "=http", &url, &file, |_| {});
+            match want {
+                Some(code) => {
+                    let err = got.expect_err(code);
+                    assert!(err.starts_with(code) && !err.contains('\n'), "{err}");
+                }
+                None => {
+                    got.unwrap();
+                    assert_eq!(fs::read(&file).unwrap(), b"whole");
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }
