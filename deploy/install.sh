@@ -81,7 +81,14 @@ die() { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
 
 # https only (file:// for local test fixtures), including redirects (GitHub's go to its CDN).
-fetch() { curl -fsSL --proto '=https,file' --proto-redir '=https' --retry 3 -o "$2" "$1"; }
+# macOS's own curl (seen with 8.14.1) can exit 0 after a failed download when --retry is set; with
+# --retry-all-errors it reports the failure. Older curls lack that option, so ask first.
+fetch() {
+  local retry="--retry 3"
+  if [ "$(uname -s)" = Darwin ] && curl --retry-all-errors --version >/dev/null 2>&1; then retry="$retry --retry-all-errors"; fi
+  # shellcheck disable=SC2086 # $retry is a list of options
+  curl -fsSL --proto '=https,file' --proto-redir '=https' $retry -o "$2" "$1"
+}
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'

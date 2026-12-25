@@ -166,6 +166,32 @@ describe.skipIf(!posix)("install.sh: signed releases only", () => {
     expect(r.out).toMatch(/download failed/);
   });
 
+  // macOS's curl can exit 0 after a failed download with --retry unless --retry-all-errors is set.
+  it.each([
+    ["macOS", "Darwin", true, true],
+    ["macOS with a curl too old for the option", "Darwin", false, false],
+    ["Linux", "Linux", true, false]
+  ])("fetch on %s passes --retry-all-errors only where it is needed and supported", (_name, os, supported, expected) => {
+    const bin = mkdtempSync(join(work, "stub-"));
+    const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    stub("uname", `echo ${os}`);
+    stub(
+      "curl",
+      `case " $* " in *" --retry-all-errors "*) ${supported ? ":" : "exit 2"} ;; esac
+case " $* " in *" --version "*) exit 0 ;; esac
+printf '%s\\n' "$@" > "${bin}/args"`
+    );
+    const r = spawnSync("bash", ["-c", `set -euo pipefail; source "$1"; fetch https://example.com/a "$2"`, "_", join(root, "deploy/install.sh"), join(work, "out file")], {
+      encoding: "utf8",
+      env: { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, TMPDIR: work, EDGECODER_INSTALL_LIB: "1" }
+    });
+    expect(r.status, r.stderr).toBe(0);
+    const args = readFileSync(join(bin, "args"), "utf8").trimEnd().split("\n");
+    expect(args.includes("--retry-all-errors")).toBe(expected);
+    expect(args.slice(args.indexOf("--retry"), args.indexOf("--retry") + 2)).toEqual(["--retry", "3"]);
+    expect(args.slice(-3)).toEqual(["-o", join(work, "out file"), "https://example.com/a"]);
+  });
+
   it("resolves versions to agent-v tags and picks the newest agent release, not the desktop one", () => {
     const api = join(work, "releases.json");
     writeFileSync(
